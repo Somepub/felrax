@@ -58,19 +58,13 @@ impl FelraxUi {
         let lat_lon_to_screen =
             |lat: f64, lon: f64| map_point_to_screen(lat_lon_to_web_mercator(lat, lon));
 
-        let marker_outline_scale = if ui_profile::compact_ui() {
-            1.0 / map.view().dpi_scale_factor().max(1.0)
-        } else {
-            1.0
-        };
-
         for info in selected {
             match &info.payload {
                 MapObjectPayload::SelfMarker(pli) => {
                     if let Some(pos) = &pli.pos
                         && let Some(center) = lat_lon_to_screen(pos.lat, pos.lon)
                     {
-                        let size = MapSymbolSize::GpsMarker.points() * marker_outline_scale;
+                        let size = MapSymbolSize::GpsMarker.render_points();
                         let step = std::f64::consts::TAU / 256.0;
                         let angle = (self_heading_rad.rem_euclid(std::f64::consts::TAU) / step)
                             .round()
@@ -100,8 +94,7 @@ impl FelraxUi {
                                 .unwrap_or_default();
                         match style {
                             PliSymbolStyle::Hexagon => {
-                                let size =
-                                    MapSymbolSize::PliHexagon.points() * marker_outline_scale;
+                                let size = MapSymbolSize::PliHexagon.display_points();
                                 let points = (0..6)
                                     .map(|index| {
                                         let angle = index as f32 * std::f32::consts::TAU / 6.0;
@@ -111,7 +104,7 @@ impl FelraxUi {
                                 paint_selected_marker_polygon(ui, &points, theme);
                             }
                             PliSymbolStyle::Dot => {
-                                let radius = MapSymbolSize::PliDot.points() * marker_outline_scale;
+                                let radius = MapSymbolSize::PliDot.display_points();
                                 ui.painter().circle_stroke(
                                     center,
                                     radius,
@@ -127,8 +120,7 @@ impl FelraxUi {
                                 );
                             }
                             PliSymbolStyle::Milsymbol => {
-                                let size =
-                                    MapSymbolSize::PliMilSymbol.points() * marker_outline_scale;
+                                let size = MapSymbolSize::PliMilSymbol.display_points();
                                 paint_selected_frame(
                                     ui,
                                     Rect::from_center_size(center, vec2(size, size)),
@@ -136,8 +128,7 @@ impl FelraxUi {
                                 );
                             }
                             PliSymbolStyle::PhosphorIcon => {
-                                let size = MapSymbolSize::FeaturePhosphorIcon.points()
-                                    * marker_outline_scale;
+                                let size = MapSymbolSize::FeaturePhosphorIcon.display_points();
                                 paint_selected_frame(
                                     ui,
                                     Rect::from_center_size(center, vec2(size, size)),
@@ -245,8 +236,7 @@ impl FelraxUi {
                         if let Some((lat, lon)) = info.position()
                             && let Some(center) = lat_lon_to_screen(lat, lon)
                         {
-                            let size =
-                                MapSymbolSize::FeatureMilSymbol.points() * marker_outline_scale;
+                            let size = MapSymbolSize::FeatureMilSymbol.display_points();
                             paint_selected_frame(
                                 ui,
                                 Rect::from_center_size(center, vec2(size, size)),
@@ -254,11 +244,13 @@ impl FelraxUi {
                             );
                         }
                     }
-                    Some(FeatureGeom::PhosphorIcon(_)) => {
+                    Some(FeatureGeom::PhosphorIcon(icon)) => {
                         if let Some((lat, lon)) = info.position()
                             && let Some(center) = lat_lon_to_screen(lat, lon)
                         {
-                            let size = MapSymbolSize::FeaturePhosphorIcon.points() * 1.15;
+                            let size = MapSymbolSize::render_points_at_points(
+                                MapSymbolSize::phosphor_icon_points(icon.size_points),
+                            ) * 1.15;
                             paint_selected_frame(
                                 ui,
                                 Rect::from_center_size(center, vec2(size, size)),

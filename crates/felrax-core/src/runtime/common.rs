@@ -46,7 +46,7 @@ const LOCAL_RESTORE_BUDGET: usize = 64;
 const LOCAL_RESTORE_BUDGET: usize = 16;
 
 #[cfg(not(target_arch = "wasm32"))]
-const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(8);
+const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(4);
 
 #[cfg(target_arch = "wasm32")]
 const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(2);

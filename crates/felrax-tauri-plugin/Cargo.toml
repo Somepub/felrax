@@ -26,7 +26,10 @@ serde_json = { workspace = true }
 tauri = { version = "2.11.5", features = ["unstable"] }
 tauri-runtime = "2.11.3"
 tauri-runtime-wry = "2.11.4"
+tokio = { workspace = true, features = ["time"] }
 wgpu = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18.2"
+gdkwayland-sys = "0.18.2"
+gdkx11 = "0.18.2"

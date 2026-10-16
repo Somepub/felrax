@@ -243,8 +243,8 @@ impl Default for MilSymbolOptions {
             text_fields: TextFields::default(),
             font_color: "black".to_string(),
             text_font_size: 28.0,
-            text_outline_color: String::new(),
-            text_outline_width: 0.0,
+            text_outline_color: "white".to_string(),
+            text_outline_width: 6.0,
         }
     }
 }

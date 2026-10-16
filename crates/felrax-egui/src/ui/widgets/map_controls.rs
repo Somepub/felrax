@@ -19,12 +19,21 @@ use web_time::Duration;
 
 pub struct MapControls;
 
-#[derive(Clone, Copy)]
-enum MapControlAction {
+#[derive(Clone)]
+pub(crate) enum MapControlAction {
     ZoomIn,
     ZoomOut,
-    CenterSelf,
+    CenterSelf {
+        gps: GpsLocation,
+        viewport: MapFocusViewport,
+    },
     ResetRotation,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct MapControlSnapshot {
+    zoom: f64,
+    rotation_degrees: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -62,21 +71,32 @@ impl ControlMetrics {
 }
 
 impl MapControls {
-    pub fn show(ui: &mut Ui, map: &mut Map, gps: Option<&GpsLocation>, panel_open: bool) {
+    pub(crate) fn snapshot(map: &Map) -> MapControlSnapshot {
+        let target_view = map.target_view();
+        let dpi = target_view.dpi_scale_factor().max(1.0) as f64;
+        MapControlSnapshot {
+            zoom: web_mercator_zoom_for_resolution(target_view.resolution(), dpi),
+            rotation_degrees: map.view().rotation_z().to_degrees().rem_euclid(360.0),
+        }
+    }
+
+    pub(crate) fn show_snapshot(
+        ui: &mut Ui,
+        snapshot: MapControlSnapshot,
+        gps: Option<&GpsLocation>,
+        panel_open: bool,
+    ) -> Option<MapControlAction> {
         let theme = UiTheme::tactical_dark();
         let metrics = ControlMetrics::current();
         let compact = ui_profile::compact_ui();
         let margins = MapWidget::MapControls.margins(ui.ctx());
         let (safe_top, _, safe_left, _) = safe_insets();
-        let rotation_degrees = map.view().rotation_z().to_degrees().rem_euclid(360.0);
-        let target_view = map.target_view();
-        let dpi = target_view.dpi_scale_factor().max(1.0) as f64;
-        let zoom = web_mercator_zoom_for_resolution(target_view.resolution(), dpi);
-        let can_zoom_in = zoom < MAX_MAP_ZOOM - 0.01;
-        let can_zoom_out = zoom > MIN_MAP_ZOOM + 0.01;
+        let can_zoom_in = snapshot.zoom < MAX_MAP_ZOOM - 0.01;
+        let can_zoom_out = snapshot.zoom > MIN_MAP_ZOOM + 0.01;
         let mut action = None;
 
         Area::new(Id::new("map_controls"))
+            .fade_in(false)
             .anchor(
                 Align2::LEFT_TOP,
                 [safe_left + margins.left, safe_top + margins.top],
@@ -113,7 +133,7 @@ impl MapControls {
                             ui.painter().text(
                                 zoom_rect.center(),
                                 Align2::CENTER_CENTER,
-                                format!("{zoom:.0}"),
+                                format!("{:.0}", snapshot.zoom),
                                 FontId::monospace(if compact { 8.0 } else { 10.0 }),
                                 theme.text_muted,
                             );
@@ -140,7 +160,14 @@ impl MapControls {
                             gps.is_some(),
                             metrics,
                         ) {
-                            action = Some(MapControlAction::CenterSelf);
+                            action = gps.map(|gps| MapControlAction::CenterSelf {
+                                gps: gps.clone(),
+                                viewport: if panel_open {
+                                    MapFocusViewport::Panel
+                                } else {
+                                    MapFocusViewport::Full
+                                },
+                            });
                         }
                     });
 
@@ -160,7 +187,7 @@ impl MapControls {
                             ui,
                             rect.center() - vec2(0.0, if compact { 3.0 } else { 4.0 }),
                             UiIcon::Compass,
-                            if rotation_degrees.abs() > 0.5 {
+                            if snapshot.rotation_degrees.abs() > 0.5 {
                                 theme.primary
                             } else {
                                 theme.text_muted
@@ -170,7 +197,7 @@ impl MapControls {
                         ui.painter().text(
                             rect.center_bottom() - vec2(0.0, if compact { 3.0 } else { 4.0 }),
                             Align2::CENTER_BOTTOM,
-                            format!("{rotation_degrees:.0}°"),
+                            format!("{:.0}°", snapshot.rotation_degrees),
                             FontId::monospace(if compact { 6.5 } else { 8.0 }),
                             theme.text_muted,
                         );
@@ -182,29 +209,20 @@ impl MapControls {
                 });
             });
 
+        action
+    }
+
+    pub(crate) fn apply(map: &mut Map, action: MapControlAction) {
         match action {
-            Some(MapControlAction::ZoomIn) => change_zoom(map, 1.0),
-            Some(MapControlAction::ZoomOut) => change_zoom(map, -1.0),
-            Some(MapControlAction::CenterSelf) => {
-                if let Some(gps) = gps {
-                    focus_map_position(
-                        map,
-                        gps.latitude,
-                        gps.longitude,
-                        None,
-                        if panel_open {
-                            MapFocusViewport::Panel
-                        } else {
-                            MapFocusViewport::Full
-                        },
-                    );
-                }
+            MapControlAction::ZoomIn => change_zoom(map, 1.0),
+            MapControlAction::ZoomOut => change_zoom(map, -1.0),
+            MapControlAction::CenterSelf { gps, viewport } => {
+                focus_map_position(map, gps.latitude, gps.longitude, None, viewport);
             }
-            Some(MapControlAction::ResetRotation) => {
+            MapControlAction::ResetRotation => {
                 let target = map.target_view().clone().with_rotation(0.0, 0.0);
                 map.animate_to(target, Duration::from_millis(250));
             }
-            None => {}
         }
     }
 }

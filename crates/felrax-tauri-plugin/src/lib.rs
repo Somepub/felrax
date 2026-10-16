@@ -1,5 +1,7 @@
 mod egui_plugin;
 mod ffi;
+#[cfg(target_os = "linux")]
+mod gtk_view;
 mod transport;
 
 use crate::egui_plugin::{AppHandleExt as EguiAppHandleExt, Builder as EguiBuilder};
@@ -11,9 +13,10 @@ use std::{
     ptr,
     rc::Rc,
     sync::{
-        Arc, Mutex,
+        Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::{Duration, Instant},
 };
 use tauri::{App, AppHandle, Manager, PhysicalPosition, PhysicalSize, Window, WindowEvent, Wry};
 use transport::RuntimeTransport;
@@ -62,6 +65,8 @@ pub struct Builder {
     visible: bool,
     transport: TransportSelection,
     overlay_host_label: Option<String>,
+    #[cfg(target_os = "linux")]
+    embedded_in_host: bool,
 }
 
 impl Default for Builder {
@@ -76,6 +81,8 @@ impl Default for Builder {
             visible: true,
             transport: TransportSelection::Disabled,
             overlay_host_label: None,
+            #[cfg(target_os = "linux")]
+            embedded_in_host: false,
         }
     }
 }
@@ -125,6 +132,12 @@ impl Builder {
         self
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn embedded_in_host(mut self) -> Self {
+        self.embedded_in_host = true;
+        self
+    }
+
     pub fn rest_transport(mut self, endpoint: impl Into<String>) -> Self {
         self.transport = TransportSelection::Rest(endpoint.into());
         self
@@ -161,6 +174,10 @@ impl Builder {
         let namespace = self
             .namespace
             .unwrap_or_else(|| app.config().identifier.clone());
+        #[cfg(target_os = "linux")]
+        if self.embedded_in_host && self.overlay_host_label.is_some() {
+            bail!("Felrax cannot use an embedded GTK view and a Tauri overlay window together");
+        }
         let runtime = Arc::new(FelraxRuntime::start(
             data_dir,
             namespace,
@@ -169,7 +186,16 @@ impl Builder {
         )?);
 
         app.wry_plugin(EguiBuilder::new(app.handle().clone()));
-        let ui_top_inset = if self.overlay_host_label.is_some() {
+        let ui_top_inset = if self.overlay_host_label.is_some() || {
+            #[cfg(target_os = "linux")]
+            {
+                self.embedded_in_host
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                false
+            }
+        } {
             0.0
         } else {
             self.top_inset
@@ -181,6 +207,8 @@ impl Builder {
             self.top_inset,
             ui_top_inset,
             self.overlay_host_label.as_deref(),
+            #[cfg(target_os = "linux")]
+            self.embedded_in_host,
             self.visible,
         )?;
         runtime.attach(self.transport)?;
@@ -337,10 +365,13 @@ impl Drop for FelraxRuntime {
 #[derive(Clone)]
 struct FelraxSurface {
     visible: Arc<AtomicBool>,
-    context: Arc<Mutex<Option<egui::Context>>>,
+    renderer_active: Arc<AtomicBool>,
     overlay_window: Option<Window<Wry>>,
     host_window: Option<Window<Wry>>,
+    #[cfg(target_os = "linux")]
+    embedded_view_label: Option<String>,
     overlay_inset: f32,
+    overlay_sync_pending: Arc<AtomicBool>,
     app: AppHandle<Wry>,
     window_label: String,
 }
@@ -353,16 +384,63 @@ impl FelraxSurface {
         overlay_inset: f32,
         ui_top_inset: f32,
         overlay_host_label: Option<&str>,
+        #[cfg(target_os = "linux")] embedded_in_host: bool,
         visible: bool,
     ) -> Result<Self> {
         let visibility = Arc::new(AtomicBool::new(visible));
-        let context = Arc::new(Mutex::new(None));
+        let renderer_active = Arc::new(AtomicBool::new(true));
+        let warmup_pending = Arc::new(AtomicBool::new(!visible));
+        let overlay_sync_pending = Arc::new(AtomicBool::new(false));
+        #[cfg(target_os = "linux")]
+        let embedded_view = if embedded_in_host {
+            let host = app
+                .get_window(label)
+                .ok_or_else(|| anyhow!("No host window found with label {label}"))?;
+            Some(crate::gtk_view::EmbeddedMapView::install(
+                &host,
+                label,
+                overlay_inset,
+            )?)
+        } else {
+            None
+        };
+        #[cfg(target_os = "linux")]
+        if embedded_in_host {
+            crate::gtk_view::EmbeddedMapView::set_visible(label, visible);
+        }
+        #[cfg(target_os = "linux")]
+        let overlay_window = if embedded_in_host {
+            None
+        } else {
+            overlay_host_label
+                .map(|_| {
+                    app.get_window(label)
+                        .ok_or_else(|| anyhow!("No overlay window found with label {label}"))
+                })
+                .transpose()?
+        };
+        #[cfg(not(target_os = "linux"))]
         let overlay_window = overlay_host_label
             .map(|_| {
                 app.get_window(label)
                     .ok_or_else(|| anyhow!("No overlay window found with label {label}"))
             })
             .transpose()?;
+        #[cfg(target_os = "linux")]
+        let host_window = if embedded_in_host {
+            Some(
+                app.get_window(label)
+                    .ok_or_else(|| anyhow!("No host window found with label {label}"))?,
+            )
+        } else {
+            overlay_host_label
+                .map(|host_label| {
+                    app.get_window(host_label)
+                        .ok_or_else(|| anyhow!("No host window found with label {host_label}"))
+                })
+                .transpose()?
+        };
+        #[cfg(not(target_os = "linux"))]
         let host_window = overlay_host_label
             .map(|host_label| {
                 app.get_window(host_label)
@@ -373,14 +451,13 @@ impl FelraxSurface {
             let overlay_for_events = overlay.clone();
             let host_for_events = host.clone();
             let visibility_for_events = visibility.clone();
+            let overlay_sync_pending_for_events = overlay_sync_pending.clone();
             host.on_window_event(move |event| {
-                if matches!(
+                let recheck_geometry = matches!(
                     event,
-                    WindowEvent::Resized(_)
-                        | WindowEvent::ScaleFactorChanged { .. }
-                        | WindowEvent::Moved(_)
-                        | WindowEvent::Focused(_)
-                ) {
+                    WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. }
+                );
+                if recheck_geometry || matches!(event, WindowEvent::Moved(_)) {
                     if let Err(error) = sync_overlay_geometry(
                         &host_for_events,
                         &overlay_for_events,
@@ -389,15 +466,28 @@ impl FelraxSurface {
                     ) {
                         log::debug!("Unable to synchronize Felrax overlay geometry: {error}");
                     }
+                    if recheck_geometry {
+                        schedule_overlay_geometry_recheck(
+                            &host_for_events,
+                            &overlay_for_events,
+                            overlay_inset,
+                            visibility_for_events.clone(),
+                            overlay_sync_pending_for_events.clone(),
+                            0,
+                        );
+                    }
                 }
             });
         }
         let surface = Self {
             visible: visibility.clone(),
-            context: context.clone(),
+            renderer_active: renderer_active.clone(),
             overlay_window: overlay_window.clone(),
             host_window: host_window.clone(),
+            #[cfg(target_os = "linux")]
+            embedded_view_label: embedded_in_host.then(|| label.to_owned()),
             overlay_inset,
+            overlay_sync_pending: overlay_sync_pending.clone(),
             app: app.clone(),
             window_label: label.to_owned(),
         };
@@ -406,40 +496,81 @@ impl FelraxSurface {
             runtime,
             top_inset: ui_top_inset,
             async_runtime: tauri::async_runtime::handle(),
+            first_native_render_pending: true,
+            last_native_perf_log_at: Instant::now(),
         }));
         let session_for_init = session.clone();
         let session_for_render = session.clone();
-        let renderer_active = Arc::new(AtomicBool::new(true));
-        app.start_controlled_egui_for_window_with_render_state_and_init(
-            label,
-            renderer_active,
-            ui_top_inset,
-            Some(Box::new(move |egui_context, render_state| {
-                session_for_init
-                    .borrow_mut()
-                    .initialize(egui_context, render_state);
-            })),
-            Box::new(move |egui_ui, render_state| {
-                if let Ok(mut slot) = context.lock() {
-                    *slot = Some(egui_ui.ctx().clone());
-                }
-                if visibility.load(Ordering::Acquire) {
+        let renderer_active_for_render = renderer_active.clone();
+        let warmup_pending_for_render = warmup_pending.clone();
+        let visibility_for_render = visibility.clone();
+        let initialize: Option<Box<dyn FnOnce(&egui::Context, &egui_wgpu::RenderState)>> =
+            Some(Box::new(
+                move |egui_context: &egui::Context, render_state: &egui_wgpu::RenderState| {
+                    session_for_init
+                        .borrow_mut()
+                        .initialize(egui_context, render_state);
+                },
+            ));
+        let ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)> = Box::new(
+            move |egui_ui: &mut egui::Ui, render_state: &egui_wgpu::RenderState| {
+                if visibility_for_render.load(Ordering::Acquire) {
+                    warmup_pending_for_render.store(false, Ordering::Release);
                     session_for_render
                         .borrow_mut()
                         .render(egui_ui, render_state);
-                } else {
+                } else if warmup_pending_for_render.swap(false, Ordering::AcqRel) {
                     let clip_rect = egui_ui.clip_rect();
                     egui_ui.set_clip_rect(egui::Rect::NOTHING);
                     session_for_render
                         .borrow_mut()
                         .render(egui_ui, render_state);
                     egui_ui.set_clip_rect(clip_rect);
+                    renderer_active_for_render.store(false, Ordering::Release);
                 }
-            }),
-        )?;
+            },
+        );
+        #[cfg(target_os = "linux")]
+        let renderer_start = if let Some(view) = embedded_view {
+            app.start_controlled_egui_for_gtk_area_with_render_state_and_init(
+                label,
+                view.area,
+                renderer_active,
+                overlay_inset,
+                initialize,
+                ui_fn,
+            )
+        } else {
+            app.start_controlled_egui_for_window_with_render_state_and_init(
+                label,
+                renderer_active,
+                ui_top_inset,
+                initialize,
+                ui_fn,
+            )
+        };
+        #[cfg(not(target_os = "linux"))]
+        let renderer_start = app.start_controlled_egui_for_window_with_render_state_and_init(
+            label,
+            renderer_active,
+            ui_top_inset,
+            initialize,
+            ui_fn,
+        );
+        renderer_start?;
         if let Some(overlay) = overlay_window {
             if let Some(host) = host_window.as_ref() {
-                sync_overlay_geometry(host, &overlay, overlay_inset, visible)?;
+                let geometry_ready = sync_overlay_geometry(host, &overlay, overlay_inset, visible)?;
+                if visible && !geometry_ready {
+                    schedule_overlay_geometry_recheck(
+                        host,
+                        &overlay,
+                        overlay_inset,
+                        visibility.clone(),
+                        overlay_sync_pending.clone(),
+                        0,
+                    );
+                }
             } else {
                 set_overlay_visibility(&overlay, visible)?;
             }
@@ -449,18 +580,30 @@ impl FelraxSurface {
 
     fn set_visible(&self, visible: bool) {
         let previous = self.visible.swap(visible, Ordering::AcqRel);
-        log::debug!(
+        self.renderer_active.store(visible, Ordering::Release);
+        log::trace!(
             "Felrax visibility changed label={} previous={} requested={}",
             self.window_label,
             previous,
             visible
         );
-        if let Err(error) = self.app.request_egui_redraw(&self.window_label) {
-            log::error!("Unable to request Felrax redraw: {error}");
-        }
-        if let Some(overlay) = self.overlay_window.as_ref() {
+        #[cfg(target_os = "linux")]
+        if let Some(label) = self.embedded_view_label.as_ref() {
+            let label_for_task = label.clone();
+            if let Err(error) = self.app.run_on_main_thread(move || {
+                crate::gtk_view::EmbeddedMapView::set_visible(&label_for_task, visible);
+            }) {
+                log::error!("Unable to schedule Felrax embedded view visibility: {error}");
+            }
+        } else if let Some(overlay) = self.overlay_window.as_ref() {
             if let Some(host) = self.host_window.as_ref() {
-                schedule_overlay_geometry_sync(host, overlay, self.overlay_inset, visible);
+                schedule_overlay_geometry_sync(
+                    host,
+                    overlay,
+                    self.overlay_inset,
+                    self.visible.clone(),
+                    self.overlay_sync_pending.clone(),
+                );
             } else {
                 let overlay_for_call = overlay.clone();
                 let overlay_for_task = overlay.clone();
@@ -472,16 +615,31 @@ impl FelraxSurface {
                     log::error!("Unable to schedule Felrax overlay visibility: {error}");
                 }
             }
-            if visible {
-                if let Err(error) = self.app.request_egui_redraw(&self.window_label) {
-                    log::error!("Unable to request Felrax redraw after showing overlay: {error}");
+        }
+        #[cfg(not(target_os = "linux"))]
+        if let Some(overlay) = self.overlay_window.as_ref() {
+            if let Some(host) = self.host_window.as_ref() {
+                schedule_overlay_geometry_sync(
+                    host,
+                    overlay,
+                    self.overlay_inset,
+                    self.visible.clone(),
+                    self.overlay_sync_pending.clone(),
+                );
+            } else {
+                let overlay_for_call = overlay.clone();
+                let overlay_for_task = overlay.clone();
+                if let Err(error) = overlay_for_call.run_on_main_thread(move || {
+                    if let Err(error) = set_overlay_visibility(&overlay_for_task, visible) {
+                        log::error!("Unable to update Felrax overlay visibility: {error}");
+                    }
+                }) {
+                    log::error!("Unable to schedule Felrax overlay visibility: {error}");
                 }
             }
         }
-        if let Ok(context) = self.context.lock() {
-            if let Some(context) = context.as_ref() {
-                context.request_repaint();
-            }
+        if let Err(error) = self.app.request_egui_redraw(&self.window_label) {
+            log::error!("Unable to request Felrax redraw: {error}");
         }
     }
 
@@ -508,49 +666,176 @@ fn sync_overlay_geometry(
     overlay: &Window<Wry>,
     top_inset: f32,
     requested_visible: bool,
-) -> Result<()> {
+) -> Result<bool> {
     let host_visible = host.is_visible().unwrap_or(true);
     let host_minimized = host.is_minimized().unwrap_or(false);
     let effective_visible = requested_visible && host_visible && !host_minimized;
     if !effective_visible {
-        return set_overlay_visibility(overlay, false);
+        set_overlay_visibility(overlay, false)?;
+        return Ok(true);
     }
 
-    let position = host.outer_position()?;
+    let position = host.inner_position()?;
     let size = host.inner_size()?;
     let scale_factor = host.scale_factor()? as f32;
-    let inset = (top_inset * scale_factor).round().max(0.0) as u32;
+    let inset = (top_inset * scale_factor).ceil().max(0.0) as u32;
     let target_position = PhysicalPosition::new(position.x, position.y + inset as i32);
     let target_size =
         PhysicalSize::new(size.width.max(1), size.height.saturating_sub(inset).max(1));
 
-    if overlay.outer_position().ok() != Some(target_position) {
-        overlay.set_position(target_position)?;
+    let overlay_was_visible = overlay.is_visible().unwrap_or(false);
+    let position_matches = overlay.outer_position().ok() == Some(target_position);
+    let size_matches = overlay.inner_size().ok() == Some(target_size);
+    if (!position_matches || !size_matches) && !overlay_was_visible {
+        set_overlay_visibility(overlay, false)?;
     }
-    if overlay.inner_size().ok() != Some(target_size) {
-        overlay.set_size(target_size)?;
+    if !position_matches || !size_matches {
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::*;
+
+            let gtk_window = overlay.gtk_window()?;
+            if let Some(gdk_window) = gtk_window.window() {
+                gdk_window.move_resize(
+                    target_position.x,
+                    target_position.y,
+                    target_size.width.min(i32::MAX as u32) as i32,
+                    target_size.height.min(i32::MAX as u32) as i32,
+                );
+            } else {
+                overlay.set_position(target_position)?;
+                overlay.set_size(target_size)?;
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            if !position_matches {
+                overlay.set_position(target_position)?;
+            }
+            if !size_matches {
+                overlay.set_size(target_size)?;
+            }
+        }
+    }
+    if (!position_matches || !size_matches) && !overlay_was_visible {
+        return Ok(false);
     }
     set_overlay_visibility(overlay, true)?;
-    Ok(())
+    Ok(true)
 }
 
 fn schedule_overlay_geometry_sync(
     host: &Window<Wry>,
     overlay: &Window<Wry>,
     top_inset: f32,
-    requested_visible: bool,
+    visibility: Arc<AtomicBool>,
+    pending: Arc<AtomicBool>,
 ) {
-    let host = host.clone();
+    let scheduled_at = Instant::now();
+    let host_for_task = host.clone();
     let overlay_for_call = overlay.clone();
     let overlay_for_task = overlay.clone();
+    let visibility_for_call = visibility.clone();
     if let Err(error) = overlay_for_call.run_on_main_thread(move || {
-        if let Err(error) =
-            sync_overlay_geometry(&host, &overlay_for_task, top_inset, requested_visible)
-        {
-            log::debug!("Unable to synchronize Felrax overlay geometry: {error}");
-        }
+        let requested_visible = visibility_for_call.load(Ordering::Acquire);
+        let queue_ms = scheduled_at.elapsed().as_millis();
+        let sync_started = Instant::now();
+        let result = sync_overlay_geometry(
+            &host_for_task,
+            &overlay_for_task,
+            top_inset,
+            requested_visible,
+        );
+        let geometry_ready = match result {
+            Ok(ready) => ready,
+            Err(error) => {
+                log::error!("Unable to synchronize Felrax overlay geometry: {error}");
+                false
+            }
+        };
+        let effective_visible = overlay_for_task.is_visible().unwrap_or(false);
+        log::info!(
+            "Felrax overlay visibility applied requested={} effective={} geometry_ready={} queue_ms={} sync_ms={}",
+            requested_visible,
+            effective_visible,
+            geometry_ready,
+            queue_ms,
+            sync_started.elapsed().as_millis()
+        );
     }) {
-        log::debug!("Unable to schedule Felrax overlay geometry: {error}");
+        log::error!("Unable to schedule Felrax overlay geometry: {error}");
+    }
+    schedule_overlay_geometry_recheck(host, overlay, top_inset, visibility, pending, 0);
+}
+
+fn schedule_overlay_geometry_recheck(
+    host: &Window<Wry>,
+    overlay: &Window<Wry>,
+    top_inset: f32,
+    visibility: Arc<AtomicBool>,
+    pending: Arc<AtomicBool>,
+    attempt: u8,
+) {
+    if pending.swap(true, Ordering::AcqRel) {
+        return;
+    }
+
+    let host = host.clone();
+    let overlay = overlay.clone();
+    let pending_for_worker = pending.clone();
+    let worker = std::thread::Builder::new()
+        .name("felrax-overlay-geometry".to_owned())
+        .spawn(move || {
+            std::thread::sleep(Duration::from_millis(20));
+            let pending_for_main = pending_for_worker.clone();
+            let visibility_for_main = visibility.clone();
+            let overlay_for_call = overlay.clone();
+            let overlay_for_task = overlay.clone();
+            let host_for_task = host.clone();
+            let visibility_for_retry = visibility.clone();
+            let pending_for_retry = pending_for_worker.clone();
+            let host_for_retry = host.clone();
+            let overlay_for_retry = overlay.clone();
+            if let Err(error) = overlay_for_call.run_on_main_thread(move || {
+                let requested_visible = visibility_for_main.load(Ordering::Acquire);
+                let geometry_ready = match sync_overlay_geometry(
+                    &host_for_task,
+                    &overlay_for_task,
+                    top_inset,
+                    requested_visible,
+                ) {
+                    Ok(ready) => ready,
+                    Err(error) => {
+                        log::debug!("Unable to re-synchronize Felrax overlay geometry: {error}");
+                        false
+                    }
+                };
+                pending_for_main.store(false, Ordering::Release);
+                if !geometry_ready && attempt < 20 {
+                    schedule_overlay_geometry_recheck(
+                        &host_for_retry,
+                        &overlay_for_retry,
+                        top_inset,
+                        visibility_for_retry,
+                        pending_for_retry,
+                        attempt + 1,
+                    );
+                } else if !geometry_ready && requested_visible {
+                    log::warn!("Felrax overlay geometry did not settle before reveal");
+                    if let Err(error) = set_overlay_visibility(&overlay_for_retry, true) {
+                        log::error!(
+                            "Unable to reveal Felrax overlay after geometry retries: {error}"
+                        );
+                    }
+                }
+            }) {
+                pending_for_worker.store(false, Ordering::Release);
+                log::debug!("Unable to schedule Felrax overlay geometry recheck: {error}");
+            }
+        });
+    if let Err(error) = worker {
+        pending.store(false, Ordering::Release);
+        log::debug!("Unable to start Felrax overlay geometry recheck: {error}");
     }
 }
 
@@ -570,6 +855,8 @@ struct NativeSession {
     runtime: Arc<FelraxRuntime>,
     top_inset: f32,
     async_runtime: tauri::async_runtime::RuntimeHandle,
+    first_native_render_pending: bool,
+    last_native_perf_log_at: Instant,
 }
 
 impl NativeSession {
@@ -581,6 +868,7 @@ impl NativeSession {
         let Ok(runtime) = self.runtime.raw() else {
             return;
         };
+        let started_at = Instant::now();
         let raw = unsafe {
             ffi::felrax_native_ui_create(
                 runtime,
@@ -594,6 +882,10 @@ impl NativeSession {
             return;
         }
         self.ui = Some(NativeUi(raw));
+        log::info!(
+            "Felrax native UI initialized duration_ms={}",
+            started_at.elapsed().as_millis()
+        );
     }
 
     fn render(&mut self, ui: &mut egui::Ui, render_state: &egui_wgpu::RenderState) {
@@ -602,6 +894,7 @@ impl NativeSession {
             let Ok(runtime) = self.runtime.raw() else {
                 return;
             };
+            let started_at = Instant::now();
             let raw = unsafe {
                 ffi::felrax_native_ui_create(
                     runtime,
@@ -615,10 +908,34 @@ impl NativeSession {
                 return;
             }
             self.ui = Some(NativeUi(raw));
+            log::info!(
+                "Felrax native UI initialized during render duration_ms={}",
+                started_at.elapsed().as_millis()
+            );
         }
         if let Some(native_ui) = self.ui.as_ref() {
-            if !unsafe { ffi::felrax_native_ui_render(native_ui.0, (ui as *mut egui::Ui).cast()) } {
+            let started_at = Instant::now();
+            let rendered =
+                unsafe { ffi::felrax_native_ui_render(native_ui.0, (ui as *mut egui::Ui).cast()) };
+            let duration = started_at.elapsed();
+            if !rendered {
                 log::error!("Unable to render Felrax native UI: {}", last_error());
+            }
+            if self.first_native_render_pending {
+                log::info!(
+                    "Felrax native render first_frame duration_ms={}",
+                    duration.as_millis()
+                );
+                self.first_native_render_pending = false;
+            }
+            if duration >= Duration::from_millis(100)
+                && self.last_native_perf_log_at.elapsed() >= Duration::from_secs(5)
+            {
+                log::warn!(
+                    "Felrax native render slow duration_ms={}",
+                    duration.as_millis()
+                );
+                self.last_native_perf_log_at = Instant::now();
             }
         }
     }

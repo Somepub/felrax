@@ -7,7 +7,7 @@ use galileo_types::geometry::Geom;
 use galileo_types::impls::ClosedContour;
 use galileo_types::{ClosedContour as _, MultiPoint as _};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU32, Ordering};
 
 const STEPS: usize = 256;
 
@@ -17,13 +17,13 @@ fn rgba8(c: Color) -> [u8; 4] {
 }
 
 pub struct ArrowPointSymbol {
-    size_px: f32,
+    size_px: Arc<AtomicU32>,
     heading_idx: Arc<AtomicU16>,
     shapes: Arc<Vec<&'static [(f32, f32)]>>,
 }
 
 impl ArrowPointSymbol {
-    pub fn new(size_px: f32, heading_idx: Arc<AtomicU16>) -> Self {
+    pub fn new(size_px: Arc<AtomicU32>, heading_idx: Arc<AtomicU16>) -> Self {
         let contours = precompute_contours(STEPS);
 
         let mut shapes: Vec<&'static [(f32, f32)]> = Vec::with_capacity(STEPS);
@@ -58,8 +58,9 @@ impl<F> Symbol<F> for ArrowPointSymbol {
     ) {
         let idx = (self.heading_idx.load(Ordering::Relaxed) as usize) % self.shapes.len();
         let shape = self.shapes[idx];
+        let size_px = f32::from_bits(self.size_px.load(Ordering::Relaxed));
 
-        let halo_outline = Some(((self.size_px * 0.5).clamp(0.6, 2.0), rgba8(Color::WHITE)));
+        let halo_outline = Some(((size_px * 0.5).clamp(0.6, 2.0), rgba8(Color::WHITE)));
         let main_outline = Some((0.25, rgba8(Color::BLACK)));
 
         let fill = rgba8(Color::rgba(0, 170, 255, 235));
@@ -70,7 +71,7 @@ impl<F> Symbol<F> for ArrowPointSymbol {
                     bundle.add_screen_shape(
                         p,
                         shape,
-                        self.size_px,
+                        size_px,
                         rgba8(Color::rgba(0, 0, 0, 0)),
                         Some((w, c)),
                         Vector2::new(0.0, 0.0),
@@ -81,7 +82,7 @@ impl<F> Symbol<F> for ArrowPointSymbol {
                 bundle.add_screen_shape(
                     p,
                     shape,
-                    self.size_px,
+                    size_px,
                     fill,
                     main_outline,
                     Vector2::new(0.0, 0.0),
@@ -94,7 +95,7 @@ impl<F> Symbol<F> for ArrowPointSymbol {
                         bundle.add_screen_shape(
                             &p,
                             shape,
-                            self.size_px,
+                            size_px,
                             rgba8(Color::rgba(0, 0, 0, 0)),
                             Some((w, c)),
                             Vector2::new(0.0, 0.0),
@@ -105,7 +106,7 @@ impl<F> Symbol<F> for ArrowPointSymbol {
                     bundle.add_screen_shape(
                         &p,
                         shape,
-                        self.size_px,
+                        size_px,
                         fill,
                         main_outline,
                         Vector2::new(0.0, 0.0),

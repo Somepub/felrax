@@ -153,11 +153,16 @@ impl LayerRegistry {
             return layer;
         }
 
-        let layer = Arc::new(RwLock::new(FeatureLayer::new(
-            Vec::<PliRenderFeature>::new(),
-            symbol,
-            Crs::EPSG3857,
-        )));
+        let opts = FeatureLayerOptions {
+            sort_by_depth: false,
+            buffer_size_limit: 1_000_000,
+            use_antialiasing: true,
+        };
+
+        let feature_layer =
+            FeatureLayer::new(Vec::<PliRenderFeature>::new(), symbol, Crs::EPSG3857)
+                .with_options(opts);
+        let layer = Arc::new(RwLock::new(feature_layer));
 
         map.add_layer(layer.clone());
         self.layers.write().pli = Some(layer.clone());

@@ -6,7 +6,7 @@ use crate::ui::components::{
 use crate::ui::widgets::AddMapAction;
 use eframe::egui::{ScrollArea, Sense, Stroke, Ui, color_picker, vec2};
 use egui_phosphor_icons::Icon;
-use felrax_core::map::{MarkerLabelSize, MarkerMode};
+use felrax_core::map::{MarkerLabelSize, MarkerMode, PHOSPHOR_ICON_SIZE_POINTS};
 #[cfg(feature = "milgraphics")]
 use felrax_core::milgraphics::GraphicSidc;
 use std::sync::OnceLock;
@@ -80,6 +80,7 @@ impl FeatureToolsPanel {
                         label: this.marker_meta.read().phosphor_label.clone(),
                         label_rgba: Some(this.marker_meta.read().phosphor_label_color.to_array()),
                         label_size: this.marker_meta.read().phosphor_label_size.wire_value(),
+                        size_points: this.marker_meta.read().phosphor_icon_size_points,
                         rgba: this.marker_meta.read().style.color.to_array(),
                     },
                 ) {
@@ -160,6 +161,15 @@ impl FeatureToolsPanel {
             });
 
             if mode == MarkerMode::PhosphorIcon {
+                ui.add_space(8.0);
+                let mut icon_size = this.marker_meta.read().phosphor_icon_size_points;
+                style_row(ui, theme, "Icon size", |ui| {
+                    phosphor_icon_size_combo(ui, theme, &mut icon_size);
+                });
+                if icon_size != this.marker_meta.read().phosphor_icon_size_points {
+                    this.marker_meta.write().phosphor_icon_size_points = icon_size;
+                }
+
                 ui.add_space(8.0);
                 let mut label = this.marker_meta.read().phosphor_label.clone();
                 if ComponentInputs::text_input(
@@ -391,4 +401,34 @@ fn marker_label_size_combo(
             }
         },
     );
+}
+
+fn phosphor_icon_size_combo(ui: &mut Ui, theme: UiTheme, value: &mut u32) {
+    let selected = phosphor_icon_size_label(*value);
+    ComponentInputs::combo(
+        ui,
+        "feature_tools.phosphor_icon_size",
+        &selected,
+        InputWidth::Fill,
+        theme,
+        |ui: &mut Ui| {
+            for (size, label) in PHOSPHOR_ICON_SIZE_POINTS
+                .into_iter()
+                .zip(["Small", "Medium", "Large", "Huge"])
+            {
+                ui.selectable_value(value, size, format!("{label} · {size} pt"));
+            }
+        },
+    );
+}
+
+fn phosphor_icon_size_label(value: u32) -> String {
+    let label = match value {
+        24 => "Small",
+        36 => "Medium",
+        48 => "Large",
+        64 => "Huge",
+        _ => return format!("Custom · {value} pt"),
+    };
+    format!("{label} · {value} pt")
 }

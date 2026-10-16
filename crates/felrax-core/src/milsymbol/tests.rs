@@ -86,3 +86,19 @@ fn information_operations_icon_is_rendered_for_both_standards() {
         assert!(symbol.as_svg().contains("font-family=\"Noto Sans\""));
     }
 }
+
+#[test]
+fn custom_milsymbol_text_has_a_contrast_outline_by_default() {
+    let options = MilSymbolOptions {
+        text_fields: TextFields {
+            quantity: Some("2".to_owned()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let symbol = MilSymbol::with_options("SFGP------*****", options);
+
+    assert!(symbol.as_svg().contains("stroke=\"white\""));
+    assert!(symbol.as_svg().contains("stroke-width=\"6\""));
+    assert!(symbol.as_svg().contains("paint-order=\"stroke fill\""));
+}

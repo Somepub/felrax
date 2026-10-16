@@ -3,7 +3,8 @@ use crate::{
     map::pli::PliSymbolAppearance,
     map::renderer::{
         RasterizedMilSymbol, pli::PliRenderFeature, rasterize_milsymbol_with_outline,
-        rasterize_phosphor_badge, rasterize_phosphor_icon_with_outline,
+        rasterize_milsymbol_with_outline_stale, rasterize_phosphor_badge,
+        rasterize_phosphor_icon_with_outline,
     },
     milsymbol::{MilSymbol, MilSymbolOptions},
     profile::PliSymbolStyle,
@@ -22,6 +23,18 @@ use resvg::usvg::Tree;
 use resvg::{render, usvg};
 use std::{collections::HashMap, sync::Arc};
 use tiny_skia::{Pixmap, Transform};
+
+const PLI_OUTLINE_COLOR: [u8; 4] = [192, 132, 252, 255];
+const PLI_STALE_OUTLINE_COLOR: [u8; 4] = [210, 210, 210, 235];
+const PLI_SYMBOL_OUTLINE_WIDTH_PX: f32 = 2.5;
+
+fn pli_outline_color(stale: bool) -> [u8; 4] {
+    if stale {
+        PLI_STALE_OUTLINE_COLOR
+    } else {
+        PLI_OUTLINE_COLOR
+    }
+}
 
 #[derive(Clone)]
 struct PliLabelImage {
@@ -184,12 +197,14 @@ impl PliArrowSymbol {
         } else {
             rgba8(Color::rgba(37, 204, 247, 255))
         };
+        let [red, green, blue, alpha] = pli_outline_color(stale);
+        let outline = Color::rgba(red, green, blue, alpha);
         bundle.add_screen_shape(
             point,
             &self.shape_pts,
             self.hexagon_size_px,
             fill,
-            Some((3.0, rgba8(Color::rgba(205, 244, 255, 235)))),
+            Some((3.0, rgba8(outline))),
             Vector2::new(0.0, 0.0),
             false,
         );
@@ -201,12 +216,14 @@ impl PliArrowSymbol {
         } else {
             rgba8(Color::rgba(37, 204, 247, 255))
         };
+        let [red, green, blue, alpha] = pli_outline_color(stale);
+        let outline = Color::rgba(red, green, blue, alpha);
         bundle.add_screen_shape(
             point,
             &self.dot_shape_pts,
             self.dot_size_px,
             fill,
-            Some((2.0, rgba8(Color::rgba(205, 244, 255, 235)))),
+            Some((PLI_SYMBOL_OUTLINE_WIDTH_PX, rgba8(outline))),
             Vector2::new(0.0, 0.0),
             false,
         );
@@ -221,6 +238,7 @@ impl PliArrowSymbol {
         if let Some(image) = self.symbol_cache.lock().get(&key).cloned() {
             return Some(image);
         }
+        let outline_color = pli_outline_color(stale);
         let image = match symbol.style {
             PliSymbolStyle::Milsymbol => {
                 let milsymbol = MilSymbol::with_options(
@@ -230,11 +248,22 @@ impl PliArrowSymbol {
                         ..MilSymbolOptions::default()
                     },
                 );
-                rasterize_milsymbol_with_outline(
-                    &milsymbol,
-                    self.milsymbol_raster_scale,
-                    [205, 244, 255, 235],
-                )
+                if stale {
+                    rasterize_milsymbol_with_outline_stale(
+                        &milsymbol,
+                        self.milsymbol_raster_scale,
+                        PLI_SYMBOL_OUTLINE_WIDTH_PX,
+                        outline_color,
+                        true,
+                    )
+                } else {
+                    rasterize_milsymbol_with_outline(
+                        &milsymbol,
+                        self.milsymbol_raster_scale,
+                        PLI_SYMBOL_OUTLINE_WIDTH_PX,
+                        outline_color,
+                    )
+                }
             }
             PliSymbolStyle::PhosphorIcon => {
                 let color = if stale {
@@ -247,7 +276,8 @@ impl PliArrowSymbol {
                     symbol.phosphor_icon.trim(),
                     color,
                     size,
-                    [205, 244, 255, 235],
+                    PLI_SYMBOL_OUTLINE_WIDTH_PX,
+                    outline_color,
                 )
             }
             PliSymbolStyle::Hexagon | PliSymbolStyle::Dot => None,
@@ -376,6 +406,17 @@ fn escape_xml(value: &str) -> String {
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&apos;")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pli_outline_color;
+
+    #[test]
+    fn pli_outline_is_purple_until_stale_then_gray() {
+        assert_eq!(pli_outline_color(false), [192, 132, 252, 255]);
+        assert_eq!(pli_outline_color(true), [210, 210, 210, 235]);
+    }
 }
 
 fn pli_arrow_contour() -> ClosedContour<Point2<f32>> {

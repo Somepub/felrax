@@ -28,7 +28,7 @@ use felrax_core::{
     felrax_message::{Feature, feature::Geom},
     map::{
         DrawMode, DrawingStateHandle, GraphicMetaHandle, GraphicMode, InteractionInput,
-        MarkerLabelSize, MarkerMode, MarkerStateHandle,
+        MapSymbolSize, MarkerLabelSize, MarkerMode, MarkerStateHandle,
     },
     milsymbol::{Affiliation, DStandard, MilSymbol, MilSymbolBuilderState, MilSymbolTextState},
 };
@@ -134,6 +134,8 @@ impl FeatureToolsPanel {
                 marker.select_phosphor_icon(icon.name.clone());
                 marker.phosphor_label = icon.label.clone();
                 marker.phosphor_label_size = MarkerLabelSize::from_wire_value(icon.label_size);
+                marker.phosphor_icon_size_points =
+                    MapSymbolSize::resolve_phosphor_icon_size_points(icon.size_points);
                 if let Some(rgba) = icon.label_rgba.as_ref() {
                     marker.phosphor_label_color = Color32::from_rgba_unmultiplied(
                         rgba.r as u8,

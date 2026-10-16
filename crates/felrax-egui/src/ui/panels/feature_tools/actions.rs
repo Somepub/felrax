@@ -380,6 +380,7 @@ impl FeatureToolsPanel {
                 label: marker.phosphor_label.clone(),
                 label_rgba: Some(marker.phosphor_label_color.to_array()),
                 label_size: marker.phosphor_label_size.wire_value(),
+                size_points: marker.phosphor_icon_size_points,
                 rgba: marker.style.color.to_array(),
             }),
             MarkerMode::None => None,

@@ -11,7 +11,7 @@ use parking_lot::Mutex;
 use prost::Message as _;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
 };
 use web_time::{SystemTime, UNIX_EPOCH};
@@ -143,6 +143,7 @@ struct MonitorState {
     next_sequence: u64,
     outbound_ids: HashSet<Vec<u8>>,
     outbound_order: VecDeque<Vec<u8>>,
+    outbound_events: HashMap<Vec<u8>, Arc<NetworkEvent>>,
 }
 
 #[derive(Clone, Default)]
@@ -195,11 +196,8 @@ impl NetworkMonitor {
             self_sent,
         );
         if self_sent
-            && let Some(outbound) = state.events.iter().rev().find(|event| {
-                event.direction == NetworkDirection::Outbound
-                    && event.transport_uid == envelope.transport_uid
-                    && event.message_type.starts_with("app/")
-            })
+            && let Some(outbound) = state.outbound_events.get(envelope.transport_uid.as_slice())
+            && outbound.message_type.starts_with("app/")
         {
             event.message_type.clone_from(&outbound.message_type);
             event.group_id = outbound.group_id;
@@ -310,7 +308,13 @@ impl NetworkMonitor {
                 .discarded_bytes
                 .saturating_add(event.envelope_bytes as u64);
         }
-        state.events[slot] = Arc::new(event);
+        let event = Arc::new(event);
+        state.events[slot] = event.clone();
+        if event.direction == NetworkDirection::Outbound {
+            state
+                .outbound_events
+                .insert(event.transport_uid.clone(), event);
+        }
         true
     }
 
@@ -383,7 +387,9 @@ impl NetworkMonitor {
             .totals
             .outbound_bytes
             .saturating_add(envelope_bytes as u64);
-        push_event(&mut state, event);
+        let transport_uid = event.transport_uid.clone();
+        let event = push_event(&mut state, event);
+        state.outbound_events.insert(transport_uid, event);
     }
 
     pub fn record_cache_restore(&self, objects: usize) {
@@ -490,15 +496,25 @@ impl NetworkMonitor {
         let mut state = self.inner.lock();
         let message_type = application_message_type(content);
         let decoded = application_protobuf_detail(content, Some(sequence));
+        let mut outbound_event = None;
         for event in &mut state.events {
             if event.transport_uid != transport_uid {
                 continue;
             }
-            let event = Arc::make_mut(event);
-            event.message_type.clone_from(&message_type);
-            event.group_id = Some(group_id);
-            event.group_ids = vec![group_id];
-            event.protobuf_detail.clone_from(&decoded);
+            let is_outbound = {
+                let event_data = Arc::make_mut(event);
+                event_data.message_type.clone_from(&message_type);
+                event_data.group_id = Some(group_id);
+                event_data.group_ids = vec![group_id];
+                event_data.protobuf_detail.clone_from(&decoded);
+                event_data.direction == NetworkDirection::Outbound
+            };
+            if is_outbound {
+                outbound_event = Some((event.transport_uid.clone(), event.clone()));
+            }
+        }
+        if let Some((transport_uid, event)) = outbound_event {
+            state.outbound_events.insert(transport_uid, event);
         }
     }
 
@@ -524,6 +540,7 @@ impl NetworkMonitor {
 
     pub fn replace_wire_snapshot(&self, snapshot: NetworkMonitorSnapshotWire) {
         let mut state = self.inner.lock();
+        state.outbound_events.clear();
         state.events = snapshot
             .events
             .into_iter()
@@ -560,6 +577,7 @@ impl NetworkMonitor {
     pub fn clear(&self) {
         let mut state = self.inner.lock();
         state.events.clear();
+        state.outbound_events.clear();
         state.totals = NetworkTotals::default();
     }
 }
@@ -673,7 +691,11 @@ fn message_metadata(envelope: &Envelope) -> EventMetadata {
                             Some(discovery_packet::Body::Invite(invite)) => {
                                 group_id = decode_group_id(&invite.group_id);
                                 group_ids = group_id.into_iter().collect();
-                                "discovery/invite"
+                                if invite.roster_sync {
+                                    "discovery/roster-sync"
+                                } else {
+                                    "discovery/invite"
+                                }
                             }
                             Some(discovery_packet::Body::Presence(presence)) => {
                                 group_ids = presence
@@ -799,11 +821,37 @@ fn discovery_packet_detail(packet: &DiscoveryPacket) -> String {
             ));
         }
         Some(discovery_packet::Body::Invite(invite)) => {
-            lines.push("Type: group invite".to_owned());
+            lines.push(if invite.roster_sync {
+                "Type: group roster sync".to_owned()
+            } else {
+                "Type: group invite".to_owned()
+            });
             lines.push(format!("Group ID: {}", compact_bytes(&invite.group_id)));
             lines.push(format!("Group: {}", invite.group_name));
             lines.push(format!("Protocol: {:?}", invite.protocol));
             lines.push(format!("Members: {}", invite.members.len()));
+            if invite.roster_sync {
+                lines.push(format!(
+                    "Mode: {}",
+                    if invite.full_roster {
+                        "full snapshot"
+                    } else {
+                        "delta"
+                    }
+                ));
+                lines.push(format!("Roster revision: {}", invite.roster_revision));
+                lines.push(format!(
+                    "Removed members: {}",
+                    invite.removed_device_ids.len()
+                ));
+            } else {
+                lines.push(format!("Welcome: {} B", invite.welcome.len()));
+                lines.push(format!(
+                    "Key packages: {}",
+                    invite.static_key_packages.len()
+                ));
+                lines.push(format!("Audit entries: {}", invite.audit_log.len()));
+            }
             lines.push(format!(
                 "Expires at: {}",
                 format_timestamp_local(invite.expires_at)
@@ -965,16 +1013,29 @@ fn remember_outbound_id(state: &mut MonitorState, id: Vec<u8>) {
     while state.outbound_order.len() > OUTBOUND_ID_CAPACITY {
         if let Some(expired) = state.outbound_order.pop_front() {
             state.outbound_ids.remove(&expired);
+            state.outbound_events.remove(&expired);
         }
     }
 }
 
-fn push_event(state: &mut MonitorState, event: NetworkEvent) {
+fn push_event(state: &mut MonitorState, event: NetworkEvent) -> Arc<NetworkEvent> {
     if state.events.len() >= EVENT_CAPACITY {
-        state.events.pop_front();
+        if let Some(expired) = state.events.pop_front()
+            && expired.direction == NetworkDirection::Outbound
+            && state
+                .outbound_events
+                .get(expired.transport_uid.as_slice())
+                .is_some_and(|indexed| indexed.sequence == expired.sequence)
+        {
+            state
+                .outbound_events
+                .remove(expired.transport_uid.as_slice());
+        }
         state.totals.omitted_events = state.totals.omitted_events.saturating_add(1);
     }
-    state.events.push_back(Arc::new(event));
+    let event = Arc::new(event);
+    state.events.push_back(event.clone());
+    event
 }
 
 fn mark_latest_discarded(state: &mut MonitorState, reason: &str) -> bool {
@@ -1176,9 +1237,15 @@ mod tests {
             }),
         };
         monitor.annotate_application(&envelope.transport_uid, 7, &content, 11);
+        monitor.record_inbound(
+            &envelope,
+            envelope.encoded_len(),
+            NetworkIngressSource::Stream,
+        );
 
         let snapshot = monitor.snapshot();
         let event = snapshot.events.last().unwrap();
+        assert!(event.self_sent);
         assert_eq!(event.message_type, "app/pli/update");
         assert_eq!(event.group_id, Some(7));
         assert!(event.protobuf_detail.contains("Command: PLI update"));
@@ -1217,6 +1284,39 @@ mod tests {
         );
         assert!(metadata.protobuf_detail.contains("Type: presence"));
         assert!(!metadata.protobuf_detail.contains("187,\n"));
+    }
+
+    #[test]
+    fn discovery_roster_sync_is_labeled_and_explains_snapshot_size() {
+        let group_id = 77;
+        let packet = DiscoveryPacket {
+            version: 1,
+            body: Some(discovery_packet::Body::Invite(
+                crate::felrax_discovery::GroupInvite {
+                    group_id: encode_group_id(group_id),
+                    group_name: "Alpha".to_owned(),
+                    roster_sync: true,
+                    full_roster: true,
+                    roster_revision: 9,
+                    ..Default::default()
+                },
+            )),
+        };
+        let envelope = Envelope {
+            version: Version::Version1.into(),
+            transport_uid: vec![2; 8],
+            group_id: encode_group_id(UNSET),
+            body: Some(Body::Discovery(DiscoveryPayload {
+                packet: packet.encode_to_vec(),
+            })),
+        };
+        let metadata = message_metadata(&envelope);
+
+        assert_eq!(metadata.message_type, "discovery/roster-sync");
+        assert_eq!(metadata.group_id, Some(group_id));
+        assert!(metadata.protobuf_detail.contains("Type: group roster sync"));
+        assert!(metadata.protobuf_detail.contains("Mode: full snapshot"));
+        assert!(metadata.protobuf_detail.contains("Roster revision: 9"));
     }
 
     #[test]

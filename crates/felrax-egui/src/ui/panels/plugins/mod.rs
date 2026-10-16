@@ -19,6 +19,8 @@ use felrax_core::plugin::{
 };
 use felrax_core::profile::TakServerProtocol;
 use std::cell::Cell;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::mpsc::Receiver;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum PluginsPanelTab {
@@ -33,6 +35,8 @@ pub struct PluginsPanel {
     pub(super) pending_uninstall: Option<InstalledPlugin>,
     pub(super) pending_managed_uninstall: Option<PluginManagedPlugin>,
     pub(super) known_plugin_ids: std::collections::BTreeSet<String>,
+    #[cfg(not(target_arch = "wasm32"))]
+    discovery_rx: Receiver<Vec<InstalledPlugin>>,
     pub(super) tab: PluginsPanelTab,
     pub(super) felrax_server_name: String,
     pub(super) felrax_server_endpoint: String,
@@ -59,15 +63,30 @@ pub struct PluginsPanel {
 }
 
 impl PluginsPanel {
-    pub fn new(menu_state: UiStateHandle) -> Self {
-        let plugins = PluginManager::discover();
+    pub fn new(menu_state: UiStateHandle, plugins: Vec<InstalledPlugin>) -> Self {
         let known_plugin_ids = plugins.iter().map(|plugin| plugin.id.clone()).collect();
+        #[cfg(not(target_arch = "wasm32"))]
+        let (discovery_tx, discovery_rx) = std::sync::mpsc::channel();
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Err(error) = std::thread::Builder::new()
+            .name("felrax-plugin-discovery".to_owned())
+            .spawn(move || loop {
+                if discovery_tx.send(PluginManager::discover()).is_err() {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_secs(5));
+            })
+        {
+            log::error!("Unable to start plugin discovery worker: {error}");
+        }
         Self {
             plugins,
             menu_state,
             pending_uninstall: None,
             pending_managed_uninstall: None,
             known_plugin_ids,
+            #[cfg(not(target_arch = "wasm32"))]
+            discovery_rx,
             tab: PluginsPanelTab::FelraxServers,
             felrax_server_name: String::new(),
             felrax_server_endpoint: String::new(),
@@ -95,7 +114,22 @@ impl PluginsPanel {
     }
 
     pub fn refresh_development(&mut self, storage: &mut UiSessionState) {
-        let plugins = PluginManager::discover();
+        #[cfg(not(target_arch = "wasm32"))]
+        let mut latest_plugins = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        while let Ok(plugins) = self.discovery_rx.try_recv() {
+            latest_plugins = Some(plugins);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let Some(plugins) = latest_plugins else {
+            return;
+        };
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = storage;
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
         for plugin in plugins.iter().filter(|plugin| plugin.development) {
             let first_seen = self.known_plugin_ids.insert(plugin.id.clone());
             if first_seen {
@@ -109,7 +143,7 @@ impl PluginsPanel {
             if first_seen && !storage.plugin_has_saved_choice(&plugin.id) {
                 storage.enable_plugin(plugin.id.clone());
             }
-            if storage.is_plugin_enabled(&plugin.id) {
+            if first_seen && storage.is_plugin_enabled(&plugin.id) {
                 match PluginManager::activate_development(plugin) {
                     Ok(()) => {}
                     Err(error) => log::error!(
@@ -119,7 +153,10 @@ impl PluginsPanel {
                 }
             }
         }
-        self.plugins = plugins;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.plugins = plugins;
+        }
     }
 
     pub fn show(&mut self, ui: &mut Ui, storage: &mut UiSessionState, toasts: &mut Toasts) {

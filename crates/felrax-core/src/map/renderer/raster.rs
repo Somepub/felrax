@@ -67,19 +67,37 @@ pub fn rasterize_symbol_rgba_with_outline(
 pub fn rasterize_milsymbol_with_outline(
     symbol: &MilSymbol,
     dpi_scale: f32,
+    outline_width_px: f32,
     outline_color: [u8; 4],
+) -> Option<RasterizedMilSymbol> {
+    rasterize_milsymbol_with_outline_stale(
+        symbol,
+        dpi_scale,
+        outline_width_px,
+        outline_color,
+        false,
+    )
+}
+
+pub fn rasterize_milsymbol_with_outline_stale(
+    symbol: &MilSymbol,
+    dpi_scale: f32,
+    outline_width_px: f32,
+    outline_color: [u8; 4],
+    stale: bool,
 ) -> Option<RasterizedMilSymbol> {
     let width = symbol.width().ceil().max(1.0) as u32;
     let height = symbol.height().ceil().max(1.0) as u32;
     let scale = dpi_scale.max(1.0);
     let original_width = (width as f32 * scale) as u32;
     let original_height = (height as f32 * scale) as u32;
-    let rendered = rasterize_symbol_rgba_with_outline(
-        &symbol.as_svg(),
-        width,
-        height,
-        scale,
-        1.25,
+    let mut rendered = rasterize_symbol_rgba(&symbol.as_svg(), width, height, scale)?;
+    if stale {
+        grayscale_rgba(&mut rendered.rgba);
+    }
+    let rendered = outline_raster(
+        rendered,
+        (outline_width_px * scale).ceil().max(1.0) as u32,
         outline_color,
     )?;
     let pad_x = rendered.width.saturating_sub(original_width) / 2;
@@ -91,8 +109,8 @@ pub fn rasterize_milsymbol_with_outline(
         height.saturating_add(logical_pad_y.saturating_mul(2)),
     );
     let (anchor_x, anchor_y) = symbol.anchor();
-    let image = DecodedImage::from_raw(rendered.rgba, Size::new(rendered.width, rendered.height))
-        .ok()?;
+    let image =
+        DecodedImage::from_raw(rendered.rgba, Size::new(rendered.width, rendered.height)).ok()?;
 
     Some(RasterizedMilSymbol {
         image: Arc::new(image),
@@ -104,39 +122,36 @@ pub fn rasterize_milsymbol_with_outline(
     })
 }
 
+fn grayscale_rgba(rgba: &mut [u8]) {
+    for pixel in rgba.chunks_exact_mut(4) {
+        let gray = ((u32::from(pixel[0]) * 299
+            + u32::from(pixel[1]) * 587
+            + u32::from(pixel[2]) * 114
+            + 500)
+            / 1000) as u8;
+        pixel[..3].fill(gray);
+    }
+}
+
 pub fn rasterize_phosphor_icon_with_outline(
     name: &str,
     color: galileo::Color,
     size_px: u32,
+    outline_width_px: f32,
     outline_color: [u8; 4],
 ) -> Option<RasterizedMilSymbol> {
-    let glyph = Icon::from_name(name)?.as_str();
-    let color = format!(
-        "#{:02x}{:02x}{:02x}{:02x}",
-        color.r(),
-        color.g(),
-        color.b(),
-        color.a()
-    );
     let size = size_px.max(1);
-    let svg = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}"><text x="{}" y="{}" text-anchor="middle" font-family="Phosphor" font-size="{size}" fill="{color}">{glyph}</text></svg>"#,
-        size as f32 * 0.5,
-        size as f32 * 0.82
-    );
-    let rendered = rasterize_symbol_rgba_with_outline(
-        &svg,
-        size,
-        size,
-        1.0,
-        1.25,
-        outline_color,
-    )?;
+    let svg = phosphor_icon_svg(name, color, size)?;
+    let rendered =
+        rasterize_symbol_rgba_with_outline(&svg, size, size, 1.0, outline_width_px, outline_color)?;
     let pad_x = rendered.width.saturating_sub(size) / 2;
     let pad_y = rendered.height.saturating_sub(size) / 2;
-    let output_size = Size::new(size.saturating_add(pad_x * 2), size.saturating_add(pad_y * 2));
-    let image = DecodedImage::from_raw(rendered.rgba, Size::new(rendered.width, rendered.height))
-        .ok()?;
+    let output_size = Size::new(
+        size.saturating_add(pad_x * 2),
+        size.saturating_add(pad_y * 2),
+    );
+    let image =
+        DecodedImage::from_raw(rendered.rgba, Size::new(rendered.width, rendered.height)).ok()?;
 
     Some(RasterizedMilSymbol {
         image: Arc::new(image),
@@ -200,7 +215,8 @@ fn outline_raster(
                 rgba[output_offset] = color[0];
                 rgba[output_offset + 1] = color[1];
                 rgba[output_offset + 2] = color[2];
-                rgba[output_offset + 3] = ((u16::from(color[3]) * u16::from(max_alpha)) / 255) as u8;
+                rgba[output_offset + 3] =
+                    ((u16::from(color[3]) * u16::from(max_alpha)) / 255) as u8;
             }
         }
     }
@@ -297,6 +313,12 @@ pub fn rasterize_phosphor_icon(
     color: galileo::Color,
     size_px: u32,
 ) -> Option<Arc<DecodedImage>> {
+    let size = size_px.max(1);
+    let svg = phosphor_icon_svg(name, color, size)?;
+    rasterize_symbol_svg(&svg, size, size, 1.0)
+}
+
+fn phosphor_icon_svg(name: &str, color: galileo::Color, size: u32) -> Option<String> {
     let glyph = Icon::from_name(name)?.as_str();
     let color = format!(
         "#{:02x}{:02x}{:02x}{:02x}",
@@ -305,13 +327,12 @@ pub fn rasterize_phosphor_icon(
         color.b(),
         color.a()
     );
-    let size = size_px.max(1);
-    let svg = format!(
+
+    Some(format!(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}"><text x="{}" y="{}" text-anchor="middle" font-family="Phosphor" font-size="{size}" fill="{color}">{glyph}</text></svg>"#,
         size as f32 * 0.5,
-        size as f32 * 0.82
-    );
-    rasterize_symbol_svg(&svg, size, size, 1.0)
+        size as f32 * 0.9
+    ))
 }
 
 pub fn rasterize_phosphor_badge(name: &str, size_px: u32) -> Option<Arc<DecodedImage>> {
@@ -325,4 +346,30 @@ pub fn rasterize_phosphor_badge(name: &str, size_px: u32) -> Option<Arc<DecodedI
         size as f32 * 0.78,
     );
     rasterize_symbol_svg(&svg, size, size, 1.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{grayscale_rgba, phosphor_icon_svg, rasterize_symbol_rgba};
+
+    #[test]
+    fn stale_milsymbol_grayscale_preserves_alpha() {
+        let mut rgba = [0, 128, 255, 200, 20, 40, 60, 0];
+
+        grayscale_rgba(&mut rgba);
+
+        assert_eq!(&rgba[..4], &[104, 104, 104, 200]);
+        assert_eq!(&rgba[4..], &[36, 36, 36, 0]);
+    }
+
+    #[test]
+    fn phosphor_icon_keeps_vertical_padding() {
+        let svg = phosphor_icon_svg("map-pin", galileo::Color::WHITE, 64).unwrap();
+        let rendered = rasterize_symbol_rgba(&svg, 64, 64, 1.0).unwrap();
+        let top_row = &rendered.rgba[..(rendered.width * 4) as usize];
+        let bottom_row = &rendered.rgba[((rendered.height - 1) * rendered.width * 4) as usize..];
+
+        assert!(top_row.chunks_exact(4).all(|pixel| pixel[3] == 0));
+        assert!(bottom_row.chunks_exact(4).all(|pixel| pixel[3] == 0));
+    }
 }

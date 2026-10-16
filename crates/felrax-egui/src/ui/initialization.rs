@@ -168,7 +168,8 @@ impl FelraxUi {
             16.0
         };
         let mut toasts = Toasts::new().anchor(Align2::RIGHT_TOP, pos2(-16.0, toast_top));
-        for plugin in PluginManager::discover() {
+        let discovered_plugins = PluginManager::discover();
+        for plugin in &discovered_plugins {
             log::info!(
                 "startup plugin discovery: id={} development={} has_saved_choice={} enabled={}",
                 plugin.id,
@@ -242,7 +243,7 @@ impl FelraxUi {
             dispatcher.clone(),
         );
 
-        let plugins = PluginsPanel::new(menu_state.clone());
+        let plugins = PluginsPanel::new(menu_state.clone(), discovered_plugins);
 
         let settings = SettingsPanel::new(
             menu_state.clone(),
@@ -314,12 +315,16 @@ impl FelraxUi {
             editing_feature_uid: None,
             add_map_context: None,
             add_map_flow: AddMapFlow::Radial,
+            #[cfg(not(target_arch = "wasm32"))]
+            camera_save_tx: super::camera_persistence::spawn_camera_save_worker(
+                profile_store.clone(),
+            ),
             profile_store,
             last_saved_camera: saved_camera,
             pending_camera_restore: saved_camera,
             last_camera_save_at: Instant::now(),
             last_map_dpi,
-            last_plugin_refresh_at: Instant::now(),
+            last_ui_perf_log_at: Instant::now(),
             last_memory_log_at: Instant::now(),
             last_invite_poll_at: Instant::now(),
             manual_location_placement: false,

@@ -147,6 +147,18 @@ pub struct NearbyInviteRequest {
     pub audit_log: Vec<group::GroupAuditEntry>,
 
     #[serde(default)]
+    pub full_roster: bool,
+
+    #[serde(default)]
+    pub removed_device_ids: Vec<String>,
+
+    #[serde(default)]
+    pub roster_epoch: Vec<u8>,
+
+    #[serde(default)]
+    pub roster_revision: u64,
+
+    #[serde(default)]
     pub signature: Vec<u8>,
 }
 
@@ -173,6 +185,33 @@ impl NearbyInviteRequest {
             return false;
         }
         if self.sender_device_id != uid_for_public_key(&self.sender_signing_public_key) {
+            return false;
+        }
+
+        if self.roster_sync {
+            let target_device_id = uid_for_public_key(&self.target_signing_public_key);
+            let removed_ids = self.removed_device_ids.iter().collect::<BTreeSet<_>>();
+            if removed_ids.len() != self.removed_device_ids.len()
+                || self
+                    .removed_device_ids
+                    .iter()
+                    .any(|device_id| device_id.is_empty() || device_id.len() > 128)
+                || self.removed_device_ids.iter().any(|device_id| {
+                    device_id == &self.sender_device_id
+                        || device_id == &self.owner_device_id
+                        || device_id == &target_device_id
+                })
+                || (self.full_roster && !self.removed_device_ids.is_empty())
+                || self.roster_revision == 0
+                || self.roster_epoch.len() != 16
+            {
+                return false;
+            }
+        } else if self.full_roster
+            || !self.removed_device_ids.is_empty()
+            || !self.roster_epoch.is_empty()
+            || self.roster_revision != 0
+        {
             return false;
         }
 
@@ -246,6 +285,9 @@ impl NearbyInviteRequest {
     }
 
     pub(crate) fn to_proto(&self) -> Option<GroupInvite> {
+        if self.roster_sync && !self.welcome.is_empty() {
+            return None;
+        }
         Some(GroupInvite {
             group_id: self.group_id.to_be_bytes().to_vec(),
             welcome: self.welcome.clone(),
@@ -296,6 +338,10 @@ impl NearbyInviteRequest {
                 .iter()
                 .map(group_audit_entry_to_proto)
                 .collect(),
+            full_roster: self.full_roster,
+            removed_device_ids: self.removed_device_ids.clone(),
+            roster_epoch: self.roster_epoch.clone(),
+            roster_revision: self.roster_revision,
         })
     }
 }

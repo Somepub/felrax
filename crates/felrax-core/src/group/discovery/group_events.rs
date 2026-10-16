@@ -64,6 +64,20 @@ impl GroupEvent {
         )
     }
 
+    pub fn roster_request(
+        profile_store: &ProfileStoreHandle,
+        group_id: GroupId,
+        target_device_id: &str,
+    ) -> anyhow::Result<()> {
+        Self::publish_for_group(
+            profile_store,
+            group_id,
+            GroupEventType::GroupRosterRequest,
+            None,
+            Some(target_device_id),
+        )
+    }
+
     pub fn signed(
         identity: &Identity,
         group_id: GroupId,
@@ -99,8 +113,10 @@ impl GroupEvent {
         let signature: [u8; 64] = self.signature.as_slice().try_into().ok()?;
         let event_type = GroupEventType::try_from(self.event_type).ok()?;
         if (event_type == GroupEventType::GroupJoined) != !self.invite_id.is_empty()
-            || (event_type == GroupEventType::GroupMemberRemoved)
-                != !self.target_signing_public_key.is_empty()
+            || matches!(
+                event_type,
+                GroupEventType::GroupMemberRemoved | GroupEventType::GroupRosterRequest
+            ) != !self.target_signing_public_key.is_empty()
         {
             return None;
         }
@@ -148,6 +164,16 @@ impl GroupEvent {
                 .is_some_and(|member| member.device_id != identity.device_id())
         {
             anyhow::bail!("removed member does not exist");
+        }
+        if event_type == GroupEventType::GroupRosterRequest
+            && !group
+                .members
+                .get(target_device_id.ok_or_else(|| anyhow::anyhow!("roster manager missing"))?)
+                .is_some_and(|member| {
+                    member.status == MemberStatus::Active && member.role.can_manage_members()
+                })
+        {
+            anyhow::bail!("roster manager is not an active group administrator");
         }
         if matches!(
             event_type,

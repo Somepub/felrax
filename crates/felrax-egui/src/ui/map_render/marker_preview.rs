@@ -104,7 +104,9 @@ impl FelraxUi {
             }
             MarkerMode::PhosphorIcon => {
                 let color = meta.style.color.gamma_multiply(0.65);
-                let icon_size = MapSymbolSize::FeaturePhosphorIcon.points();
+                let icon_size = MapSymbolSize::render_points_at_points(
+                    MapSymbolSize::phosphor_icon_points(meta.phosphor_icon_size_points),
+                );
                 paint_named_phosphor_icon(
                     ui,
                     pointer,
@@ -142,7 +144,8 @@ pub(crate) fn marker_cursor_texture(
     map: &Map,
     symbol: &FeatureMilSymbol,
 ) -> Option<MarkerCursorTexture> {
-    let symbol_size = MapSymbolSize::FeatureMilSymbol.physical_pixels(map) as f64;
+    let symbol_size = MapSymbolSize::FeatureMilSymbol.display_points() as f64
+        * map.view().dpi_scale_factor() as f64;
     let options = MilSymbolOptions {
         size: symbol_size,
         standard: DStandard::from_wire_value(symbol.standard),

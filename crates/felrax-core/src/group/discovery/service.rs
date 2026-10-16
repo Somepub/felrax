@@ -29,11 +29,31 @@ pub(super) struct DiscoveryState {
     pub(super) outbound_invites: BTreeMap<String, PendingOutboundInvite>,
     pub(super) resolved_inbound_invites: BTreeMap<String, ResolvedInvite>,
     pub(super) local_schedule: LocalDiscoverySchedule,
+    pub(super) latest_rosters: BTreeMap<GroupId, BTreeMap<String, GroupMember>>,
+    pub(super) roster_revisions: BTreeMap<GroupId, u64>,
+    pub(super) published_rosters: BTreeMap<(GroupId, String), PublishedRoster>,
+    pub(super) received_roster_revisions: BTreeMap<(GroupId, [u8; 32], [u8; 16]), u64>,
+    pub(super) last_roster_requests: BTreeMap<GroupId, u64>,
+    pub(super) last_roster_responses: BTreeMap<(GroupId, String), u64>,
+}
+
+#[derive(Clone)]
+pub(super) struct PublishedRoster {
+    pub(super) revision: u64,
+    pub(super) members: BTreeMap<String, GroupMember>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RosterRevisionStatus {
+    Accept,
+    Duplicate,
+    Gap,
 }
 
 pub struct DiscoveryService {
     pub(super) state: Mutex<DiscoveryState>,
     pub(super) network: Arc<NetworkBus>,
+    pub(super) roster_epoch: [u8; 16],
 }
 
 pub type DiscoveryServiceHandle = Arc<DiscoveryService>;
@@ -43,7 +63,114 @@ impl DiscoveryService {
         Self {
             state: Mutex::new(DiscoveryState::default()),
             network,
+            roster_epoch: *uuid::Uuid::new_v4().as_bytes(),
         }
+    }
+
+    pub(super) fn next_roster_revision(
+        &self,
+        group_id: GroupId,
+        members: &BTreeMap<String, GroupMember>,
+    ) -> u64 {
+        let mut state = self.state.lock();
+        if state.latest_rosters.get(&group_id) != Some(members) {
+            let revision = state
+                .roster_revisions
+                .get(&group_id)
+                .copied()
+                .unwrap_or_default()
+                .saturating_add(1)
+                .max(1);
+            state.roster_revisions.insert(group_id, revision);
+            state.latest_rosters.insert(group_id, members.clone());
+        }
+        state.roster_revisions.get(&group_id).copied().unwrap_or(1)
+    }
+
+    pub(super) fn published_roster(
+        &self,
+        group_id: GroupId,
+        target_device_id: &str,
+    ) -> Option<PublishedRoster> {
+        self.state
+            .lock()
+            .published_rosters
+            .get(&(group_id, target_device_id.to_owned()))
+            .cloned()
+    }
+
+    pub(super) fn record_published_roster(
+        &self,
+        group_id: GroupId,
+        target_device_id: String,
+        revision: u64,
+        members: BTreeMap<String, GroupMember>,
+    ) {
+        self.state.lock().published_rosters.insert(
+            (group_id, target_device_id),
+            PublishedRoster { revision, members },
+        );
+    }
+
+    pub(crate) fn accept_roster_revision(
+        &self,
+        group_id: GroupId,
+        sender_key: [u8; 32],
+        epoch: [u8; 16],
+        revision: u64,
+        full_roster: bool,
+    ) -> RosterRevisionStatus {
+        let mut state = self.state.lock();
+        let key = (group_id, sender_key, epoch);
+        let previous = state.received_roster_revisions.get(&key).copied();
+        if full_roster {
+            if previous.is_some_and(|previous| revision <= previous) {
+                return RosterRevisionStatus::Duplicate;
+            }
+            state.received_roster_revisions.insert(key, revision);
+            state.last_roster_requests.remove(&group_id);
+            return RosterRevisionStatus::Accept;
+        }
+        if previous.is_some_and(|previous| revision <= previous) {
+            return RosterRevisionStatus::Duplicate;
+        }
+        if previous.is_some_and(|previous| previous.saturating_add(1) == revision) {
+            state.received_roster_revisions.insert(key, revision);
+            return RosterRevisionStatus::Accept;
+        }
+        RosterRevisionStatus::Gap
+    }
+
+    pub(crate) fn allow_roster_request(&self, group_id: GroupId, now: u64) -> bool {
+        const ROSTER_REQUEST_RETRY_SECONDS: u64 = 60;
+        let mut state = self.state.lock();
+        let allowed = state
+            .last_roster_requests
+            .get(&group_id)
+            .is_none_or(|last| now.saturating_sub(*last) >= ROSTER_REQUEST_RETRY_SECONDS);
+        if allowed {
+            state.last_roster_requests.insert(group_id, now);
+        }
+        allowed
+    }
+
+    pub(crate) fn allow_roster_response(
+        &self,
+        group_id: GroupId,
+        requester_device_id: &str,
+        now: u64,
+    ) -> bool {
+        const ROSTER_RESPONSE_RETRY_SECONDS: u64 = 30;
+        let mut state = self.state.lock();
+        let key = (group_id, requester_device_id.to_owned());
+        let allowed = state
+            .last_roster_responses
+            .get(&key)
+            .is_none_or(|last| now.saturating_sub(*last) >= ROSTER_RESPONSE_RETRY_SECONDS);
+        if allowed {
+            state.last_roster_responses.insert(key, now);
+        }
+        allowed
     }
 
     pub fn announce(&self, device: NearbyDevice) {

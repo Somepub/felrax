@@ -1,7 +1,7 @@
 use super::radial_menu::{MapRadialMenu, MapRadialMode, RadialAction, RadialItem};
 use crate::ui::components::UiIcon;
 use eframe::egui::{Id, Pos2, Rect, Ui};
-use felrax_core::profile::CoordinateFormat;
+use felrax_core::{map::MapSymbolSize, profile::CoordinateFormat};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -32,6 +32,8 @@ pub enum AddMapAction {
         label_rgba: Option<[u8; 4]>,
         #[serde(default)]
         label_size: u32,
+        #[serde(default = "default_phosphor_icon_size_points")]
+        size_points: u32,
         rgba: [u8; 4],
     },
     DrawingPreset {
@@ -52,6 +54,10 @@ pub enum AddMapAction {
         text_fields: std::collections::HashMap<String, String>,
         standard: u32,
     },
+}
+
+fn default_phosphor_icon_size_points() -> u32 {
+    MapSymbolSize::FeaturePhosphorIcon.points() as u32
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

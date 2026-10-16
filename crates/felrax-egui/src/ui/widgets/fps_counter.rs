@@ -66,7 +66,7 @@ impl FpsCounter {
             (FPS_MIN_W, FS, FPS_PADDING, FPS_RADIUS)
         };
 
-        ui.ctx().request_repaint();
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
 
         Area::new(Id::new("fps_counter"))
             .order(Order::Foreground)

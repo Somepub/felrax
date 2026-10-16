@@ -9,7 +9,10 @@ use crate::{
         feature::Geom,
     },
     group::{GroupId, UNSET, encode_group_id},
-    map::MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeaturePhosphorIcon, FeatureStroke},
+    map::{
+        MapSymbolSize,
+        MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeatureStroke},
+    },
     platform::gps::GpsLocation,
     profile::{Identity, PliSymbolSettings},
     time::now_ts,
@@ -272,10 +275,10 @@ impl EnvelopeBuilder {
                 fill_rgba: None,
             },
 
-            Geom::PhosphorIcon(_) => Style {
+            Geom::PhosphorIcon(icon) => Style {
                 rgba: None,
                 stroke: 0.0,
-                size: FeaturePhosphorIcon.points(),
+                size: MapSymbolSize::phosphor_icon_points(icon.size_points),
                 fill: false,
                 fill_rgba: None,
             },

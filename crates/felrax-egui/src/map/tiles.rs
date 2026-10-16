@@ -382,7 +382,9 @@ impl PersistentCacheController<str, Bytes> for BoundedTileCache {
     fn get(&self, key: &str) -> Option<Bytes> {
         let path = self.path_for(key);
         let bytes = fs::read(&path).ok()?;
-        self.access_times.lock().insert(path, SystemTime::now());
+        if self.max_bytes.is_some() {
+            self.access_times.lock().insert(path, SystemTime::now());
+        }
         Some(bytes.into())
     }
 
@@ -392,7 +394,9 @@ impl PersistentCacheController<str, Bytes> for BoundedTileCache {
             fs::create_dir_all(parent)?;
         }
         fs::write(&path, data)?;
-        self.access_times.lock().insert(path, SystemTime::now());
+        if self.max_bytes.is_some() {
+            self.access_times.lock().insert(path, SystemTime::now());
+        }
         self.schedule_trim();
         Ok(())
     }
@@ -410,15 +414,22 @@ fn trim_cache_directory(
     if total <= max_bytes {
         return;
     }
-    let access_times = access_times.lock();
-    entries.sort_by_key(|(path, _, modified)| access_times.get(path).copied().unwrap_or(*modified));
+    let access_snapshot = access_times.lock().clone();
+    entries
+        .sort_by_key(|(path, _, modified)| access_snapshot.get(path).copied().unwrap_or(*modified));
+    let mut evicted = Vec::new();
     for (path, size, _) in entries {
         if total <= max_bytes {
             break;
         }
-        if fs::remove_file(path).is_ok() {
+        if fs::remove_file(&path).is_ok() {
             total = total.saturating_sub(size);
+            evicted.push(path);
         }
+    }
+    let mut access_times = access_times.lock();
+    for path in evicted {
+        access_times.remove(&path);
     }
 }
 

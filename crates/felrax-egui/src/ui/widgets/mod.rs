@@ -23,9 +23,11 @@ pub use group_send::GroupSendWidget;
 pub use info::Info;
 pub use loading::LoadingIndicator;
 pub use map_controls::MapControls;
+pub(crate) use map_controls::{MapControlAction, MapControlSnapshot};
 pub use menu_toolbar::MenuToolbar;
 #[cfg(feature = "milgraphics")]
 pub use milgraphic_placement::{MilGraphicPlacementAction, MilGraphicPlacementIndicator};
 pub use moving_object::MovingObjectIndicator;
 pub use radial_menu::{RadialAction, RadialTarget, SelectObjectRadialMenu, marker_radial_items};
 pub use scale_bar::ScaleBar;
+pub(crate) use scale_bar::ScaleBarSnapshot;

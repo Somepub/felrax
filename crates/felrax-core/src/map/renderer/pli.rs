@@ -79,14 +79,14 @@ impl PliRenderer {
     }
 
     fn symbol_for_map(map: &GalileoMap) -> PliArrowSymbol {
-        let size_px = MapSymbolSize::PliHexagon.physical_pixels(map);
-        let dot_size_px = MapSymbolSize::PliDot.physical_pixels(map);
-        let milsymbol_size_px = MapSymbolSize::PliMilSymbol.physical_pixels(map);
+        let size_px = MapSymbolSize::PliHexagon.render_pixels(map);
+        let dot_size_px = MapSymbolSize::PliDot.render_pixels(map);
+        let milsymbol_size_px = MapSymbolSize::PliMilSymbol.render_pixels(map);
         let milsymbol_raster_scale = MapSymbolSize::PliMilSymbol.raster_scale(map);
-        let icon_size_px = MapSymbolSize::FeaturePhosphorIcon.physical_pixels(map);
-        let chat_size_px = MapSymbolSize::PliChatBadge.physical_pixels(map);
-        let label_size_px = MapSymbolSize::PliLabel.physical_pixels(map);
-        let label_outline_px = MapSymbolSize::PliLabelOutline.physical_pixels(map);
+        let icon_size_px = MapSymbolSize::FeaturePhosphorIcon.render_pixels(map);
+        let chat_size_px = MapSymbolSize::PliChatBadge.render_pixels(map);
+        let label_size_px = MapSymbolSize::PliLabel.render_pixels(map);
+        let label_outline_px = MapSymbolSize::PliLabelOutline.render_pixels(map);
         PliArrowSymbol::new(
             size_px,
             dot_size_px,
@@ -325,10 +325,10 @@ impl PliRenderer {
             let symbol = feature.symbol.as_ref();
             let style = symbol.map_or(PliSymbolStyle::Hexagon, |symbol| symbol.style);
             let marker_size = match style {
-                PliSymbolStyle::Hexagon => MapSymbolSize::PliHexagon.points(),
-                PliSymbolStyle::Dot => MapSymbolSize::PliDot.points(),
-                PliSymbolStyle::Milsymbol => MapSymbolSize::PliMilSymbol.points(),
-                PliSymbolStyle::PhosphorIcon => MapSymbolSize::FeaturePhosphorIcon.points(),
+                PliSymbolStyle::Hexagon => MapSymbolSize::PliHexagon.display_points(),
+                PliSymbolStyle::Dot => MapSymbolSize::PliDot.display_points(),
+                PliSymbolStyle::Milsymbol => MapSymbolSize::PliMilSymbol.display_points(),
+                PliSymbolStyle::PhosphorIcon => MapSymbolSize::FeaturePhosphorIcon.display_points(),
             } as f64;
 
             let marker_distance = match style {
@@ -373,7 +373,7 @@ impl PliRenderer {
                 ),
             };
 
-            let label_size = MapSymbolSize::PliLabel.points() as f64;
+            let label_size = MapSymbolSize::PliLabel.display_points() as f64;
             let label_width = feature.callsign.chars().count() as f64 * label_size + 12.0;
             let label_height = label_size * 1.5;
             let label_gap = (label_size * 0.22).clamp(3.0, 8.0);
@@ -465,7 +465,7 @@ fn pli_symbol_top_extent(feature: &PliRenderFeature, marker_size: f64) -> f64 {
                 let image = MilSymbol::with_options(
                     &symbol.milsymbol_sidc,
                     MilSymbolOptions {
-                        size: MapSymbolSize::PliMilSymbol.points() as f64,
+                        size: MapSymbolSize::PliMilSymbol.display_points() as f64,
                         ..MilSymbolOptions::default()
                     },
                 );
