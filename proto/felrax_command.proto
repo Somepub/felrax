@@ -180,6 +180,7 @@ message PhosphorIcon {
   string label = 2;
   Rgba label_rgba = 3;
   uint32 label_size = 4;
+  uint32 size_points = 5;
 }
 
 message SendChatMessage {

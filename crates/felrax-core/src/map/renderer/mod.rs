@@ -8,6 +8,7 @@ mod self_marker;
 mod shape;
 mod symbols;
 
+use crate::ui_profile::map_render_target_scale;
 use crate::{
     felrax_message::{self, Feature as FeatureProto},
     map::{
@@ -30,9 +31,9 @@ use parking_lot::RwLock;
 pub use pli::PliRenderer;
 pub use raster::{
     RasterizedMilSymbol, rasterize_milsymbol, rasterize_milsymbol_with_outline,
-    rasterize_phosphor_badge, rasterize_phosphor_icon, rasterize_phosphor_icon_with_outline,
-    rasterize_symbol_rgba, rasterize_symbol_rgba_contained, rasterize_symbol_rgba_with_outline,
-    rasterize_symbol_svg,
+    rasterize_milsymbol_with_outline_stale, rasterize_phosphor_badge, rasterize_phosphor_icon,
+    rasterize_phosphor_icon_with_outline, rasterize_symbol_rgba, rasterize_symbol_rgba_contained,
+    rasterize_symbol_rgba_with_outline, rasterize_symbol_svg,
 };
 pub use registry::FeatureRegistry;
 pub use self_marker::SelfMarkerRenderer;
@@ -172,7 +173,7 @@ impl MapRenderer {
         map: &mut Map,
         map_state: &MapStateHandle,
     ) -> Result<RenderResult, MapError> {
-        let milsymbols = {
+        let display_scale_features = {
             let state = map_state.read();
             state
                 .object_info
@@ -182,7 +183,11 @@ impl MapRenderer {
                     MapObjectPayload::Feature(feature)
                         if matches!(
                             feature.geom.as_ref(),
-                            Some(felrax_message::feature::Geom::Milsymbol(_))
+                            Some(
+                                felrax_message::feature::Geom::Dot(_)
+                                    | felrax_message::feature::Geom::Milsymbol(_)
+                                    | felrax_message::feature::Geom::PhosphorIcon(_)
+                            )
                         ) =>
                     {
                         Some(feature.clone())
@@ -193,16 +198,17 @@ impl MapRenderer {
         };
 
         let mut changed = self.pli.refresh_display_scale(map);
-        for feature in milsymbols.iter().cloned() {
+        changed |= self.self_marker.refresh_display_scale(map);
+        for feature in display_scale_features.iter().cloned() {
             changed |= self
                 .render_feature(map, feature, FeatureSource::Remote)?
                 .map_changed;
         }
 
         log::trace!(
-            "Milsymbol display scale refreshed dpi={:.2} milsymbols={}",
+            "Feature display scale refreshed dpi={:.2} features={}",
             map.view().dpi_scale_factor(),
-            milsymbols.len()
+            display_scale_features.len()
         );
 
         self.display_scale = Some(map.view().dpi_scale_factor());
@@ -479,7 +485,8 @@ impl MapRenderer {
         {
             let read = marker_layer.read();
 
-            let dpi = map.view().dpi_scale_factor().max(1.0) as f64;
+            let screen_scale =
+                (map.view().dpi_scale_factor() * map_render_target_scale()).max(0.01) as f64;
             let mut marker_hits = Vec::new();
             for (feature_id, feature) in read.features().iter() {
                 let Geom::Point(point) = feature.geom else {
@@ -495,13 +502,17 @@ impl MapRenderer {
                         let radius = diameter_points * 0.5 + 2.0;
                         screen_distance(screen_position, anchor) - radius
                     }
+                    ShapeStyle::ScreenCircle { radius_px, .. } => {
+                        screen_distance(screen_position, anchor)
+                            - (*radius_px as f64 / screen_scale + 2.0)
+                    }
                     ShapeStyle::ScreenImage {
                         anchor: image_anchor,
                         size_px,
                         ..
                     } => {
-                        let width = size_px.width() as f64 / dpi;
-                        let height = size_px.height() as f64 / dpi;
+                        let width = size_px.width() as f64 / screen_scale;
+                        let height = size_px.height() as f64 / screen_scale;
                         let left = anchor.x() - image_anchor.dx() as f64 * width;
                         let top = anchor.y() - image_anchor.dy() as f64 * height;
                         distance_to_screen_rect(
@@ -512,8 +523,12 @@ impl MapRenderer {
                             top + height + 2.0,
                         )
                     }
-                    ShapeStyle::PhosphorIcon { .. } => {
-                        let radius = MapSymbolSize::FeaturePhosphorIcon.points() as f64 * 0.5 + 6.0;
+                    ShapeStyle::PhosphorIcon {
+                        icon_size_points, ..
+                    } => {
+                        let radius =
+                            MapSymbolSize::render_points_at_points(*icon_size_points) as f64 * 0.5
+                                + 6.0;
                         screen_distance(screen_position, anchor) - radius
                     }
                     _ => screen_distance(screen_position, anchor) - 2.0,

@@ -17,7 +17,7 @@ use galileo_types::{
 };
 use std::sync::{
     Arc,
-    atomic::{AtomicU16, Ordering},
+    atomic::{AtomicU16, AtomicU32, Ordering},
 };
 
 const MIN_VISIBLE_MOVEMENT_PX: f64 = 0.5;
@@ -39,6 +39,7 @@ pub struct SelfMarkerRenderer {
     layer: Option<SelfMarkerLayer>,
     feature_id: Option<FeatureId>,
     heading_idx: Arc<AtomicU16>,
+    size_px: Arc<AtomicU32>,
     playback_position: Option<Geom<Point2>>,
 }
 
@@ -48,6 +49,7 @@ impl SelfMarkerRenderer {
             layer: None,
             feature_id: None,
             heading_idx: Arc::new(AtomicU16::new(0)),
+            size_px: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
             playback_position: None,
         }
     }
@@ -57,12 +59,29 @@ impl SelfMarkerRenderer {
             return false;
         }
 
-        let size_px = MapSymbolSize::GpsMarker.physical_pixels(map);
-        let symbol = ArrowPointSymbol::new(size_px, self.heading_idx.clone());
+        self.size_px.store(
+            MapSymbolSize::GpsMarker.render_pixels(map).to_bits(),
+            Ordering::Relaxed,
+        );
+        let symbol = ArrowPointSymbol::new(self.size_px.clone(), self.heading_idx.clone());
 
         let layer = layers.ensure_self_marker_layer(map, symbol);
 
         self.layer = Some(layer);
+
+        true
+    }
+
+    pub fn refresh_display_scale(&mut self, map: &GalileoMap) -> bool {
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+
+        self.size_px.store(
+            MapSymbolSize::GpsMarker.render_pixels(map).to_bits(),
+            Ordering::Relaxed,
+        );
+        layer.write().update_all_features();
 
         true
     }
@@ -200,7 +219,7 @@ impl SelfMarkerRenderer {
             return false;
         };
 
-        let size = MapSymbolSize::GpsMarker.points() as f64;
+        let size = MapSymbolSize::GpsMarker.render_points() as f64;
         let angle =
             self.heading_idx.load(Ordering::Relaxed) as f64 * (std::f64::consts::TAU / 256.0);
         let (sin, cos) = angle.sin_cos();

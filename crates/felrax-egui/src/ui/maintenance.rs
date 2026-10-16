@@ -30,10 +30,7 @@ impl FelraxUi {
     pub(crate) fn run_maintenance(&mut self, ctx: &egui::Context) {
         self.apply_pending_tile_changes(ctx);
 
-        if self.last_plugin_refresh_at.elapsed() >= Duration::from_secs(1) {
-            self.plugins.refresh_development(&mut self.storage);
-            self.last_plugin_refresh_at = Instant::now();
-        }
+        self.plugins.refresh_development(&mut self.storage);
 
         // Memory diagnostics are intentionally trace-only. Avoid constructing and refreshing
         // a sysinfo process snapshot on normal frames when trace logging is disabled.

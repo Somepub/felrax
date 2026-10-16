@@ -1,7 +1,7 @@
 use super::tokens::*;
 use super::{ComponentButtons, UiIcon, UiTheme, phosphor_icon};
 use crate::ui as ui_module;
-use crate::ui::platform::margin::keyboard_safe_rect;
+use crate::ui::platform::margin::panel_screen_geometry;
 use eframe::egui::{
     Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, ScrollArea,
     Stroke, Ui, UiBuilder, pos2, vec2,
@@ -12,7 +12,7 @@ pub const DEFAULT_PANEL_W: f32 = 572.0;
 pub const DEFAULT_LANDSCAPE_WIDTH_FRACTION: f32 = 0.55;
 
 pub fn landscape_panel_width(ctx: &eframe::egui::Context) -> f32 {
-    let screen = keyboard_safe_rect(ctx.content_rect(), ctx.pixels_per_point());
+    let (screen, _) = panel_screen_geometry(ctx.content_rect());
     if ui_profile::compact_ui() {
         screen.width() * DEFAULT_LANDSCAPE_WIDTH_FRACTION
     } else {
@@ -479,6 +479,7 @@ impl PanelShell {
                 .max_rect(rect)
                 .layout(Layout::top_down(Align::Min)),
         );
+        body_ui.shrink_clip_rect(rect);
 
         body_ui.painter().rect_filled(rect, 0.0, theme.bg);
 
@@ -488,7 +489,7 @@ impl PanelShell {
                 left: 16,
                 right: self.right_margin,
                 top: 14,
-                bottom: 18,
+                bottom: 0,
             })
             .show(&mut body_ui, |ui| {
                 let horizontal_margin = 16.0 + self.right_margin as f32;
@@ -501,6 +502,7 @@ impl PanelShell {
                 if self.body_scroll {
                     ScrollArea::vertical()
                         .id_salt(self.id.with("scroll"))
+                        .min_scrolled_height(0.0)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
@@ -606,23 +608,16 @@ impl ResponsivePanel {
 
     pub fn show(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui, ResponsivePanelContext)) {
         let ctx = ui.ctx().clone();
-        let screen = keyboard_safe_rect(ctx.content_rect(), ctx.pixels_per_point());
-        let orientation_id = self.id.with("stable-portrait-orientation");
-        let keyboard_visible = ui_module::platform::keyboard::keyboard_inset_bottom_px() > 0;
-        let portrait = if keyboard_visible {
-            ctx.data(|data| data.get_temp::<bool>(orientation_id))
-                .unwrap_or_else(|| screen.height() > screen.width())
-        } else {
-            let portrait = screen.height() > screen.width();
-            ctx.data_mut(|data| data.insert_temp(orientation_id, portrait));
-            portrait
-        };
+        let (screen, portrait) = panel_screen_geometry(ctx.content_rect());
         let theme = UiTheme::tactical_dark();
 
         let panel_rect = self.panel_rect(screen, portrait);
 
         Area::new(self.id)
             .order(Order::Foreground)
+            .constrain_to(panel_rect)
+            .constrain(false)
+            .default_size(panel_rect.size())
             .fixed_pos(panel_rect.min)
             .show(&ctx, |ui| {
                 ui.set_min_size(panel_rect.size());
@@ -680,3 +675,6 @@ pub fn paint_portrait_handle(ui: &Ui, rect: Rect, theme: UiTheme) {
 
     ui.painter().rect_filled(handle, 2.0, theme.portrait_handle);
 }
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests;

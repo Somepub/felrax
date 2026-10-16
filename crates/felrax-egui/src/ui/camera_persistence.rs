@@ -1,10 +1,34 @@
 use crate::ui::app::FelraxUi;
 use felrax_core::{
     map::{web_mercator_resolution_for_zoom, web_mercator_zoom_for_resolution},
-    profile::MapCamera,
+    profile::{MapCamera, ProfileStoreHandle},
 };
 use galileo_types::geo::{GeoPoint as _, NewGeoPoint as _, impls::GeoPoint2d};
 use web_time::Duration;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn spawn_camera_save_worker(
+    profile_store: ProfileStoreHandle,
+) -> std::sync::mpsc::Sender<MapCamera> {
+    let (sender, receiver) = std::sync::mpsc::channel();
+    if let Err(error) = std::thread::Builder::new()
+        .name("felrax-camera-save".to_owned())
+        .spawn(move || {
+            while let Ok(mut camera) = receiver.recv() {
+                while let Ok(next) = receiver.try_recv() {
+                    camera = next;
+                }
+                profile_store.edit_without_save(|profile| {
+                    profile.map_camera = Some(camera);
+                });
+                profile_store.save();
+            }
+        })
+    {
+        log::error!("Unable to start map camera save worker: {error}");
+    }
+    sender
+}
 
 impl FelraxUi {
     pub(crate) fn restore_saved_camera(&mut self) {
@@ -45,11 +69,11 @@ impl FelraxUi {
         if !force && self.last_camera_save_at.elapsed() < Duration::from_secs(2) {
             return;
         }
+        self.last_camera_save_at = web_time::Instant::now();
 
         let Some(camera) = self.current_map_camera() else {
             return;
         };
-        self.last_camera_save_at = web_time::Instant::now();
 
         let unchanged = self.last_saved_camera.is_some_and(|saved| {
             (saved.latitude - camera.latitude).abs() < 1e-7
@@ -60,6 +84,14 @@ impl FelraxUi {
             return;
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.camera_save_tx.send(camera).is_err() {
+            log::error!("Map camera save worker has stopped; saving on the UI thread");
+            self.profile_store.edit(|profile| {
+                profile.map_camera = Some(camera);
+            });
+        }
+        #[cfg(target_arch = "wasm32")]
         self.profile_store.edit(|profile| {
             profile.map_camera = Some(camera);
         });
@@ -68,7 +100,7 @@ impl FelraxUi {
 
     fn current_map_camera(&self) -> Option<MapCamera> {
         let map_handle = self.runtime.map();
-        let map = map_handle.read();
+        let map = map_handle.try_read()?;
         let view = map.target_view();
         let position = view.position()?;
         let dpi = view.dpi_scale_factor().max(1.0) as f64;

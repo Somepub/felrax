@@ -55,7 +55,9 @@ impl FelraxUi {
                                     longitude: position.lon,
                                     value: icon.label.clone(),
                                     size: MarkerLabelSize::from_wire_value(icon.label_size),
-                                    offset_y: -MapSymbolSize::FeaturePhosphorIcon.points() * 0.72,
+                                    offset_y: -MapSymbolSize::render_points_at_points(
+                                        MapSymbolSize::phosphor_icon_points(icon.size_points),
+                                    ) * 0.72,
                                     color: icon
                                         .label_rgba
                                         .as_ref()
@@ -206,7 +208,7 @@ impl FelraxUi {
         {
             positions.push((
                 self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32),
-                MapSymbolSize::GpsMarker.points() * 1.5,
+                MapSymbolSize::GpsMarker.render_points() * 1.5,
                 true,
             ));
         }

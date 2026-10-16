@@ -56,18 +56,18 @@ impl ShapeFeatureBuilder {
                 let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
                 let point = lat_lon_to_web_mercator(pos.lat, pos.lon);
 
-                let diameter_points = MapSymbolSize::FeatureDot.points();
-
                 Ok(ShapeFeature {
                     geom: Geom::Point(point),
-                    style: ShapeStyle::Point {
-                        color: Color::rgba(
+                    style: ShapeStyle::ScreenCircle {
+                        fill_rgba: [
                             rgba_msg.r as u8,
                             rgba_msg.g as u8,
                             rgba_msg.b as u8,
                             rgba_msg.a as u8,
-                        ),
-                        diameter_points: diameter_points as f64,
+                        ],
+                        radius_px: MapSymbolSize::PliDot.render_pixels(map),
+                        outline: None,
+                        hide_on_overlay: false,
                     },
                 })
             }
@@ -81,9 +81,9 @@ impl ShapeFeatureBuilder {
                     rgba_msg.b as u8,
                     rgba_msg.a as u8,
                 );
-                let size_px = MapSymbolSize::FeaturePhosphorIcon
-                    .physical_pixels(map)
-                    .ceil() as u32;
+                let icon_size_points = MapSymbolSize::phosphor_icon_points(icon.size_points);
+                let size_px =
+                    MapSymbolSize::render_pixels_at_points(icon_size_points, map).ceil() as u32;
                 let image = rasterize_phosphor_icon(&icon.name, color, size_px);
                 let label_color = icon
                     .label_rgba
@@ -100,6 +100,7 @@ impl ShapeFeatureBuilder {
                         label: icon.label,
                         label_color,
                         label_size: MarkerLabelSize::from_wire_value(icon.label_size).points(),
+                        icon_size_points,
                     },
                 })
             }
@@ -159,7 +160,7 @@ impl ShapeFeatureBuilder {
                 let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
                 let point = lat_lon_to_web_mercator(pos.lat, pos.lon);
 
-                let size_px = MapSymbolSize::FeatureMilSymbol.physical_pixels(map) as f64;
+                let size_px = MapSymbolSize::FeatureMilSymbol.render_pixels(map) as f64;
 
                 let opts = MilSymbolOptions {
                     size: size_px,

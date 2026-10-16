@@ -1,6 +1,8 @@
-use crate::map::MapSymbolSize;
 #[cfg(feature = "milgraphics")]
 use crate::milgraphics::{VectorMilGraphic, VectorRgba};
+use crate::ui_profile::{
+    embedded_map_render_scale, map_drawing_stroke_scale, map_render_target_scale,
+};
 #[cfg(feature = "milgraphics")]
 use galileo::render::{LineCap, LinePaint, PolygonPaint};
 use galileo::{
@@ -61,6 +63,7 @@ pub enum ShapeStyle {
         label: String,
         label_color: Color,
         label_size: f32,
+        icon_size_points: f32,
     },
 
     #[cfg(feature = "milgraphics")]
@@ -97,12 +100,15 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
         min_resolution: f64,
         bundle: &mut RenderBundle,
     ) {
+        let render_scale = map_render_target_scale();
+        let stroke_render_scale =
+            embedded_map_render_scale() * render_scale * map_drawing_stroke_scale();
         match &feature.style {
             ShapeStyle::Point {
                 color,
                 diameter_points,
             } => {
-                let sym = CirclePointSymbol::new(*color, *diameter_points);
+                let sym = CirclePointSymbol::new(*color, *diameter_points * render_scale as f64);
                 sym.render(feature, geometry, min_resolution, bundle);
             }
 
@@ -113,7 +119,7 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
             } => {
                 let sym = SimplePolygonSymbol::new(*fill)
                     .with_stroke_color(*outline)
-                    .with_stroke_width(*stroke_width_points);
+                    .with_stroke_width(*stroke_width_points * stroke_render_scale as f64);
 
                 sym.render(feature, geometry, min_resolution, bundle);
             }
@@ -162,6 +168,7 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                 label,
                 label_color,
                 label_size,
+                icon_size_points,
             } => {
                 let Geom::Point(point) = geometry else {
                     return;
@@ -181,20 +188,20 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                 if !label.trim().is_empty() {
                     let style = TextStyle {
                         font_family: vec!["Noto Sans".into()],
-                        font_size: *label_size,
+                        font_size: *label_size * render_scale,
                         font_color: *label_color,
                         horizontal_alignment: HorizontalAlignment::Center,
                         vertical_alignment: VerticalAlignment::Middle,
                         weight: FontWeight::NORMAL,
                         style: FontStyle::Normal,
-                        outline_width: 2.0,
+                        outline_width: 2.0 * render_scale,
                         outline_color: Color::BLACK,
                     };
                     bundle.add_label(
                         point,
                         label,
                         &style,
-                        Vector2::new(0.0, -MapSymbolSize::FeaturePhosphorIcon.points() * 0.72),
+                        Vector2::new(0.0, -*icon_size_points * 0.72 * render_scale),
                         false,
                         false,
                         None,
@@ -211,8 +218,8 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
             } => {
                 render_milgraphic(
                     graphic,
-                    *stroke_width_points,
-                    *label_size_px,
+                    *stroke_width_points * stroke_render_scale as f64,
+                    *label_size_px * render_scale,
                     min_resolution,
                     bundle,
                 );
@@ -241,7 +248,9 @@ fn render_milgraphic(
                     a: 64,
                     ..hatch_color
                 }),
-                width: 1.0,
+                width: (embedded_map_render_scale()
+                    * map_render_target_scale()
+                    * map_drawing_stroke_scale()) as f64,
                 offset: 0.0,
                 line_cap: LineCap::Butt,
                 dasharray: None,
@@ -292,7 +301,9 @@ fn render_milgraphic(
         if let Some(stroke) = path.stroke {
             let paint = LinePaint {
                 color: galileo_color(stroke),
-                width: (stroke_width_points * path.stroke_width_ratio).max(0.5),
+                width: (stroke_width_points * path.stroke_width_ratio).max(
+                    0.5 * map_render_target_scale() as f64 * map_drawing_stroke_scale() as f64,
+                ),
                 offset: 0.0,
                 line_cap: LineCap::Round,
                 dasharray: path

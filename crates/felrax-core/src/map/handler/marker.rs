@@ -37,6 +37,8 @@ pub enum MarkerLabelSize {
     Huge,
 }
 
+pub const PHOSPHOR_ICON_SIZE_POINTS: [u32; 4] = [24, 36, 48, 64];
+
 impl MarkerLabelSize {
     pub const ALL: [Self; 6] = [
         Self::Tiny,
@@ -127,6 +129,7 @@ pub struct MarkerMeta {
     pub phosphor_label: String,
     pub phosphor_label_color: Color32,
     pub phosphor_label_size: MarkerLabelSize,
+    pub phosphor_icon_size_points: u32,
     pub text_value: String,
     pub text_size: MarkerLabelSize,
 }
@@ -142,6 +145,7 @@ impl Default for MarkerMeta {
             phosphor_label: String::new(),
             phosphor_label_color: Color32::WHITE,
             phosphor_label_size: MarkerLabelSize::Medium,
+            phosphor_icon_size_points: MapSymbolSize::FeaturePhosphorIcon.points() as u32,
             text_value: String::new(),
             text_size: MarkerLabelSize::Medium,
         }
@@ -219,6 +223,7 @@ impl UserEventHandler for MarkerHandler {
             phosphor_label,
             phosphor_label_color,
             phosphor_label_size,
+            phosphor_icon_size_points,
             text_value,
             text_size,
         ) = {
@@ -237,6 +242,7 @@ impl UserEventHandler for MarkerHandler {
                 meta.phosphor_label.clone(),
                 meta.phosphor_label_color,
                 meta.phosphor_label_size,
+                meta.phosphor_icon_size_points,
                 meta.text_value.clone(),
                 meta.text_size,
             )
@@ -285,8 +291,15 @@ impl UserEventHandler for MarkerHandler {
                     label: phosphor_label,
                     label_rgba: Some(color_to_rgba(phosphor_label_color)),
                     label_size: phosphor_label_size.wire_value(),
+                    size_points: phosphor_icon_size_points,
                 }),
-                Some(dot_style(style.color)),
+                Some(Style {
+                    rgba: Some(color_to_rgba(style.color)),
+                    stroke: 0.0,
+                    size: MapSymbolSize::phosphor_icon_points(phosphor_icon_size_points),
+                    fill: false,
+                    fill_rgba: None,
+                }),
             ),
 
             MarkerMode::None => {

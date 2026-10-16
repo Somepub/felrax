@@ -3176,6 +3176,8 @@ dependencies = [
  "arboard",
  "egui",
  "egui-wgpu",
+ "gdkwayland-sys",
+ "gdkx11",
  "gtk",
  "log",
  "serde",
@@ -3183,6 +3185,7 @@ dependencies = [
  "tauri",
  "tauri-runtime",
  "tauri-runtime-wry",
+ "tokio",
  "wgpu",
 ]
 

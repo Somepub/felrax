@@ -3,16 +3,18 @@ use crate::ui::{
     format::short_object_id,
     state::Panel,
     widgets::{
-        FavoritesWidgetResult, Info, MapControls, MenuToolbar, MovingObjectIndicator, ScaleBar,
+        FavoritesWidgetResult, Info, MapControlAction, MapControlSnapshot, MapControls,
+        MenuToolbar, MovingObjectIndicator, ScaleBar, ScaleBarSnapshot,
     },
 };
-use eframe::egui::Ui;
+use eframe::egui::{Id, Ui};
 use felrax_core::{
     dispatcher::DispatcherHandle,
     map::{MapClickContext, MarkerStateHandle, web_mercator_to_lat_lon},
     platform::gps::GpsStateHandle,
     profile::CoordinateFormat,
 };
+use std::{collections::VecDeque, sync::Arc};
 
 #[cfg(feature = "milgraphics")]
 use crate::ui::widgets::{MilGraphicPlacementAction, MilGraphicPlacementIndicator};
@@ -28,6 +30,15 @@ struct MapUiSettings {
     show_favorites: bool,
     show_fps_widget: bool,
 }
+
+#[derive(Clone, Default)]
+struct MapWidgetsCache {
+    controls: MapControlSnapshot,
+    scale_bar: ScaleBarSnapshot,
+    pending_control_actions: VecDeque<MapControlAction>,
+}
+
+const MAP_WIDGETS_CACHE_ID: &str = "map_widgets_cache";
 
 impl FelraxUi {
     fn map_ui_settings(&self) -> MapUiSettings {
@@ -145,6 +156,20 @@ impl FelraxUi {
         self.feature_tools
             .set_favorites_enabled(settings.show_favorites);
         let current_gps_cached = self.runtime.map_state().read().is_current_gps_cached();
+        let shared_map = self.map_state.shared_map();
+        let widgets_cache_id = Id::new((MAP_WIDGETS_CACHE_ID, Arc::as_ptr(&shared_map) as usize));
+        let mut widgets_cache = ui
+            .ctx()
+            .data(|data| data.get_temp::<MapWidgetsCache>(widgets_cache_id))
+            .unwrap_or_default();
+        if let Some(map) = shared_map.try_read() {
+            widgets_cache.controls = MapControls::snapshot(&map);
+            widgets_cache.scale_bar = ScaleBar::snapshot(ui, &map);
+        } else {
+            ui.ctx().request_repaint();
+        }
+        self.apply_pending_map_control_actions(ui, &mut widgets_cache);
+
         if Info::new(
             current_gps.clone(),
             callsign,
@@ -197,22 +222,22 @@ impl FelraxUi {
             .show(ui, loading_text.as_deref(), loading_progress);
 
         if settings.show_scale_bar {
-            if let Some(map) = self.map_state.shared_map().try_read() {
-                ScaleBar::show(ui, &map, panel_open);
-            } else {
-                ui.ctx().request_repaint();
-            }
+            ScaleBar::show_snapshot(ui, widgets_cache.scale_bar, panel_open);
         }
 
         let routes_open = self.menu_state.read().is_open(Panel::Routes);
         if settings.show_map_controls && !routes_open {
             let gps = current_gps.read().clone();
-            if let Some(mut map) = self.map_state.try_map_mut() {
-                MapControls::show(ui, &mut map, gps.as_ref(), panel_open);
-            } else {
-                ui.ctx().request_repaint();
+            if let Some(action) =
+                MapControls::show_snapshot(ui, widgets_cache.controls, gps.as_ref(), panel_open)
+            {
+                widgets_cache.pending_control_actions.push_back(action);
+                self.apply_pending_map_control_actions(ui, &mut widgets_cache);
             }
         }
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(widgets_cache_id, widgets_cache);
+        });
 
         if !settings.show_favorites && self.add_map_flow == super::app::AddMapFlow::SidebarPicker {
             self.add_map_flow = super::app::AddMapFlow::Radial;
@@ -276,5 +301,20 @@ impl FelraxUi {
 
         self.fps_counter
             .show(ui, panel_open, settings.show_fps_widget);
+    }
+
+    fn apply_pending_map_control_actions(&self, ui: &mut Ui, cache: &mut MapWidgetsCache) {
+        if cache.pending_control_actions.is_empty() {
+            return;
+        }
+        let Some(mut map) = self.map_state.try_map_mut() else {
+            ui.ctx().request_repaint();
+            return;
+        };
+        while let Some(action) = cache.pending_control_actions.pop_front() {
+            MapControls::apply(&mut map, action);
+        }
+        cache.controls = MapControls::snapshot(&map);
+        cache.scale_bar = ScaleBar::snapshot(ui, &map);
     }
 }

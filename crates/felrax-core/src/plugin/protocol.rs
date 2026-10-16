@@ -653,6 +653,8 @@ pub enum PluginGeometry {
         label_color: Option<PluginColor>,
         #[serde(default)]
         label_size: u32,
+        #[serde(default)]
+        size_points: u32,
     },
 }
 

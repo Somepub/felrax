@@ -45,6 +45,58 @@ impl MapController {
                 {
                     self.discovery.complete_outbound_invite(&invite_id);
                 }
+                if event_type == felrax_discovery::GroupEventType::GroupRosterRequest {
+                    let local_device_id = self.profile.read().identity.device_id().to_owned();
+                    let local_signing_public_key =
+                        self.profile.read().identity.signing_public_key();
+                    let should_respond = {
+                        let profile = self.profile.read();
+                        let Some(existing) = profile
+                            .groups
+                            .entries
+                            .values()
+                            .find(|group| group.id == group_id)
+                        else {
+                            return Ok(ControllerResult::unchanged());
+                        };
+                        let sender_authorized = existing
+                            .members
+                            .get(&sender_device_id)
+                            .is_some_and(|member| {
+                                member.status == group::MemberStatus::Active
+                                    && member.signing_public_key.as_slice()
+                                        == event.sender_signing_public_key.as_slice()
+                            });
+                        let local_authorized =
+                            existing
+                                .members
+                                .get(&local_device_id)
+                                .is_some_and(|member| {
+                                    member.status == group::MemberStatus::Active
+                                        && member.role.can_manage_members()
+                                });
+                        let addressed_to_local = event.target_signing_public_key.as_slice()
+                            == local_signing_public_key.as_slice();
+                        sender_authorized && local_authorized && addressed_to_local
+                    };
+                    if should_respond
+                        && self
+                            .discovery
+                            .allow_roster_response(group_id, &sender_device_id, now)
+                        && let Err(error) = discovery::publish_group_roster_to_device(
+                            &self.profile_store,
+                            group_id,
+                            &sender_device_id,
+                            now,
+                        )
+                    {
+                        log::warn!(
+                            "Unable to publish requested group roster group={}: {error}",
+                            display_group_id(group_id)
+                        );
+                    }
+                    return Ok(ControllerResult::unchanged());
+                }
                 let changed = self.profile_store.edit(|profile| {
                     let Some(existing) = profile
                         .groups
@@ -142,6 +194,7 @@ impl MapController {
                             profile.groups.remove(&group_name);
                             Some((true, true, group_name))
                         }
+                        felrax_discovery::GroupEventType::GroupRosterRequest => None,
                         felrax_discovery::GroupEventType::GroupEventUnspecified => None,
                     }
                 });
@@ -545,6 +598,10 @@ impl MapController {
                         .collect(),
                     roster_sync: invite.roster_sync,
                     audit_log,
+                    full_roster: invite.full_roster,
+                    removed_device_ids: invite.removed_device_ids,
+                    roster_epoch: invite.roster_epoch,
+                    roster_revision: invite.roster_revision,
                     signature: invite.signature,
                 };
 
@@ -558,6 +615,13 @@ impl MapController {
                     return Ok(ControllerResult::unchanged());
                 }
 
+                if request.roster_sync
+                    && request.target_signing_public_key
+                        != self.profile.read().identity.signing_public_key()
+                {
+                    return Ok(ControllerResult::unchanged());
+                }
+
                 if request.roster_sync && !already_joined {
                     log::debug!(
                         "Ignoring group roster sync for non-member group={} target={}",
@@ -565,6 +629,54 @@ impl MapController {
                         self.profile.read().identity.device_id()
                     );
                     return Ok(ControllerResult::unchanged());
+                }
+
+                let full_roster = request.roster_sync && request.full_roster;
+                if request.roster_sync && request.roster_revision > 0 {
+                    let authorized_sender = {
+                        let profile = self.profile.read();
+                        profile
+                            .groups
+                            .entries
+                            .values()
+                            .find(|group| group.id == group_id)
+                            .and_then(|group| group.members.get(&request.sender_device_id))
+                            .is_some_and(|member| {
+                                member.status == group::MemberStatus::Active
+                                    && member.role.can_manage_members()
+                                    && member.signing_public_key
+                                        == request.sender_signing_public_key
+                            })
+                    };
+                    let epoch: [u8; 16] = match request.roster_epoch.as_slice().try_into() {
+                        Ok(epoch) if authorized_sender => epoch,
+                        _ => return Ok(ControllerResult::unchanged()),
+                    };
+                    let revision_status = self.discovery.accept_roster_revision(
+                        group_id,
+                        request.sender_signing_public_key,
+                        epoch,
+                        request.roster_revision,
+                        full_roster,
+                    );
+                    if revision_status == discovery::RosterRevisionStatus::Duplicate {
+                        return Ok(ControllerResult::unchanged());
+                    }
+                    if revision_status == discovery::RosterRevisionStatus::Gap {
+                        if self.discovery.allow_roster_request(group_id, now)
+                            && let Err(error) = felrax_discovery::GroupEvent::roster_request(
+                                &self.profile_store,
+                                group_id,
+                                &request.sender_device_id,
+                            )
+                        {
+                            log::warn!(
+                                "Unable to request group roster group={}: {error}",
+                                display_group_id(group_id)
+                            );
+                        }
+                        return Ok(ControllerResult::unchanged());
+                    }
                 }
 
                 if already_joined {
@@ -595,6 +707,11 @@ impl MapController {
                             .get(&local_device_id)
                             .is_some_and(|member| member.status == group::MemberStatus::Revoked);
                         let group_name = existing.name.clone();
+                        if full_roster {
+                            existing
+                                .members
+                                .retain(|device_id, _| request.members.contains_key(device_id));
+                        }
                         let members = request.members.values().filter(|member| {
                             request.roster_sync
                                 || member.invite_id.as_deref() == Some(request.invite_id.as_str())
@@ -602,7 +719,14 @@ impl MapController {
                         for member in members {
                             existing.add_or_update_member(member.clone());
                         }
-                        existing.audit_log = request.audit_log.clone();
+                        if request.roster_sync {
+                            for device_id in &request.removed_device_ids {
+                                existing.members.remove(device_id);
+                            }
+                        }
+                        if !request.audit_log.is_empty() {
+                            existing.audit_log = request.audit_log.clone();
+                        }
                         if removed_from_group {
                             profile
                                 .group_notifications

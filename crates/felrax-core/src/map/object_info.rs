@@ -375,6 +375,7 @@ mod tests {
                 label: String::new(),
                 label_rgba: None,
                 label_size: 0,
+                size_points: 0,
             })),
             ..Default::default()
         };

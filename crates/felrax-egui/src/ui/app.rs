@@ -25,7 +25,7 @@ use felrax_core::{
 };
 use galileo_egui::{EguiMap, EguiMapState};
 use std::{collections::BTreeSet, path::PathBuf};
-use web_time::Instant;
+use web_time::{Duration, Instant};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::panels::CameraFeedPanel;
@@ -51,8 +51,10 @@ pub struct FelraxUi {
     pub(super) last_saved_camera: Option<MapCamera>,
     pub(super) pending_camera_restore: Option<MapCamera>,
     pub(super) last_camera_save_at: Instant,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) camera_save_tx: std::sync::mpsc::Sender<MapCamera>,
     pub(super) last_map_dpi: f32,
-    pub(super) last_plugin_refresh_at: Instant,
+    pub(super) last_ui_perf_log_at: Instant,
     pub(super) last_memory_log_at: Instant,
     pub(super) last_invite_poll_at: Instant,
     pub(super) manual_location_placement: bool,
@@ -94,7 +96,10 @@ impl FelraxUi {
                 .send_viewport_cmd(eframe::egui::ViewportCommand::Close);
             return;
         }
+        let frame_started_at = Instant::now();
+        let maintenance_started_at = Instant::now();
         self.run_maintenance(ui.ctx());
+        let maintenance_ms = maintenance_started_at.elapsed().as_millis();
 
         let dispatcher = self.runtime.dispatcher();
         let map_state_handle = self.runtime.map_state();
@@ -168,10 +173,15 @@ impl FelraxUi {
             self.add_map_flow = AddMapFlow::Radial;
         }
 
+        let mut map_widget_ms = 0_u128;
+        let mut overlays_ms = 0_u128;
         CentralPanel::default()
             .frame(get_main_frame())
             .show_inside(ui, |ui| {
+                let map_started_at = Instant::now();
                 self.show_map(ui);
+                map_widget_ms = map_started_at.elapsed().as_millis();
+                let overlays_started_at = Instant::now();
                 self.restore_saved_camera();
                 if show_map_grid {
                     self.paint_map_grid(ui);
@@ -189,14 +199,32 @@ impl FelraxUi {
                 if !self.embedded_host {
                     self.show_panels(ui);
                 }
+                overlays_ms = overlays_started_at.elapsed().as_millis();
             });
 
+        let toast_started_at = Instant::now();
         for action in self.toasts.show(ui) {
             if matches!(action, ToastAction::OpenGroups) {
                 self.menu_state.write().open_panel(Panel::Groups);
             }
         }
+        let toast_ms = toast_started_at.elapsed().as_millis();
+        let persist_started_at = Instant::now();
         self.persist_map_camera(false);
+        let persist_ms = persist_started_at.elapsed().as_millis();
+        let total_ms = frame_started_at.elapsed().as_millis();
+        if total_ms >= 50 && self.last_ui_perf_log_at.elapsed() >= Duration::from_secs(5) {
+            log::warn!(
+                "Felrax UI frame breakdown maintenance_ms={} map_ms={} overlays_ms={} toast_ms={} camera_persist_ms={} total_ms={}",
+                maintenance_ms,
+                map_widget_ms,
+                overlays_ms,
+                toast_ms,
+                persist_ms,
+                total_ms
+            );
+            self.last_ui_perf_log_at = Instant::now();
+        }
     }
 
     pub fn show_ui_with_top_inset(&mut self, ui: &mut Ui, top_inset: f32) {

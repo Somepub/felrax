@@ -30,7 +30,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-use web_time::Duration;
+use web_time::{Duration, Instant};
 
 const EVENT_ROW_HEIGHT: f32 = 64.0;
 const HISTORY_BURST_WINDOW_MS: u64 = 2_000;
@@ -111,9 +111,9 @@ pub struct NetworkMonitorPanel {
     kind_filter: Mutex<KindFilter>,
     source_filter: Mutex<SourceFilter>,
     paused: Mutex<bool>,
-    paused_snapshot: Mutex<Option<NetworkMonitorSnapshot>>,
+    paused_snapshot: Mutex<Option<Arc<NetworkMonitorSnapshot>>>,
     open_bursts: Mutex<BTreeSet<u64>>,
-    frame_snapshot: Mutex<Option<(u64, NetworkMonitorSnapshot)>>,
+    frame_snapshot: Mutex<Option<(Instant, Arc<NetworkMonitorSnapshot>)>>,
     chrome_visible: Mutex<bool>,
     page: Mutex<usize>,
     scroll_target: Mutex<Option<ScrollTarget>>,
@@ -152,7 +152,7 @@ impl NetworkMonitorPanel {
         }
 
         ui.ctx().request_repaint_after(Duration::from_millis(250));
-        let live_snapshot = self.live_snapshot(ui);
+        let live_snapshot = self.live_snapshot();
         let paused = *self.paused.lock();
         let snapshot = if paused {
             self.paused_snapshot
@@ -254,19 +254,18 @@ impl NetworkMonitorPanel {
         }
     }
 
-    fn live_snapshot(&self, ui: &Ui) -> NetworkMonitorSnapshot {
-        let frame = ui.ctx().cumulative_frame_nr();
+    fn live_snapshot(&self) -> Arc<NetworkMonitorSnapshot> {
         let mut cached = self.frame_snapshot.lock();
         if cached
             .as_ref()
-            .is_none_or(|(cached_frame, _)| *cached_frame != frame)
+            .is_none_or(|(captured_at, _)| captured_at.elapsed() >= Duration::from_millis(100))
         {
-            *cached = Some((frame, self.monitor.snapshot()));
+            *cached = Some((Instant::now(), Arc::new(self.monitor.snapshot())));
         }
         cached
             .as_ref()
             .map(|(_, snapshot)| snapshot.clone())
-            .unwrap_or_default()
+            .unwrap_or_else(|| Arc::new(NetworkMonitorSnapshot::default()))
     }
 
     fn show_body(
@@ -915,10 +914,10 @@ fn show_event_row(
         meta_left = self_badge.right() + S6;
     }
     let meta = format!(
-        "{} → {} · {} · {}{}",
+        "{} → {} · env {} · {}{}",
         source_label(event),
         destination_label(event),
-        format_bytes(event.envelope_bytes as u64),
+        format_exact_size(event.envelope_bytes),
         group,
         match &event.status {
             NetworkEventStatus::Discarded { reason } => format!(" · discarded: {reason}"),
@@ -973,8 +972,8 @@ fn show_event_detail(
                     ui.label(
                         RichText::new(format!(
                             "{} payload · {} envelope",
-                            format_bytes(event.payload_bytes as u64),
-                            format_bytes(event.envelope_bytes as u64)
+                            format_exact_size(event.payload_bytes),
+                            format_exact_size(event.envelope_bytes)
                         ))
                         .monospace()
                         .size(F9)
@@ -1256,6 +1255,7 @@ fn detail_title(event: &NetworkEvent) -> &'static str {
         "app/picture/send" => "Picture",
         "app/feature/move" => "Feature move",
         "discovery/invite" => "Group invite",
+        "discovery/roster-sync" => "Group roster sync",
         "discovery/presence" => "Group presence",
         "discovery/announcement" => "Device announcement",
         "discovery/invite-decision" => "Invite decision",
@@ -1520,6 +1520,10 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
+fn format_exact_size(bytes: usize) -> String {
+    format!("{} ({} B)", format_bytes(bytes as u64), bytes)
+}
+
 fn page_range(total: usize, page: usize) -> (usize, usize, usize) {
     let latest_start = total.saturating_sub(PAGE_SIZE);
     let max_page = latest_start.div_ceil(PAGE_SIZE);
@@ -1538,5 +1542,10 @@ mod tests {
         assert_eq!(page_range(139, 1), (0, 120, 1));
         assert_eq!(page_range(240, 0), (120, 240, 1));
         assert_eq!(page_range(240, 1), (0, 120, 1));
+    }
+
+    #[test]
+    fn monitor_size_label_keeps_the_exact_byte_count() {
+        assert_eq!(format_exact_size(2_970), "2.9 KiB (2970 B)");
     }
 }

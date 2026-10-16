@@ -39,8 +39,8 @@ impl DraftPointRenderer {
         }
 
         let preview_layer = layers.ensure_preview_layer(map);
-        let radius_px = MapSymbolSize::DraftPointRadius.physical_pixels(map);
-        let outline_px = MapSymbolSize::DraftPointOutline.physical_pixels(map);
+        let radius_px = MapSymbolSize::DraftPointRadius.render_pixels(map);
+        let outline_px = MapSymbolSize::DraftPointOutline.render_pixels(map);
 
         #[cfg(feature = "milgraphics")]
         let graphic_entry = _draft_sidc.and_then(|sidc| build_draft_milgraphic(map, &points, sidc));

@@ -47,6 +47,28 @@ pub fn embedded_map_render_scale() -> f32 {
     }
 }
 
+pub fn map_render_target_scale() -> f32 {
+    #[cfg(target_os = "android")]
+    {
+        EMBEDDED_MAP_RENDER_SCALE
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        1.0
+    }
+}
+
+pub fn map_drawing_stroke_scale() -> f32 {
+    #[cfg(target_os = "android")]
+    {
+        0.5
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        1.0
+    }
+}
+
 pub fn set_embedded_host(embedded: bool) {
     EMBEDDED_HOST.store(embedded as u8, Ordering::Relaxed);
 }

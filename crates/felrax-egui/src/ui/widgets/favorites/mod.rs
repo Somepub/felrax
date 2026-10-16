@@ -16,7 +16,10 @@ use eframe::egui::{
     TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2,
 };
 use felrax_core::{
-    map::{MarkerLabelSize, MarkerMode, MarkerStateHandle, rasterize_symbol_rgba_contained},
+    map::{
+        MapSymbolSize, MarkerLabelSize, MarkerMode, MarkerStateHandle,
+        rasterize_symbol_rgba_contained,
+    },
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, MilSymbolTextState},
 };
 use preview::*;
@@ -282,6 +285,7 @@ impl FavoritesWidget {
                                 label,
                                 label_rgba,
                                 label_size,
+                                size_points,
                                 rgba,
                             } => {
                                 let mut meta = marker_meta.write();
@@ -295,6 +299,8 @@ impl FavoritesWidget {
                                     });
                                 meta.phosphor_label_size =
                                     MarkerLabelSize::from_wire_value(label_size);
+                                meta.phosphor_icon_size_points =
+                                    MapSymbolSize::resolve_phosphor_icon_size_points(size_points);
                                 meta.style.color = Color32::from_rgba_unmultiplied(
                                     rgba[0], rgba[1], rgba[2], rgba[3],
                                 );

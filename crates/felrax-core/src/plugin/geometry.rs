@@ -8,7 +8,7 @@ use crate::{
         Text, feature,
     },
     group::display_group_id,
-    map::{MapObjectInfo, MapObjectPayload},
+    map::{MapObjectInfo, MapObjectPayload, MapSymbolSize},
 };
 
 pub(super) fn same_object_content(left: &PluginMapObject, right: &PluginMapObject) -> bool {
@@ -116,11 +116,13 @@ impl PluginFeature {
                 label,
                 label_color,
                 label_size,
+                size_points,
             } => feature::Geom::PhosphorIcon(PhosphorIcon {
                 name: name.clone(),
                 label: label.clone(),
                 label_rgba: label_color.map(Rgba::from),
                 label_size: *label_size,
+                size_points: MapSymbolSize::resolve_phosphor_icon_size_points(*size_points),
             }),
         };
         Ok(Feature {
@@ -163,6 +165,7 @@ impl PluginFeature {
                 label: value.label.clone(),
                 label_color: value.label_rgba.as_ref().map(PluginColor::from),
                 label_size: value.label_size,
+                size_points: MapSymbolSize::resolve_phosphor_icon_size_points(value.size_points),
             },
         };
         Ok(Self {

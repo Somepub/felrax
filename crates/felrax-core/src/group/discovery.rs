@@ -38,6 +38,7 @@ pub(crate) use presence::{
     decode_presence_group_ids, group_presence_packets, member_fingerprint,
     observe_remote_announcement, verify_group_presence,
 };
+pub(crate) use service::RosterRevisionStatus;
 pub use service::{DiscoveryService, DiscoveryServiceHandle};
 use service::{ResolvedInvite, active_service};
 

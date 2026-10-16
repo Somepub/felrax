@@ -12,6 +12,12 @@ use galileo::Map;
 
 pub struct ScaleBar;
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ScaleBarSnapshot {
+    meters: f64,
+    zoom: i32,
+}
+
 #[derive(Clone, Copy)]
 struct ZoomCache {
     resolution_bits: u64,
@@ -20,18 +26,8 @@ struct ZoomCache {
 }
 
 impl ScaleBar {
-    pub fn show(ui: &mut Ui, map: &Map, panel_open: bool) {
-        let (_, bottom, left, _) = safe_insets();
-        let margins = MapWidget::Scale.margins(ui.ctx());
-        let theme = UiTheme::tactical_dark();
-        let content = ui.ctx().content_rect();
+    pub(crate) fn snapshot(ui: &mut Ui, map: &Map) -> ScaleBarSnapshot {
         let compact = ui_profile::compact_ui();
-        let portrait_panel = panel_open && content.height() > content.width();
-        let panel_bottom = if portrait_panel {
-            content.height() * default_portrait_height_fraction()
-        } else {
-            0.0
-        };
         let width = if compact { 96.0 } else { 140.0 };
         let horizontal_padding = if compact { 8.0 } else { 12.0 };
 
@@ -88,14 +84,33 @@ impl ScaleBar {
                 zoom
             });
 
-        let text = if meters >= 1000.0 {
-            format!("{:.2} km · z{}", meters / 1000.0, z)
+        ScaleBarSnapshot { meters, zoom: z }
+    }
+
+    pub(crate) fn show_snapshot(ui: &mut Ui, snapshot: ScaleBarSnapshot, panel_open: bool) {
+        let (_, bottom, left, _) = safe_insets();
+        let margins = MapWidget::Scale.margins(ui.ctx());
+        let theme = UiTheme::tactical_dark();
+        let content = ui.ctx().content_rect();
+        let compact = ui_profile::compact_ui();
+        let portrait_panel = panel_open && content.height() > content.width();
+        let panel_bottom = if portrait_panel {
+            content.height() * default_portrait_height_fraction()
         } else {
-            format!("{:.0} m · z{}", meters, z)
+            0.0
+        };
+        let width = if compact { 96.0 } else { 140.0 };
+        let horizontal_padding = if compact { 8.0 } else { 12.0 };
+
+        let text = if snapshot.meters >= 1000.0 {
+            format!("{:.2} km · z{}", snapshot.meters / 1000.0, snapshot.zoom)
+        } else {
+            format!("{:.0} m · z{}", snapshot.meters, snapshot.zoom)
         };
 
         Area::new(Id::new("scale_bar"))
             .order(Order::Foreground)
+            .fade_in(false)
             .anchor(
                 Align2::LEFT_BOTTOM,
                 [

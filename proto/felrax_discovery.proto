@@ -21,6 +21,7 @@ enum GroupEventType {
   GROUP_MEMBER_LEFT = 2;
   GROUP_DELETED = 3;
   GROUP_MEMBER_REMOVED = 4;
+  GROUP_ROSTER_REQUEST = 5;
 }
 
 message GroupEvent {
@@ -58,6 +59,10 @@ message GroupInvite {
   repeated StaticGroupKeyPackage static_key_packages = 11;
   bool roster_sync = 12;
   repeated felrax_message.GroupAuditEntry audit_log = 13;
+  bool full_roster = 14;
+  repeated string removed_device_ids = 15;
+  bytes roster_epoch = 16;
+  uint64 roster_revision = 17;
 }
 
 message StaticGroupKeyPackage {
