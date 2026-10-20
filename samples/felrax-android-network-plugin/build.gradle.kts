@@ -3,4 +3,4 @@ plugins {
     id("org.jetbrains.kotlin.android") version "2.3.0" apply false
 }
 
-version = "0.1.0-beta10"
+version = "0.1.0-beta11"
