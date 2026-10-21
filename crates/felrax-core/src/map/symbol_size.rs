@@ -2,6 +2,9 @@ use crate::ui_profile::{embedded_map_render_scale, map_render_target_scale};
 use galileo::Map;
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+use crate::ui_profile::EMBEDDED_MAP_RENDER_SCALE;
+
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 const DESKTOP_MAP_SYMBOL_SCALE: f32 = 1.2;
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 const DESKTOP_MAP_SYMBOL_SCALE: f32 = 1.0;
@@ -52,10 +55,13 @@ impl MapSymbolSize {
 
     pub fn render_points(self) -> f32 {
         let render_scale = match self {
-            Self::GpsMarker
-            | Self::FeatureStroke
-            | Self::DraftPointRadius
-            | Self::DraftPointOutline => embedded_map_render_scale(),
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            Self::GpsMarker => EMBEDDED_MAP_RENDER_SCALE,
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+            Self::GpsMarker => embedded_map_render_scale(),
+            Self::FeatureStroke | Self::DraftPointRadius | Self::DraftPointOutline => {
+                embedded_map_render_scale()
+            }
             _ => map_render_target_scale(),
         };
         self.display_points() * render_scale
