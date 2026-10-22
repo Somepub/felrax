@@ -10,6 +10,7 @@ import android.hardware.camera2.params.OutputConfiguration
 import android.hardware.camera2.params.SessionConfiguration
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
@@ -18,7 +19,7 @@ import android.util.Log
 import java.net.DatagramPacket
 import java.net.InetAddress
 import java.net.MulticastSocket
-import java.util.Random
+import java.security.SecureRandom
 import java.util.concurrent.Executor
 
 object CameraSender {
@@ -30,19 +31,20 @@ object CameraSender {
     private const val LOG_INTERVAL_MS = 5_000L
     private const val RTP_CLOCK = 90_000L
     private const val MAX_PAYLOAD = 1200
-    const val MULTICAST_GROUP = "239.1.1.100"
     const val RTP_PORT = 5004
     private const val WAKE_LOCK_TIMEOUT_MS = 10L * 60 * 1000L
     private const val WAKE_LOCK_RENEW_INTERVAL_MS = 5L * 60 * 1000L
+    private const val IROH_OFFER_RENEW_INTERVAL_MS = 15_000L
 
     private var thread: HandlerThread? = null
     private var session: StreamingSession? = null
     private var encodeThread: Thread? = null
-    private var codec: MediaCodec? = null
+    @Volatile private var codec: MediaCodec? = null
     private var inputSurface: android.view.Surface? = null
     @Volatile var running = false
     private var wakeLock: PowerManager.WakeLock? = null
     private val wakeLockHandler = Handler(Looper.getMainLooper())
+    private val offerHandler = Handler(Looper.getMainLooper())
     private val renewWakeLock = object : Runnable {
         override fun run() {
             if (!running) return
@@ -52,15 +54,31 @@ object CameraSender {
     }
     private var cfg: CameraConfig? = null
     private var mode: Mode = Mode.IROH
-    private var spsNal: ByteArray? = null
-    private var ppsNal: ByteArray? = null
+    @Volatile private var captureGeneration = 0L
+    @Volatile private var spsNal: ByteArray? = null
+    @Volatile private var ppsNal: ByteArray? = null
 
     private var socket: MulticastSocket? = null
     private var multicastLock: WifiManager.MulticastLock? = null
     private var seqNum = 0
     private var rtpTs = 0L
-    private val ssrc = Random().nextInt()
-    private val inetGroup = InetAddress.getByName(MULTICAST_GROUP)
+    private val ssrc = SecureRandom().nextInt()
+    private var inetGroup: InetAddress? = null
+    private var rtpPort = RTP_PORT
+    @Volatile private var activeIrohUid: String? = null
+    @Volatile private var activeIrohOffer: String? = null
+
+    private val renewIrohOffer = object : Runnable {
+        override fun run() {
+            if (!running || mode != Mode.IROH) return
+            val uid = activeIrohUid
+            val offer = activeIrohOffer
+            if (uid != null && offer != null && nodeStarted) {
+                CameraCapture.sendCameraSignal(0, uid, "", offer)
+                offerHandler.postDelayed(this, IROH_OFFER_RENEW_INTERVAL_MS)
+            }
+        }
+    }
 
     @Volatile var nodeStarted = false
 
@@ -77,40 +95,63 @@ object CameraSender {
     @JvmStatic external fun pushPreviewNal(nal: ByteArray)
     @JvmStatic external fun storeDecoderClass(cls: Class<*>)
 
-    fun start(context: Context, streamMode: Mode, uid: String = "") {
+    @Synchronized
+    fun start(
+        context: Context,
+        streamMode: Mode,
+        uid: String = "",
+        multicastGroup: String = "",
+        port: Int = RTP_PORT,
+    ) {
         if (running) return
         if (context.checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-            Log.w(TAG, "Camera start skipped; CAMERA permission is not granted")
-            return
+            throw SecurityException("Camera permission is not granted")
         }
         mode = streamMode
         running = true
-        cfg = CameraConfig.load()
-        val c = cfg!!
-        Log.i(TAG, "Starting $mode: ${c.width}x${c.height} @${c.fps}fps ${c.bitrate/1000}kbps")
+        val generation = ++captureGeneration
+        try {
+            cfg = CameraConfig.load()
+            val cameraConfig = cfg ?: throw IllegalStateException("Camera configuration is unavailable")
+            Log.i(TAG, "Starting $mode: ${cameraConfig.width}x${cameraConfig.height} @${cameraConfig.fps}fps ${cameraConfig.bitrate / 1000}kbps")
 
-        if (mode == Mode.RTP_UDP) {
-            setupMulticast(context)
-        } else {
-            announce(c, uid)
+            if (mode == Mode.RTP_UDP) {
+                inetGroup = InetAddress.getByName(multicastGroup)
+                rtpPort = port.coerceIn(1024, 65_535)
+                setupMulticast(context)
+            } else if (!announce(uid)) {
+                throw IllegalStateException("Iroh endpoint startup failed")
+            }
+            acquireWakeLock(context)
+            setupEncoder(cameraConfig)
+            setupCamera(context, cameraConfig, generation)
+        } catch (error: Throwable) {
+            Log.e(TAG, "Camera startup failed", error)
+            stop()
+            throw error
         }
-        acquireWakeLock(context)
-        setupEncoder(c)
-        setupCamera(context, c)
     }
 
+    @Synchronized
     fun stop() {
+        captureGeneration++
         running = false
         spsNal = null; ppsNal = null
         wakeLockHandler.removeCallbacks(renewWakeLock)
+        offerHandler.removeCallbacks(renewIrohOffer)
+        activeIrohUid = null
+        activeIrohOffer = null
         safely { wakeLock?.release() }; wakeLock = null
-        val s = session; val t = thread
+        val s = session; val t = thread; val c = codec; val surface = inputSurface; val encoder = encodeThread
         session = null; thread = null
+        codec = null; inputSurface = null; encodeThread = null
 
         s?.let { safely { it.captureSession.stopRepeating() } }
         s?.let { safely { it.captureSession.close() } }
         s?.let { safely { it.camera.close() } }
         s?.let { safely { it.codec.stop(); it.codec.release() } }
+        if (s == null) c?.let { safely { it.stop(); it.release() } }
+        surface?.let { safely { it.release() } }
 
         if (mode == Mode.RTP_UDP) {
             safely { socket?.close() }; socket = null
@@ -121,17 +162,28 @@ object CameraSender {
         }
 
         t?.quitSafely()
+        if (encoder != null && encoder !== Thread.currentThread()) {
+            safely { encoder.join(500) }
+        }
+        cfg = null
+        inetGroup = null
         Log.i(TAG, "Camera sender ($mode) stopped")
     }
 
-    private fun announce(cfg: CameraConfig, uid: String) {
+    private fun announce(uid: String): Boolean {
         val addrBytes = startNode() ?: run {
-            Log.e(TAG, "node start failed"); running = false; return
+            Log.e(TAG, "node start failed")
+            return false
         }
         nodeStarted = true
         Log.i(TAG, "iroh node started, addr=${addrBytes.size} bytes")
         val encoded = android.util.Base64.encodeToString(addrBytes, android.util.Base64.NO_WRAP)
-        CameraCapture.sendWebRtcSignal(0, uid, "", encoded)
+        activeIrohUid = uid
+        activeIrohOffer = encoded
+        CameraCapture.sendCameraSignal(0, uid, "", encoded)
+        offerHandler.removeCallbacks(renewIrohOffer)
+        offerHandler.postDelayed(renewIrohOffer, IROH_OFFER_RENEW_INTERVAL_MS)
+        return true
     }
 
     private fun setupMulticast(context: Context) {
@@ -142,12 +194,12 @@ object CameraSender {
                 it.acquire()
             }
         }
-        safely { socket = MulticastSocket().also {
+        socket = MulticastSocket().also {
             it.timeToLive = 4
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 it.setOption(java.net.StandardSocketOptions.IP_MULTICAST_LOOP, true)
             }
-        } }
+        }
     }
 
     private fun acquireWakeLock(context: Context) {
@@ -167,14 +219,22 @@ object CameraSender {
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, cfg.iFrameInterval)
         }
         val c = MediaCodec.createEncoderByType("video/avc")
-        c.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        inputSurface = c.createInputSurface()
-        c.start()
-        encodeThread = Thread(::encodeLoop).also { it.name = "cam-encode"; it.start() }
         codec = c
+        try {
+            c.configure(fmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            inputSurface = c.createInputSurface()
+            c.start()
+            encodeThread = Thread(::encodeLoop, "cam-encode").also { it.start() }
+        } catch (error: Throwable) {
+            codec = null
+            inputSurface?.let { safely { it.release() } }
+            inputSurface = null
+            safely { c.release() }
+            throw error
+        }
     }
 
-    private fun setupCamera(context: Context, cfg: CameraConfig) {
+    private fun setupCamera(context: Context, cfg: CameraConfig, generation: Long) {
         val t = HandlerThread("cam-capture").also { it.start() }
         thread = t; val handler = Handler(t.looper)
         val surface = inputSurface!!
@@ -184,7 +244,8 @@ object CameraSender {
         val mgr = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
         val camId = mgr.cameraIdList.firstOrNull { id ->
             mgr.getCameraCharacteristics(id).get(CameraCharacteristics.LENS_FACING) == facing
-        } ?: mgr.cameraIdList.first()
+        } ?: mgr.cameraIdList.firstOrNull()
+            ?: throw IllegalStateException("No camera device is available")
 
         val chars = mgr.getCameraCharacteristics(camId)
         val fpsRanges = chars.get(CameraCharacteristics.CONTROL_AE_AVAILABLE_TARGET_FPS_RANGES)
@@ -199,27 +260,37 @@ object CameraSender {
 
         if (context.checkSelfPermission(android.Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             Log.w(TAG, "Camera permission was revoked before opening camera $camId")
-            running = false
+            CameraCapture.stop()
             return
         }
 
-        safely {
-            mgr.openCamera(camId, object : CameraDevice.StateCallback() {
+        mgr.openCamera(camId, object : CameraDevice.StateCallback() {
                 override fun onOpened(camera: CameraDevice) {
+                    if (!isCurrentCapture(generation)) {
+                        camera.close()
+                        return
+                    }
                     val stateCallback = object : CameraCaptureSession.StateCallback() {
                         override fun onConfigured(s: CameraCaptureSession) {
-                            session = StreamingSession(camera, s, cdc)
-                            val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
-                                addTarget(surface)
-                                set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestRange)
-                            }.build()
-                            s.setRepeatingRequest(req, null, handler)
-                            Log.i(TAG, "$mode stream started")
+                            synchronized(this@CameraSender) {
+                                if (!isCurrentCapture(generation)) {
+                                    s.close()
+                                    camera.close()
+                                    return
+                                }
+                                session = StreamingSession(camera, s, cdc)
+                                val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_RECORD).apply {
+                                    addTarget(surface)
+                                    set(CaptureRequest.CONTROL_AE_TARGET_FPS_RANGE, bestRange)
+                                }.build()
+                                s.setRepeatingRequest(req, null, handler)
+                                Log.i(TAG, "$mode stream started")
+                            }
                         }
 
                         override fun onConfigureFailed(s: CameraCaptureSession) {
                             Log.e(TAG, "configure failed")
-                            running = false
+                            CameraCapture.stop()
                         }
                     }
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -235,11 +306,13 @@ object CameraSender {
                         createLegacyCaptureSession(camera, surface, stateCallback, handler)
                     }
                 }
-                override fun onDisconnected(c: CameraDevice) { c.close(); running = false }
-                override fun onError(c: CameraDevice, e: Int) { c.close(); running = false }
+                override fun onDisconnected(c: CameraDevice) { c.close(); CameraCapture.stop() }
+                override fun onError(c: CameraDevice, e: Int) { c.close(); CameraCapture.stop() }
             }, handler)
-        }
     }
+
+    private fun isCurrentCapture(generation: Long): Boolean =
+        running && captureGeneration == generation
 
     @Suppress("DEPRECATION")
     private fun createLegacyCaptureSession(
@@ -261,12 +334,20 @@ object CameraSender {
             try {
                 val cdc = codec ?: break
                 val idx = cdc.dequeueOutputBuffer(info, ENCODE_TIMEOUT_US)
-                if (idx < 0) {
-                    if (mode == Mode.IROH && ++stallCount > 300) {
-                        Log.w(TAG, "encode stalled: $stallCount attempts, $frameCount frames")
-                        stallCount = 0
+                when (idx) {
+                    MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                        if (mode == Mode.IROH && ++stallCount > 300) {
+                            Log.w(TAG, "encode stalled: $stallCount attempts, $frameCount frames")
+                            stallCount = 0
+                        }
+                        continue
                     }
-                    continue
+                    MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        updateCodecConfig(cdc.outputFormat)
+                        continue
+                    }
+                    MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED -> continue
+                    else -> if (idx < 0) continue
                 }
                 stallCount = 0; frameCount++
                 val now = System.currentTimeMillis()
@@ -274,9 +355,19 @@ object CameraSender {
                     Log.i(TAG, "encodeLoop: $frameCount frames")
                     lastLog = now
                 }
-                val data = ByteArray(info.size)
-                cdc.getOutputBuffer(idx)!!.get(data)
-                cdc.releaseOutputBuffer(idx, false)
+                val data = try {
+                    if (info.size <= 0) continue
+                    val output = cdc.getOutputBuffer(idx) ?: continue
+                    val view = output.duplicate()
+                    val start = info.offset.coerceAtLeast(0)
+                    val end = (info.offset + info.size).coerceAtMost(view.capacity())
+                    if (start >= end) continue
+                    view.position(start)
+                    view.limit(end)
+                    ByteArray(end - start).also { view.get(it) }
+                } finally {
+                    cdc.releaseOutputBuffer(idx, false)
+                }
 
                 if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
                     H264Utils.extractSpsPps(data, onSps = { spsNal = it }, onPps = { ppsNal = it })
@@ -287,7 +378,7 @@ object CameraSender {
                     spsNal?.let { pushPreviewNal(it); sendNal(it) }
                     ppsNal?.let { pushPreviewNal(it); sendNal(it) }
                 }
-                for (nal in H264Utils.splitAnnexB(data)) {
+                for (nal in H264Utils.splitNals(data)) {
                     pushPreviewNal(nal); sendNal(nal)
                 }
                 if (mode == Mode.RTP_UDP) {
@@ -298,6 +389,33 @@ object CameraSender {
                 running = false
             }
         }
+    }
+
+    private fun updateCodecConfig(format: MediaFormat) {
+        val sps = format.getByteBuffer("csd-0")?.let { buffer ->
+            ByteArray(buffer.remaining()).also { buffer.get(it) }
+        }
+        val pps = format.getByteBuffer("csd-1")?.let { buffer ->
+            ByteArray(buffer.remaining()).also { buffer.get(it) }
+        }
+        sps?.let { data -> H264Utils.extractSpsPps(data, onSps = { spsNal = it }, onPps = { ppsNal = it }) }
+        pps?.let { data -> H264Utils.extractSpsPps(data, onSps = { spsNal = it }, onPps = { ppsNal = it }) }
+        if (spsNal == null && sps != null && sps.isNotEmpty() && (sps[0].toInt() and 0x1f) == 7) {
+            spsNal = sps
+        }
+        if (ppsNal == null && pps != null && pps.isNotEmpty() && (pps[0].toInt() and 0x1f) == 8) {
+            ppsNal = pps
+        }
+    }
+
+    @JvmStatic
+    fun requestKeyFrame() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return
+        runCatching {
+            codec?.setParameters(Bundle().apply {
+                putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0)
+            })
+        }.onFailure { error -> Log.w(TAG, "Unable to request key frame", error) }
     }
 
     private fun sendNal(nal: ByteArray) {
@@ -311,11 +429,12 @@ object CameraSender {
 
     private fun sendNalUnit(nal: ByteArray) {
         val sock = socket ?: return
+        val group = inetGroup ?: return
         if (nal.size <= MAX_PAYLOAD) {
             val pkt = ByteArray(12 + nal.size)
             writeRtpHdr(pkt, false)
             nal.copyInto(pkt, 12)
-            sock.send(DatagramPacket(pkt, pkt.size, inetGroup, RTP_PORT))
+            sock.send(DatagramPacket(pkt, pkt.size, group, rtpPort))
             seqNum++
         } else {
             val fuInd = (nal[0].toInt() and 0xE0 or 28).toByte()
@@ -329,7 +448,7 @@ object CameraSender {
                 writeRtpHdr(pkt, last)
                 pkt[12] = fuInd; pkt[13] = fuHdr
                 nal.copyInto(pkt, 14, offset, offset + chunk)
-                sock.send(DatagramPacket(pkt, pkt.size, inetGroup, RTP_PORT))
+                sock.send(DatagramPacket(pkt, pkt.size, group, rtpPort))
                 seqNum++; offset += chunk; first = false
             }
         }

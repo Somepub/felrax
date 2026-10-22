@@ -293,6 +293,7 @@ impl FelraxUi {
             dispatcher.clone(),
             platform.profile_store.clone(),
             menu_state.clone(),
+            map_state_handle.clone(),
         );
 
         let last_map_dpi = 0.0;

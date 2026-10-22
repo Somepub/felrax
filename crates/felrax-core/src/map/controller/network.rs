@@ -468,10 +468,10 @@ impl GroupApplicationReceiver for MapController {
                 self.receive_camera(map, CameraEvent::StreamAnnounce { group_id, stream })
             }
 
-            Some(Cmd::PublishWebrtcSignal(cmd)) => {
+            Some(Cmd::PublishCameraSignal(cmd)) => {
                 let signal = cmd.signal.ok_or(EnvelopeError::InvalidCommand)?;
 
-                self.receive_camera(map, CameraEvent::WebRtcSignal { group_id, signal })
+                self.receive_camera(map, CameraEvent::IrohOffer { group_id, signal })
             }
 
             Some(Cmd::MoveFeature(_)) => {

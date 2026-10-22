@@ -23,7 +23,7 @@ message Command {
     SendChatMessage send_chat_message = 6;
     SendPicture send_picture = 7;
     UpdateStream update_stream = 8;
-    PublishWebRtcSignal publish_webrtc_signal = 9;
+    PublishCameraSignal publish_camera_signal = 9;
     SetGroupMemberRole set_group_member_role = 10;
   }
 }
@@ -189,8 +189,8 @@ message SendChatMessage {
 message UpdateStream {
   StreamAnnounce stream = 1;
 }
-message PublishWebRtcSignal {
-  WebRtcSignal signal = 1;
+message PublishCameraSignal {
+  CameraSignal signal = 1;
 }
 message SendPicture {
   Picture picture = 1;
@@ -203,7 +203,7 @@ message ChatMessage {
 }
 
 enum StreamTransport {
-  WEBRTC = 0;
+  IROH = 0;
   RTP_UDP = 1;
 }
 
@@ -217,15 +217,15 @@ message StreamAnnounce {
   string sender_ip = 7;
 }
 
-message WebRtcSignal {
+message CameraSignal {
   string from_uid = 1;
   string to_uid = 2;
-  WebRtcSignalType type = 3;
+  CameraSignalType type = 3;
   string payload = 4;
   int64 ts_ms = 5;
 }
 
-enum WebRtcSignalType {
+enum CameraSignalType {
   OFFER = 0;
   ANSWER = 1;
   ICE_CANDIDATE = 2;

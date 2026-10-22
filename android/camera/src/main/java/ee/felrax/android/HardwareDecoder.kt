@@ -24,7 +24,7 @@ object HardwareDecoder {
 
     private data class EglCtx(
         val display: EGLDisplay,
-        val surface: EGLSurface,
+        var surface: EGLSurface,
         val surfaceTexture: SurfaceTexture,
         val context: EGLContext,
         val texName: Int,
@@ -138,6 +138,8 @@ object HardwareDecoder {
             s.codec.releaseOutputBuffer(idx, true)
             s.egl.surfaceTexture.updateTexImage()
             s.egl.surfaceTexture.getTransformMatrix(transformMatrix)
+            val oldWidth = s.width
+            val oldHeight = s.height
             try {
                 val out = s.codec.outputFormat
                 if (out.containsKey(MediaFormat.KEY_WIDTH)) {
@@ -145,15 +147,26 @@ object HardwareDecoder {
                     s.height = out.getInteger(MediaFormat.KEY_HEIGHT)
                 }
             } catch (_: Exception) {}
+            if (s.width <= 0 || s.height <= 0 || s.width > 1920 || s.height > 1080) {
+                EGL14.eglMakeCurrent(
+                    s.egl.display,
+                    EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_SURFACE,
+                    EGL14.EGL_NO_CONTEXT,
+                )
+                return null
+            }
+            if (s.width != oldWidth || s.height != oldHeight) {
+                s.egl.surfaceTexture.setDefaultBufferSize(s.width, s.height)
+                if (!resizePbuffer(s.egl, s.width, s.height)) return null
+            }
             val rgba = renderFrame(s.egl, s.width, s.height)
             EGL14.eglMakeCurrent(s.egl.display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
             if (rgba == null) return null
-            val rw = (s.width + 1) / 2
-            val rh = (s.height + 1) / 2
             val result = ByteArray(8 + rgba.size)
             val buf = ByteBuffer.wrap(result)
-            buf.putInt(rw)
-            buf.putInt(rh)
+            buf.putInt(s.width)
+            buf.putInt(s.height)
             System.arraycopy(rgba, 0, result, 8, rgba.size)
             return result
         } catch (e: Exception) {
@@ -178,9 +191,7 @@ object HardwareDecoder {
             quadVbo = createQuad()
         }
 
-        val rw = (width + 1) / 2
-        val rh = (height + 1) / 2
-        GLES20.glViewport(0, 0, rw, rh)
+        GLES20.glViewport(0, 0, width, height)
         GLES20.glClearColor(0f, 0f, 0f, 1f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         GLES20.glUseProgram(shaderProgram)
@@ -203,12 +214,34 @@ object HardwareDecoder {
         GLES20.glDisableVertexAttribArray(aPos)
         GLES20.glDisableVertexAttribArray(aTex)
 
-        val buf = ByteBuffer.allocateDirect(rw * rh * 4).order(ByteOrder.nativeOrder())
-        GLES20.glReadPixels(0, 0, rw, rh, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
+        val buf = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
+        GLES20.glReadPixels(0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buf)
         val rgba = ByteArray(buf.remaining())
         buf.get(rgba)
 
         return rgba
+    }
+
+    private fun resizePbuffer(egl: EglCtx, width: Int, height: Int): Boolean {
+        val attrs = intArrayOf(
+            EGL14.EGL_WIDTH, width,
+            EGL14.EGL_HEIGHT, height,
+            EGL14.EGL_NONE,
+        )
+        val replacement = EGL14.eglCreatePbufferSurface(egl.display, sharedConfig, attrs, 0)
+        if (replacement == null || replacement == EGL14.EGL_NO_SURFACE) {
+            Log.w(TAG, "Unable to resize decoder surface to ${width}x$height")
+            return false
+        }
+        val previous = egl.surface
+        egl.surface = replacement
+        val current = EGL14.eglMakeCurrent(egl.display, replacement, replacement, egl.context)
+        EGL14.eglDestroySurface(egl.display, previous)
+        if (!current) {
+            Log.w(TAG, "Unable to activate resized decoder surface")
+            return false
+        }
+        return true
     }
 
     private fun buildShader(): Int {
