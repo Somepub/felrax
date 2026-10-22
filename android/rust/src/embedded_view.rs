@@ -38,6 +38,7 @@ enum Command {
         y: f32,
         queued_at: Instant,
     },
+    TrimMemory(bool),
     Repaint(Instant),
     Stop,
 }
@@ -634,6 +635,11 @@ impl NativeMapUi {
         };
         self.context.run_ui(input, |root| self.ui.show_ui(root))
     }
+
+    fn trim_memory(&mut self, aggressive: bool) {
+        self.ui.trim_map_memory(aggressive);
+        self.context.request_repaint();
+    }
 }
 
 impl Drop for NativeMapUi {
@@ -921,6 +927,11 @@ fn apply_command(
             }
         }
         Command::Repaint(_) => {}
+        Command::TrimMemory(aggressive) => {
+            if let Some(ui) = ui.as_mut() {
+                ui.trim_memory(aggressive);
+            }
+        }
         Command::Stop => return true,
     }
     false
@@ -1026,6 +1037,12 @@ pub fn touch(value: usize, action: i32, id: i32, x: f32, y: f32) {
             y,
             queued_at: Instant::now(),
         });
+    }
+}
+
+pub fn trim_memory(value: usize, aggressive: bool) {
+    if let Some(handle) = unsafe { handle(value) } {
+        let _ = handle.sender.send(Command::TrimMemory(aggressive));
     }
 }
 
@@ -1153,6 +1170,16 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeTouch(
     y: jni::sys::jfloat,
 ) {
     touch(handle_value as usize, action, id, x, y);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeMemoryTrim(
+    _env: JNIEnv,
+    _view: JObject,
+    handle_value: jni::sys::jlong,
+    aggressive: jni::sys::jboolean,
+) {
+    trim_memory(handle_value as usize, aggressive != 0);
 }
 
 #[unsafe(no_mangle)]

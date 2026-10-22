@@ -2,6 +2,7 @@ package ee.felrax.android
 
 import android.Manifest
 import android.app.NativeActivity
+import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -126,6 +127,20 @@ open class FelraxActivity : NativeActivity() {
         super.onStop()
     }
 
+    override fun onLowMemory() {
+        super.onLowMemory()
+        nativeRequestMemoryTrim(true)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            nativeRequestMemoryTrim(true)
+        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) {
+            nativeRequestMemoryTrim(false)
+        }
+    }
+
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (hasFocus) {
@@ -140,6 +155,7 @@ open class FelraxActivity : NativeActivity() {
     }
 
     private external fun nativeRequestRedraw()
+    private external fun nativeRequestMemoryTrim(aggressive: Boolean)
     private external fun nativeSetRenderingActive(active: Boolean)
     private external fun nativeResetUiState()
 

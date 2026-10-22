@@ -30,6 +30,11 @@ impl FelraxUi {
     pub(crate) fn run_maintenance(&mut self, ctx: &egui::Context) {
         self.apply_pending_tile_changes(ctx);
 
+        let memory_trim = crate::take_memory_trim_request();
+        if memory_trim > 0 {
+            self.map_state.trim_memory(memory_trim > 1);
+        }
+
         self.plugins.refresh_development(&mut self.storage);
 
         // Memory diagnostics are intentionally trace-only. Avoid constructing and refreshing
@@ -39,7 +44,7 @@ impl FelraxUi {
             if log::log_enabled!(log::Level::Trace) {
                 let stats = self.map_state.memory_stats();
                 log::trace!(
-                    "MAP MEMORY rss={} layers={} raster_layers={} tile_states={}/{} tile_images={} decoded_bytes={}/{} active_tile_loads={} displayed_tiles={} gpu_textures={} gpu_live_textures={} gpu_image_bytes={} render_target_bytes={} packed_bundles={} packed_buffer_bytes={}",
+                    "MAP MEMORY rss={} layers={} raster_layers={} tile_states={}/{} tile_images={} decoded_bytes={}/{} active_tile_loads={} displayed_tiles={} tile_gpu_cache_bytes={}/{} gpu_textures={} gpu_live_textures={} gpu_image_bytes={} render_target_bytes={} packed_bundles={} packed_buffer_bytes={}",
                     process_memory_label(),
                     stats.layer_count,
                     stats.raster_layers,
@@ -50,6 +55,8 @@ impl FelraxUi {
                     stats.decoded_image_capacity_bytes,
                     stats.active_tile_loads,
                     stats.displayed_tiles,
+                    stats.rendered_tile_cache_bytes,
+                    stats.rendered_tile_cache_capacity_bytes,
                     stats.gpu_texture_entries,
                     stats.gpu_live_texture_entries,
                     stats.gpu_image_bytes,

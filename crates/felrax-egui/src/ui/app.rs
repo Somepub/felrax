@@ -90,6 +90,10 @@ pub(super) enum AddMapFlow {
 }
 
 impl FelraxUi {
+    pub fn trim_map_memory(&mut self, aggressive: bool) {
+        self.map_state.trim_memory(aggressive);
+    }
+
     pub fn show_ui(&mut self, ui: &mut Ui) {
         if shutdown_requested() {
             ui.ctx()

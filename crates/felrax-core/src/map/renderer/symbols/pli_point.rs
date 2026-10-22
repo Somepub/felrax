@@ -21,12 +21,65 @@ use galileo_types::impls::ClosedContour;
 use parking_lot::Mutex;
 use resvg::usvg::Tree;
 use resvg::{render, usvg};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    borrow::Borrow,
+    collections::{HashMap, VecDeque},
+    hash::Hash,
+    sync::Arc,
+};
 use tiny_skia::{Pixmap, Transform};
 
 const PLI_OUTLINE_COLOR: [u8; 4] = [192, 132, 252, 255];
 const PLI_STALE_OUTLINE_COLOR: [u8; 4] = [210, 210, 210, 235];
 const PLI_SYMBOL_OUTLINE_WIDTH_PX: f32 = 2.5;
+const PLI_LABEL_CACHE_ENTRIES: usize = 512;
+const PLI_SYMBOL_CACHE_ENTRIES: usize = 256;
+
+struct BoundedCache<K, V> {
+    entries: HashMap<K, V>,
+    insertion_order: VecDeque<K>,
+    capacity: usize,
+}
+
+impl<K, V> BoundedCache<K, V>
+where
+    K: Clone + Eq + Hash,
+{
+    fn new(capacity: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            insertion_order: VecDeque::new(),
+            capacity,
+        }
+    }
+
+    fn get<Q>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.entries.get(key)
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        if self.entries.contains_key(&key) {
+            self.entries.insert(key, value);
+            return;
+        }
+        if self.entries.len() >= self.capacity
+            && let Some(oldest) = self.insertion_order.pop_front()
+        {
+            self.entries.remove(&oldest);
+        }
+        self.insertion_order.push_back(key.clone());
+        self.entries.insert(key, value);
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.insertion_order.clear();
+    }
+}
 
 fn pli_outline_color(stale: bool) -> [u8; 4] {
     if stale {
@@ -52,8 +105,8 @@ pub struct PliArrowSymbol {
     icon_size_px: f32,
     label_size_px: f32,
     label_outline_px: f32,
-    label_cache: Mutex<HashMap<String, PliLabelImage>>,
-    symbol_cache: Mutex<HashMap<(PliSymbolAppearance, bool), RasterizedMilSymbol>>,
+    label_cache: Mutex<BoundedCache<String, PliLabelImage>>,
+    symbol_cache: Mutex<BoundedCache<(PliSymbolAppearance, bool), RasterizedMilSymbol>>,
     chat_image: Option<Arc<DecodedImage>>,
 }
 
@@ -81,8 +134,8 @@ impl PliArrowSymbol {
             icon_size_px,
             label_size_px,
             label_outline_px,
-            label_cache: Mutex::new(HashMap::new()),
-            symbol_cache: Mutex::new(HashMap::new()),
+            label_cache: Mutex::new(BoundedCache::new(PLI_LABEL_CACHE_ENTRIES)),
+            symbol_cache: Mutex::new(BoundedCache::new(PLI_SYMBOL_CACHE_ENTRIES)),
             chat_image: rasterize_phosphor_badge(
                 "chat-circle-text",
                 chat_size_px.ceil().max(1.0) as u32,
@@ -162,6 +215,11 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
                 },
             );
         }
+    }
+
+    fn trim_memory(&mut self, _aggressive: bool) {
+        self.label_cache.lock().clear();
+        self.symbol_cache.lock().clear();
     }
 }
 

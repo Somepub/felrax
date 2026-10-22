@@ -87,6 +87,15 @@ pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeRequestRedraw
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeRequestMemoryTrim(
+    _env: ::jni::JNIEnv,
+    _activity: ::jni::objects::JObject,
+    aggressive: jboolean,
+) {
+    felrax_egui::request_memory_trim(aggressive == JNI_TRUE);
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeSetRenderingActive(
     _env: ::jni::JNIEnv,
     _activity: ::jni::objects::JObject,
