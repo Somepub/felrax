@@ -2,6 +2,7 @@ package ee.felrax.android
 
 import android.app.Activity
 import android.content.Context
+import android.content.ComponentCallbacks2
 import android.content.ContextWrapper
 import android.os.Build
 import android.os.Handler
@@ -12,11 +13,12 @@ import android.view.MotionEvent
 import android.view.Surface
 import android.graphics.SurfaceTexture
 import android.view.TextureView
+import android.content.res.Configuration
 
 class FelraxMapView @JvmOverloads constructor(
     context: Context,
     attrs: AttributeSet? = null,
-) : TextureView(context, attrs), TextureView.SurfaceTextureListener {
+) : TextureView(context, attrs), TextureView.SurfaceTextureListener, ComponentCallbacks2 {
     private var nativeHandle = 0L
     private var destroyed = false
     private var surfaceAttached = false
@@ -25,6 +27,7 @@ class FelraxMapView @JvmOverloads constructor(
     private var frameRateRequested = false
     private var attachAttempts = 0
     private var surfaceRecoveryAttempts = 0
+    private var callbacksRegistered = false
     private val retryHandler = Handler(Looper.getMainLooper())
     private val retryRunnable = Runnable { attachSurface() }
     private val pendingMoves = LinkedHashMap<Int, PendingMove>()
@@ -38,6 +41,36 @@ class FelraxMapView @JvmOverloads constructor(
         surfaceTextureListener = this
         isFocusable = true
         isFocusableInTouchMode = true
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (!callbacksRegistered) {
+            context.applicationContext.registerComponentCallbacks(this)
+            callbacksRegistered = true
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        if (callbacksRegistered) {
+            context.applicationContext.unregisterComponentCallbacks(this)
+            callbacksRegistered = false
+        }
+        super.onDetachedFromWindow()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+    override fun onLowMemory() {
+        nativeMemoryTrim(nativeHandle, true)
+    }
+
+    override fun onTrimMemory(level: Int) {
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            nativeMemoryTrim(nativeHandle, true)
+        } else if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_MODERATE) {
+            nativeMemoryTrim(nativeHandle, false)
+        }
     }
 
     override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
@@ -255,6 +288,7 @@ class FelraxMapView @JvmOverloads constructor(
     private external fun nativeSurfaceReady(handle: Long): Boolean
     private external fun nativeSurfaceFailed(handle: Long): Boolean
     private external fun nativeTouch(handle: Long, action: Int, id: Int, x: Float, y: Float)
+    private external fun nativeMemoryTrim(handle: Long, aggressive: Boolean)
     private external fun nativeDestroy(handle: Long)
 
     companion object {
