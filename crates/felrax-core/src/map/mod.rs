@@ -43,7 +43,7 @@ pub use route::{
     RouteHistoryStore, RoutePoint, RoutePointSource, RoutePointStatus, RouteState,
     RouteStateHandle, RouteTrack, route_points_connect, route_points_uncertain,
 };
-pub use state::{MapClickContext, MapStateHandle};
+pub use state::{CameraUiEvent, MapClickContext, MapStateHandle};
 pub use symbol_size::MapSymbolSize;
 use thiserror::Error;
 

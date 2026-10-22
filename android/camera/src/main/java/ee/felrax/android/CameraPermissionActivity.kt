@@ -20,7 +20,7 @@ class CameraPermissionActivity : Activity() {
         if (ContextCompat.checkSelfPermission(this, android.Manifest.permission.CAMERA)
             == PackageManager.PERMISSION_GRANTED
         ) {
-            Log.d(TAG, "CAMERA already granted, finishing")
+            startRequestedStream()
             finish()
             return
         }
@@ -42,10 +42,27 @@ class CameraPermissionActivity : Activity() {
         if (requestCode == REQUEST_CODE) {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
                 Log.i(TAG, "CAMERA permission granted")
+                startRequestedStream()
             } else {
                 Log.w(TAG, "CAMERA permission denied")
             }
         }
         finish()
+    }
+
+    private fun startRequestedStream() {
+        val mode = intent.getStringExtra(CameraStreamingService.EXTRA_MODE)
+            ?.let { runCatching { StreamMode.valueOf(it) }.getOrNull() }
+        if (mode == null) {
+            Log.e(TAG, "Camera permission activity received an invalid stream mode")
+            return
+        }
+        CameraCapture.startService(
+            this,
+            mode,
+            intent.getStringExtra(CameraStreamingService.EXTRA_UID).orEmpty(),
+            intent.getStringExtra(CameraStreamingService.EXTRA_MULTICAST_GROUP).orEmpty(),
+            intent.getIntExtra(CameraStreamingService.EXTRA_PORT, 5004),
+        )
     }
 }
