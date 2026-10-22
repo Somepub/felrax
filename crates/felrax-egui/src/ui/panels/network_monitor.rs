@@ -1232,7 +1232,7 @@ fn event_kind(event: &NetworkEvent) -> EventKind {
         EventKind::Chat
     } else if message_type.starts_with("app/picture/")
         || message_type.starts_with("app/stream/")
-        || message_type.starts_with("app/webrtc/")
+        || message_type.starts_with("app/camera/")
     {
         EventKind::Media
     } else if message_type.starts_with("app/group/") {

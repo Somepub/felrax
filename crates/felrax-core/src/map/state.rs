@@ -1,6 +1,6 @@
 use crate::map;
 use crate::{
-    felrax_message::{Feature, StreamAnnounce, WebRtcSignal},
+    felrax_message::{CameraSignal, Feature, StreamAnnounce},
     group::GroupId,
     map::{
         chat::ChatHandle,
@@ -14,7 +14,7 @@ use crate::{
         GpsStateHandle, LocationReportState, LocationReportStateHandle, LocationStatusHandle,
     },
 };
-use egui::ahash::{HashMap, HashMapExt as _, HashSet};
+use egui::ahash::HashSet;
 use galileo_types::cartesian::Point2;
 use parking_lot::RwLock;
 use std::collections::VecDeque;
@@ -48,6 +48,18 @@ pub type DrawingInProgressHandle = Arc<RwLock<DrawingInProgress>>;
 
 pub type MapStateHandle = Arc<RwLock<MapState>>;
 
+#[derive(Debug, Clone)]
+pub enum CameraUiEvent {
+    Stream {
+        group_id: GroupId,
+        stream: StreamAnnounce,
+    },
+    IrohOffer {
+        group_id: GroupId,
+        signal: CameraSignal,
+    },
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct MapClickContext {
     pub screen_position: Point2,
@@ -68,8 +80,7 @@ pub struct MapState {
     pub current_gps_cached: Arc<AtomicBool>,
     pub location_status: LocationStatusHandle,
     pub location_report: LocationReportStateHandle,
-    pub active_streams: HashMap<(GroupId, String), StreamAnnounce>,
-    pub pending_iroh_signals: Vec<(GroupId, WebRtcSignal)>,
+    pub camera_ui_events: VecDeque<CameraUiEvent>,
     pub selected_features: Arc<RwLock<Vec<String>>>,
     pub selection_screen_position: Arc<RwLock<Option<Point2>>>,
     pub selection_coordinates: Arc<RwLock<Option<(f64, f64)>>>,
@@ -96,8 +107,7 @@ impl MapState {
             current_gps_cached: Arc::new(AtomicBool::new(false)),
             location_status: LocationStatusHandle::default(),
             location_report: Arc::new(RwLock::new(LocationReportState::default())),
-            active_streams: HashMap::new(),
-            pending_iroh_signals: Vec::new(),
+            camera_ui_events: VecDeque::new(),
             selected_features: Arc::new(RwLock::new(Vec::new())),
             selection_screen_position: Arc::new(RwLock::new(None)),
             selection_coordinates: Arc::new(RwLock::new(None)),
@@ -112,6 +122,38 @@ impl MapState {
 }
 
 impl MapState {
+    pub fn queue_camera_ui_event(&mut self, event: CameraUiEvent) {
+        const CAMERA_EVENT_LIMIT: usize = 64;
+
+        match &event {
+            CameraUiEvent::Stream { group_id, stream } => {
+                self.camera_ui_events.retain(|queued| {
+                    !matches!(queued, CameraUiEvent::Stream { group_id: queued_group, stream: queued_stream }
+                        if queued_group == group_id && queued_stream.stream_uid == stream.stream_uid)
+                });
+            }
+            CameraUiEvent::IrohOffer { group_id, signal } => {
+                self.camera_ui_events.retain(|queued| {
+                    !matches!(queued, CameraUiEvent::IrohOffer { group_id: queued_group, signal: queued_signal }
+                        if queued_group == group_id
+                            && queued_signal.from_uid == signal.from_uid
+                            && queued_signal.to_uid == signal.to_uid
+                            && queued_signal.r#type == signal.r#type
+                            && queued_signal.payload == signal.payload)
+                });
+            }
+        }
+
+        if self.camera_ui_events.len() >= CAMERA_EVENT_LIMIT {
+            self.camera_ui_events.pop_front();
+        }
+        self.camera_ui_events.push_back(event);
+    }
+
+    pub fn take_camera_ui_events(&mut self) -> VecDeque<CameraUiEvent> {
+        std::mem::take(&mut self.camera_ui_events)
+    }
+
     pub fn attach_route_history(&mut self, history: RouteHistoryStore) {
         self.route_history = history;
     }

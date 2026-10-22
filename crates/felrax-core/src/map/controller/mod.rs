@@ -19,9 +19,8 @@ use crate::{
     envelope::{EnvelopeBuilder, builder},
     felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{
-        ApplicationContent, ChatMessage, DiscoveryPayload, Feature, GroupMemberRole,
-        GroupMemberStatus, GroupProtocol, Pli, StreamAnnounce, StreamTransport, WebRtcSignal,
-        command::Cmd,
+        ApplicationContent, CameraSignal, ChatMessage, DiscoveryPayload, Feature, GroupMemberRole,
+        GroupMemberStatus, GroupProtocol, Pli, StreamAnnounce, StreamTransport, command::Cmd,
     },
     group::{
         self, GroupId, MemberStatus, discovery, display_group_id,
@@ -103,9 +102,9 @@ pub enum CameraEvent {
         group_id: GroupId,
         stream: StreamAnnounce,
     },
-    WebRtcSignal {
+    IrohOffer {
         group_id: GroupId,
-        signal: WebRtcSignal,
+        signal: CameraSignal,
     },
 }
 

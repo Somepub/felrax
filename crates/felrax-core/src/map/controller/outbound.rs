@@ -327,7 +327,7 @@ impl MapController {
                 transport: transport as i32,
                 stream_url: String::new(),
                 multicast_group: if transport == StreamTransport::RtpUdp {
-                    "239.255.42.99".to_string()
+                    crate::camera::rtp::multicast_group_for(uid)
                 } else {
                     String::new()
                 },
