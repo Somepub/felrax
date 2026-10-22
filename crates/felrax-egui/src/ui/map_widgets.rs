@@ -239,12 +239,14 @@ impl FelraxUi {
             data.insert_temp(widgets_cache_id, widgets_cache);
         });
 
-        if !settings.show_favorites && self.add_map_flow == super::app::AddMapFlow::SidebarPicker {
+        let favorites_visible =
+            settings.show_favorites && self.camera_feed.receive.fullscreen_uid.is_none();
+        if !favorites_visible && self.add_map_flow == super::app::AddMapFlow::SidebarPicker {
             self.add_map_flow = super::app::AddMapFlow::Radial;
         }
         let favorites_selection_mode =
-            settings.show_favorites && self.add_map_flow == super::app::AddMapFlow::SidebarPicker;
-        let sidebar_result = if settings.show_favorites {
+            favorites_visible && self.add_map_flow == super::app::AddMapFlow::SidebarPicker;
+        let sidebar_result = if favorites_visible {
             self.favorites
                 .show(ui, &marker_meta, panel_open, favorites_selection_mode)
         } else {
