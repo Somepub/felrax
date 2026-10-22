@@ -16,7 +16,7 @@ use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::StreamTransport,
     group::{Group, GroupId},
-    map::CameraInput,
+    map::{CameraInput, MapStateHandle},
     profile::ProfileStoreHandle,
 };
 use receive::{RgbaFrame, StreamPanel, decode_loop_software};
@@ -77,7 +77,7 @@ impl RouteMode {
 
     fn transport(self) -> StreamTransport {
         match self {
-            Self::Public => StreamTransport::Webrtc,
+            Self::Public => StreamTransport::Iroh,
             Self::Local => StreamTransport::RtpUdp,
         }
     }
@@ -145,6 +145,7 @@ pub struct CameraPanel {
     dispatcher: DispatcherHandle,
     profile_store: ProfileStoreHandle,
     menu_state: UiStateHandle,
+    map_state: MapStateHandle,
 
     fps: i32,
     width: i32,
@@ -176,12 +177,14 @@ impl CameraPanel {
         dispatcher: DispatcherHandle,
         profile_store: ProfileStoreHandle,
         menu_state: UiStateHandle,
+        map_state: MapStateHandle,
     ) -> Self {
         Self {
             receive: StreamPanel::new(),
             dispatcher,
             profile_store,
             menu_state,
+            map_state,
 
             fps: 30,
             width: 640,
@@ -231,6 +234,21 @@ impl CameraPanel {
         }
 
         changed
+    }
+
+    pub fn should_schedule_video_repaint(&self) -> bool {
+        if !self.menu_state.read().show_camera_feed {
+            return false;
+        }
+
+        match self.tab {
+            CameraTab::Stream => self.preview_frames.is_some(),
+            CameraTab::Watch => self.receive.has_active_viewers(),
+        }
+    }
+
+    pub fn poll_network_events(&mut self) {
+        self.receive.poll_network_events(&self.map_state);
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
@@ -633,13 +651,14 @@ impl CameraPanel {
 
         let device_uid = self.device_uid();
         let nal_rx = felrax_core::camera::start_preview();
-        let (frame_tx, frame_rx) = crossbeam_channel::bounded::<RgbaFrame>(60);
+        let (frame_tx, frame_rx) = crossbeam_channel::bounded::<RgbaFrame>(3);
         let stop = Arc::new(AtomicBool::new(true));
         let uid = format!("preview-{device_uid}");
         let thread_stop = stop.clone();
+        let decoder_frame_rx = frame_rx.clone();
 
         std::thread::spawn(move || {
-            decode_loop_software(nal_rx, frame_tx, &uid, thread_stop);
+            decode_loop_software(nal_rx, frame_tx, decoder_frame_rx, &uid, thread_stop);
         });
 
         self.preview_frames = Some(frame_rx);

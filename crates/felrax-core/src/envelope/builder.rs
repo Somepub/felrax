@@ -1,12 +1,11 @@
 use crate::{
     envelope::{random_message_id, random_object_id},
     felrax_message::{
-        Ack, AddFeature, ApplicationContent, ChatMessage, Command, CompactFeature,
+        Ack, AddFeature, ApplicationContent, CameraSignal, ChatMessage, Command, CompactFeature,
         CompactMilGraphic, CompactPoint, Envelope, Feature, MilGraphic, MoveFeature, PliSymbolKind,
-        PliUpdate, Point, PublishWebRtcSignal, RemoveFeatures, Rgba, SendChatMessage,
+        PliUpdate, Point, PublishCameraSignal, RemoveFeatures, Rgba, SendChatMessage,
         StaticGroupPayload, StreamAnnounce, Style, TransportPayload, UpdateFeature, UpdatePli,
-        UpdateStream, Version, WebRtcSignal, command::Cmd, compact_feature, envelope::Body,
-        feature::Geom,
+        UpdateStream, Version, command::Cmd, compact_feature, envelope::Body, feature::Geom,
     },
     group::{GroupId, UNSET, encode_group_id},
     map::{
@@ -223,17 +222,17 @@ impl EnvelopeBuilder {
         )
     }
 
-    pub fn webrtc_signal_command(
+    pub fn camera_signal_command(
         identity: &Identity,
         group: GroupId,
         sequence: u64,
-        signal: WebRtcSignal,
+        signal: CameraSignal,
     ) -> ApplicationContent {
         Self::command_cmd(
             identity,
             group,
             sequence,
-            Cmd::PublishWebrtcSignal(PublishWebRtcSignal {
+            Cmd::PublishCameraSignal(PublishCameraSignal {
                 signal: Some(signal),
             }),
         )

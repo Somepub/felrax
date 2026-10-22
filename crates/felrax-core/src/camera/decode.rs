@@ -1,9 +1,38 @@
 use crate::camera::RgbaFrame;
-use crossbeam_channel::Sender;
+use crossbeam_channel::{Receiver, Sender};
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use web_time::{Duration, Instant};
+
+const MAX_DECODE_WIDTH: usize = 1920;
+const MAX_DECODE_HEIGHT: usize = 1080;
+const MAX_DECODE_PIXELS: usize = MAX_DECODE_WIDTH * MAX_DECODE_HEIGHT;
+
+fn valid_frame_dimensions(width: usize, height: usize) -> bool {
+    width > 0
+        && height > 0
+        && width <= MAX_DECODE_WIDTH
+        && height <= MAX_DECODE_HEIGHT
+        && width
+            .checked_mul(height)
+            .is_some_and(|pixels| pixels <= MAX_DECODE_PIXELS)
+}
+
+fn send_latest_frame(
+    frame_tx: &Sender<RgbaFrame>,
+    frame_rx: &Receiver<RgbaFrame>,
+    frame: RgbaFrame,
+) {
+    match frame_tx.try_send(frame) {
+        Ok(()) => {}
+        Err(crossbeam_channel::TrySendError::Full(frame)) => {
+            while frame_rx.try_recv().is_ok() {}
+            let _ = frame_tx.try_send(frame);
+        }
+        Err(crossbeam_channel::TrySendError::Disconnected(_)) => {}
+    }
+}
 
 #[derive(Clone)]
 pub struct FfmpegInfo {
@@ -20,8 +49,15 @@ pub fn check_ffmpeg_hw() -> Option<FfmpegInfo> {
         .get_or_init(|| {
             let path = std::env::current_exe()
                 .ok()
-                .and_then(|p| p.parent().map(|d| d.to_path_buf()))
-                .map(|d| d.join("ffmpeg"))
+                .and_then(|p| {
+                    p.parent().map(|d| {
+                        d.join(if cfg!(target_os = "windows") {
+                            "ffmpeg.exe"
+                        } else {
+                            "ffmpeg"
+                        })
+                    })
+                })
                 .filter(|p| p.exists())
                 .unwrap_or_else(|| {
                     let candidates: &[&str] = if cfg!(target_os = "linux") {
@@ -71,6 +107,7 @@ pub fn check_ffmpeg_hw() -> Option<FfmpegInfo> {
 pub fn decode_loop_ffmpeg(
     nal_rx: crossbeam_channel::Receiver<Vec<u8>>,
     frame_tx: Sender<RgbaFrame>,
+    frame_rx: Receiver<RgbaFrame>,
     sender_uid: &str,
     stop: Arc<AtomicBool>,
     ffmpeg_info: &FfmpegInfo,
@@ -132,7 +169,12 @@ pub fn decode_loop_ffmpeg(
                             "[{uid_clone}] FFmpeg feeder: {nal_count} NALs, {total_written} bytes"
                         );
                     }
-                    let nal_data = &nal[4..];
+                    let Some(nal_data) = nal.get(4..) else {
+                        continue;
+                    };
+                    if nal_data.is_empty() {
+                        continue;
+                    }
                     if stdin.write_all(&[0, 0, 0, 1]).is_err() {
                         break;
                     }
@@ -175,11 +217,24 @@ pub fn decode_loop_ffmpeg(
                 height,
                 ..
             }) => {
-                let _ = frame_tx.try_send(RgbaFrame {
-                    width: width as usize,
-                    height: height as usize,
-                    rgba: data,
-                });
+                let width = width as usize;
+                let height = height as usize;
+                if valid_frame_dimensions(width, height)
+                    && width
+                        .checked_mul(height)
+                        .and_then(|pixels| pixels.checked_mul(4))
+                        == Some(data.len())
+                {
+                    send_latest_frame(
+                        &frame_tx,
+                        &frame_rx,
+                        RgbaFrame {
+                            width,
+                            height,
+                            rgba: data,
+                        },
+                    );
+                }
                 frame_count += 1;
                 let now = Instant::now();
                 let elapsed = now.duration_since(last_fps_log).as_secs_f64();
@@ -214,6 +269,7 @@ pub fn decode_loop_ffmpeg(
 pub fn decode_loop_software(
     nal_rx: crossbeam_channel::Receiver<Vec<u8>>,
     frame_tx: Sender<RgbaFrame>,
+    frame_rx: Receiver<RgbaFrame>,
     sender_uid: &str,
     stop: Arc<AtomicBool>,
 ) {
@@ -239,7 +295,9 @@ pub fn decode_loop_software(
         match nal_rx.recv_timeout(Duration::from_millis(50)) {
             Ok(nal) => {
                 nalu_count += 1;
-                let nal_data = &nal[4..];
+                let Some(nal_data) = nal.get(4..) else {
+                    continue;
+                };
                 if nal_data.is_empty() {
                     continue;
                 }
@@ -255,17 +313,29 @@ pub fn decode_loop_software(
                 };
                 match decoder.decode_nal(&unit) {
                     Ok(Some(frame)) => {
-                        if frame_tx.is_full() {
-                            continue;
-                        }
                         let w = frame.width as usize;
                         let h = frame.height as usize;
+                        let chroma_len = (w / 2).checked_mul(h / 2);
+                        if !valid_frame_dimensions(w, h)
+                            || w % 2 != 0
+                            || h % 2 != 0
+                            || frame.y.len() < w.saturating_mul(h)
+                            || chroma_len.is_none_or(|length| {
+                                frame.u.len() < length || frame.v.len() < length
+                            })
+                        {
+                            continue;
+                        }
                         let rgba = yuv_to_rgba(&frame.y, &frame.u, &frame.v, w, h);
-                        let _ = frame_tx.try_send(RgbaFrame {
-                            width: w,
-                            height: h,
-                            rgba,
-                        });
+                        send_latest_frame(
+                            &frame_tx,
+                            &frame_rx,
+                            RgbaFrame {
+                                width: w,
+                                height: h,
+                                rgba,
+                            },
+                        );
                         frame_count += 1;
                         let now = Instant::now();
                         let elapsed = now.duration_since(last_fps_log).as_secs_f64();
@@ -304,9 +374,123 @@ pub fn decode_loop_software(
     );
 }
 
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+pub fn decode_loop_openh264(
+    nal_rx: crossbeam_channel::Receiver<Vec<u8>>,
+    frame_tx: Sender<RgbaFrame>,
+    frame_rx: Receiver<RgbaFrame>,
+    sender_uid: &str,
+    stop: Arc<AtomicBool>,
+) -> bool {
+    use openh264::{
+        OpenH264API,
+        decoder::{Decoder, DecoderConfig, Flush},
+        formats::YUVSource,
+    };
+
+    let uid = sender_uid.to_owned();
+    let mut decoder = match Decoder::with_api_config(
+        OpenH264API::from_source(),
+        DecoderConfig::new().flush_after_decode(Flush::NoFlush),
+    ) {
+        Ok(decoder) => decoder,
+        Err(error) => {
+            log::warn!("[{uid}] OpenH264 decoder initialization failed: {error}");
+            return false;
+        }
+    };
+
+    let start = Instant::now();
+    let mut last_fps_log = start;
+    let mut last_fps_count = 0_u64;
+    let mut frame_count = 0_u64;
+    let mut nalu_count = 0_u64;
+    let mut error_count = 0_u64;
+    log::info!("[{uid}] OpenH264 software decoder active");
+
+    while stop.load(Ordering::Relaxed) {
+        match nal_rx.recv_timeout(Duration::from_millis(50)) {
+            Ok(nal) => {
+                nalu_count += 1;
+                let Some(nal_data) = nal.get(4..) else {
+                    continue;
+                };
+                if nal_data.is_empty() {
+                    continue;
+                }
+
+                let mut packet = Vec::with_capacity(nal_data.len() + 4);
+                packet.extend_from_slice(&[0, 0, 0, 1]);
+                packet.extend_from_slice(nal_data);
+
+                match decoder.decode(&packet) {
+                    Ok(Some(frame)) => {
+                        let (width, height) = frame.dimensions();
+                        if !valid_frame_dimensions(width, height) {
+                            continue;
+                        }
+                        let Some(rgba_len) = width
+                            .checked_mul(height)
+                            .and_then(|pixels| pixels.checked_mul(4))
+                        else {
+                            continue;
+                        };
+                        let mut rgba = vec![0; rgba_len];
+                        frame.write_rgba8(&mut rgba);
+                        send_latest_frame(
+                            &frame_tx,
+                            &frame_rx,
+                            RgbaFrame {
+                                width,
+                                height,
+                                rgba,
+                            },
+                        );
+                        frame_count += 1;
+                        let now = Instant::now();
+                        let elapsed = now.duration_since(last_fps_log).as_secs_f64();
+                        if elapsed >= 2.0 {
+                            let fps = (frame_count - last_fps_count) as f64 / elapsed;
+                            log::info!(
+                                "[{uid}] OpenH264 decoded={frame_count} fps={fps:.1} nalus={nalu_count} errs={error_count} res={width}x{height}"
+                            );
+                            last_fps_log = now;
+                            last_fps_count = frame_count;
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(error) => {
+                        error_count += 1;
+                        if error_count <= 3 || error_count % 200 == 0 {
+                            log::warn!(
+                                "OpenH264 [{uid}] err=#{error_count} nalus=#{nalu_count}: {error}"
+                            );
+                        }
+                    }
+                }
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
+                if frame_count == 0 && start.elapsed() >= Duration::from_secs(5) {
+                    log::warn!("[{uid}] OpenH264 received no decodable frames; falling back");
+                    return false;
+                }
+            }
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+
+    let elapsed = start.elapsed().as_secs_f64().max(0.001);
+    log::info!(
+        "[{uid}] OpenH264 decoder stopped frames={frame_count} nalus={nalu_count} errors={error_count} avg_fps={:.1}",
+        frame_count as f64 / elapsed
+    );
+    true
+}
+
 pub fn decode_loop(
     nal_rx: crossbeam_channel::Receiver<Vec<u8>>,
     frame_tx: Sender<RgbaFrame>,
+    frame_rx: Receiver<RgbaFrame>,
     sender_uid: &str,
     stop: Arc<AtomicBool>,
 ) {
@@ -321,6 +505,7 @@ pub fn decode_loop(
         if decode_loop_ffmpeg(
             nal_rx.clone(),
             frame_tx.clone(),
+            frame_rx.clone(),
             sender_uid,
             stop.clone(),
             &ffmpeg_info,
@@ -329,18 +514,35 @@ pub fn decode_loop(
         }
         log::warn!("[{sender_uid}] FFmpeg decode failed, falling back");
     }
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    if decode_loop_openh264(
+        nal_rx.clone(),
+        frame_tx.clone(),
+        frame_rx.clone(),
+        sender_uid,
+        stop.clone(),
+    ) {
+        return;
+    }
     #[cfg(target_os = "android")]
-    if decode_loop_android_hw(nal_rx.clone(), frame_tx.clone(), sender_uid, stop.clone()) {
+    if decode_loop_android_hw(
+        nal_rx.clone(),
+        frame_tx.clone(),
+        frame_rx.clone(),
+        sender_uid,
+        stop.clone(),
+    ) {
         return;
     }
     log::info!("[{sender_uid}] using software decode");
-    decode_loop_software(nal_rx, frame_tx, sender_uid, stop);
+    decode_loop_software(nal_rx, frame_tx, frame_rx, sender_uid, stop);
 }
 
 #[cfg(target_os = "android")]
 fn decode_loop_android_hw(
     nal_rx: crossbeam_channel::Receiver<Vec<u8>>,
     frame_tx: Sender<RgbaFrame>,
+    frame_rx: Receiver<RgbaFrame>,
     sender_uid: &str,
     stop: Arc<AtomicBool>,
 ) -> bool {
@@ -373,7 +575,12 @@ fn decode_loop_android_hw(
         loop {
             match nal_rx.try_recv() {
                 Ok(nal) => {
-                    let data = &nal[4..];
+                    let Some(data) = nal.get(4..) else {
+                        continue;
+                    };
+                    if data.is_empty() {
+                        continue;
+                    }
                     let mut annex_b = Vec::with_capacity(4 + data.len());
                     annex_b.extend_from_slice(&[0, 0, 0, 1]);
                     annex_b.extend_from_slice(data);
@@ -395,17 +602,21 @@ fn decode_loop_android_hw(
             }
             let w = u32::from_be_bytes([rgba[0], rgba[1], rgba[2], rgba[3]]) as usize;
             let h = u32::from_be_bytes([rgba[4], rgba[5], rgba[6], rgba[7]]) as usize;
-            if w == 0 || h == 0 || w > 4096 || h > 4096 {
+            if !valid_frame_dimensions(w, h)
+                || w.checked_mul(h).and_then(|pixels| pixels.checked_mul(4)) != Some(rgba.len() - 8)
+            {
                 continue;
             }
             let frame_data = rgba[8..].to_vec();
-            if !frame_tx.is_full() {
-                let _ = frame_tx.try_send(RgbaFrame {
+            send_latest_frame(
+                &frame_tx,
+                &frame_rx,
+                RgbaFrame {
                     width: w,
                     height: h,
                     rgba: frame_data,
-                });
-            }
+                },
+            );
             frame_count += 1;
             let now = Instant::now();
             let elapsed = now.duration_since(last_fps_log).as_secs_f64();
