@@ -59,7 +59,7 @@ impl CameraService {
     }
 
     pub fn start_preview(&self) -> crossbeam_channel::Receiver<Vec<u8>> {
-        let (tx, rx) = crossbeam_channel::bounded::<Vec<u8>>(120);
+        let (tx, rx) = crossbeam_channel::bounded::<Vec<u8>>(32);
         if let Ok(mut current) = self.preview_nal_tx.lock() {
             *current = Some(tx);
         }

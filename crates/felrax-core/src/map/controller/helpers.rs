@@ -59,11 +59,11 @@ pub(super) fn command_publish_policy(
             expires_at: 0,
             state_tombstone: true,
         },
-        Cmd::PublishWebrtcSignal(signal) => PublishPolicy {
+        Cmd::PublishCameraSignal(signal) => PublishPolicy {
             coalesce_key: signal.signal.as_ref().map(|signal| {
                 (
                     group,
-                    format!("webrtc:{}:{}", signal.from_uid, signal.to_uid).into_bytes(),
+                    format!("camera:{}:{}", signal.from_uid, signal.to_uid).into_bytes(),
                 )
             }),
             persist_state: true,
@@ -121,7 +121,7 @@ pub(super) fn command_log_summary(content: &ApplicationContent) -> String {
         Some(Cmd::SendChatMessage(_)) => "action=send kind=chat".to_owned(),
         Some(Cmd::SendPicture(_)) => "action=send kind=picture".to_owned(),
         Some(Cmd::UpdateStream(_)) => "action=update kind=camera-stream".to_owned(),
-        Some(Cmd::PublishWebrtcSignal(_)) => "action=send kind=webrtc-signal".to_owned(),
+        Some(Cmd::PublishCameraSignal(_)) => "action=send kind=iroh-offer".to_owned(),
         Some(Cmd::SetGroupMemberRole(_)) => "action=update kind=group-role".to_owned(),
         Some(Cmd::MoveFeature(moved)) => {
             format!("action=move kind=feature object={}", short_id(&moved.uid))

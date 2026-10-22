@@ -9,9 +9,13 @@ pub use felrax_core::camera::decode;
 use felrax_core::camera::iroh::IrohStream;
 use felrax_core::camera::rtp::RtpStream;
 use felrax_core::camera::viewer::StreamViewer;
+use felrax_core::felrax_message::CameraSignalType;
+use felrax_core::map::{CameraUiEvent, MapStateHandle};
 use felrax_core::ui_profile;
 use std::collections::{HashMap, HashSet};
 use web_time::Instant;
+
+const MAX_WATCHED_STREAMS: usize = 8;
 
 use crate::ui::components::{
     ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentMedia, TextureFit, UiIcon,
@@ -45,13 +49,11 @@ pub struct StreamPanel {
     start_failed: HashMap<String, String>,
     callsigns: HashMap<String, String>,
     pending_removal: HashMap<String, Instant>,
+    stream_groups: HashMap<String, HashSet<felrax_core::group::GroupId>>,
+    active_tickets: HashMap<String, Vec<u8>>,
     pub fullscreen_uid: Option<String>,
 }
 
-#[expect(
-    dead_code,
-    reason = "stream announcements and IROH offers are injected by platform integrations"
-)]
 impl StreamPanel {
     pub fn new() -> Self {
         Self {
@@ -61,19 +63,17 @@ impl StreamPanel {
             start_failed: HashMap::new(),
             callsigns: HashMap::new(),
             pending_removal: HashMap::new(),
+            stream_groups: HashMap::new(),
+            active_tickets: HashMap::new(),
             fullscreen_uid: None,
         }
     }
 
-    pub fn set_callsign(&mut self, uid: &str, callsign: &str) {
-        self.callsigns.insert(uid.to_owned(), callsign.to_owned());
-
-        if let Some(stream) = self.streams.get_mut(uid) {
-            stream.callsign = callsign.to_owned();
-        }
-    }
-
     pub fn open_rtp(&mut self, uid: &str, group: &str, port: u16) {
+        if !self.tiles.contains_key(uid) && self.tiles.len() >= MAX_WATCHED_STREAMS {
+            log::warn!("Camera viewer limit reached; not opening RTP stream {uid}");
+            return;
+        }
         let transport = Box::new(RtpStream::new(group, port));
         let viewer = StreamViewer::start(transport, uid);
 
@@ -93,6 +93,10 @@ impl StreamPanel {
     }
 
     pub fn open_iroh(&mut self, ticket_bytes: Vec<u8>, sender_uid: &str) {
+        if !self.tiles.contains_key(sender_uid) && self.tiles.len() >= MAX_WATCHED_STREAMS {
+            log::warn!("Camera viewer limit reached; not opening Iroh stream {sender_uid}");
+            return;
+        }
         let transport = Box::new(IrohStream::new(ticket_bytes, sender_uid.to_owned()));
         let viewer = StreamViewer::start(transport, sender_uid);
 
@@ -109,12 +113,6 @@ impl StreamPanel {
                 display_fps: 0.0,
             },
         );
-    }
-
-    pub fn close(&mut self, uid: &str) {
-        if let Some(tile) = self.tiles.remove(uid) {
-            tile.viewer.stop();
-        }
     }
 
     pub fn poll_frames(&mut self, ctx: &Context) -> bool {
@@ -142,11 +140,17 @@ impl StreamPanel {
                     tile.last_fps_count = tile.frame_count;
                 }
 
-                tile.texture = Some(ctx.load_texture(
-                    format!("stream_{uid}"),
-                    ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba),
-                    TextureOptions::LINEAR,
-                ));
+                let image =
+                    ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba);
+                if let Some(texture) = tile.texture.as_mut() {
+                    texture.set(image, TextureOptions::LINEAR);
+                } else {
+                    tile.texture = Some(ctx.load_texture(
+                        format!("stream_{uid}"),
+                        image,
+                        TextureOptions::LINEAR,
+                    ));
+                }
 
                 changed = true;
             }
@@ -159,22 +163,48 @@ impl StreamPanel {
         self.streams.is_empty()
     }
 
-    pub fn streams_len(&self) -> usize {
-        self.streams.len()
+    pub fn has_active_viewers(&self) -> bool {
+        !self.tiles.is_empty()
     }
 
-    pub fn upsert_stream(&mut self, stream: &felrax_core::felrax_message::StreamAnnounce) {
+    pub fn upsert_stream(
+        &mut self,
+        group_id: felrax_core::group::GroupId,
+        stream: &felrax_core::felrax_message::StreamAnnounce,
+    ) {
         if stream.active {
+            self.stream_groups
+                .entry(stream.stream_uid.clone())
+                .or_default()
+                .insert(group_id);
             self.upsert_active_stream(stream);
         } else {
-            self.pending_removal
-                .entry(stream.stream_uid.clone())
-                .or_insert_with(Instant::now);
+            if let Some(groups) = self.stream_groups.get_mut(&stream.stream_uid) {
+                groups.remove(&group_id);
+                if groups.is_empty() {
+                    self.stream_groups.remove(&stream.stream_uid);
+                    self.pending_removal
+                        .entry(stream.stream_uid.clone())
+                        .or_insert_with(Instant::now);
+                }
+            } else {
+                self.pending_removal
+                    .entry(stream.stream_uid.clone())
+                    .or_insert_with(Instant::now);
+            }
         }
     }
 
     pub fn on_iroh_offer(&mut self, ticket_bytes: Vec<u8>, from_uid: &str, callsign: &str) {
         self.pending_removal.remove(from_uid);
+
+        if self.active_tickets.get(from_uid) == Some(&ticket_bytes) {
+            return;
+        }
+        if !self.tiles.contains_key(from_uid) && self.tiles.len() >= MAX_WATCHED_STREAMS {
+            log::warn!("Camera viewer limit reached; ignoring Iroh offer from={from_uid}");
+            return;
+        }
 
         log::info!("IROH offer from={from_uid}");
 
@@ -185,8 +215,48 @@ impl StreamPanel {
 
         self.callsigns
             .insert(from_uid.to_owned(), callsign.to_owned());
+        self.active_tickets
+            .insert(from_uid.to_owned(), ticket_bytes.clone());
+
+        self.streams
+            .entry(from_uid.to_owned())
+            .or_insert(StreamInfo {
+                stream_uid: from_uid.to_owned(),
+                is_rtp: false,
+                multicast_group: String::new(),
+                rtp_port: 0,
+                callsign: callsign.to_owned(),
+            });
 
         self.open_iroh(ticket_bytes, from_uid);
+    }
+
+    pub fn poll_network_events(&mut self, map_state: &MapStateHandle) {
+        let events = map_state.write().take_camera_ui_events();
+        for event in events {
+            match event {
+                CameraUiEvent::Stream { group_id, stream } => {
+                    self.upsert_stream(group_id, &stream);
+                }
+                CameraUiEvent::IrohOffer { signal, .. } => {
+                    if CameraSignalType::try_from(signal.r#type).ok()
+                        != Some(CameraSignalType::Offer)
+                    {
+                        continue;
+                    }
+                    use base64::Engine as _;
+                    match base64::engine::general_purpose::STANDARD.decode(signal.payload) {
+                        Ok(ticket) => {
+                            self.on_iroh_offer(ticket, &signal.from_uid, &signal.from_uid);
+                        }
+                        Err(error) => log::warn!(
+                            "Ignoring invalid camera stream offer from={}: {error}",
+                            signal.from_uid
+                        ),
+                    }
+                }
+            }
+        }
     }
 
     pub fn tick_removals(&mut self) {
@@ -203,6 +273,8 @@ impl StreamPanel {
 
             self.streams.remove(uid);
             self.tiles.remove(uid);
+            self.active_tickets.remove(uid);
+            self.stream_groups.remove(uid);
             self.start_attempted.remove(uid);
             self.start_failed.remove(uid);
 
@@ -245,15 +317,15 @@ impl StreamPanel {
         let is_rtp = stream.transport == StreamTransport::RtpUdp as i32;
 
         let multicast_group = if stream.multicast_group.is_empty() {
-            "239.1.1.100".to_owned()
+            felrax_core::camera::rtp::multicast_group_for(&stream.stream_uid)
         } else {
             stream.multicast_group.clone()
         };
 
-        let rtp_port = if stream.rtp_port == 0 {
-            5004
-        } else {
+        let rtp_port = if (1024..=65_535).contains(&stream.rtp_port) {
             stream.rtp_port
+        } else {
+            5004
         };
 
         let callsign = self
@@ -518,5 +590,14 @@ fn format_duration(secs: u64) -> String {
         format!("{minutes}m{seconds:02}s")
     } else {
         format!("{seconds}s")
+    }
+}
+
+impl Drop for StreamPanel {
+    fn drop(&mut self) {
+        for tile in self.tiles.values() {
+            tile.viewer.stop();
+        }
+        self.tiles.clear();
     }
 }

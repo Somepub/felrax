@@ -327,7 +327,7 @@ impl MapController {
 
                     let mode_str = match transport {
                         StreamTransport::RtpUdp => "RTP_UDP",
-                        StreamTransport::Webrtc => "IROH",
+                        StreamTransport::Iroh => "IROH",
                     };
 
                     start_capture(&device_uid, mode_str);
@@ -369,7 +369,7 @@ impl MapController {
                 {
                     let mode_str = match transport {
                         StreamTransport::RtpUdp => "RTP_UDP",
-                        StreamTransport::Webrtc => "IROH",
+                        StreamTransport::Iroh => "IROH",
                     };
 
                     stop_capture(mode_str);

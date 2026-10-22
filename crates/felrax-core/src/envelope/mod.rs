@@ -47,8 +47,8 @@ pub enum EnvelopeError {
     #[error("Missing stream announce")]
     MissingStreamAnnounce,
 
-    #[error("Missing WebRTC signal")]
-    MissingWebRtcSignal,
+    #[error("Missing camera signal")]
+    MissingCameraSignal,
 
     #[error("Invalid envelope body")]
     InvalidBody,
