@@ -1,6 +1,6 @@
 {
   "name": "@felrax/wasm-sdk-web",
-  "version": "0.1.0-beta11",
+  "version": "0.1.0-beta12",
   "private": false,
   "type": "module",
   "exports": {
