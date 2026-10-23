@@ -57,7 +57,7 @@ pub enum MapError {
 
 pub const WEB_MERCATOR_ZOOM_0_RESOLUTION: f64 = 156_543.033_928_000_14;
 pub const MIN_MAP_ZOOM: f64 = 0.0;
-pub const MAX_MAP_ZOOM: f64 = 30.0;
+pub const MAX_MAP_ZOOM: f64 = 21.0;
 
 pub fn web_mercator_resolution_for_zoom(zoom: f64, dpi_scale: f64) -> f64 {
     WEB_MERCATOR_ZOOM_0_RESOLUTION / 2.0_f64.powf(zoom.clamp(MIN_MAP_ZOOM, MAX_MAP_ZOOM))
