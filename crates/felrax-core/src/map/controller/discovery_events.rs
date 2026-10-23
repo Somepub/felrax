@@ -1,6 +1,35 @@
 use super::*;
 use crate::{felrax_discovery, notifications, platform, profile};
 
+fn merge_group_roster<'a>(
+    existing: &mut group::Group,
+    members: impl Iterator<Item = &'a group::GroupMember>,
+    sender_device_id: &str,
+) {
+    let owner_device_id = existing.owner_device_id.clone();
+    for member in members {
+        let Some(previous) = existing.members.get(&member.device_id) else {
+            existing.add_or_update_member(member.clone());
+            continue;
+        };
+        if member.joined_at < previous.joined_at
+            || (member.joined_at == previous.joined_at
+                && previous.status == group::MemberStatus::Revoked
+                && member.status != group::MemberStatus::Revoked)
+            || (member.joined_at == previous.joined_at
+                && previous.status == group::MemberStatus::Active
+                && member.status == group::MemberStatus::Pending)
+        {
+            continue;
+        }
+        let mut updated = member.clone();
+        if sender_device_id != owner_device_id && updated.role != previous.role {
+            updated.role = previous.role;
+        }
+        existing.add_or_update_member(updated);
+    }
+}
+
 impl MapController {
     pub(super) fn receive_discovery(
         &mut self,
@@ -49,53 +78,108 @@ impl MapController {
                     let local_device_id = self.profile.read().identity.device_id().to_owned();
                     let local_signing_public_key =
                         self.profile.read().identity.signing_public_key();
-                    let should_respond = {
+                    let requester_status = {
                         let profile = self.profile.read();
-                        let Some(existing) = profile
+                        profile
                             .groups
                             .entries
                             .values()
                             .find(|group| group.id == group_id)
-                        else {
-                            return Ok(ControllerResult::unchanged());
-                        };
-                        let sender_authorized = existing
-                            .members
-                            .get(&sender_device_id)
-                            .is_some_and(|member| {
-                                member.status == group::MemberStatus::Active
-                                    && member.signing_public_key.as_slice()
-                                        == event.sender_signing_public_key.as_slice()
-                            });
-                        let local_authorized =
-                            existing
-                                .members
-                                .get(&local_device_id)
-                                .is_some_and(|member| {
-                                    member.status == group::MemberStatus::Active
-                                        && member.role.can_manage_members()
-                                });
-                        let addressed_to_local = event.target_signing_public_key.as_slice()
-                            == local_signing_public_key.as_slice();
-                        sender_authorized && local_authorized && addressed_to_local
+                            .and_then(|existing| {
+                                let requester = existing
+                                    .members
+                                    .get(&sender_device_id)
+                                    .filter(|member| {
+                                        member.signing_public_key.as_slice()
+                                            == event.sender_signing_public_key.as_slice()
+                                    })
+                                    .map(|member| (member.status, member.invite_id.is_some()));
+                                let requester_is_known =
+                                    requester.is_some_and(|(status, has_invite)| {
+                                        status == group::MemberStatus::Active
+                                            || (status == group::MemberStatus::Pending
+                                                && has_invite)
+                                    });
+                                let local_authorized = existing
+                                    .members
+                                    .get(&local_device_id)
+                                    .is_some_and(|member| {
+                                        member.status == group::MemberStatus::Active
+                                            && member.role.can_manage_members()
+                                    });
+                                let addressed_to_local = event.target_signing_public_key.as_slice()
+                                    == local_signing_public_key.as_slice();
+                                if requester_is_known && local_authorized && addressed_to_local {
+                                    requester.map(|(status, _)| status)
+                                } else {
+                                    None
+                                }
+                            })
                     };
-                    if should_respond
+                    let (requester_is_group_member, requester_was_promoted) = match requester_status
+                    {
+                        Some(group::MemberStatus::Active) => (true, false),
+                        Some(group::MemberStatus::Pending) => {
+                            let promoted = self.profile_store.edit(|profile| {
+                                let Some(member) = profile
+                                    .groups
+                                    .entries
+                                    .values_mut()
+                                    .find(|group| group.id == group_id)
+                                    .and_then(|group| group.members.get_mut(&sender_device_id))
+                                else {
+                                    return false;
+                                };
+                                if member.status != group::MemberStatus::Pending
+                                    || member.invite_id.is_none()
+                                    || member.signing_public_key.as_slice()
+                                        != event.sender_signing_public_key.as_slice()
+                                {
+                                    return false;
+                                }
+                                member.status = group::MemberStatus::Active;
+                                member.invite_id = None;
+                                member.last_seen = Some(event.occurred_at);
+                                true
+                            });
+                            (promoted, promoted)
+                        }
+                        _ => (false, false),
+                    };
+                    if requester_is_group_member
                         && self
                             .discovery
                             .allow_roster_response(group_id, &sender_device_id, now)
-                        && let Err(error) = discovery::publish_group_roster_to_device(
-                            &self.profile_store,
-                            group_id,
-                            &sender_device_id,
-                            now,
-                        )
                     {
-                        log::warn!(
-                            "Unable to publish requested group roster group={}: {error}",
-                            display_group_id(group_id)
-                        );
+                        let result = if requester_was_promoted {
+                            let targeted = discovery::publish_group_roster_to_device(
+                                &self.profile_store,
+                                group_id,
+                                &sender_device_id,
+                                now,
+                            );
+                            let others =
+                                discovery::publish_group_roster(&self.profile_store, group_id, now);
+                            targeted.and(others)
+                        } else {
+                            discovery::publish_group_roster_to_device(
+                                &self.profile_store,
+                                group_id,
+                                &sender_device_id,
+                                now,
+                            )
+                        };
+                        if let Err(error) = result {
+                            log::warn!(
+                                "Unable to publish requested group roster group={}: {error}",
+                                display_group_id(group_id)
+                            );
+                        }
                     }
-                    return Ok(ControllerResult::unchanged());
+                    return Ok(ControllerResult {
+                        map_changed: false,
+                        ui_changed: requester_was_promoted,
+                    });
                 }
                 let changed = self.profile_store.edit(|profile| {
                     let Some(existing) = profile
@@ -220,35 +304,39 @@ impl MapController {
                             body,
                         });
                 }
-                let local_is_roster_publisher = {
+                let local_is_manager = {
                     let profile = self.profile.read();
                     profile
                         .groups
                         .entries
                         .values()
                         .find(|group| group.id == group_id)
-                        .and_then(|group| {
-                            group
-                                .members
-                                .values()
-                                .filter(|member| {
-                                    member.status == group::MemberStatus::Active
-                                        && member.role.can_manage_members()
-                                })
-                                .map(|member| member.device_id.as_str())
-                                .min()
+                        .and_then(|group| group.members.get(profile.identity.device_id()))
+                        .is_some_and(|member| {
+                            member.status == group::MemberStatus::Active
+                                && member.role.can_manage_members()
                         })
-                        == Some(profile.identity.device_id())
                 };
-                if event_type == felrax_discovery::GroupEventType::GroupJoined
-                    && local_is_roster_publisher
-                    && let Err(error) =
+                if event_type == felrax_discovery::GroupEventType::GroupJoined && local_is_manager {
+                    if let Err(error) = discovery::publish_group_roster_to_device(
+                        &self.profile_store,
+                        group_id,
+                        &sender_device_id,
+                        now,
+                    ) {
+                        log::warn!(
+                            "Unable to publish full roster to joined member group={}: {error}",
+                            display_group_id(group_id)
+                        );
+                    }
+                    if let Err(error) =
                         discovery::publish_group_roster(&self.profile_store, group_id, now)
-                {
-                    log::warn!(
-                        "Unable to publish roster after group member joined group={}: {error}",
-                        display_group_id(group_id)
-                    );
+                    {
+                        log::warn!(
+                            "Unable to publish roster after group member joined group={}: {error}",
+                            display_group_id(group_id)
+                        );
+                    }
                 }
                 Ok(ControllerResult {
                     map_changed: false,
@@ -632,6 +720,19 @@ impl MapController {
                 }
 
                 let full_roster = request.roster_sync && request.full_roster;
+                let roster_revision = if request.roster_sync && request.roster_revision > 0 {
+                    let Ok(epoch) = <[u8; 16]>::try_from(request.roster_epoch.as_slice()) else {
+                        return Ok(ControllerResult::unchanged());
+                    };
+                    Some((
+                        request.sender_signing_public_key,
+                        epoch,
+                        request.roster_revision,
+                        full_roster,
+                    ))
+                } else {
+                    None
+                };
                 if request.roster_sync && request.roster_revision > 0 {
                     let authorized_sender = {
                         let profile = self.profile.read();
@@ -648,15 +749,17 @@ impl MapController {
                                         == request.sender_signing_public_key
                             })
                     };
-                    let epoch: [u8; 16] = match request.roster_epoch.as_slice().try_into() {
-                        Ok(epoch) if authorized_sender => epoch,
-                        _ => return Ok(ControllerResult::unchanged()),
+                    if !authorized_sender {
+                        return Ok(ControllerResult::unchanged());
+                    }
+                    let Some((sender_key, epoch, revision, full_roster)) = roster_revision else {
+                        return Ok(ControllerResult::unchanged());
                     };
-                    let revision_status = self.discovery.accept_roster_revision(
+                    let revision_status = self.discovery.check_roster_revision(
                         group_id,
-                        request.sender_signing_public_key,
+                        sender_key,
                         epoch,
-                        request.roster_revision,
+                        revision,
                         full_roster,
                     );
                     if revision_status == discovery::RosterRevisionStatus::Duplicate {
@@ -702,23 +805,12 @@ impl MapController {
                         if !sender_authorized {
                             return None;
                         }
-                        let removed_from_group = request
-                            .members
-                            .get(&local_device_id)
-                            .is_some_and(|member| member.status == group::MemberStatus::Revoked);
                         let group_name = existing.name.clone();
-                        if full_roster {
-                            existing
-                                .members
-                                .retain(|device_id, _| request.members.contains_key(device_id));
-                        }
                         let members = request.members.values().filter(|member| {
                             request.roster_sync
                                 || member.invite_id.as_deref() == Some(request.invite_id.as_str())
                         });
-                        for member in members {
-                            existing.add_or_update_member(member.clone());
-                        }
+                        merge_group_roster(existing, members, &request.sender_device_id);
                         if request.roster_sync {
                             for device_id in &request.removed_device_ids {
                                 existing.members.remove(device_id);
@@ -727,6 +819,10 @@ impl MapController {
                         if !request.audit_log.is_empty() {
                             existing.audit_log = request.audit_log.clone();
                         }
+                        let removed_from_group = existing
+                            .members
+                            .get(&local_device_id)
+                            .is_some_and(|member| member.status == group::MemberStatus::Revoked);
                         if removed_from_group {
                             profile
                                 .group_notifications
@@ -746,6 +842,15 @@ impl MapController {
                     let Some((changed, group_name, removed_from_group)) = update else {
                         return Ok(ControllerResult::unchanged());
                     };
+                    if let Some((sender_key, epoch, revision, full_roster)) = roster_revision {
+                        self.discovery.record_roster_revision(
+                            group_id,
+                            sender_key,
+                            epoch,
+                            revision,
+                            full_roster,
+                        );
+                    }
                     if removed_from_group {
                         if let Some(context) = platform::try_get_platform_context() {
                             context
@@ -857,5 +962,104 @@ impl MapController {
                 })
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn incomplete_full_roster_does_not_delete_an_existing_member() {
+        let owner = crate::profile::Identity::generate();
+        let retained = crate::profile::Identity::generate();
+        let newcomer = crate::profile::Identity::generate();
+        let mut group = group::Group::new("kelw", &owner);
+        group.add_or_update_member(group::GroupMember::from_identity(
+            &retained,
+            group::MemberRole::Member,
+        ));
+        let incoming = [
+            group::GroupMember::from_identity(&owner, group::MemberRole::Owner),
+            group::GroupMember::from_identity(&newcomer, group::MemberRole::Member),
+        ];
+
+        merge_group_roster(&mut group, incoming.iter(), owner.device_id());
+
+        assert!(group.members.contains_key(retained.device_id()));
+        assert!(group.members.contains_key(newcomer.device_id()));
+    }
+
+    #[test]
+    fn stale_roster_cannot_resurrect_a_revoked_member() {
+        let owner = crate::profile::Identity::generate();
+        let member = crate::profile::Identity::generate();
+        let mut group = group::Group::new("kelw", &owner);
+        let mut revoked = group::GroupMember::from_identity(&member, group::MemberRole::Member);
+        revoked.status = group::MemberStatus::Revoked;
+        revoked.revoked_at = Some(10);
+        let joined_at = revoked.joined_at;
+        group.add_or_update_member(revoked);
+        let mut stale = group::GroupMember::from_identity(&member, group::MemberRole::Member);
+        stale.joined_at = joined_at;
+
+        merge_group_roster(&mut group, [&stale].into_iter(), owner.device_id());
+
+        assert_eq!(
+            group.members[member.device_id()].status,
+            group::MemberStatus::Revoked
+        );
+    }
+
+    #[test]
+    fn only_owner_roster_updates_can_change_existing_member_roles() {
+        let owner = crate::profile::Identity::generate();
+        let admin = crate::profile::Identity::generate();
+        let member = crate::profile::Identity::generate();
+        let mut group = group::Group::new("kelw", &owner);
+        group.add_or_update_member(group::GroupMember::from_identity(
+            &admin,
+            group::MemberRole::Admin,
+        ));
+        group.add_or_update_member(group::GroupMember::from_identity(
+            &member,
+            group::MemberRole::Member,
+        ));
+        let mut stale = group.members[member.device_id()].clone();
+        stale.role = group::MemberRole::Admin;
+
+        merge_group_roster(&mut group, [&stale].into_iter(), admin.device_id());
+        assert_eq!(
+            group.members[member.device_id()].role,
+            group::MemberRole::Member
+        );
+
+        merge_group_roster(&mut group, [&stale].into_iter(), owner.device_id());
+        assert_eq!(
+            group.members[member.device_id()].role,
+            group::MemberRole::Admin
+        );
+    }
+
+    #[test]
+    fn a_new_invite_can_restore_a_previously_revoked_member() {
+        let owner = crate::profile::Identity::generate();
+        let member = crate::profile::Identity::generate();
+        let mut group = group::Group::new("kelw", &owner);
+        let mut revoked = group::GroupMember::from_identity(&member, group::MemberRole::Member);
+        revoked.joined_at = 10;
+        revoked.status = group::MemberStatus::Revoked;
+        revoked.revoked_at = Some(20);
+        group.add_or_update_member(revoked);
+        let mut reinvite = group::GroupMember::from_identity(&member, group::MemberRole::Member);
+        reinvite.joined_at = 21;
+        reinvite.status = group::MemberStatus::Pending;
+        reinvite.invite_id = Some("new-invite".to_owned());
+
+        merge_group_roster(&mut group, [&reinvite].into_iter(), owner.device_id());
+
+        let restored = &group.members[member.device_id()];
+        assert_eq!(restored.status, group::MemberStatus::Pending);
+        assert_eq!(restored.invite_id.as_deref(), Some("new-invite"));
     }
 }
