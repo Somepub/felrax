@@ -640,6 +640,25 @@ pub(crate) fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> 
     }
     cargo.args(["-p", "felrax-desktop-sdk"]);
     append_rustflag(&mut cargo, "-C debug-assertions=no");
+    if target_triple.ends_with("-windows-gnu") {
+        cargo.env(format!("CXXSTDLIB_{}", target_triple.replace('-', "_")), "");
+        for flag in [
+            "-C link-arg=-static",
+            "-C link-arg=-Wl,-Bstatic",
+            "-C link-arg=-Wl,--start-group",
+            "-C link-arg=-lstdc++",
+            "-C link-arg=-lgcc_eh",
+            "-C link-arg=-lgcc",
+            "-C link-arg=-lmingw32",
+            "-C link-arg=-lmingwex",
+            "-C link-arg=-lmsvcrt",
+            "-C link-arg=-lkernel32",
+            "-C link-arg=-Wl,--end-group",
+            "-C link-arg=-Wl,-Bdynamic",
+        ] {
+            append_rustflag(&mut cargo, flag);
+        }
+    }
     if release {
         cargo.arg("--release");
     }
@@ -1066,7 +1085,12 @@ fn configure_development_environment(command: &mut Command) {
 }
 
 pub(crate) fn append_rustflag(command: &mut Command, flag: &str) {
-    let mut rustflags = env::var("RUSTFLAGS").unwrap_or_default();
+    let mut rustflags = command
+        .get_envs()
+        .find(|(key, _)| *key == "RUSTFLAGS")
+        .and_then(|(_, value)| value)
+        .map(|value| value.to_string_lossy().into_owned())
+        .unwrap_or_else(|| env::var("RUSTFLAGS").unwrap_or_default());
     if !rustflags.is_empty() {
         rustflags.push(' ');
     }
