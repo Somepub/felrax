@@ -2855,7 +2855,7 @@ dependencies = [
 
 [[package]]
 name = "felrax"
-version = "0.1.0-beta11"
+version = "0.1.0-beta12"
 dependencies = [
  "anyhow",
  "clap",
@@ -2896,7 +2896,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-android-network-engine"
-version = "0.1.0-beta11"
+version = "0.1.0-beta12"
 dependencies = [
  "felrax-network-engine",
  "felrax-network-plugin",
@@ -2908,7 +2908,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-core"
-version = "0.1.0-beta11"
+version = "0.1.0-beta12"
 dependencies = [
  "aes-gcm",
  "android-activity",
@@ -2978,7 +2978,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-desktop"
-version = "0.1.0-beta11"
+version = "0.1.0-beta12"
 dependencies = [
  "ctrlc",
  "dioxus-devtools",
@@ -2998,7 +2998,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-desktop-network-plugin"
-version = "0.1.0-beta11"
+version = "0.1.0-beta12"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3017,7 +3017,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-desktop-sdk"
-version = "0.1.0-beta11"
+version = "0.1.0-beta12"
 dependencies = [
  "base64 0.22.1",
  "crossbeam-channel",
@@ -3049,7 +3049,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-egui"
-version = "0.1.0-beta11"
+version = "0.1.0-beta12"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -3095,7 +3095,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-network-engine"
-version = "0.1.0-beta11"
+version = "0.1.0-beta12"
 dependencies = [
  "anyhow",
  "js-sys",
@@ -3113,7 +3113,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-network-plugin"
-version = "0.1.0-beta11"
+version = "0.1.0-beta12"
 dependencies = [
  "anyhow",
  "felrax-network-engine",
@@ -3129,7 +3129,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-server"
-version = "0.1.0-beta11"
+version = "0.1.0-beta12"
 dependencies = [
  "anyhow",
  "axum",
@@ -3166,7 +3166,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-tauri-plugin"
-version = "0.1.0-beta11"
+version = "0.1.0-beta12"
 dependencies = [
  "anyhow",
  "arboard",
@@ -3187,7 +3187,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-wasm-sdk"
-version = "0.1.0-beta11"
+version = "0.1.0-beta12"
 dependencies = [
  "base64 0.22.1",
  "console_error_panic_hook",
