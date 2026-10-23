@@ -11,6 +11,9 @@ const ACTIVE_GRACE_MS: f64 = 750.0;
 const FRAME_BUDGET_MS: f64 = 1000.0 / 60.0;
 const MAX_SAMPLES: usize = 120;
 const SUMMARY_INTERVAL_MS: f64 = 250.0;
+const MIN_UI_SAMPLES: usize = 20;
+const MIN_MAP_SAMPLES: usize = 20;
+const MIN_GPU_SAMPLES: usize = 8;
 
 #[derive(Clone, Copy, Default)]
 struct FrameSample {
@@ -161,8 +164,6 @@ impl FpsCounter {
         if active {
             let new_session = !self.last_frame_active;
             if new_session {
-                self.samples.clear();
-                self.summary = PerformanceSummary::default();
                 self.last_summary_time = Some(now);
             }
 
@@ -301,11 +302,11 @@ fn performance_line(
 }
 
 fn rate_performance(ms: f64) -> (&'static str, Color32) {
-    if ms <= FRAME_BUDGET_MS * 0.25 {
+    if ms <= FRAME_BUDGET_MS * 0.75 {
         ("Very good", Color32::from_rgb(74, 222, 128))
-    } else if ms <= FRAME_BUDGET_MS * 0.5 {
-        ("Good", Color32::from_rgb(134, 239, 172))
     } else if ms <= FRAME_BUDGET_MS {
+        ("Good", Color32::from_rgb(134, 239, 172))
+    } else if ms <= FRAME_BUDGET_MS * 1.5 {
         ("OK", Color32::from_rgb(250, 204, 21))
     } else if ms <= FRAME_BUDGET_MS * 2.0 {
         ("Bad", Color32::from_rgb(251, 146, 60))
@@ -316,15 +317,21 @@ fn rate_performance(ms: f64) -> (&'static str, Color32) {
 
 fn summarize(samples: &VecDeque<FrameSample>) -> PerformanceSummary {
     PerformanceSummary {
-        ui_ms: percentile_95(samples.iter().map(|sample| sample.ui_ms)),
-        map_ms: percentile_95(samples.iter().filter_map(|sample| sample.map_ms)),
-        map_gpu_ms: percentile_95(samples.iter().filter_map(|sample| sample.map_gpu_ms)),
+        ui_ms: percentile_95(samples.iter().map(|sample| sample.ui_ms), MIN_UI_SAMPLES),
+        map_ms: percentile_95(
+            samples.iter().filter_map(|sample| sample.map_ms),
+            MIN_MAP_SAMPLES,
+        ),
+        map_gpu_ms: percentile_95(
+            samples.iter().filter_map(|sample| sample.map_gpu_ms),
+            MIN_GPU_SAMPLES,
+        ),
     }
 }
 
-fn percentile_95(values: impl Iterator<Item = f64>) -> Option<f64> {
+fn percentile_95(values: impl Iterator<Item = f64>, min_samples: usize) -> Option<f64> {
     let mut values: Vec<_> = values.filter(|value| value.is_finite()).collect();
-    if values.is_empty() {
+    if values.len() < min_samples {
         return None;
     }
     values.sort_by(f64::total_cmp);
@@ -340,23 +347,13 @@ mod tests {
 
     #[test]
     fn summarizes_ui_and_map_work_independently() {
-        let samples = VecDeque::from([
-            FrameSample {
-                ui_ms: 1.0,
-                map_ms: Some(3.0),
-                map_gpu_ms: Some(2.0),
-            },
-            FrameSample {
-                ui_ms: 2.0,
-                map_ms: None,
-                map_gpu_ms: None,
-            },
-            FrameSample {
-                ui_ms: 3.0,
-                map_ms: Some(5.0),
-                map_gpu_ms: Some(4.0),
-            },
-        ]);
+        let samples = (0..20)
+            .map(|index| FrameSample {
+                ui_ms: if index >= 18 { 3.0 } else { 1.0 },
+                map_ms: Some(if index >= 18 { 5.0 } else { 3.0 }),
+                map_gpu_ms: (index % 2 == 0).then_some(if index == 18 { 4.0 } else { 2.0 }),
+            })
+            .collect::<VecDeque<_>>();
 
         assert_eq!(
             summarize(&samples),
@@ -369,11 +366,22 @@ mod tests {
     }
 
     #[test]
-    fn rates_performance_against_a_sixty_fps_frame_budget() {
-        assert_eq!(rate_performance(1.0).0, "Very good");
-        assert_eq!(rate_performance(6.0).0, "Good");
-        assert_eq!(rate_performance(12.0).0, "OK");
-        assert_eq!(rate_performance(20.0).0, "Bad");
+    fn waits_for_enough_samples_before_reporting_performance() {
+        let samples = VecDeque::from([FrameSample {
+            ui_ms: 40.0,
+            map_ms: Some(40.0),
+            map_gpu_ms: Some(40.0),
+        }]);
+
+        assert_eq!(summarize(&samples), PerformanceSummary::default());
+    }
+
+    #[test]
+    fn rates_performance_with_headroom_against_a_sixty_fps_budget() {
+        assert_eq!(rate_performance(12.0).0, "Very good");
+        assert_eq!(rate_performance(15.0).0, "Good");
+        assert_eq!(rate_performance(20.0).0, "OK");
+        assert_eq!(rate_performance(30.0).0, "Bad");
         assert_eq!(rate_performance(40.0).0, "Very bad");
         assert_eq!(rate_performance(40.0).1, Color32::from_rgb(248, 113, 113));
     }
