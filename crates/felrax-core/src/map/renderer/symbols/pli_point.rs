@@ -200,18 +200,18 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
             let Some(chat_image) = &self.chat_image else {
                 return;
             };
-            let chat_size = chat_image.size();
-            let badge_size = chat_size.width().max(chat_size.height()) as f32;
-            let offset = (display_size + badge_size) * 0.5 + 8.0;
+            let badge_size = (display_size * 0.42).clamp(5.0, 12.0).round() as u32;
+            let badge_size = Size::new(badge_size, badge_size);
+            let offset = display_size * 0.28;
             bundle.add_marker(
                 p,
                 &MarkerStyle::Image {
                     image: chat_image.clone(),
                     anchor: Vector2::new(
-                        0.5 - offset / chat_size.width() as f32,
-                        0.5 + offset / chat_size.height() as f32,
+                        0.5 - offset / badge_size.width() as f32,
+                        0.5 + offset / badge_size.height() as f32,
                     ),
-                    size: Some(chat_size),
+                    size: Some(badge_size),
                 },
             );
         }
