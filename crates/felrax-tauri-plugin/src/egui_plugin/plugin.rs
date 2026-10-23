@@ -3,7 +3,7 @@ use std::collections::HashMap;
 #[cfg(target_os = "linux")]
 use std::hash::{Hash, Hasher};
 use std::sync::{
-    Arc, Mutex,
+    Arc, Mutex, TryLockError,
     atomic::{AtomicBool, Ordering},
 };
 use std::time::{Duration, Instant};
@@ -18,7 +18,7 @@ use tauri_runtime_wry::tao::keyboard::{Key, KeyCode};
 use tauri_runtime_wry::{Context, PluginBuilder, WindowMessage};
 use tauri_runtime_wry::{EventLoopIterationContext, Message, Plugin, WebContextStore};
 
-use crate::egui_plugin::renderer::Renderer;
+use crate::egui_plugin::renderer::{RenderWorker, Renderer};
 use crate::egui_plugin::{get_id_from_tao_id, get_label_from_tao_id};
 
 type EguiWindowMap = Arc<Mutex<HashMap<String, EguiWindow>>>;
@@ -90,12 +90,29 @@ impl<T: UserEvent> EguiPlugin<T> {
             }
         }
 
-        if !active {
+        if !active && !egui_win.first_frame_pending {
             egui_win.redraw_requested_at = None;
             egui_win.redraw_signal.cancel_timer();
             self.reinsert_window(label, egui_win);
             return;
         }
+
+        let gpu_access = egui_win.render_worker.gpu_access();
+        let gpu_guard = match gpu_access.try_lock() {
+            Ok(guard) => guard,
+            Err(TryLockError::WouldBlock) => {
+                egui_win
+                    .redraw_signal
+                    .request_after(Duration::from_millis(2));
+                self.reinsert_window(label, egui_win);
+                return;
+            }
+            Err(TryLockError::Poisoned(_)) => {
+                log::error!("Felrax GPU access lock is poisoned label={label}");
+                self.reinsert_window(label, egui_win);
+                return;
+            }
+        };
 
         let frame_started = Instant::now();
         let redraw_wait = egui_win
@@ -103,20 +120,8 @@ impl<T: UserEvent> EguiPlugin<T> {
             .map(|requested_at| requested_at.elapsed());
         let first_frame = egui_win.first_frame_pending;
         let activation_frame = egui_win.activation_frame_pending;
-        if let Some(last_frame_at) = egui_win.last_frame_at {
-            let gap = last_frame_at.elapsed();
-            if gap >= Duration::from_millis(50) {
-                log::trace!(
-                    "Felrax egui frame gap label={} gap_ms={}",
-                    label,
-                    gap.as_millis()
-                );
-            }
-        }
-
         if !egui_win.repaint_callback_set {
             let redraw_signal = egui_win.redraw_signal.clone();
-            let is_rendering = egui_win.redraw_signal.clone();
             let active = egui_win.active.clone();
             egui_win
                 .context
@@ -124,24 +129,13 @@ impl<T: UserEvent> EguiPlugin<T> {
                     if !active.load(Ordering::Acquire) {
                         return;
                     }
-                    let delay = if request.delay.is_zero()
-                        && is_rendering.rendering.load(Ordering::Acquire)
-                    {
-                        Duration::from_millis(16)
-                    } else {
-                        request.delay
-                    };
-                    redraw_signal.request_after(delay);
+                    redraw_signal.request_after(request.delay);
                 });
             egui_win.repaint_callback_set = true;
         }
 
-        egui_win
-            .redraw_signal
-            .rendering
-            .store(true, Ordering::Release);
         let raw_input = egui_win.take_egui_input();
-        let render_state = egui_win.renderer.render_state();
+        let render_state = egui_win.render_state.clone();
         let egui_context = egui_win.context.clone();
 
         let ui_started = Instant::now();
@@ -160,84 +154,49 @@ impl<T: UserEvent> EguiPlugin<T> {
             log::error!("Error handling Felrax platform output: {error}");
         }
 
+        let tessellate_started = Instant::now();
         let paint_jobs = egui_win.context.tessellate(shapes, pixels_per_point);
+        let tessellate_elapsed = tessellate_started.elapsed();
         let screen_descriptor = egui_wgpu::ScreenDescriptor {
             size_in_pixels: [egui_win.size.width, egui_win.size.height],
             pixels_per_point,
         };
-
-        let renderer_started = Instant::now();
-        let presented =
-            egui_win
-                .renderer
-                .render_frame(screen_descriptor, paint_jobs, textures_delta);
-        let renderer_elapsed = renderer_started.elapsed();
         egui_win
-            .redraw_signal
-            .rendering
-            .store(false, Ordering::Release);
-
-        if presented {
-            egui_win.first_frame_pending = false;
-            egui_win.activation_frame_pending = false;
-            egui_win.failed_present_count = 0;
-            egui_win.redraw_requested_at = None;
-            egui_win.last_frame_at = Some(Instant::now());
-        } else if egui_win.active.load(Ordering::Acquire) {
-            egui_win.failed_present_count = egui_win.failed_present_count.saturating_add(1);
-            let retry_ms = 20_u64
-                .saturating_mul(1_u64 << egui_win.failed_present_count.saturating_sub(1).min(5));
-            egui_win.redraw_signal.cancel_timer();
-            egui_win
-                .redraw_signal
-                .request_after(Duration::from_millis(retry_ms.min(800)));
-        }
+            .render_worker
+            .submit(screen_descriptor, paint_jobs, textures_delta);
+        drop(gpu_guard);
+        egui_win.first_frame_pending = false;
+        egui_win.activation_frame_pending = false;
+        egui_win.redraw_requested_at = None;
 
         let frame_elapsed = frame_started.elapsed();
-        if (first_frame || activation_frame) && presented {
-            log::trace!(
-                "Felrax egui frame label={} first_frame={} activation={} presented=true redraw_wait_ms={} queue_wait_ms={} ui_ms={} wgpu_ms={} total_ms={}",
+        if first_frame || activation_frame {
+            log::info!(
+                "Felrax egui frame submitted label={} first_frame={} activation={} redraw_wait_ms={} queue_wait_ms={} ui_ms={} tessellate_ms={} total_ms={}",
                 label,
                 first_frame,
                 activation_frame,
                 redraw_wait.map_or(0, |wait| wait.as_millis()),
                 queue_wait.map_or(0, |wait| wait.as_millis()),
                 ui_elapsed.as_millis(),
-                renderer_elapsed.as_millis(),
+                tessellate_elapsed.as_millis(),
                 frame_elapsed.as_millis()
             );
-        } else if (first_frame || activation_frame)
-            && !presented
-            && egui_win.last_perf_log_at.elapsed() >= Duration::from_secs(1)
-        {
-            log::warn!(
-                "Felrax egui frame label={} first_frame={} activation={} presented=false redraw_wait_ms={} queue_wait_ms={} ui_ms={} wgpu_ms={} total_ms={}",
-                label,
-                first_frame,
-                activation_frame,
-                redraw_wait.map_or(0, |wait| wait.as_millis()),
-                queue_wait.map_or(0, |wait| wait.as_millis()),
-                ui_elapsed.as_millis(),
-                renderer_elapsed.as_millis(),
-                frame_elapsed.as_millis()
-            );
-            egui_win.last_perf_log_at = Instant::now();
         }
-        if (ui_elapsed >= Duration::from_millis(100)
-            || renderer_elapsed >= Duration::from_millis(100)
-            || frame_elapsed >= Duration::from_millis(100)
+        if (ui_elapsed >= Duration::from_millis(17)
+            || tessellate_elapsed >= Duration::from_millis(8)
+            || frame_elapsed >= Duration::from_millis(17)
             || redraw_wait.is_some_and(|wait| wait >= Duration::from_millis(50))
             || queue_wait.is_some_and(|wait| wait >= Duration::from_millis(50)))
             && egui_win.last_perf_log_at.elapsed() >= Duration::from_secs(5)
         {
             log::warn!(
-                "Felrax egui slow frame label={} presented={} redraw_wait_ms={} queue_wait_ms={} ui_ms={} wgpu_ms={} total_ms={}",
+                "Felrax egui slow UI frame label={} redraw_wait_ms={} queue_wait_ms={} ui_ms={} tessellate_ms={} total_ms={}",
                 label,
-                presented,
                 redraw_wait.map_or(0, |wait| wait.as_millis()),
                 queue_wait.map_or(0, |wait| wait.as_millis()),
                 ui_elapsed.as_millis(),
-                renderer_elapsed.as_millis(),
+                tessellate_elapsed.as_millis(),
                 frame_elapsed.as_millis()
             );
             egui_win.last_perf_log_at = Instant::now();
@@ -257,7 +216,6 @@ impl<T: UserEvent> EguiPlugin<T> {
 
 struct RedrawSignal {
     state: Mutex<RedrawState>,
-    rendering: AtomicBool,
 }
 
 struct RedrawState {
@@ -278,7 +236,6 @@ impl RedrawSignal {
                 deadline: None,
                 timer: None,
             }),
-            rendering: AtomicBool::new(false),
         })
     }
 
@@ -304,6 +261,10 @@ impl RedrawSignal {
 
     fn request_now(&self) {
         let send = if let Ok(mut state) = self.state.lock() {
+            if let Some(timer) = state.timer.take() {
+                timer.abort();
+            }
+            state.deadline = None;
             state.pending = true;
             if state.queued_at.is_none() {
                 if let Some(dispatcher) = state.dispatcher.clone() {
@@ -454,9 +415,6 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                             TaoWindowEvent::Resized(size) => {
                                 let render_size = egui_win.render_size(*size);
                                 egui_win.size = render_size;
-                                egui_win
-                                    .renderer
-                                    .resize(render_size.width, render_size.height);
                                 egui_win.redraw_requested_at = Some(Instant::now());
                                 egui_win.redraw_signal.request_now();
                                 return true;
@@ -469,9 +427,6 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                                 egui_win.context.set_zoom_factor(egui_win.scale_factor);
                                 let render_size = egui_win.render_size(**new_inner_size);
                                 egui_win.size = render_size;
-                                egui_win
-                                    .renderer
-                                    .resize(render_size.width, render_size.height);
                                 egui_win.redraw_requested_at = Some(Instant::now());
                                 egui_win.redraw_signal.request_now();
                                 return true;
@@ -492,7 +447,7 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
                                 }
                                 let consumed = egui_win.handle_event(event);
                                 if consumed {
-                                    egui_win.redraw_signal.request_now();
+                                    egui_win.request_input_redraw();
                                 }
                                 return consumed;
                             }
@@ -521,7 +476,8 @@ impl<T: UserEvent> Plugin<T> for EguiPlugin<T> {
 
 struct EguiWindow {
     context: egui::Context,
-    renderer: Renderer,
+    render_state: egui_wgpu::RenderState,
+    render_worker: RenderWorker,
     clipboard: Option<arboard::Clipboard>,
     size: PhysicalSize<u32>,
     ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
@@ -542,8 +498,6 @@ struct EguiWindow {
     first_frame_pending: bool,
     activation_frame_pending: bool,
     redraw_requested_at: Option<Instant>,
-    failed_present_count: u32,
-    last_frame_at: Option<Instant>,
     last_perf_log_at: Instant,
     last_cursor_icon: Option<egui::CursorIcon>,
 }
@@ -560,6 +514,20 @@ impl EguiWindow {
         )
     }
 
+    fn push_pointer_moved(&mut self, position: egui::Pos2) {
+        if let Some(egui::Event::PointerMoved(last_position)) = self.egui_input.events.last_mut() {
+            *last_position = position;
+        } else {
+            self.egui_input
+                .events
+                .push(egui::Event::PointerMoved(position));
+        }
+    }
+
+    fn request_input_redraw(&self) {
+        self.redraw_signal.request_now();
+    }
+
     fn handle_event(&mut self, event: &TaoWindowEvent) -> bool {
         match event {
             TaoWindowEvent::CursorMoved { position, .. } => {
@@ -572,7 +540,7 @@ impl EguiWindow {
                     self.egui_input.events.push(egui::Event::PointerGone);
                     return false;
                 }
-                self.egui_input.events.push(egui::Event::PointerMoved(pos));
+                self.push_pointer_moved(pos);
                 true
             }
             TaoWindowEvent::ModifiersChanged(modifiers) => {
@@ -841,10 +809,7 @@ fn gtk_pointer_button(
         window.pointer_pos = Some(pos);
         window.modifiers = modifiers;
         window.egui_input.modifiers = modifiers;
-        window
-            .egui_input
-            .events
-            .push(egui::Event::PointerMoved(pos));
+        window.push_pointer_moved(pos);
         window.egui_input.events.push(egui::Event::PointerButton {
             pos,
             button,
@@ -891,10 +856,7 @@ fn gtk_touch_event(windows: &EguiWindowMap, label: &str, event: &gtk::gdk::Event
         if !pointer_emulated && pointer_pressed && window.gtk_primary_touch.is_none() {
             window.gtk_primary_touch = Some(touch_id);
             window.pointer_pos = Some(pos);
-            window
-                .egui_input
-                .events
-                .push(egui::Event::PointerMoved(pos));
+            window.push_pointer_moved(pos);
             window.egui_input.events.push(egui::Event::PointerButton {
                 pos,
                 button: egui::PointerButton::Primary,
@@ -903,10 +865,7 @@ fn gtk_touch_event(windows: &EguiWindowMap, label: &str, event: &gtk::gdk::Event
             });
         } else if !pointer_emulated && window.gtk_primary_touch == Some(touch_id) {
             window.pointer_pos = Some(pos);
-            window
-                .egui_input
-                .events
-                .push(egui::Event::PointerMoved(pos));
+            window.push_pointer_moved(pos);
             if pointer_released {
                 window.egui_input.events.push(egui::Event::PointerButton {
                     pos,
@@ -1419,11 +1378,18 @@ impl AppHandleExt for AppHandle {
             window.hide()?;
         }
         let renderer = renderer_result?;
+        let render_state = renderer.render_state();
         if let Some(initialize) = initialize {
-            let render_state = renderer.render_state();
             initialize(&context, &render_state);
         }
         let initial_active = active.load(Ordering::Acquire);
+        let redraw_signal = RedrawSignal::new();
+        let retry_signal = redraw_signal.clone();
+        let render_worker = renderer.start_render_worker(
+            label.to_owned(),
+            active.clone(),
+            Arc::new(move |delay| retry_signal.request_after(delay)),
+        )?;
 
         let mut managed_windows = egui_windows
             .lock()
@@ -1432,7 +1398,8 @@ impl AppHandleExt for AppHandle {
             label.to_string(),
             EguiWindow {
                 context,
-                renderer,
+                render_state,
+                render_worker,
                 clipboard: arboard::Clipboard::new().ok(),
                 ui_fn,
                 size,
@@ -1446,15 +1413,13 @@ impl AppHandleExt for AppHandle {
                 gtk_primary_touch: None,
                 pointer_passthrough_top: pointer_passthrough_top.max(0.0),
                 render_top_inset: 0.0,
-                redraw_signal: RedrawSignal::new(),
+                redraw_signal,
                 initial_redraw_pending: true,
                 repaint_callback_set: false,
                 last_active: initial_active,
                 first_frame_pending: true,
                 activation_frame_pending: false,
                 redraw_requested_at: Some(Instant::now()),
-                failed_present_count: 0,
-                last_frame_at: None,
                 last_perf_log_at: Instant::now(),
                 last_cursor_icon: None,
             },
@@ -1490,6 +1455,9 @@ impl AppHandleExt for AppHandle {
         );
         let area_for_destroy = area.clone();
         area.realize();
+        if let Some(gdk_window) = area.window() {
+            gdk_window.set_event_compression(true);
+        }
         while gtk::events_pending() {
             gtk::main_iteration();
         }
@@ -1507,11 +1475,18 @@ impl AppHandleExt for AppHandle {
         let context = egui::Context::default();
         context.set_zoom_factor(scale_factor);
         context.add_plugin(egui::text_selection::LabelSelectionState::default());
+        let render_state = renderer.render_state();
         if let Some(initialize) = initialize {
-            let render_state = renderer.render_state();
             initialize(&context, &render_state);
         }
         let initial_active = active.load(Ordering::Acquire);
+        let redraw_signal = RedrawSignal::new();
+        let retry_signal = redraw_signal.clone();
+        let render_worker = renderer.start_render_worker(
+            label.to_owned(),
+            active.clone(),
+            Arc::new(move |delay| retry_signal.request_after(delay)),
+        )?;
         let mut managed_windows = egui_windows
             .lock()
             .map_err(|_| Error::msg("Felrax egui window state is poisoned"))?;
@@ -1519,7 +1494,8 @@ impl AppHandleExt for AppHandle {
             label.to_string(),
             EguiWindow {
                 context,
-                renderer,
+                render_state,
+                render_worker,
                 clipboard: arboard::Clipboard::new().ok(),
                 ui_fn,
                 size,
@@ -1533,15 +1509,13 @@ impl AppHandleExt for AppHandle {
                 gtk_primary_touch: None,
                 pointer_passthrough_top: 0.0,
                 render_top_inset,
-                redraw_signal: RedrawSignal::new(),
+                redraw_signal,
                 initial_redraw_pending: true,
                 repaint_callback_set: false,
                 last_active: initial_active,
                 first_frame_pending: true,
                 activation_frame_pending: false,
                 redraw_requested_at: Some(Instant::now()),
-                failed_present_count: 0,
-                last_frame_at: None,
                 last_perf_log_at: Instant::now(),
                 last_cursor_icon: None,
             },
@@ -1565,10 +1539,7 @@ impl AppHandleExt for AppHandle {
                 window.pointer_pos = Some(pos);
                 window.modifiers = modifiers;
                 window.egui_input.modifiers = modifiers;
-                window
-                    .egui_input
-                    .events
-                    .push(egui::Event::PointerMoved(pos));
+                window.push_pointer_moved(pos);
             });
             gtk::glib::Propagation::Stop
         });
