@@ -301,8 +301,28 @@ impl FelraxUi {
             &dispatcher,
         );
 
-        self.fps_counter
-            .show(ui, panel_open, settings.show_fps_widget);
+        let map_redraw_count = self.map_state.map_redraw_count();
+        let map_interaction = ui.ctx().input(|input| {
+            input.raw.events.iter().any(|event| match event {
+                eframe::egui::Event::PointerMoved(position) => {
+                    input.pointer.any_down() && self.map_rect.contains(*position)
+                }
+                eframe::egui::Event::PointerButton { pos, .. }
+                | eframe::egui::Event::Touch { pos, .. } => self.map_rect.contains(*pos),
+                eframe::egui::Event::MouseWheel { .. } => input
+                    .pointer
+                    .hover_pos()
+                    .is_some_and(|position| self.map_rect.contains(position)),
+                _ => false,
+            })
+        });
+        self.fps_counter.show(
+            ui,
+            panel_open,
+            settings.show_fps_widget,
+            map_interaction,
+            map_redraw_count,
+        );
     }
 
     fn apply_pending_map_control_actions(&self, ui: &mut Ui, cache: &mut MapWidgetsCache) {

@@ -576,8 +576,8 @@ impl SettingsPanel {
                 changed |= setting_toggle_card(
                     ui,
                     theme,
-                    "FPS widget",
-                    "Show the current map frame rate",
+                    "Performance overlay",
+                    "Rates UI and map speed by how many milliseconds each update takes",
                     &mut profile.settings.show_fps_widget,
                 );
                 ui.add_space(S8);

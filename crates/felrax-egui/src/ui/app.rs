@@ -101,6 +101,9 @@ impl FelraxUi {
             return;
         }
         let frame_started_at = Instant::now();
+        let (frame_time, frame_has_input) = ui
+            .ctx()
+            .input(|input| (input.time, !input.raw.events.is_empty()));
         let maintenance_started_at = Instant::now();
         self.run_maintenance(ui.ctx());
         let maintenance_ms = maintenance_started_at.elapsed().as_millis();
@@ -178,13 +181,15 @@ impl FelraxUi {
         }
 
         let mut map_widget_ms = 0_u128;
+        let mut map_widget_duration = Duration::ZERO;
         let mut overlays_ms = 0_u128;
         CentralPanel::default()
             .frame(get_main_frame())
             .show_inside(ui, |ui| {
                 let map_started_at = Instant::now();
                 self.show_map(ui);
-                map_widget_ms = map_started_at.elapsed().as_millis();
+                map_widget_duration = map_started_at.elapsed();
+                map_widget_ms = map_widget_duration.as_millis();
                 let overlays_started_at = Instant::now();
                 self.restore_saved_camera();
                 if show_map_grid {
@@ -216,7 +221,22 @@ impl FelraxUi {
         let persist_started_at = Instant::now();
         self.persist_map_camera(false);
         let persist_ms = persist_started_at.elapsed().as_millis();
-        let total_ms = frame_started_at.elapsed().as_millis();
+        let frame_duration = frame_started_at.elapsed();
+        let total_ms = frame_duration.as_millis();
+        let map_redraw_count = self.map_state.map_redraw_count();
+        let renderer_stats = self.map_state.renderer().stats();
+        self.fps_counter.record_frame(
+            frame_time,
+            frame_has_input,
+            map_redraw_count,
+            renderer_stats.map_gpu_sample_count,
+            renderer_stats.map_gpu_render_ms,
+            frame_duration
+                .saturating_sub(map_widget_duration)
+                .as_secs_f64()
+                * 1000.0,
+            map_widget_duration.as_secs_f64() * 1000.0,
+        );
         if total_ms >= 50 && self.last_ui_perf_log_at.elapsed() >= Duration::from_secs(5) {
             log::warn!(
                 "Felrax UI frame breakdown maintenance_ms={} map_ms={} overlays_ms={} toast_ms={} camera_persist_ms={} total_ms={}",
