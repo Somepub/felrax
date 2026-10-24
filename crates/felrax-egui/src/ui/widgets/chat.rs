@@ -35,7 +35,7 @@ impl Chat {
         is_open
     }
 
-    pub fn show(&mut self, ui: &mut Ui, map: &mut Map) {
+    pub fn show(&mut self, ui: &mut Ui, map: &Map) {
         let theme = UiTheme::tactical_dark();
         let horizontal_margin = if cfg!(target_os = "android") {
             15.0
@@ -206,12 +206,12 @@ impl Chat {
             if (send_clicked || enter_pressed) && !self.input_buffer.trim().is_empty() {
                 let text = self.input_buffer.trim().to_owned();
 
-                self.dispatcher.dispatch_chat(ChatInput::SendMessage {
+                if self.dispatcher.dispatch_chat(ChatInput::SendMessage {
                     to_uid: uid.to_owned(),
                     text,
-                });
-
-                self.input_buffer.clear();
+                }) {
+                    ComponentInputs::clear_text_input("chat_box", &mut self.input_buffer);
+                }
             }
         });
     }

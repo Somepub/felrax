@@ -31,9 +31,9 @@ use parking_lot::RwLock;
 pub use pli::PliRenderer;
 pub use raster::{
     RasterizedMilSymbol, rasterize_milsymbol, rasterize_milsymbol_with_outline,
-    rasterize_milsymbol_with_outline_stale, rasterize_phosphor_badge, rasterize_phosphor_icon,
-    rasterize_phosphor_icon_with_outline, rasterize_symbol_rgba, rasterize_symbol_rgba_contained,
-    rasterize_symbol_rgba_with_outline, rasterize_symbol_svg,
+    rasterize_milsymbol_with_outline_stale, rasterize_phosphor_icon,
+    rasterize_phosphor_icon_with_outline, rasterize_phosphor_unread_icon, rasterize_symbol_rgba,
+    rasterize_symbol_rgba_contained, rasterize_symbol_rgba_with_outline, rasterize_symbol_svg,
 };
 pub use registry::FeatureRegistry;
 pub use self_marker::SelfMarkerRenderer;

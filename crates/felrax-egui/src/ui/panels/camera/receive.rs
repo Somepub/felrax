@@ -1,4 +1,5 @@
 use crate::ui::components::tokens::*;
+#[cfg(target_os = "android")]
 pub use decode::decode_loop_software;
 use eframe::egui::{
     Align, Area, Color32, ColorImage, Context, Frame, Layout, Order, RichText, TextureHandle,

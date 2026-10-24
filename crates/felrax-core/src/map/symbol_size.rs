@@ -1,13 +1,9 @@
-use crate::ui_profile::{embedded_map_render_scale, map_render_target_scale};
+use crate::ui_profile::{
+    EMBEDDED_MAP_RENDER_SCALE, embedded_map_render_scale, map_render_target_scale,
+};
 use galileo::Map;
 
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-use crate::ui_profile::EMBEDDED_MAP_RENDER_SCALE;
-
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-const DESKTOP_MAP_SYMBOL_SCALE: f32 = 1.2;
-#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-const DESKTOP_MAP_SYMBOL_SCALE: f32 = 1.0;
+const MAP_SYMBOL_DISPLAY_SCALE: f32 = 1.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapSymbolSize {
@@ -29,7 +25,7 @@ pub enum MapSymbolSize {
 impl MapSymbolSize {
     pub fn points(self) -> f32 {
         match self {
-            Self::GpsMarker => 13.0,
+            Self::GpsMarker => 12.0,
             Self::PliHexagon => 10.0,
             Self::PliDot => 6.0,
             Self::PliChatBadge => 25.0,
@@ -38,7 +34,7 @@ impl MapSymbolSize {
             Self::FeatureDot => Self::PliDot.points() * 2.0,
             Self::FeatureMilSymbol => 22.0,
             Self::FeaturePhosphorIcon => 36.0,
-            Self::PliMilSymbol => 22.0,
+            Self::PliMilSymbol => 20.0,
             Self::FeatureStroke => 2.0,
             Self::DraftPointRadius => 5.0,
             Self::DraftPointOutline => 2.0,
@@ -72,7 +68,7 @@ impl MapSymbolSize {
     }
 
     pub fn display_points_at_points(points: f32) -> f32 {
-        points * DESKTOP_MAP_SYMBOL_SCALE
+        points * MAP_SYMBOL_DISPLAY_SCALE
     }
 
     pub fn render_pixels(self, map: &Map) -> f32 {
@@ -105,7 +101,7 @@ impl MapSymbolSize {
     fn platform_scale(self) -> f32 {
         #[cfg(target_os = "android")]
         if self == Self::GpsMarker {
-            return 2.0 / 3.0;
+            return EMBEDDED_MAP_RENDER_SCALE;
         }
 
         1.0
@@ -120,7 +116,7 @@ impl MapSymbolSize {
             | Self::PliLabelOutline
             | Self::FeatureMilSymbol
             | Self::FeaturePhosphorIcon
-            | Self::PliMilSymbol => DESKTOP_MAP_SYMBOL_SCALE,
+            | Self::PliMilSymbol => MAP_SYMBOL_DISPLAY_SCALE,
             _ => 1.0,
         }
     }
@@ -175,19 +171,34 @@ mod tests {
     }
 
     #[test]
-    fn desktop_symbols_match_android_render_size() {
-        #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-        {
-            assert!((MapSymbolSize::FeatureMilSymbol.render_points() - 17.6).abs() < 0.001);
-            assert!((MapSymbolSize::PliHexagon.render_points() - 8.0).abs() < 0.001);
-            assert!((MapSymbolSize::render_points_at_points(48.0) - 38.4).abs() < 0.001);
-        }
+    fn map_symbols_match_across_render_target_scales() {
+        let target_scale = crate::ui_profile::map_render_target_scale();
+        let logical_render_size = |size: f32| size / target_scale;
 
-        #[cfg(target_os = "android")]
-        {
-            assert!((MapSymbolSize::FeatureMilSymbol.render_points() - 17.6).abs() < 0.001);
-            assert!((MapSymbolSize::PliHexagon.render_points() - 8.0).abs() < 0.001);
-            assert!((MapSymbolSize::render_points_at_points(48.0) - 38.4).abs() < 0.001);
-        }
+        assert!(
+            (logical_render_size(MapSymbolSize::FeatureMilSymbol.render_points()) - 26.4).abs()
+                < 0.001
+        );
+        assert!(
+            (logical_render_size(MapSymbolSize::PliHexagon.render_points()) - 12.0).abs() < 0.001
+        );
+        assert!(
+            (logical_render_size(MapSymbolSize::render_points_at_points(48.0)) - 57.6).abs()
+                < 0.001
+        );
+        assert!((logical_render_size(MapSymbolSize::PliDot.render_points()) - 7.2).abs() < 0.001);
+        assert!(
+            (logical_render_size(MapSymbolSize::PliChatBadge.render_points()) - 30.0).abs() < 0.001
+        );
+        assert!(
+            (logical_render_size(MapSymbolSize::PliLabel.render_points()) - 14.4).abs() < 0.001
+        );
+        assert!(
+            (logical_render_size(MapSymbolSize::PliMilSymbol.render_points()) - 24.0).abs() < 0.001
+        );
+        assert!(
+            (logical_render_size(MapSymbolSize::FeaturePhosphorIcon.render_points()) - 43.2).abs()
+                < 0.001
+        );
     }
 }
