@@ -30,11 +30,8 @@ impl FelraxUi {
         self.about.show(ui);
 
         if self.chat.is_open() {
-            if let Some(mut map) = self.map_state.try_map_mut() {
-                self.chat.show(ui, &mut *map);
-            } else {
-                ui.ctx().request_repaint();
-            }
+            let map = self.map_state.map();
+            self.chat.show(ui, &map);
         }
 
         #[cfg(not(target_arch = "wasm32"))]

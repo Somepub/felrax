@@ -14,6 +14,8 @@ use felrax_core::{
     platform::gps::GpsStateHandle,
     profile::CoordinateFormat,
 };
+#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+use galileo_types::cartesian::Point2;
 use std::{collections::VecDeque, sync::Arc};
 
 #[cfg(feature = "milgraphics")]
@@ -39,6 +41,7 @@ struct MapWidgetsCache {
 }
 
 const MAP_WIDGETS_CACHE_ID: &str = "map_widgets_cache";
+const DESKTOP_MAP_KEYBOARD_PAN_SPEED: f32 = 600.0;
 
 impl FelraxUi {
     fn map_ui_settings(&self) -> MapUiSettings {
@@ -323,6 +326,70 @@ impl FelraxUi {
             map_interaction,
             map_redraw_count,
         );
+
+        #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+        self.apply_desktop_keyboard_pan(ui);
+    }
+
+    #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+    fn apply_desktop_keyboard_pan(&self, ui: &Ui) {
+        let context = ui.ctx();
+        if context.egui_wants_keyboard_input() {
+            return;
+        }
+
+        let Some((mut direction, delta_time)) = context.input(|input| {
+            if !input.focused
+                || input.modifiers.any()
+                || !input
+                    .pointer
+                    .hover_pos()
+                    .is_some_and(|position| self.map_rect.contains(position))
+            {
+                return None;
+            }
+
+            let mut direction = eframe::egui::Vec2::ZERO;
+            if input.key_down(eframe::egui::Key::A) {
+                direction.x += 1.0;
+            }
+            if input.key_down(eframe::egui::Key::D) {
+                direction.x -= 1.0;
+            }
+            if input.key_down(eframe::egui::Key::W) {
+                direction.y += 1.0;
+            }
+            if input.key_down(eframe::egui::Key::S) {
+                direction.y -= 1.0;
+            }
+
+            if direction.length_sq() > 0.0 {
+                Some((direction.normalized(), input.stable_dt.clamp(0.0, 0.05)))
+            } else {
+                None
+            }
+        }) else {
+            return;
+        };
+
+        let Some(mut map) = self.map_state.try_map_mut() else {
+            context.request_repaint();
+            return;
+        };
+        let view = map.view().clone();
+        let size = view.size();
+        if size.width() <= 0.0 || size.height() <= 0.0 {
+            return;
+        }
+
+        let movement = DESKTOP_MAP_KEYBOARD_PAN_SPEED * delta_time;
+        direction *= movement;
+        let center_x = size.width() * 0.5;
+        let center_y = size.height() * 0.5;
+        let center = Point2::new(center_x, center_y);
+        let destination = Point2::new(center_x + direction.x as f64, center_y + direction.y as f64);
+        map.set_view(view.translate_by_pixels(center, destination));
+        context.request_repaint();
     }
 
     fn apply_pending_map_control_actions(&self, ui: &mut Ui, cache: &mut MapWidgetsCache) {

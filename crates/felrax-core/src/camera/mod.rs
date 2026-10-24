@@ -11,7 +11,7 @@ pub mod transport;
 pub mod viewer;
 
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-pub use desktop::{DesktopCamera, grab_frame, list_cameras, start_capture, stop_capture};
+pub use desktop::{DesktopCamera, list_cameras, start_capture, stop_capture};
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub use decode::{FfmpegInfo, check_ffmpeg_hw};

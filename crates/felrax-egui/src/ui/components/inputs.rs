@@ -81,6 +81,22 @@ impl TextInputSpec {
 pub struct ComponentInputs;
 
 impl ComponentInputs {
+    pub(crate) fn clear_text_input(_ime_key: &'static str, value: &mut String) {
+        value.clear();
+
+        #[cfg(target_os = "android")]
+        if let Some(host) = keyboard_host()
+            && let Some(mut state) = host.state(_ime_key)
+        {
+            state.text.clear();
+            state.selection = 0..0;
+            state.composition = None;
+            if let Err(error) = host.update(_ime_key, state) {
+                log::warn!("Unable to clear Android input state: {error}");
+            }
+        }
+    }
+
     pub fn text_input(
         ui: &mut Ui,
         theme: UiTheme,
