@@ -46,6 +46,7 @@ message Feature {
     MilSymbol milsymbol = 14;
     MilGraphic milgraphic = 15;
     PhosphorIcon phosphor_icon = 16;
+    ImageFeature image = 17;
   }
 }
 
@@ -77,6 +78,7 @@ message CompactFeature {
     MilSymbol milsymbol = 14;
     CompactMilGraphic milgraphic = 15;
     PhosphorIcon phosphor_icon = 16;
+    ImageFeature image = 17;
   }
 }
 
@@ -181,6 +183,13 @@ message PhosphorIcon {
   Rgba label_rgba = 3;
   uint32 label_size = 4;
   uint32 size_points = 5;
+}
+
+message ImageFeature {
+  string title = 1;
+  bytes image_data = 2;
+  uint32 width = 3;
+  uint32 height = 4;
 }
 
 message SendChatMessage {

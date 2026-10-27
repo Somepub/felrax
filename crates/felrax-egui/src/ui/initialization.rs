@@ -239,7 +239,7 @@ impl FelraxUi {
             menu_state.clone(),
             drawing,
             graphic_meta,
-            marker_meta,
+            marker_meta.clone(),
             dispatcher.clone(),
         );
 
@@ -294,6 +294,7 @@ impl FelraxUi {
             platform.profile_store.clone(),
             menu_state.clone(),
             map_state_handle.clone(),
+            marker_meta,
         );
 
         let last_map_dpi = 0.0;

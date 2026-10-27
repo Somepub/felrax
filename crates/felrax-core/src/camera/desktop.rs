@@ -126,6 +126,10 @@ impl DesktopCameraService {
         self.last_error.lock().ok().and_then(|error| error.clone())
     }
 
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::Acquire)
+    }
+
     fn set_error(&self, error: Option<String>) {
         if let Ok(mut current) = self.last_error.lock() {
             *current = error;
@@ -362,4 +366,8 @@ pub fn capture_error() -> Option<String> {
     platform::try_get_platform_context()?
         .desktop_camera
         .last_error()
+}
+
+pub fn is_capturing() -> bool {
+    platform::try_get_platform_context().is_some_and(|context| context.desktop_camera.is_running())
 }

@@ -258,6 +258,18 @@ impl FelraxUi {
                             );
                         }
                     }
+                    Some(FeatureGeom::Image(_)) => {
+                        if let Some((lat, lon)) = info.position()
+                            && let Some(center) = lat_lon_to_screen(lat, lon)
+                        {
+                            let size = MapSymbolSize::FeaturePhosphorIcon.display_points();
+                            paint_selected_frame(
+                                ui,
+                                Rect::from_center_size(center, vec2(size, size)),
+                                theme,
+                            );
+                        }
+                    }
                     Some(FeatureGeom::Text(text)) => {
                         if let Some((lat, lon)) = info.position()
                             && let Some(center) = lat_lon_to_screen(lat, lon)

@@ -357,6 +357,7 @@ mod tests {
 
     #[test]
     fn phosphor_icon_keeps_vertical_padding() {
+        assert!(phosphor_icon_svg("image", galileo::Color::WHITE, 64).is_some());
         let svg = phosphor_icon_svg("map-pin", galileo::Color::WHITE, 64).unwrap();
         let rendered = rasterize_symbol_rgba(&svg, 64, 64, 1.0).unwrap();
         let top_row = &rendered.rgba[..(rendered.width * 4) as usize];

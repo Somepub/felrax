@@ -79,6 +79,18 @@ pub fn open_local_tile_file(extensions: &str) -> Result<(), String> {
     })
 }
 
+pub fn open_image_file() -> Result<(), String> {
+    call_void("openImageFile", "()V", &[])
+}
+
+pub fn capture_image_file() -> Result<(), String> {
+    call_void("captureImageFile", "()V", &[])
+}
+
+pub fn poll_image_file_selection() -> Option<Result<String, String>> {
+    poll_result("pollImageFileSelectionResult")
+}
+
 pub fn open_xyz_tile_directory() -> Result<(), String> {
     call_void("openXyzTileDirectory", "()V", &[])
 }
