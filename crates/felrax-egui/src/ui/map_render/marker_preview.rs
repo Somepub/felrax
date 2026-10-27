@@ -128,6 +128,15 @@ impl FelraxUi {
                     );
                 }
             }
+            MarkerMode::Image => {
+                ComponentIcons::paint(
+                    ui,
+                    pointer,
+                    UiIcon::Image,
+                    theme.map.preview_image,
+                    MapSymbolSize::FeaturePhosphorIcon.points(),
+                );
+            }
             MarkerMode::None => {}
         }
     }

@@ -480,6 +480,7 @@ pub(super) fn object_kind(info: &MapObjectInfo) -> &'static str {
             Some(Geom::Dot(_)) => "Marker",
             Some(Geom::Milsymbol(_)) => "Military symbol",
             Some(Geom::PhosphorIcon(_)) => "Icon marker",
+            Some(Geom::Image(_)) => "Image",
             Some(Geom::Milgraphic(_)) => "Military graphic",
             Some(Geom::Rectangle(_)) => "Rectangle",
             Some(Geom::Circle(_)) => "Circle",
@@ -498,6 +499,7 @@ pub(super) fn is_marker(info: &MapObjectInfo) -> bool {
                 Some(Geom::Dot(_))
                     | Some(Geom::Milsymbol(_))
                     | Some(Geom::PhosphorIcon(_))
+                    | Some(Geom::Image(_))
                     | Some(Geom::Text(_))
             )
     )

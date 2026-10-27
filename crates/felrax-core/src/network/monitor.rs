@@ -991,6 +991,7 @@ fn compact_feature_kind(feature: &felrax_message::CompactFeature) -> &'static st
         Some(Geom::Milsymbol(_)) => "milsymbol",
         Some(Geom::Milgraphic(_)) => "milgraphic",
         Some(Geom::PhosphorIcon(_)) => "phosphor-icon",
+        Some(Geom::Image(_)) => "image",
         None => "feature",
     }
 }

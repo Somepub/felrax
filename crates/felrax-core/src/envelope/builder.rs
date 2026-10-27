@@ -282,6 +282,19 @@ impl EnvelopeBuilder {
                 fill_rgba: None,
             },
 
+            Geom::Image(_) => Style {
+                rgba: Some(Rgba {
+                    r: 0,
+                    g: 168,
+                    b: 255,
+                    a: 255,
+                }),
+                stroke: 0.0,
+                size: MapSymbolSize::FeaturePhosphorIcon.points(),
+                fill: false,
+                fill_rgba: None,
+            },
+
             Geom::Rectangle(_) | Geom::Circle(_) => Style {
                 rgba: Some(Self::default_outline_rgba()),
                 stroke: FeatureStroke.points(),
@@ -317,6 +330,7 @@ pub fn compact_feature(feature: Feature) -> CompactFeature {
                 .collect(),
         }),
         Geom::PhosphorIcon(value) => compact_feature::Geom::PhosphorIcon(value),
+        Geom::Image(value) => compact_feature::Geom::Image(value),
     });
     CompactFeature {
         uid: feature.uid,
@@ -338,6 +352,7 @@ pub fn expand_feature(feature: CompactFeature) -> Feature {
             control_points: value.control_points.into_iter().map(expand_point).collect(),
         }),
         compact_feature::Geom::PhosphorIcon(value) => Geom::PhosphorIcon(value),
+        compact_feature::Geom::Image(value) => Geom::Image(value),
     });
     Feature {
         uid: feature.uid,
@@ -383,5 +398,36 @@ mod tests {
         );
 
         assert_eq!(envelope.group_id, encode_group_id(group_id));
+    }
+
+    #[test]
+    fn image_feature_survives_compact_sync_round_trip() {
+        let image = crate::felrax_message::ImageFeature {
+            title: "field photo".to_owned(),
+            image_data: vec![0, 1, 2, 3],
+            width: 2,
+            height: 3,
+        };
+        let feature = Feature {
+            uid: "image-feature".to_owned(),
+            pos: Some(Point {
+                lat: 59.4,
+                lon: 24.7,
+            }),
+            style: None,
+            geom: Some(Geom::Image(image.clone())),
+        };
+
+        let expanded = expand_feature(compact_feature(feature));
+
+        assert_eq!(expanded.uid, "image-feature");
+        assert_eq!(expanded.geom, Some(Geom::Image(image)));
+        assert_eq!(
+            expanded.pos,
+            Some(Point {
+                lat: 59.4,
+                lon: 24.7
+            })
+        );
     }
 }

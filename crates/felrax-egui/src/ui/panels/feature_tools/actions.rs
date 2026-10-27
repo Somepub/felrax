@@ -9,6 +9,7 @@ impl FeatureToolsPanel {
                 MarkerMode::Text => "Points · Text".to_owned(),
                 MarkerMode::MilSymbol => "Points · MilSymbol".to_owned(),
                 MarkerMode::PhosphorIcon => "Points · Icon".to_owned(),
+                MarkerMode::Image => "Points · Image".to_owned(),
                 MarkerMode::None => "Choose a symbol".to_owned(),
             },
             FeatureType::Drawing => "Shapes and tactical graphics".to_owned(),
@@ -63,11 +64,15 @@ impl FeatureToolsPanel {
         let marker_mode = self.marker_meta.read().mode;
 
         if marker_mode != MarkerMode::None {
+            if marker_mode == MarkerMode::Image && self.marker_meta.read().image.is_none() {
+                return Some("CHOOSE AN IMAGE BEFORE PLACING".to_owned());
+            }
             let label = match marker_mode {
                 MarkerMode::Dot => "Dot",
                 MarkerMode::Text => "Text",
                 MarkerMode::MilSymbol => "MilSymbol",
                 MarkerMode::PhosphorIcon => "Icon",
+                MarkerMode::Image => "Image",
                 MarkerMode::None => "",
             };
 
@@ -238,6 +243,77 @@ impl FeatureToolsPanel {
         self.options_scroll_requested = true;
     }
 
+    pub(super) fn choose_image(&mut self) {
+        self.cancel_drawing();
+        self.cancel_graphic();
+        let mut marker = self.marker_meta.write();
+        let keep_image = marker.mode == MarkerMode::Image;
+        marker.mode = MarkerMode::Image;
+        if !keep_image {
+            marker.image = None;
+        }
+        drop(marker);
+        self.image_picker_error = None;
+        self.options_scroll_requested = true;
+
+        match crate::ui::platform::images::choose_image() {
+            Ok(Some(image)) => {
+                self.marker_meta.write().select_image(Some(image));
+                self.image_picker_pending = false;
+            }
+            Ok(None) => {
+                #[cfg(target_os = "android")]
+                {
+                    self.image_picker_pending = true;
+                }
+                #[cfg(not(target_os = "android"))]
+                {
+                    self.image_picker_pending = false;
+                }
+            }
+            Err(error) => {
+                self.image_picker_pending = false;
+                self.image_picker_error = Some(error);
+            }
+        }
+    }
+
+    pub(super) fn capture_image(&mut self) {
+        self.cancel_drawing();
+        self.cancel_graphic();
+        let mut marker = self.marker_meta.write();
+        let keep_image = marker.mode == MarkerMode::Image;
+        marker.mode = MarkerMode::Image;
+        if !keep_image {
+            marker.image = None;
+        }
+        drop(marker);
+        self.image_picker_error = None;
+        self.options_scroll_requested = true;
+
+        #[cfg(target_os = "android")]
+        {
+            match felrax_core::platform::invite_io::capture_image_file() {
+                Ok(()) => self.image_picker_pending = true,
+                Err(error) => self.image_picker_error = Some(error),
+            }
+        }
+
+        #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+        {
+            let mut menu = self.menu_state.write();
+            menu.close_all();
+            menu.image_capture_requested = true;
+            menu.show_camera_feed = true;
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        {
+            self.image_picker_error =
+                Some("Camera capture is unavailable in the web build.".to_owned());
+        }
+    }
+
     pub(super) fn start_drawing(&mut self, mode: DrawMode) {
         if self.drawing.read().mode == mode {
             self.cancel_drawing();
@@ -383,6 +459,7 @@ impl FeatureToolsPanel {
                 size_points: marker.phosphor_icon_size_points,
                 rgba: marker.style.color.to_array(),
             }),
+            MarkerMode::Image => marker.image.as_ref().map(|_| AddMapAction::ImagePreset),
             MarkerMode::None => None,
         }
     }
