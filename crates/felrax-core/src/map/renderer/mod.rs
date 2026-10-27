@@ -187,6 +187,7 @@ impl MapRenderer {
                                 felrax_message::feature::Geom::Dot(_)
                                     | felrax_message::feature::Geom::Milsymbol(_)
                                     | felrax_message::feature::Geom::PhosphorIcon(_)
+                                    | felrax_message::feature::Geom::Image(_)
                             )
                         ) =>
                     {

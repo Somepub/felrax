@@ -81,6 +81,9 @@ impl FelraxUi {
                                     Some(
                                         felrax_core::felrax_message::feature::Geom::PhosphorIcon(_),
                                     ) => ("Icon marker", UiIcon::Star, theme.map.marker),
+                                    Some(felrax_core::felrax_message::feature::Geom::Image(_)) => {
+                                        ("Image", UiIcon::Image, theme.map.marker)
+                                    }
                                     Some(
                                         felrax_core::felrax_message::feature::Geom::Rectangle(_),
                                     ) => ("Rectangle", UiIcon::Rect, theme.map.drawing),

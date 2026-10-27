@@ -17,6 +17,8 @@ import android.os.Process
 import android.util.Log
 import android.view.WindowInsets
 import android.provider.OpenableColumns
+import android.provider.MediaStore
+import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -39,6 +41,9 @@ open class FelraxActivity : NativeActivity() {
         const val REQ_OPEN_LOCAL_TILE = 1005
         const val REQ_OPEN_XYZ_DIRECTORY = 1006
         const val REQ_OPEN_TAK_FILE = 1007
+        const val REQ_OPEN_IMAGE = 1008
+        const val REQ_CAPTURE_IMAGE = 1009
+        const val MAX_IMAGE_IMPORT_BYTES = 32L * 1024L * 1024L
         const val STARTUP_TIMEOUT_MS = 15_000L
         val REDRAW_DELAYS_MS = longArrayOf(0L, 50L, 200L, 500L)
         val NATIVE_ACTIVITY_STARTED = AtomicBoolean(false)
@@ -68,6 +73,8 @@ open class FelraxActivity : NativeActivity() {
     private var pendingEncfxContents: String? = null
     private var pendingLocalTileExtensions: Set<String> = emptySet()
     @Volatile private var localTileSelectionResult: String? = null
+    @Volatile private var imageFileSelectionResult: String? = null
+    private var pendingImageCapturePath: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Log.i(TAG, "onCreate pid=${Process.myPid()} restored=${savedInstanceState != null}")
@@ -318,6 +325,52 @@ open class FelraxActivity : NativeActivity() {
         }
     }
 
+    fun openImageFile() {
+        runOnUiThread {
+            startActivityForResult(
+                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "image/*"
+                },
+                REQ_OPEN_IMAGE,
+            )
+        }
+    }
+
+    fun captureImageFile() {
+        runOnUiThread {
+            val destination = java.io.File(cacheDir, "felrax-camera-${System.nanoTime()}.jpg")
+            val outputUri = try {
+                FileProvider.getUriForFile(this, "$packageName.fileprovider", destination)
+            } catch (error: Throwable) {
+                imageFileSelectionResult = "error:${error.message ?: "Unable to prepare camera capture."}"
+                return@runOnUiThread
+            }
+            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+                putExtra(MediaStore.EXTRA_OUTPUT, outputUri)
+                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                clipData = android.content.ClipData.newRawUri("Felrax image", outputUri)
+            }
+            if (intent.resolveActivity(packageManager) == null) {
+                destination.delete()
+                imageFileSelectionResult = "error:No camera app is available."
+                return@runOnUiThread
+            }
+            pendingImageCapturePath = destination.absolutePath
+            try {
+                startActivityForResult(intent, REQ_CAPTURE_IMAGE)
+            } catch (error: Throwable) {
+                pendingImageCapturePath = null
+                destination.delete()
+                imageFileSelectionResult = "error:${error.message ?: "Unable to open the camera."}"
+            }
+        }
+    }
+
+    @Synchronized
+    fun pollImageFileSelectionResult(): String? =
+        imageFileSelectionResult.also { imageFileSelectionResult = null }
+
     @Synchronized
     fun pollLocalTileSelectionResult(): String? =
         localTileSelectionResult.also { localTileSelectionResult = null }
@@ -437,6 +490,73 @@ open class FelraxActivity : NativeActivity() {
                     uri.toString()
                 } catch (error: Throwable) {
                     "error:${error.message ?: "Unable to retain access to the tile directory."}"
+                }
+            }
+            REQ_OPEN_IMAGE -> {
+                val uri = data?.data
+                if (resultCode != RESULT_OK || uri == null) {
+                    imageFileSelectionResult = "cancelled"
+                    return
+                }
+                imageFileSelectionResult = try {
+                    val displayName = contentResolver.query(
+                        uri,
+                        arrayOf(OpenableColumns.DISPLAY_NAME),
+                        null,
+                        null,
+                        null,
+                    )?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) else null
+                    } ?: "image"
+                    val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+                    val destination = java.io.File(
+                        cacheDir,
+                        "felrax-image-${System.nanoTime()}-$safeName",
+                    )
+                    try {
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            destination.outputStream().use { output ->
+                                val buffer = ByteArray(8192)
+                                var total = 0L
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    total += count
+                                    if (total > MAX_IMAGE_IMPORT_BYTES) {
+                                        error("Selected image is larger than 32 MiB.")
+                                    }
+                                    output.write(buffer, 0, count)
+                                }
+                            }
+                        } ?: error("Unable to read the selected image.")
+                        destination.absolutePath
+                    } catch (error: Exception) {
+                        destination.delete()
+                        throw error
+                    }
+                } catch (error: Throwable) {
+                    "error:${error.message ?: "Unable to import the selected image."}"
+                }
+            }
+            REQ_CAPTURE_IMAGE -> {
+                val path = pendingImageCapturePath
+                pendingImageCapturePath = null
+                if (resultCode != RESULT_OK || path == null) {
+                    path?.let { java.io.File(it).delete() }
+                    imageFileSelectionResult = "cancelled"
+                    return
+                }
+                val captured = java.io.File(path)
+                imageFileSelectionResult = when {
+                    !captured.isFile || captured.length() == 0L -> {
+                        captured.delete()
+                        "error:The camera did not return an image."
+                    }
+                    captured.length() > MAX_IMAGE_IMPORT_BYTES -> {
+                        captured.delete()
+                        "error:Captured image is larger than 32 MiB."
+                    }
+                    else -> captured.absolutePath
                 }
             }
         }

@@ -5,6 +5,7 @@ pub(super) fn action_label(action: &AddMapAction) -> &str {
         AddMapAction::AddObject => "Add object",
         AddMapAction::QuickMarker { .. } => "Dot",
         AddMapAction::QuickText { .. } => "Text",
+        AddMapAction::ImagePreset => "Image",
         AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => "MilSymbol",
         AddMapAction::PhosphorIconPreset { name, .. } => name,
         AddMapAction::DrawingPreset { drawing, .. } => match drawing {
@@ -39,6 +40,9 @@ pub(super) fn paint_sidebar_action_preview(
         }
         AddMapAction::QuickText { .. } => {
             ComponentIcons::paint(ui, rect.center(), UiIcon::Text, color, 20.0);
+        }
+        AddMapAction::ImagePreset => {
+            ComponentIcons::paint(ui, rect.center(), UiIcon::Image, color, 20.0);
         }
         AddMapAction::PhosphorIconPreset { name, .. } => {
             paint_named_phosphor_icon(ui, rect.center(), name, color, 20.0);

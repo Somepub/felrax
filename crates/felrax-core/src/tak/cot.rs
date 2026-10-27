@@ -242,6 +242,12 @@ pub fn encode_feature(feature: &Feature, updated_at: u64) -> Option<String> {
             }
             "u-d-p"
         }
+        feature::Geom::Image(image) => {
+            if !image.title.is_empty() {
+                detail.push_str(&format!("<remarks>{}</remarks>", xml_escape(&image.title)));
+            }
+            "u-d-p"
+        }
     };
     Some(format!(
         "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='{uid}' type='{event_type}' time='{timestamp}' start='{timestamp}' stale='{stale}' how='m-g'><point lat='{:.7}' lon='{:.7}' hae='0' ce='9999999' le='9999999'/><detail>{detail}</detail></event>",

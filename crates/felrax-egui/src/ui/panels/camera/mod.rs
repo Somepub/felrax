@@ -3,9 +3,9 @@ pub mod receive;
 use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{
-        ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, ComponentLayout,
-        ComponentPanelControls, ComponentRows, ComponentSelection, InputWidth, PanelControlItem,
-        PanelShell, SectionHeader, Segment, UiIcon, UiTheme,
+        ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentInputs,
+        ComponentLayout, ComponentPanelControls, ComponentRows, ComponentSelection, InputWidth,
+        PanelControlItem, PanelShell, SectionHeader, Segment, UiIcon, UiTheme,
     },
     state::UiStateHandle,
 };
@@ -16,7 +16,7 @@ use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::StreamTransport,
     group::{Group, GroupId},
-    map::{CameraInput, MapStateHandle},
+    map::{CameraInput, MapStateHandle, MarkerStateHandle},
     profile::ProfileStoreHandle,
 };
 #[cfg(target_os = "android")]
@@ -150,6 +150,7 @@ pub struct CameraPanel {
     profile_store: ProfileStoreHandle,
     menu_state: UiStateHandle,
     map_state: MapStateHandle,
+    marker_meta: MarkerStateHandle,
 
     fps: i32,
     width: i32,
@@ -177,6 +178,11 @@ pub struct CameraPanel {
 
     #[cfg(not(target_os = "android"))]
     device_list: Vec<String>,
+    image_capture_active: bool,
+    image_capture_frame: Option<RgbaFrame>,
+    image_capture_error: Option<String>,
+    #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+    image_capture_owns_camera: bool,
 }
 
 impl CameraPanel {
@@ -185,6 +191,7 @@ impl CameraPanel {
         profile_store: ProfileStoreHandle,
         menu_state: UiStateHandle,
         map_state: MapStateHandle,
+        marker_meta: MarkerStateHandle,
     ) -> Self {
         Self {
             receive: StreamPanel::new(),
@@ -192,6 +199,7 @@ impl CameraPanel {
             profile_store,
             menu_state,
             map_state,
+            marker_meta,
 
             fps: 30,
             width: 640,
@@ -219,6 +227,11 @@ impl CameraPanel {
 
             #[cfg(not(target_os = "android"))]
             device_list: Vec::new(),
+            image_capture_active: false,
+            image_capture_frame: None,
+            image_capture_error: None,
+            #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+            image_capture_owns_camera: false,
         }
     }
 
@@ -229,6 +242,9 @@ impl CameraPanel {
         if self.desktop_preview_active
             && let Some(frame) = felrax_core::camera::desktop::take_preview_frame()
         {
+            if self.image_capture_active {
+                self.image_capture_frame = Some(frame.clone());
+            }
             self.set_preview_texture(ctx, frame);
             changed = true;
         }
@@ -252,6 +268,10 @@ impl CameraPanel {
     pub fn should_schedule_video_repaint(&self) -> bool {
         if !self.menu_state.read().show_camera_feed {
             return false;
+        }
+
+        if self.image_capture_active {
+            return true;
         }
 
         match self.tab {
@@ -281,7 +301,15 @@ impl CameraPanel {
 
     pub fn show(&mut self, ui: &mut Ui) {
         if !self.menu_state.read().show_camera_feed {
+            if self.image_capture_active {
+                self.finish_image_capture(false);
+            }
             return;
+        }
+
+        if self.menu_state.read().image_capture_requested {
+            self.menu_state.write().image_capture_requested = false;
+            self.start_image_capture();
         }
 
         self.push_camera_settings();
@@ -289,13 +317,27 @@ impl CameraPanel {
 
         let current_tab = self.tab;
         let shell = PanelShell::new("camera_feed_panel")
-            .title("Camera Feed")
-            .subtitle(current_tab.subtitle())
+            .title(if self.image_capture_active {
+                "Take photo"
+            } else {
+                "Camera Feed"
+            })
+            .subtitle(if self.image_capture_active {
+                "Capture a photo for the image feature"
+            } else {
+                current_tab.subtitle()
+            })
             .icon(UiIcon::Camera);
 
         let tab = Cell::new(current_tab);
         let mut toggle_stream = false;
-        let response = if current_tab == CameraTab::Stream {
+        let response = if self.image_capture_active {
+            shell.show_with_header_actions(
+                ui,
+                |_, _| {},
+                |ui, theme| self.show_image_capture_body(ui, theme),
+            )
+        } else if current_tab == CameraTab::Stream {
             let streaming = self.streaming;
             let can_start = streaming || !self.selected_groups.is_empty();
             shell.show_with_header_actions_and_footer(
@@ -363,7 +405,182 @@ impl CameraPanel {
         }
 
         if response.close_clicked {
+            if self.image_capture_active {
+                self.cancel_image_capture();
+            }
             self.menu_state.write().show_camera_feed = false;
+        }
+    }
+
+    fn start_image_capture(&mut self) {
+        self.image_capture_active = true;
+        self.image_capture_frame = None;
+        self.image_capture_error = None;
+
+        #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+        {
+            if self.device_list.is_empty() {
+                self.device_list = felrax_core::camera::desktop::list_cameras();
+            }
+            if self.device_list.is_empty() {
+                self.image_capture_error = Some("No webcam is available.".to_owned());
+                return;
+            }
+            self.image_capture_owns_camera = !felrax_core::camera::desktop::is_capturing();
+            if self.image_capture_owns_camera
+                && let Err(error) =
+                    felrax_core::camera::desktop::start_capture(self.device, 1280, 720, 15)
+            {
+                self.image_capture_error = Some(error);
+                self.image_capture_owns_camera = false;
+                return;
+            }
+            self.desktop_preview_active = felrax_core::camera::desktop::start_preview();
+            if !self.desktop_preview_active {
+                self.image_capture_error = Some("Camera runtime is unavailable.".to_owned());
+            }
+        }
+    }
+
+    fn show_image_capture_body(&mut self, ui: &mut Ui, theme: UiTheme) {
+        ComponentLayout::card(ui, theme, |ui| {
+            #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+            if self.device_list.is_empty() {
+                ui.label(RichText::new("No webcam is available.").color(theme.danger));
+            }
+
+            #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+            if self.image_capture_owns_camera && self.device_list.len() > 1 {
+                let mut selected = self.device;
+                let current = self.device_list.get(selected).cloned().unwrap_or_default();
+                ComponentInputs::combo(
+                    ui,
+                    "feature_image_capture_camera",
+                    &current,
+                    InputWidth::Exact(220.0),
+                    theme,
+                    |ui| {
+                        for (index, name) in self.device_list.iter().enumerate() {
+                            ui.selectable_value(&mut selected, index, name);
+                        }
+                    },
+                );
+                if selected != self.device {
+                    self.device = selected;
+                    self.restart_image_capture_camera();
+                }
+            }
+
+            if let Some(error) = &self.image_capture_error {
+                ui.label(RichText::new(error).color(theme.danger));
+            }
+
+            if let Some(texture) = &self.preview_texture {
+                let size = texture.size_vec2();
+                let width = ui.available_width();
+                let aspect = if size.y > 0.0 {
+                    size.x / size.y
+                } else {
+                    16.0 / 9.0
+                };
+                ui.image(eframe::egui::load::SizedTexture {
+                    id: texture.id(),
+                    size: vec2(width, width / aspect),
+                });
+            } else if self.image_capture_error.is_none() {
+                ui.label(RichText::new("Opening camera…").color(theme.text_muted));
+            }
+
+            ui.add_space(S10);
+            ui.horizontal(|ui| {
+                let capture_enabled = self.image_capture_frame.is_some();
+                if ComponentButtons::action_button(
+                    ui,
+                    theme,
+                    "Capture",
+                    Id::new("feature_image_capture_shutter"),
+                    ButtonVariant::Primary,
+                    ButtonContent::IconLeading(UiIcon::Camera),
+                    ButtonSize::Regular,
+                    capture_enabled,
+                ) {
+                    self.commit_image_capture();
+                }
+                if ComponentButtons::action_button(
+                    ui,
+                    theme,
+                    "Cancel",
+                    Id::new("feature_image_capture_cancel"),
+                    ButtonVariant::Secondary,
+                    ButtonContent::Text,
+                    ButtonSize::Regular,
+                    true,
+                ) {
+                    self.cancel_image_capture();
+                }
+            });
+        });
+    }
+
+    fn commit_image_capture(&mut self) {
+        let Some(frame) = self.image_capture_frame.take() else {
+            return;
+        };
+        match crate::ui::platform::images::prepare_rgba_image(
+            "Camera photo".to_owned(),
+            frame.width as u32,
+            frame.height as u32,
+            frame.rgba,
+        ) {
+            Ok(image) => {
+                self.marker_meta.write().select_image(Some(image));
+                self.finish_image_capture(true);
+            }
+            Err(error) => self.image_capture_error = Some(error),
+        }
+    }
+
+    #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+    fn restart_image_capture_camera(&mut self) {
+        #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+        {
+            felrax_core::camera::desktop::stop_preview();
+            felrax_core::camera::desktop::stop_capture();
+            self.image_capture_frame = None;
+            self.preview_texture = None;
+            match felrax_core::camera::desktop::start_capture(self.device, 1280, 720, 15) {
+                Ok(()) => {
+                    self.desktop_preview_active = felrax_core::camera::desktop::start_preview();
+                    self.image_capture_error = (!self.desktop_preview_active)
+                        .then(|| "Camera runtime is unavailable.".to_owned());
+                }
+                Err(error) => self.image_capture_error = Some(error),
+            }
+        }
+    }
+
+    fn cancel_image_capture(&mut self) {
+        self.finish_image_capture(true);
+    }
+
+    fn finish_image_capture(&mut self, return_to_marker: bool) {
+        #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+        {
+            felrax_core::camera::desktop::stop_preview();
+            self.desktop_preview_active = false;
+            if self.image_capture_owns_camera {
+                felrax_core::camera::desktop::stop_capture();
+            }
+            self.image_capture_owns_camera = false;
+        }
+        self.image_capture_active = false;
+        self.image_capture_frame = None;
+        self.preview_texture = None;
+        self.image_capture_error = None;
+        if return_to_marker {
+            let mut menu = self.menu_state.write();
+            menu.show_camera_feed = false;
+            menu.show_marker_selection = true;
         }
     }
 

@@ -39,6 +39,7 @@ pub fn normalize_feature_text(feature: &mut Feature) -> bool {
     match feature.geom.as_mut() {
         Some(Geom::Text(text)) => truncate_chars(&mut text.value, FEATURE_TEXT_MAX_CHARS),
         Some(Geom::PhosphorIcon(icon)) => truncate_chars(&mut icon.label, FEATURE_TEXT_MAX_CHARS),
+        Some(Geom::Image(image)) => truncate_chars(&mut image.title, FEATURE_TEXT_MAX_CHARS),
         _ => false,
     }
 }

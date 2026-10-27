@@ -118,6 +118,7 @@ impl FelraxUi {
                             felrax_core::felrax_message::feature::Geom::Dot(_)
                                 | felrax_core::felrax_message::feature::Geom::Text(_)
                                 | felrax_core::felrax_message::feature::Geom::PhosphorIcon(_)
+                                | felrax_core::felrax_message::feature::Geom::Image(_)
                                 | felrax_core::felrax_message::feature::Geom::Milsymbol(_)
                         )
                     ) =>

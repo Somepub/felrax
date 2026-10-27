@@ -276,6 +276,18 @@ impl FelraxUi {
                 );
                 dispatcher.dispatch_feature(FeatureInput::Add { feature });
             }
+            AddMapAction::ImagePreset => {
+                let image = marker_meta.read().image.clone();
+                let Some(image) = image else {
+                    return;
+                };
+                let feature = EnvelopeBuilder::feature_build(
+                    (context.latitude, context.longitude),
+                    FeatureGeom::Image(image),
+                    None,
+                );
+                dispatcher.dispatch_feature(FeatureInput::Add { feature });
+            }
             AddMapAction::DrawingPreset {
                 drawing,
                 rgba,
