@@ -167,6 +167,12 @@ impl PluginFeature {
                 label_size: value.label_size,
                 size_points: MapSymbolSize::resolve_phosphor_icon_size_points(value.size_points),
             },
+            feature::Geom::Image(_) => {
+                return Err(plugin_error(
+                    "unsupportedMapObject",
+                    "image features are not supported by the plugin map-object API",
+                ));
+            }
         };
         Ok(Self {
             id: feature.uid.clone(),

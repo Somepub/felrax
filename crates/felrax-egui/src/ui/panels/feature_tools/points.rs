@@ -1,7 +1,7 @@
-use super::{FeatureToolsPanel, style_row};
+use super::{FeatureToolsPanel, TOOL_CHIP_H, style_row};
 use crate::ui::components::{
-    ComponentInputs, InputWidth, MilSymbolBuilder, TextInputSpec, UiIcon, UiTheme,
-    paint_named_phosphor_icon,
+    ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentInputs, InputWidth,
+    MilSymbolBuilder, TextInputSpec, UiIcon, UiTheme, paint_named_phosphor_icon,
 };
 use crate::ui::widgets::AddMapAction;
 use eframe::egui::{ScrollArea, Sense, Stroke, Ui, color_picker, vec2};
@@ -48,6 +48,22 @@ impl FeatureToolsPanel {
                 ) {
                     this.select_text();
                 }
+            });
+
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                if this.choice_chip(
+                    ui,
+                    chip_width,
+                    "Image",
+                    UiIcon::Image,
+                    marker_mode == MarkerMode::Image,
+                    theme,
+                    AddMapAction::ImagePreset,
+                ) {
+                    this.choose_image();
+                }
+                ui.allocate_exact_size(vec2(chip_width, TOOL_CHIP_H), Sense::hover());
             });
 
             ui.add_space(10.0);
@@ -109,6 +125,7 @@ impl FeatureToolsPanel {
                     });
                 }
                 MarkerMode::PhosphorIcon => self.phosphor_icon_options(ui, theme),
+                MarkerMode::Image => self.image_options(ui, theme),
                 MarkerMode::None => {}
             }
             if active_mode == MarkerMode::MilSymbol {
@@ -117,6 +134,85 @@ impl FeatureToolsPanel {
                 self.scroll_to_options_if_requested(ui, options_start);
             }
         }
+    }
+
+    fn image_options(&mut self, ui: &mut Ui, theme: UiTheme) {
+        self.section(ui, theme, "IMAGE", |this, ui| {
+            ui.horizontal(|ui| {
+                let button_width = (ui.available_width() - 8.0) * 0.5;
+                let capture = ui.allocate_ui_with_layout(
+                    vec2(button_width, 42.0),
+                    eframe::egui::Layout::left_to_right(eframe::egui::Align::Center),
+                    |ui| {
+                        ComponentButtons::action_button(
+                            ui,
+                            theme,
+                            "Take photo",
+                            eframe::egui::Id::new("feature_tools_capture_image"),
+                            ButtonVariant::Secondary,
+                            ButtonContent::IconLeading(UiIcon::Camera),
+                            ButtonSize::Regular,
+                            !this.image_picker_pending,
+                        )
+                    },
+                );
+                if capture.inner {
+                    this.capture_image();
+                }
+
+                let choose = ui.allocate_ui_with_layout(
+                    vec2(button_width, 42.0),
+                    eframe::egui::Layout::left_to_right(eframe::egui::Align::Center),
+                    |ui| {
+                        ComponentButtons::action_button(
+                            ui,
+                            theme,
+                            "Choose image",
+                            eframe::egui::Id::new("feature_tools_choose_image"),
+                            ButtonVariant::Secondary,
+                            ButtonContent::IconLeading(UiIcon::Image),
+                            ButtonSize::Regular,
+                            !this.image_picker_pending,
+                        )
+                    },
+                );
+                if choose.inner {
+                    this.choose_image();
+                }
+            });
+
+            if this.image_picker_pending {
+                ui.add_space(8.0);
+                ui.label(
+                    eframe::egui::RichText::new("Waiting for image selection…")
+                        .color(theme.text_muted),
+                );
+            } else if let Some(error) = &this.image_picker_error {
+                ui.add_space(8.0);
+                ui.label(eframe::egui::RichText::new(error).color(theme.danger));
+            } else if let Some(image) = this.marker_meta.read().image.as_ref() {
+                ui.add_space(8.0);
+                ui.label(eframe::egui::RichText::new(&image.title).color(theme.text));
+                ui.label(
+                    eframe::egui::RichText::new(format!(
+                        "{} × {} · {} KB",
+                        image.width,
+                        image.height,
+                        image.image_data.len().div_ceil(1024)
+                    ))
+                    .size(12.0)
+                    .color(theme.text_muted),
+                );
+            } else {
+                ui.add_space(8.0);
+                ui.label(
+                    eframe::egui::RichText::new(
+                        "Choose a picture before placing the image marker.",
+                    )
+                    .color(theme.text_muted),
+                );
+            }
+        });
     }
 
     fn marker_style_body(&mut self, ui: &mut Ui, theme: UiTheme) {

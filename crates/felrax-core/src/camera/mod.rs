@@ -22,6 +22,7 @@ pub use rtp::RtpStream;
 use std::sync::{Arc, Mutex};
 pub use viewer::StreamViewer;
 
+#[derive(Clone)]
 pub struct RgbaFrame {
     pub width: usize,
     pub height: usize,

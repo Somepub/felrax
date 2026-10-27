@@ -36,6 +36,7 @@ pub(super) fn action_display_label(action: &AddMapAction) -> &str {
         AddMapAction::QuickText { .. } => "Text",
         AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => "MilSymbol",
         AddMapAction::PhosphorIconPreset { name, .. } => name,
+        AddMapAction::ImagePreset => "Image",
         AddMapAction::DrawingPreset { drawing, .. } => match drawing {
             AddMapDrawing::Rectangle => "Rectangle",
             AddMapDrawing::Circle => "Circle",
@@ -54,6 +55,7 @@ pub(super) fn action_icon_fallback(action: &AddMapAction) -> UiIcon {
             UiIcon::MilSymbolInfantry
         }
         AddMapAction::PhosphorIconPreset { .. } => UiIcon::Star,
+        AddMapAction::ImagePreset => UiIcon::Image,
         AddMapAction::DrawingPreset {
             drawing: AddMapDrawing::Rectangle,
             ..
@@ -81,6 +83,7 @@ pub(super) fn feature_preview_chip(
     action: &AddMapAction,
     favorites_enabled: bool,
 ) -> bool {
+    let favorites_enabled = favorites_enabled && !matches!(action, AddMapAction::ImagePreset);
     let action_id = add_map_action_id(action);
     let (rect, _) = ui.allocate_exact_size(vec2(width, TOOL_CHIP_H), Sense::hover());
     let response = ui.interact(rect, ui.id().with(action_id.with("chip")), Sense::click());
@@ -168,6 +171,7 @@ fn add_map_action_id(action: &AddMapAction) -> Id {
         AddMapAction::PhosphorIconPreset { name, rgba, .. } => {
             Id::new(("feature_tool_action", "phosphor", name, *rgba))
         }
+        AddMapAction::ImagePreset => Id::new(("feature_tool_action", "image")),
         AddMapAction::DrawingPreset {
             drawing,
             rgba,
@@ -332,6 +336,15 @@ pub(super) fn paint_feature_preview(
                     label_color,
                 );
             }
+        }
+        AddMapAction::ImagePreset => {
+            ComponentIcons::paint(
+                ui,
+                rect.center(),
+                UiIcon::Image,
+                color,
+                (extent * 0.76).clamp(18.0, 48.0),
+            );
         }
         AddMapAction::MilSymbolPreset {
             sidc,

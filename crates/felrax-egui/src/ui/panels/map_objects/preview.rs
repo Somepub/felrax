@@ -226,6 +226,9 @@ pub(crate) fn paint_object_preview(
                         (canvas.width().min(canvas.height()) * 0.48).clamp(16.0, 48.0),
                     );
                 }
+                Some(Geom::Image(_)) => {
+                    ComponentIcons::paint(ui, rect.center(), UiIcon::Image, outline, 34.0);
+                }
                 Some(Geom::Milsymbol(symbol)) => {
                     if let Some(texture) = milsymbol_texture(ui, symbol) {
                         let texture_size = texture.size_vec2();
