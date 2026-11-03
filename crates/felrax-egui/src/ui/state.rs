@@ -59,6 +59,7 @@ pub enum Panel {
     PowerProfiler,
     Routes,
     About,
+    Guide,
 }
 
 #[derive(Clone, Debug)]
@@ -77,6 +78,7 @@ pub struct UiState {
     pub show_power_profiler: bool,
     pub show_routes: bool,
     pub show_about: bool,
+    pub show_guide: bool,
     pub unread_group_notifications: usize,
 }
 
@@ -105,6 +107,7 @@ impl UiState {
             show_power_profiler: false,
             show_routes: false,
             show_about: false,
+            show_guide: false,
             unread_group_notifications: 0,
         }
     }
@@ -136,6 +139,8 @@ impl UiState {
             Some(Panel::Routes)
         } else if self.show_about {
             Some(Panel::About)
+        } else if self.show_guide {
+            Some(Panel::Guide)
         } else {
             None
         }
@@ -194,6 +199,7 @@ impl UiState {
                 self.show_routes = true;
             }
             Panel::About => self.show_about = true,
+            Panel::Guide => self.show_guide = true,
         }
     }
 
@@ -237,6 +243,7 @@ impl UiState {
                 self.show_routes = false;
             }
             Panel::About => self.show_about = false,
+            Panel::Guide => self.show_guide = false,
         }
     }
 
@@ -255,5 +262,6 @@ impl UiState {
         self.show_power_profiler = false;
         self.show_routes = false;
         self.show_about = false;
+        self.show_guide = false;
     }
 }

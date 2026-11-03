@@ -5,8 +5,9 @@ use crate::{
     ui::{
         get_main_frame,
         panels::{
-            AboutPanel, FeatureToolsPanel, GroupsPanel, MapObjectsPanel, NetworkMonitorPanel,
-            ObjectInfoPanel, PluginsPanel, PowerProfilerPanel, SettingsPanel, TrackHistoryPanel,
+            AboutPanel, FeatureToolsPanel, GroupsPanel, GuidePanel, MapObjectsPanel,
+            NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel, PowerProfilerPanel, SettingsPanel,
+            TrackHistoryPanel,
         },
         state::{Panel, UiSessionState, UiStateHandle},
         toast::{ToastAction, Toasts},
@@ -69,6 +70,8 @@ pub struct FelraxUi {
     pub(super) power_profiler: PowerProfilerPanel,
     pub(super) routes: TrackHistoryPanel,
     pub(super) about: AboutPanel,
+    pub(super) guide: GuidePanel,
+    pub(super) guide_tour_prompt: bool,
     pub(super) favorites: FavoritesWidget,
     pub(super) group_send: GroupSendWidget,
     pub(super) loading_indicator: LoadingIndicator,
@@ -207,6 +210,15 @@ impl FelraxUi {
             if matches!(action, ToastAction::OpenGroups) {
                 self.menu_state.write().open_panel(Panel::Groups);
             }
+        }
+        if self.guide_tour_prompt
+            && crate::ui::panels::show_first_launch_prompt(
+                ui.ctx(),
+                &self.profile_store,
+                &self.menu_state,
+            )
+        {
+            self.guide_tour_prompt = false;
         }
         let toast_ms = toast_started_at.elapsed().as_millis();
         let persist_started_at = Instant::now();

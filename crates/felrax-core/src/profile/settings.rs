@@ -435,6 +435,13 @@ impl CoordinateFormat {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
+    /// Whether the first-launch guide invitation has already been answered.
+    ///
+    /// This lives in the profile so the choice follows the user's encrypted
+    /// profile on desktop, Android, and the web client.
+    #[serde(default)]
+    pub guide_tour_seen: bool,
+
     #[serde(default = "default_location_enabled")]
     pub location_enabled: bool,
 
@@ -541,6 +548,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            guide_tour_seen: false,
             location_enabled: true,
             location_mode: LocationMode::default(),
             manual_location_device_override: true,

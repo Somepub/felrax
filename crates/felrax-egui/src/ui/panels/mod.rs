@@ -1,6 +1,7 @@
 mod about;
 mod feature_tools;
 mod groups;
+mod guide;
 mod map_objects;
 mod network_monitor;
 mod object_info;
@@ -21,6 +22,8 @@ pub use about::AboutPanel;
 pub use feature_tools::{FeatureToolsPanel, FeatureToolsPickerResult};
 pub(crate) use feature_tools::{add_map_action_color, paint_add_map_action_preview};
 pub use groups::GroupsPanel;
+pub use guide::GuidePanel;
+pub(crate) use guide::show_first_launch_prompt;
 pub use map_objects::MapObjectsPanel;
 pub(crate) use map_objects::paint_pli_symbol_preview;
 pub use network_monitor::NetworkMonitorPanel;
