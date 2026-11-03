@@ -880,114 +880,6 @@ fn gtk_touch_event(windows: &EguiWindowMap, label: &str, event: &gtk::gdk::Event
     });
 }
 
-#[cfg(target_os = "linux")]
-fn gtk_key_event(
-    windows: &EguiWindowMap,
-    label: &str,
-    keyval: gtk::gdk::keys::Key,
-    state: gtk::gdk::ModifierType,
-    pressed: bool,
-) -> gtk::glib::Propagation {
-    let key_name = keyval.name().map(|name| name.to_string());
-    let mut modifiers = gtk_modifiers(state);
-    match key_name.as_deref() {
-        Some("Shift_L" | "Shift_R") => modifiers.shift = pressed,
-        Some("Control_L" | "Control_R") => {
-            modifiers.ctrl = pressed;
-            modifiers.command = pressed;
-        }
-        Some("Alt_L" | "Alt_R") => modifiers.alt = pressed,
-        _ => {}
-    }
-    let key = gtk_key_to_egui(keyval, key_name.as_deref());
-    with_gtk_egui_window(windows, label, |window| {
-        window.modifiers = modifiers;
-        window.egui_input.modifiers = modifiers;
-        let Some(key) = key else {
-            return;
-        };
-
-        if pressed {
-            if is_cut_command(modifiers, key) {
-                window.egui_input.events.push(egui::Event::Cut);
-                return;
-            }
-            if is_copy_command(modifiers, key) {
-                window.egui_input.events.push(egui::Event::Copy);
-                return;
-            }
-            if is_paste_command(modifiers, key) {
-                if let Some(text) = window.clipboard_text() {
-                    if !text.is_empty() {
-                        window.egui_input.events.push(egui::Event::Paste(text));
-                    }
-                }
-                return;
-            }
-            if !modifiers.ctrl && !modifiers.command && !modifiers.alt {
-                if let Some(character) = keyval
-                    .to_unicode()
-                    .filter(|character| is_printable(*character))
-                {
-                    window
-                        .egui_input
-                        .events
-                        .push(egui::Event::Text(character.to_string()));
-                }
-            }
-        }
-
-        window.egui_input.events.push(egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed,
-            repeat: false,
-            modifiers,
-        });
-    });
-    gtk::glib::Propagation::Stop
-}
-
-#[cfg(target_os = "linux")]
-fn gtk_key_to_egui(keyval: gtk::gdk::keys::Key, key_name: Option<&str>) -> Option<egui::Key> {
-    let named = match key_name? {
-        "Left" => Some(egui::Key::ArrowLeft),
-        "Right" => Some(egui::Key::ArrowRight),
-        "Up" => Some(egui::Key::ArrowUp),
-        "Down" => Some(egui::Key::ArrowDown),
-        "Escape" => Some(egui::Key::Escape),
-        "Tab" => Some(egui::Key::Tab),
-        "BackSpace" => Some(egui::Key::Backspace),
-        "Return" | "KP_Enter" => Some(egui::Key::Enter),
-        "space" => Some(egui::Key::Space),
-        "Insert" => Some(egui::Key::Insert),
-        "Delete" => Some(egui::Key::Delete),
-        "Home" => Some(egui::Key::Home),
-        "End" => Some(egui::Key::End),
-        "Page_Up" | "Prior" => Some(egui::Key::PageUp),
-        "Page_Down" | "Next" => Some(egui::Key::PageDown),
-        "F1" => Some(egui::Key::F1),
-        "F2" => Some(egui::Key::F2),
-        "F3" => Some(egui::Key::F3),
-        "F4" => Some(egui::Key::F4),
-        "F5" => Some(egui::Key::F5),
-        "F6" => Some(egui::Key::F6),
-        "F7" => Some(egui::Key::F7),
-        "F8" => Some(egui::Key::F8),
-        "F9" => Some(egui::Key::F9),
-        "F10" => Some(egui::Key::F10),
-        "F11" => Some(egui::Key::F11),
-        "F12" => Some(egui::Key::F12),
-        _ => None,
-    };
-    named.or_else(|| {
-        let character = keyval.to_unicode()?;
-        let character = character.to_string();
-        let logical = Key::Character(&character);
-        translate_logical_key(&logical)
-    })
-}
-
 fn translate_logical_key(key: &Key) -> Option<egui::Key> {
     match key {
         Key::Character(ch) => {
@@ -1613,29 +1505,8 @@ impl AppHandleExt for AppHandle {
             gtk::glib::Propagation::Stop
         });
 
-        let windows_for_input = (*egui_windows).clone();
-        let label_for_input = label.to_owned();
-        area_for_destroy.connect_key_press_event(move |_, event| {
-            gtk_key_event(
-                &windows_for_input,
-                &label_for_input,
-                event.keyval(),
-                event.state(),
-                true,
-            )
-        });
-
-        let windows_for_input = (*egui_windows).clone();
-        let label_for_input = label.to_owned();
-        area_for_destroy.connect_key_release_event(move |_, event| {
-            gtk_key_event(
-                &windows_for_input,
-                &label_for_input,
-                event.keyval(),
-                event.state(),
-                false,
-            )
-        });
+        area_for_destroy.connect_key_press_event(|_, _| gtk::glib::Propagation::Stop);
+        area_for_destroy.connect_key_release_event(|_, _| gtk::glib::Propagation::Stop);
 
         let windows_for_input = (*egui_windows).clone();
         let label_for_input = label.to_owned();

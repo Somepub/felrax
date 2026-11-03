@@ -26,6 +26,7 @@ use felrax_core::map::{GraphicMode, InteractionInput, finish_graphic_placement};
 #[derive(Clone, Copy)]
 struct MapUiSettings {
     coordinate_format: CoordinateFormat,
+    location_enabled: bool,
     show_info_overlay: bool,
     show_scale_bar: bool,
     show_map_controls: bool,
@@ -49,6 +50,7 @@ impl FelraxUi {
         let settings = profile.read();
         MapUiSettings {
             coordinate_format: settings.settings.coordinate_format,
+            location_enabled: settings.settings.location_enabled,
             show_info_overlay: settings.settings.show_info_overlay,
             show_scale_bar: settings.settings.show_scale_bar,
             show_map_controls: settings.settings.show_map_controls,
@@ -175,6 +177,8 @@ impl FelraxUi {
 
         if Info::new(
             current_gps.clone(),
+            self.runtime.map_state().read().location_status.clone(),
+            settings.location_enabled,
             callsign,
             settings.coordinate_format,
             current_gps_cached,
@@ -242,8 +246,9 @@ impl FelraxUi {
             data.insert_temp(widgets_cache_id, widgets_cache);
         });
 
-        let favorites_visible =
-            settings.show_favorites && self.camera_feed.receive.fullscreen_uid.is_none();
+        let favorites_visible = settings.show_favorites
+            && self.camera_feed.receive.fullscreen_uid.is_none()
+            && !self.object_info.is_fullscreen_image_open();
         if !favorites_visible && self.add_map_flow == super::app::AddMapFlow::SidebarPicker {
             self.add_map_flow = super::app::AddMapFlow::Radial;
         }

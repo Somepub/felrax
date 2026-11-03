@@ -61,7 +61,7 @@ impl FeatureToolsPanel {
                     theme,
                     AddMapAction::ImagePreset,
                 ) {
-                    this.choose_image();
+                    this.select_image_mode();
                 }
                 ui.allocate_exact_size(vec2(chip_width, TOOL_CHIP_H), Sense::hover());
             });

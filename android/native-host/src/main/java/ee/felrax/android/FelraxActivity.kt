@@ -2,6 +2,7 @@ package ee.felrax.android
 
 import android.Manifest
 import android.app.NativeActivity
+import android.content.ActivityNotFoundException
 import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Intent
@@ -43,6 +44,7 @@ open class FelraxActivity : NativeActivity() {
         const val REQ_OPEN_TAK_FILE = 1007
         const val REQ_OPEN_IMAGE = 1008
         const val REQ_CAPTURE_IMAGE = 1009
+        const val REQ_CAPTURE_IMAGE_CAMERA_PERMISSION = 1010
         const val MAX_IMAGE_IMPORT_BYTES = 32L * 1024L * 1024L
         const val STARTUP_TIMEOUT_MS = 15_000L
         val REDRAW_DELAYS_MS = longArrayOf(0L, 50L, 200L, 500L)
@@ -75,6 +77,7 @@ open class FelraxActivity : NativeActivity() {
     @Volatile private var localTileSelectionResult: String? = null
     @Volatile private var imageFileSelectionResult: String? = null
     private var pendingImageCapturePath: String? = null
+    private var pendingImageCapturePermission = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Log.i(TAG, "onCreate pid=${Process.myPid()} restored=${savedInstanceState != null}")
@@ -338,32 +341,54 @@ open class FelraxActivity : NativeActivity() {
     }
 
     fun captureImageFile() {
+        Log.i(TAG, "Image capture requested")
         runOnUiThread {
-            val destination = java.io.File(cacheDir, "felrax-camera-${System.nanoTime()}.jpg")
-            val outputUri = try {
-                FileProvider.getUriForFile(this, "$packageName.fileprovider", destination)
-            } catch (error: Throwable) {
-                imageFileSelectionResult = "error:${error.message ?: "Unable to prepare camera capture."}"
-                return@runOnUiThread
-            }
-            val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
-                putExtra(MediaStore.EXTRA_OUTPUT, outputUri)
-                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                clipData = android.content.ClipData.newRawUri("Felrax image", outputUri)
-            }
-            if (intent.resolveActivity(packageManager) == null) {
-                destination.delete()
-                imageFileSelectionResult = "error:No camera app is available."
-                return@runOnUiThread
-            }
-            pendingImageCapturePath = destination.absolutePath
             try {
-                startActivityForResult(intent, REQ_CAPTURE_IMAGE)
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                    != PackageManager.PERMISSION_GRANTED
+                ) {
+                    pendingImageCapturePermission = true
+                    requestPermissions(
+                        arrayOf(Manifest.permission.CAMERA),
+                        REQ_CAPTURE_IMAGE_CAMERA_PERMISSION,
+                    )
+                    return@runOnUiThread
+                }
+                launchImageCapture()
             } catch (error: Throwable) {
-                pendingImageCapturePath = null
-                destination.delete()
-                imageFileSelectionResult = "error:${error.message ?: "Unable to open the camera."}"
+                Log.e(TAG, "Camera capture request failed", error)
+                imageFileSelectionResult = "error:${error.message ?: "Camera capture request failed."}"
             }
+        }
+    }
+
+    private fun launchImageCapture() {
+        val destination = java.io.File(cacheDir, "felrax-camera-${System.nanoTime()}.jpg")
+        val outputUri = try {
+            FileProvider.getUriForFile(this, "$packageName.fileprovider", destination)
+        } catch (error: Throwable) {
+            Log.e(TAG, "Unable to prepare camera capture", error)
+            imageFileSelectionResult = "error:${error.message ?: "Unable to prepare camera capture."}"
+            return
+        }
+        val intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
+            putExtra(MediaStore.EXTRA_OUTPUT, outputUri)
+            addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            clipData = android.content.ClipData.newRawUri("Felrax image", outputUri)
+        }
+        pendingImageCapturePath = destination.absolutePath
+        try {
+            startActivityForResult(intent, REQ_CAPTURE_IMAGE)
+        } catch (error: ActivityNotFoundException) {
+            pendingImageCapturePath = null
+            destination.delete()
+            Log.e(TAG, "No camera app can handle image capture", error)
+            imageFileSelectionResult = "error:No camera app is available."
+        } catch (error: Throwable) {
+            pendingImageCapturePath = null
+            destination.delete()
+            Log.e(TAG, "Unable to open camera for image capture", error)
+            imageFileSelectionResult = "error:${error.message ?: "Unable to open the camera."}"
         }
     }
 
@@ -674,6 +699,16 @@ open class FelraxActivity : NativeActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
 
         when (requestCode) {
+            REQ_CAPTURE_IMAGE_CAMERA_PERMISSION -> {
+                val capturePending = pendingImageCapturePermission
+                pendingImageCapturePermission = false
+                if (!capturePending) return
+                if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+                    launchImageCapture()
+                } else {
+                    imageFileSelectionResult = "error:Camera permission is required to capture an image."
+                }
+            }
             REQ_NOTIFICATIONS -> {
                 ensureLocationPermissionAndStartService()
             }
