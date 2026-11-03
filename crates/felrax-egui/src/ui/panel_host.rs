@@ -6,11 +6,12 @@ impl FelraxUi {
         self.feature_tools.show(ui);
         self.show_tile_switch(ui);
 
-        self.plugins.show(ui, &mut self.storage, &mut self.toasts);
+        self.plugins
+            .show(ui, &mut self.storage, &mut self.toasts, &self.runtime);
         if let Some(limit) = self.settings.show(ui) {
             self.apply_tile_cache_limit(limit);
         }
-        self.groups.show(ui, &mut self.toasts);
+        self.groups.show(ui, &mut self.toasts, &self.runtime);
         if self.groups.is_chat_open() || self.chat.is_open() {
             self.runtime.context().network.request_chat_history();
         }

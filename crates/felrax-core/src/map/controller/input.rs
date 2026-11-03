@@ -243,6 +243,57 @@ impl MapController {
                 })
             }
 
+            ChatInput::ReceiveTakMessage {
+                sender_uid,
+                sender_name,
+                recipient_uid,
+                chatroom,
+                group_uid,
+                mut message,
+            } => {
+                let identity = self.profile.read().identity.clone();
+                let conversation_id = if recipient_uid.as_deref() == Some(identity.uid.as_str()) {
+                    sender_uid.clone()
+                } else if let Some(group_uid) = group_uid {
+                    format!("takgroup:{group_uid}")
+                } else if recipient_uid.as_deref().is_none_or(|recipient| {
+                    recipient.eq_ignore_ascii_case("all chat rooms")
+                        || recipient.eq_ignore_ascii_case("broadcast")
+                }) {
+                    format!(
+                        "takgroup:{}",
+                        chatroom.as_deref().unwrap_or("All Chat Rooms")
+                    )
+                } else {
+                    return Ok(ControllerResult::unchanged());
+                };
+                message.sender_uid = sender_uid;
+                message.sender_name = sender_name;
+                message.from_self = false;
+                let pushed = self
+                    .map_state
+                    .read()
+                    .chat
+                    .write()
+                    .push_message(conversation_id.clone(), message);
+                if !pushed {
+                    return Ok(ControllerResult::unchanged());
+                }
+                self.persist_chat_history();
+                let render = self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::SetPliUnread {
+                        uid: conversation_id,
+                        unread: true,
+                    },
+                )?;
+                Ok(ControllerResult {
+                    map_changed: render.map_changed,
+                    ui_changed: true,
+                })
+            }
+
             ChatInput::MarkRead { uid } => {
                 self.map_state.read().chat.write().mark_read(&uid);
                 self.persist_chat_history();

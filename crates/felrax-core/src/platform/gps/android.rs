@@ -45,6 +45,38 @@ impl AndroidGpsManager {
         }
     }
 
+    pub fn dispatch_external_location(
+        &self,
+        latitude: f64,
+        longitude: f64,
+        altitude: Option<f64>,
+        speed: Option<f64>,
+        heading_deg: Option<f64>,
+        timestamp: u64,
+    ) -> bool {
+        let location = GpsLocation {
+            latitude,
+            longitude,
+            accuracy: 0.0,
+            altitude,
+            speed,
+            heading_deg,
+            timestamp,
+            origin: crate::platform::gps::GpsOrigin::Device,
+            provider: LocationProviderKind::External,
+            elapsed_realtime_ns: None,
+        };
+        let accepted = self.dispatch_location(location);
+        if accepted {
+            self.dispatch_status(LocationStatus::now(
+                LocationProviderKind::External,
+                LocationFixState::Fix,
+                true,
+            ));
+        }
+        accepted
+    }
+
     pub fn start_location_updates(&self) -> Result<(), String> {
         if self.runtime_settings.lock().preference == ProviderPreference::Radio {
             return self.start_radio_location_updates();
@@ -221,7 +253,9 @@ impl AndroidGpsManager {
             return false;
         }
         if let Some(previous) = self.last_location.lock().as_ref() {
-            if !plausible_successor(previous, &location) {
+            let crosses_external_source = previous.provider == LocationProviderKind::External
+                || location.provider == LocationProviderKind::External;
+            if !crosses_external_source && !plausible_successor(previous, &location) {
                 log::warn!(
                     "Discarding implausible Android location jump provider={} accuracy={}m",
                     location.provider.label(),
