@@ -1,3 +1,9 @@
+#[cfg(all(
+    feature = "desktop-tray",
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
+))]
+use crate::desktop_tray::{DesktopTray, TrayAction};
 use crate::map;
 use crate::ui_runtime::UiRuntime;
 use crate::{
@@ -80,6 +86,18 @@ pub struct FelraxUi {
     pub(super) notified_group_invites: BTreeSet<String>,
     pub(super) notified_group_events: BTreeSet<String>,
     pub(super) embedded_host: bool,
+    #[cfg(all(
+        feature = "desktop-tray",
+        not(target_os = "android"),
+        not(target_arch = "wasm32")
+    ))]
+    pub(super) desktop_tray: Option<DesktopTray>,
+    #[cfg(all(
+        feature = "desktop-tray",
+        not(target_os = "android"),
+        not(target_arch = "wasm32")
+    ))]
+    pub(super) desktop_tray_attempted: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,9 +113,28 @@ impl FelraxUi {
     }
 
     pub fn show_ui(&mut self, ui: &mut Ui) {
+        #[cfg(all(
+            feature = "desktop-tray",
+            not(target_os = "android"),
+            not(target_arch = "wasm32")
+        ))]
+        self.poll_desktop_tray(ui.ctx());
+
         if shutdown_requested() {
             ui.ctx()
                 .send_viewport_cmd(eframe::egui::ViewportCommand::Close);
+            return;
+        }
+        #[cfg(all(
+            feature = "desktop-tray",
+            not(target_os = "android"),
+            not(target_arch = "wasm32")
+        ))]
+        if self
+            .desktop_tray
+            .as_ref()
+            .is_some_and(|tray| tray.hide_on_close(ui.ctx()))
+        {
             return;
         }
         let frame_started_at = Instant::now();
@@ -326,6 +363,28 @@ impl FelraxUi {
             .set_manual_location_mode(false);
         self.add_map_context = None;
         self.add_map_flow = AddMapFlow::Radial;
+    }
+
+    #[cfg(all(
+        feature = "desktop-tray",
+        not(target_os = "android"),
+        not(target_arch = "wasm32")
+    ))]
+    fn poll_desktop_tray(&mut self, ctx: &eframe::egui::Context) {
+        if !self.desktop_tray_attempted {
+            self.desktop_tray_attempted = true;
+            match DesktopTray::create() {
+                Ok(tray) => self.desktop_tray = Some(tray),
+                Err(error) => log::warn!("Desktop tray is unavailable: {error}"),
+            }
+        }
+
+        if let Some(tray) = self.desktop_tray.as_ref() {
+            if tray.poll(ctx) == TrayAction::Exit {
+                crate::request_shutdown();
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
     }
 }
 
