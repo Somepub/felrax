@@ -1,0 +1,42 @@
+# Used with the ICP taklab Compose file so this test stack has its own
+# containers, database/certificate volumes, network, and host ports.
+services:
+  init-tak-certs-volume:
+    image: takserver-ca
+    user: "0:0"
+    entrypoint:
+      - /bin/bash
+      - -lc
+      - mkdir -p /tak/certs/files && chown 1001:0 /tak/certs/files && chmod 0770 /tak/certs/files
+    volumes:
+      - tak-certs:/tak/certs/files
+    networks: [takserver-net]
+  ca-setup:
+    container_name: !reset null
+    depends_on:
+      init-tak-certs-volume:
+        condition: service_completed_successfully
+  enroll:
+    container_name: !reset null
+  tak-database:
+    container_name: !reset null
+  takserver:
+    container_name: !reset null
+    entrypoint:
+      - /bin/bash
+      - -lc
+      - |
+        install -o tak -g 0 -m 644 /config/CoreConfig.xml /opt/tak/CoreConfig.xml
+        exec runuser -u tak -- /tmp/felrax-takserver-start.sh
+    volumes: !override
+      - ${FELRAX_TAK_INTEGRATION_CORE_CONFIG:-/home/mkingsepp/dev/icp/icp-tak-gateway/tools/takserver/CoreConfig.xml}:/config/CoreConfig.xml:ro
+      - tak-certs:/opt/tak/certs/files
+      - ${FELRAX_TAK_INTEGRATION_SCRIPT:-/home/mkingsepp/dev/felrax/tools/tak-integration/takserver-start.sh}:/tmp/felrax-takserver-start.sh:ro
+    ports: !override
+      - "18089:8089"
+      - "18443:8443"
+networks:
+  takserver-net:
+    ipam:
+      config:
+        - subnet: 172.29.0.0/16

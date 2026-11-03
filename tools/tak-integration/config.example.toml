@@ -1,0 +1,41 @@
+# setup-taklab.py generates a ready-to-run file with private certificate paths.
+# Copy these shape/settings into an external config directory for other rigs.
+
+[server]
+host = "127.0.0.1"
+cot_port = 18089
+api_port = 18443
+tls_server_name = "takserver"
+ca_certificate_pem = "certs/rustak-shared/ca.pem"
+
+settle_seconds = 3
+
+[[devices]]
+name = "felrax-alpha"
+client_certificate_pem = "certs/felrax-alpha/felrax-alpha.pem"
+client_private_key_pem = "certs/felrax-alpha/felrax-alpha.key.pem"
+inbound_groups = ["LAB_SHARED", "LAB_PRIVATE"]
+
+[[devices]]
+name = "felrax-bravo"
+client_certificate_pem = "certs/felrax-bravo/felrax-bravo.pem"
+client_private_key_pem = "certs/felrax-bravo/felrax-bravo.key.pem"
+inbound_groups = ["LAB_SHARED"]
+
+[[sources]]
+name = "rustak-shared"
+group = "LAB_SHARED"
+client_certificate_pem = "certs/rustak-shared/rustak-shared.pem"
+client_private_key_pem = "certs/rustak-shared/rustak-shared.key.pem"
+
+[[sources]]
+name = "rustak-private"
+group = "LAB_PRIVATE"
+client_certificate_pem = "certs/rustak-private/rustak-private.pem"
+client_private_key_pem = "certs/rustak-private/rustak-private.key.pem"
+
+[[sources]]
+name = "rustak-isolated"
+group = "LAB_ISOLATED"
+client_certificate_pem = "certs/rustak-isolated/rustak-isolated.pem"
+client_private_key_pem = "certs/rustak-isolated/rustak-isolated.key.pem"
