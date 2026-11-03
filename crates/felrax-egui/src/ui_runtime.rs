@@ -44,4 +44,44 @@ impl UiRuntime {
     pub(crate) fn context(&self) -> PlatformContextHandle {
         self.inner.context()
     }
+
+    pub(crate) fn tak_server_status(
+        &self,
+        server_id: &str,
+    ) -> Option<felrax_core::profile::TakServerStatus> {
+        self.inner.tak_server_status(server_id)
+    }
+
+    pub(crate) fn tak_server_group_status(
+        &self,
+        server_id: &str,
+    ) -> Option<felrax_core::profile::TakServerGroupStatus> {
+        self.inner.tak_server_group_status(server_id)
+    }
+
+    pub(crate) fn set_tak_server_groups(
+        &self,
+        server_id: &str,
+        groups: Vec<felrax_core::profile::TakServerGroup>,
+    ) -> bool {
+        self.inner.set_tak_server_groups(server_id, groups)
+    }
+
+    pub(crate) fn sync_tak_mission(&self, server_id: &str, mission_name: String) -> bool {
+        self.inner.sync_tak_mission(server_id, mission_name)
+    }
+
+    pub(crate) fn list_tak_mission_files(&self, server_id: &str, mission_name: String) -> bool {
+        self.inner.list_tak_mission_files(server_id, mission_name)
+    }
+
+    pub(crate) fn download_tak_mission_file(
+        &self,
+        server_id: &str,
+        mission_name: String,
+        content: felrax_core::profile::TakServerMissionContent,
+    ) -> bool {
+        self.inner
+            .download_tak_mission_file(server_id, mission_name, content)
+    }
 }

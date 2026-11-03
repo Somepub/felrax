@@ -111,6 +111,95 @@ impl RuntimeHandle {
     pub fn context(&self) -> PlatformContextHandle {
         self.context.clone()
     }
+
+    pub fn tak_server_status(&self, server_id: &str) -> Option<crate::profile::TakServerStatus> {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.tak_servers.status(server_id)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = server_id;
+            Some(crate::profile::TakServerStatus {
+                groups: crate::profile::TakServerGroupStatus {
+                    checked: true,
+                    groups: Vec::new(),
+                    error: Some("TAK Server API requires the native runtime".to_owned()),
+                },
+                contacts_checked: true,
+                contacts_error: Some("TAK Server API requires the native runtime".to_owned()),
+                missions_checked: true,
+                missions_error: Some("TAK Server API requires the native runtime".to_owned()),
+                ..Default::default()
+            })
+        }
+    }
+
+    pub fn tak_server_group_status(
+        &self,
+        server_id: &str,
+    ) -> Option<crate::profile::TakServerGroupStatus> {
+        self.tak_server_status(server_id)
+            .map(|status| status.groups)
+    }
+
+    pub fn set_tak_server_groups(
+        &self,
+        server_id: &str,
+        groups: Vec<crate::profile::TakServerGroup>,
+    ) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.tak_servers.set_groups(server_id, groups)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (server_id, groups);
+            false
+        }
+    }
+
+    pub fn sync_tak_mission(&self, server_id: &str, mission_name: String) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.tak_servers.sync_mission(server_id, mission_name)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (server_id, mission_name);
+            false
+        }
+    }
+
+    pub fn list_tak_mission_files(&self, server_id: &str, mission_name: String) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.tak_servers.list_mission_files(server_id, mission_name)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (server_id, mission_name);
+            false
+        }
+    }
+
+    pub fn download_tak_mission_file(
+        &self,
+        server_id: &str,
+        mission_name: String,
+        content: crate::profile::TakServerMissionContent,
+    ) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.tak_servers
+                .download_mission_file(server_id, mission_name, content)
+        }
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (server_id, mission_name, content);
+            false
+        }
+    }
 }
 
 pub(crate) struct RuntimeShared {

@@ -109,11 +109,31 @@ impl DispatcherHandle {
             .map_err(|error| error.to_string())?;
         let mut accepted = 0;
         for object in objects {
-            let input = match object {
-                TakCotObject::Upsert(info) => FeatureInput::MirrorUpsert { info },
-                TakCotObject::Remove(uid) => FeatureInput::MirrorRemove { uid },
+            let was_accepted = match object {
+                TakCotObject::Upsert(info) => {
+                    self.dispatch_feature(FeatureInput::MirrorUpsert { info })
+                }
+                TakCotObject::Remove(uid) => {
+                    self.dispatch_feature(FeatureInput::MirrorRemove { uid })
+                }
+                TakCotObject::Chat(chat) => self.dispatch_chat(ChatInput::ReceiveTakMessage {
+                    sender_uid: chat.sender_uid.clone(),
+                    sender_name: chat.sender_callsign.clone(),
+                    recipient_uid: chat.recipient_uid,
+                    chatroom: chat.chatroom,
+                    group_uid: chat.group_uid,
+                    message: map::ChatMessage {
+                        uid: chat.message_uid,
+                        text: chat.text,
+                        ts: chat.timestamp,
+                        from_self: false,
+                        sender_uid: chat.sender_uid,
+                        sender_name: chat.sender_callsign,
+                    },
+                }),
+                TakCotObject::Ignore => false,
             };
-            if self.dispatch_feature(input) {
+            if was_accepted {
                 accepted += 1;
             }
         }
