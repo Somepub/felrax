@@ -5,7 +5,7 @@ use crate::{
     ui::{
         get_main_frame,
         panels::{
-            AboutPanel, FeatureToolsPanel, GroupsPanel, GuidePanel, MapObjectsPanel,
+            AboutPanel, CodexPanel, FeatureToolsPanel, GroupsPanel, MapObjectsPanel,
             NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel, PowerProfilerPanel, SettingsPanel,
             TrackHistoryPanel,
         },
@@ -70,7 +70,7 @@ pub struct FelraxUi {
     pub(super) power_profiler: PowerProfilerPanel,
     pub(super) routes: TrackHistoryPanel,
     pub(super) about: AboutPanel,
-    pub(super) guide: GuidePanel,
+    pub(super) codex: CodexPanel,
     pub(super) guide_tour_prompt: bool,
     pub(super) favorites: FavoritesWidget,
     pub(super) group_send: GroupSendWidget,
@@ -208,6 +208,14 @@ impl FelraxUi {
                 self.paint_selection_highlights(ui);
                 self.paint_marker_cursor_preview(ui, &marker_meta);
                 self.show_map_widgets(ui, current_gps, callsign, marker_meta, dispatcher);
+                if !self.embedded_host {
+                    let mut menu_state = self.menu_state.write();
+                    if menu_state.return_to_codex_when_closed && menu_state.active_panel().is_none()
+                    {
+                        menu_state.return_to_codex_when_closed = false;
+                        menu_state.open_panel(Panel::Codex);
+                    }
+                }
                 if !self.embedded_host {
                     self.show_panels(ui);
                 }

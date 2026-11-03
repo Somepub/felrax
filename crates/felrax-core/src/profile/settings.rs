@@ -252,6 +252,34 @@ pub enum MapTilePreference {
     Local(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LocalTileFormat {
+    Mbtiles,
+    Pmtiles,
+    Directory,
+}
+
+impl LocalTileFormat {
+    pub const ALL: [Self; 3] = [Self::Mbtiles, Self::Pmtiles, Self::Directory];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Mbtiles => "MBTiles",
+            Self::Pmtiles => "PMTiles",
+            Self::Directory => "XYZ Directory",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalTileSource {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub format: LocalTileFormat,
+    pub size_mb: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub enum ScreenOrientation {
     #[default]
@@ -652,6 +680,9 @@ pub struct Settings {
     pub active_map_tile: Option<MapTilePreference>,
 
     #[serde(default)]
+    pub local_tile_sources: Vec<LocalTileSource>,
+
+    #[serde(default)]
     pub tak_servers: Vec<TakServer>,
 
     #[serde(default)]
@@ -704,6 +735,7 @@ impl Default for Settings {
             show_fps_widget: false,
             confirm_map_object_delete: true,
             active_map_tile: None,
+            local_tile_sources: Vec::new(),
             tak_servers: Vec::new(),
             felrax_servers: vec![FelraxServer::public_default()],
             tile_cache_limit: TileCacheLimit::default(),

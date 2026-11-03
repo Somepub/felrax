@@ -914,7 +914,7 @@ fn show_event_row(
         meta_left = self_badge.right() + S6;
     }
     let meta = format!(
-        "{} → {} · env {} · {}{}",
+        "{} to {} · env {} · {}{}",
         source_label(event),
         destination_label(event),
         format_exact_size(event.envelope_bytes),

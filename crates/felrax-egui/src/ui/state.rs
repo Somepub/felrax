@@ -59,7 +59,7 @@ pub enum Panel {
     PowerProfiler,
     Routes,
     About,
-    Guide,
+    Codex,
 }
 
 #[derive(Clone, Debug)]
@@ -79,7 +79,8 @@ pub struct UiState {
     pub show_power_profiler: bool,
     pub show_routes: bool,
     pub show_about: bool,
-    pub show_guide: bool,
+    pub show_codex: bool,
+    pub return_to_codex_when_closed: bool,
     pub unread_group_notifications: usize,
 }
 
@@ -109,7 +110,8 @@ impl UiState {
             show_power_profiler: false,
             show_routes: false,
             show_about: false,
-            show_guide: false,
+            show_codex: false,
+            return_to_codex_when_closed: false,
             unread_group_notifications: 0,
         }
     }
@@ -141,8 +143,8 @@ impl UiState {
             Some(Panel::Routes)
         } else if self.show_about {
             Some(Panel::About)
-        } else if self.show_guide {
-            Some(Panel::Guide)
+        } else if self.show_codex {
+            Some(Panel::Codex)
         } else {
             None
         }
@@ -161,6 +163,7 @@ impl UiState {
     }
 
     pub fn open_panel(&mut self, panel: Panel) {
+        self.return_to_codex_when_closed = false;
         self.close_all();
 
         match panel {
@@ -201,7 +204,7 @@ impl UiState {
                 self.show_routes = true;
             }
             Panel::About => self.show_about = true,
-            Panel::Guide => self.show_guide = true,
+            Panel::Codex => self.show_codex = true,
         }
     }
 
@@ -245,7 +248,7 @@ impl UiState {
                 self.show_routes = false;
             }
             Panel::About => self.show_about = false,
-            Panel::Guide => self.show_guide = false,
+            Panel::Codex => self.show_codex = false,
         }
     }
 
@@ -265,6 +268,6 @@ impl UiState {
         self.show_power_profiler = false;
         self.show_routes = false;
         self.show_about = false;
-        self.show_guide = false;
+        self.show_codex = false;
     }
 }

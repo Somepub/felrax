@@ -23,6 +23,7 @@ impl FelraxUi {
 
         TileSwitch {
             menu_state,
+            profile_store: self.profile_store.clone(),
             current,
             current_local: current_local.as_deref(),
             tile_cache_dir: Some(tile_cache_dir.clone()),
