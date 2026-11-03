@@ -138,11 +138,12 @@ pub(super) fn show_group_chat(
                     );
                     let enter = ui.input(|input| input.key_pressed(eframe::egui::Key::Enter));
                     if (send || enter) && !input.trim().is_empty() {
-                        dispatcher.dispatch_chat(ChatInput::SendGroupMessage {
+                        if dispatcher.dispatch_chat(ChatInput::SendGroupMessage {
                             group_id,
                             text: input.trim().to_owned(),
-                        });
-                        input.clear();
+                        }) {
+                            ComponentInputs::clear_text_input("groups_chat_input", input);
+                        }
                     }
                 });
             });

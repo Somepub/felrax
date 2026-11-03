@@ -22,6 +22,7 @@ pub use controller::{
     GpsReceiver, GroupApplicationReceiver, InputEvent, InputReceiver, InteractionInput,
     MaintenanceInput, MapController,
 };
+pub use feature::{MAX_IMAGE_FEATURE_BYTES, MAX_IMAGE_FEATURE_DIMENSION};
 pub use focus::{MapFocusViewport, focus_map_object, focus_map_position, map_focus_screen_center};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 pub use handler::{
@@ -43,7 +44,7 @@ pub use route::{
     RouteHistoryStore, RoutePoint, RoutePointSource, RoutePointStatus, RouteState,
     RouteStateHandle, RouteTrack, route_points_connect, route_points_uncertain,
 };
-pub use state::{MapClickContext, MapStateHandle};
+pub use state::{CameraUiEvent, MapClickContext, MapStateHandle};
 pub use symbol_size::MapSymbolSize;
 use thiserror::Error;
 
@@ -57,7 +58,7 @@ pub enum MapError {
 
 pub const WEB_MERCATOR_ZOOM_0_RESOLUTION: f64 = 156_543.033_928_000_14;
 pub const MIN_MAP_ZOOM: f64 = 0.0;
-pub const MAX_MAP_ZOOM: f64 = 30.0;
+pub const MAX_MAP_ZOOM: f64 = 21.0;
 
 pub fn web_mercator_resolution_for_zoom(zoom: f64, dpi_scale: f64) -> f64 {
     WEB_MERCATOR_ZOOM_0_RESOLUTION / 2.0_f64.powf(zoom.clamp(MIN_MAP_ZOOM, MAX_MAP_ZOOM))

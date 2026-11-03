@@ -232,6 +232,17 @@ pub(super) fn show_feature_card(
                     value_row(ui, theme, "Label", &icon.label, false);
                 }
             }
+            Some(Geom::Image(image)) => {
+                value_row(ui, theme, "Geometry", "Image", false);
+                value_row(ui, theme, "Image", &image.title, false);
+                value_row(
+                    ui,
+                    theme,
+                    "Dimensions",
+                    &format!("{} × {}", image.width, image.height),
+                    true,
+                );
+            }
             Some(Geom::Milgraphic(graphic)) => {
                 value_row(ui, theme, "Geometry", "Military graphic", false);
                 copy_row(ui, theme, "SIDC", &format_sidc(&graphic.sidc), true);

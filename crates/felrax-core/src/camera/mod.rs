@@ -11,7 +11,7 @@ pub mod transport;
 pub mod viewer;
 
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-pub use desktop::{DesktopCamera, grab_frame, list_cameras, start_capture, stop_capture};
+pub use desktop::{DesktopCamera, list_cameras, start_capture, stop_capture};
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub use decode::{FfmpegInfo, check_ffmpeg_hw};
@@ -22,6 +22,7 @@ pub use rtp::RtpStream;
 use std::sync::{Arc, Mutex};
 pub use viewer::StreamViewer;
 
+#[derive(Clone)]
 pub struct RgbaFrame {
     pub width: usize,
     pub height: usize,
@@ -59,7 +60,7 @@ impl CameraService {
     }
 
     pub fn start_preview(&self) -> crossbeam_channel::Receiver<Vec<u8>> {
-        let (tx, rx) = crossbeam_channel::bounded::<Vec<u8>>(120);
+        let (tx, rx) = crossbeam_channel::bounded::<Vec<u8>>(32);
         if let Ok(mut current) = self.preview_nal_tx.lock() {
             *current = Some(tx);
         }

@@ -122,6 +122,8 @@ pub struct LocationStatus {
     pub provider: LocationProviderKind,
     pub state: LocationFixState,
     pub provider_enabled: bool,
+    #[serde(default)]
+    pub error: Option<String>,
     pub satellites_visible: u16,
     pub satellites_used: u16,
     pub updated_at: u64,
@@ -137,6 +139,7 @@ impl LocationStatus {
             provider,
             state,
             provider_enabled,
+            error: None,
             updated_at: web_time::SystemTime::now()
                 .duration_since(web_time::UNIX_EPOCH)
                 .unwrap_or_default()

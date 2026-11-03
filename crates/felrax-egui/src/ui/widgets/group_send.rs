@@ -455,6 +455,7 @@ fn feature_label(feature: &Feature) -> &'static str {
         Some(Geom::Dot(_)) => "Marker",
         Some(Geom::Milsymbol(_)) => "Military symbol",
         Some(Geom::PhosphorIcon(_)) => "Icon marker",
+        Some(Geom::Image(_)) => "Image",
         Some(Geom::Milgraphic(_)) => "Military graphic",
         Some(Geom::Rectangle(_)) => "Rectangle",
         Some(Geom::Circle(_)) => "Circle",

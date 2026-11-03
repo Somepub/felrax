@@ -20,6 +20,7 @@ impl SettingsPanel {
         let previous_pli_symbol = profile.settings.pli_symbol.clone();
 
         let callsign_draft = &mut self.callsign_draft;
+        let radio_gnss_port_draft = &mut self.radio_gnss_port_draft;
         let pli_icon_search = &mut self.pli_icon_search;
         let pli_settings_open = &mut self.pli_settings_open;
         let mut callsign_saved = false;
@@ -160,6 +161,7 @@ impl SettingsPanel {
                     profile.settings.native_location_platform,
                     status.provider,
                     effective_state,
+                    status.error.as_deref(),
                     status.satellites_visible,
                     status.satellites_used,
                     gps_fix.as_ref(),
@@ -315,6 +317,7 @@ impl SettingsPanel {
                             selected,
                             profile.settings.location_enabled,
                             &mut profile.settings.radio_gnss_port,
+                            radio_gnss_port_draft,
                         ),
                         _ => (false, false),
                     };
@@ -576,8 +579,8 @@ impl SettingsPanel {
                 changed |= setting_toggle_card(
                     ui,
                     theme,
-                    "FPS widget",
-                    "Show the current map frame rate",
+                    "Performance overlay",
+                    "Rates UI and map speed by how many milliseconds each update takes",
                     &mut profile.settings.show_fps_widget,
                 );
                 ui.add_space(S8);
@@ -1131,6 +1134,7 @@ fn active_location_card(
     native_platform: felrax_core::profile::NativeLocationPlatform,
     provider: LocationProviderKind,
     state: LocationFixState,
+    status_error: Option<&str>,
     satellites_visible: u16,
     satellites_used: u16,
     fix: Option<&GpsLocation>,
@@ -1138,19 +1142,34 @@ fn active_location_card(
 ) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
     let active = location_enabled && state == LocationFixState::Fix;
-    let fill = if location_enabled {
+    let source_error = if location_enabled
+        && !manual
+        && selected_mode == LocationMode::Radio
+        && provider == LocationProviderKind::Nmea
+    {
+        status_error
+    } else {
+        None
+    };
+    let fill = if source_error.is_some() {
+        theme.danger_bg
+    } else if location_enabled {
         theme.card_hover
     } else {
         theme.card
     };
-    let border = if location_enabled {
+    let border = if source_error.is_some() {
+        theme.danger_border
+    } else if location_enabled {
         theme.border_active
     } else {
         theme.border
     };
     ui.painter()
         .rect(rect, R8, fill, Stroke::new(SW, border), StrokeKind::Inside);
-    let dot = if active {
+    let dot = if source_error.is_some() {
+        theme.danger
+    } else if active {
         theme.accent_green
     } else {
         theme.text_muted
@@ -1175,7 +1194,9 @@ fn active_location_card(
     );
     ui.ctx()
         .request_repaint_after(web_time::Duration::from_secs(5));
-    let subtitle = if !location_enabled {
+    let subtitle = if let Some(error) = source_error {
+        error.to_owned()
+    } else if !location_enabled {
         "Location reporting is disabled".to_owned()
     } else if let Some(fix) = fix {
         let mut value = if manual {
@@ -1202,7 +1223,11 @@ fn active_location_card(
         Align2::LEFT_TOP,
         subtitle,
         FontId::proportional(10.0),
-        theme.text_muted,
+        if source_error.is_some() {
+            theme.danger
+        } else {
+            theme.text_muted
+        },
     );
     if matches!(
         provider,
@@ -1219,12 +1244,17 @@ fn active_location_card(
             theme.text_muted,
         );
     }
-    let badge = if !location_enabled {
+    let badge = if source_error.is_some() {
+        "ERROR"
+    } else if !location_enabled {
         "OFF"
-    } else if active {
-        "FIX"
     } else {
-        "PAUSED"
+        match state {
+            LocationFixState::Fix => "FIX",
+            LocationFixState::Searching => "WAIT",
+            LocationFixState::Unavailable => "NO FIX",
+            LocationFixState::Disabled => "OFF",
+        }
     };
     let badge_rect = Rect::from_min_size(
         pos2(rect.right() - 58.0, rect.top() + 10.0),
@@ -1233,7 +1263,9 @@ fn active_location_card(
     ui.painter().rect(
         badge_rect,
         8.0,
-        if active {
+        if source_error.is_some() {
+            theme.danger_bg
+        } else if active {
             theme.primary_soft
         } else {
             theme.secondary
@@ -1246,7 +1278,9 @@ fn active_location_card(
         Align2::CENTER_CENTER,
         badge,
         FontId::proportional(8.0),
-        if active {
+        if source_error.is_some() {
+            theme.danger
+        } else if active {
             theme.accent_green
         } else {
             theme.text_muted
@@ -1708,6 +1742,7 @@ fn radio_location_card(
     selected: bool,
     enabled: bool,
     port: &mut u16,
+    port_draft: &mut Option<String>,
 ) -> (bool, bool) {
     let expanded_height = 108.0;
     let height = if selected { expanded_height } else { 64.0 };
@@ -1771,21 +1806,41 @@ fn radio_location_card(
     }
 
     let port_before = *port;
+    let input_id = Id::new("component_text_input").with("settings.radio_gnss_port");
+    let is_focused = ui.memory(|memory| memory.focused() == Some(input_id));
+    let draft = port_draft.get_or_insert_with(|| port.to_string());
+    if !is_focused && draft.parse::<u16>().ok() != Some(*port) {
+        *draft = port.to_string();
+    }
     let input_rect = Rect::from_min_max(
         rect.left_top() + vec2(12.0, 35.0),
-        pos2(rect.right() - 12.0, rect.top() + 67.0),
+        pos2(rect.right() - 12.0, rect.top() + 73.0),
     );
     let mut input_ui = ui.new_child(eframe::egui::UiBuilder::new().max_rect(input_rect));
-    input_ui.add_sized(
-        [input_ui.available_width(), 32.0],
-        DragValue::new(port).range(1..=u16::MAX),
+    ComponentInputs::text_input(
+        &mut input_ui,
+        theme,
+        TextInputSpec::text("settings.radio_gnss_port", "4350").max_chars(5),
+        draft,
     );
+    let parsed_port = draft.parse::<u16>().ok().filter(|value| *value > 0);
+    if let Some(value) = parsed_port {
+        *port = value;
+    }
     ui.painter().text(
         rect.left_bottom() + vec2(12.0, -9.0),
         Align2::LEFT_BOTTOM,
-        "Raw NMEA over UDP",
+        if parsed_port.is_some() {
+            "Raw NMEA over UDP"
+        } else {
+            "Port must be 1–65535"
+        },
         FontId::proportional(9.0),
-        theme.text_muted,
+        if parsed_port.is_some() {
+            theme.text_muted
+        } else {
+            theme.danger
+        },
     );
     if response.clicked() {
         ui.scroll_to_rect(

@@ -79,13 +79,16 @@ is_executable = "1.0.5"
 keyring = "4.1.5"
 serialport = "4.7.1"
 
+[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
+openh264 = "0.9.3"
+
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 ffmpeg-sidecar = "2.5"
-nokhwa = "0.10.11"
+nokhwa = { version = "0.10.11", features = ["input-native"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-felrax-network-engine = { path = "../felrax-network-engine", version = "0.1.0-beta10" }
-felrax-network-plugin = { path = "../felrax-network-plugin", version = "0.1.0-beta10" }
+felrax-network-engine = { path = "../felrax-network-engine", version = "0.1.0-beta13" }
+felrax-network-plugin = { path = "../felrax-network-plugin", version = "0.1.0-beta13" }
 socket2 = "0.5"
 rust_h264 = "0.4"
 iroh = "1.0.0-rc.0"

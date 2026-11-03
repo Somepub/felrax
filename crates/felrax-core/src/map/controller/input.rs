@@ -327,7 +327,7 @@ impl MapController {
 
                     let mode_str = match transport {
                         StreamTransport::RtpUdp => "RTP_UDP",
-                        StreamTransport::Webrtc => "IROH",
+                        StreamTransport::Iroh => "IROH",
                     };
 
                     start_capture(&device_uid, mode_str);
@@ -342,7 +342,14 @@ impl MapController {
 
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
                 {
-                    start_capture(camera_device, width, height, fps);
+                    if let Err(error) = start_capture(camera_device, width, height, fps) {
+                        log::error!("Unable to start desktop camera stream: {error}");
+                        self.camera_stream_groups.clear();
+                        return Ok(ControllerResult {
+                            map_changed: false,
+                            ui_changed: true,
+                        });
+                    }
 
                     self.broadcast_stream_announce_to(
                         &device_uid,
@@ -369,7 +376,7 @@ impl MapController {
                 {
                     let mode_str = match transport {
                         StreamTransport::RtpUdp => "RTP_UDP",
-                        StreamTransport::Webrtc => "IROH",
+                        StreamTransport::Iroh => "IROH",
                     };
 
                     stop_capture(mode_str);

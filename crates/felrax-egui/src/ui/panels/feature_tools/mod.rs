@@ -59,6 +59,8 @@ pub struct FeatureToolsPanel {
     mode: FeatureToolsMode,
     picker_result: Option<FeatureToolsPickerResult>,
     phosphor_search: String,
+    image_picker_pending: bool,
+    image_picker_error: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,6 +95,8 @@ impl FeatureToolsPanel {
             mode: FeatureToolsMode::Placement,
             picker_result: None,
             phosphor_search: String::new(),
+            image_picker_pending: false,
+            image_picker_error: None,
         }
     }
 
@@ -185,6 +189,7 @@ impl FeatureToolsPanel {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        self.poll_image_picker(ui);
         if !self.wants_show() {
             let drawing_active = self.drawing.read().mode != DrawMode::None;
             let marker_active = self.marker_meta.read().mode != MarkerMode::None;
@@ -236,6 +241,25 @@ impl FeatureToolsPanel {
         });
 
         ui.ctx().data_mut(|data| data.insert_temp(tab_id, tab));
+    }
+
+    fn poll_image_picker(&mut self, ui: &mut Ui) {
+        if !self.image_picker_pending {
+            return;
+        }
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(250));
+        if let Some(result) = crate::ui::platform::images::poll_image_selection() {
+            self.image_picker_pending = false;
+            match result {
+                Ok(Some(image)) => {
+                    self.marker_meta.write().select_image(Some(image));
+                    self.image_picker_error = None;
+                }
+                Ok(None) => {}
+                Err(error) => self.image_picker_error = Some(error),
+            }
+        }
     }
 
     fn wants_show(&self) -> bool {

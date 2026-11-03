@@ -28,7 +28,7 @@ exclude = [
 
 [workspace.package]
 edition = "2024"
-version = "0.1.0-beta10"
+version = "0.1.0-beta13"
 repository = "https://github.com/Somepub/felrax"
 
 [workspace.dependencies]
@@ -60,8 +60,8 @@ uuid = { version = "1.21.0", features = ["v4"] }
 tokio = { version = "1.35.0" }
 anyhow = "1.0.104"
 
-felrax-egui = { path = "crates/felrax-egui", version = "0.1.0-beta10" }
-felrax-core = { path = "crates/felrax-core", version = "0.1.0-beta10" }
+felrax-egui = { path = "crates/felrax-egui", version = "0.1.0-beta13" }
+felrax-core = { path = "crates/felrax-core", version = "0.1.0-beta13" }
 
 [profile.release]
 opt-level = "z"

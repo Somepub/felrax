@@ -69,8 +69,8 @@ pub(crate) fn button_h_tiny() -> f32 {
 }
 pub(crate) const BUTTON_H_REGULAR: f32 = 34.0;
 pub(crate) const BUTTON_H_LARGE: f32 = 40.0;
-pub(crate) const FPS_MIN_W_COMPACT: f32 = 44.0;
-pub(crate) const FPS_MIN_W: f32 = 72.0;
+pub(crate) const FPS_WIDTH_COMPACT: f32 = 180.0;
+pub(crate) const FPS_WIDTH: f32 = 236.0;
 pub(crate) const FPS_FONT_COMPACT: f32 = F9;
 pub(crate) const FPS_PADDING_COMPACT: i8 = 5;
 pub(crate) const FPS_PADDING: i8 = 8;

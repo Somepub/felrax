@@ -37,7 +37,7 @@ impl LinuxGpsManager {
             location_api: Arc::new(Mutex::new(String::new())),
             serial_port: Arc::new(Mutex::new(String::new())),
             serial_baud_rate: Arc::new(Mutex::new(9600)),
-            radio_port: Arc::new(Mutex::new(4349)),
+            radio_port: Arc::new(Mutex::new(4350)),
             stop_tx: Mutex::new(None),
             thread_handle: Mutex::new(None),
         }

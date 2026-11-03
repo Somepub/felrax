@@ -150,7 +150,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitNotification(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
+pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendCameraSignal(
     mut env: JNIEnv,
     _class: JClass,
     signal_type: i32,
@@ -174,7 +174,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
 
         use crate::{
             envelope::EnvelopeBuilder,
-            felrax_message::{WebRtcSignal, WebRtcSignalType},
+            felrax_message::{CameraSignal, CameraSignalType},
             network::{bus::PublishPolicy, protocol_worker::OutboundGroupMessage},
         };
         use web_time::{SystemTime, UNIX_EPOCH};
@@ -183,10 +183,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default();
         let sig_type = match signal_type {
-            0 => WebRtcSignalType::Offer,
-            1 => WebRtcSignalType::Answer,
-            2 => WebRtcSignalType::IceCandidate,
-            _ => WebRtcSignalType::Leave,
+            0 => CameraSignalType::Offer,
+            1 => CameraSignalType::Answer,
+            2 => CameraSignalType::IceCandidate,
+            _ => CameraSignalType::Leave,
         };
 
         let (identity, destinations) = {
@@ -203,7 +203,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
                 .collect::<Vec<_>>();
             (identity, destinations)
         };
-        let signal = WebRtcSignal {
+        let signal = CameraSignal {
             from_uid: identity.uid.clone(),
             to_uid: to,
             r#type: sig_type as i32,
@@ -223,7 +223,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
                 .map(|candidate| candidate.protocol)
                 .unwrap_or(GroupProtocol::StaticGroupKey);
             let content =
-                EnvelopeBuilder::webrtc_signal_command(&identity, group, 0, signal.clone());
+                EnvelopeBuilder::camera_signal_command(&identity, group, 0, signal.clone());
             messages.push(OutboundGroupMessage {
                 group_id: group,
                 group_name: ctx
@@ -235,21 +235,30 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
                     .unwrap_or_else(|| group.to_string()),
                 protocol,
                 epoch,
-                summary: "action=send kind=webrtc-signal".to_owned(),
+                summary: "action=send kind=iroh-offer".to_owned(),
                 content,
                 sequence: 0,
-                policy: PublishPolicy::default(),
+                policy: PublishPolicy {
+                    coalesce_key: Some((
+                        crate::group::encode_group_id(group).to_vec(),
+                        format!("camera:{}:{}", signal.from_uid, signal.to_uid).into_bytes(),
+                    )),
+                    persist_state: false,
+                    retain_state_history: false,
+                    expires_at: signal.ts_ms.max(0) as u64 / 1000 + 60,
+                    state_tombstone: false,
+                },
                 publication: None,
                 object_id: None,
                 is_pli: false,
             });
         }
         if !ctx.protocol_worker.submit_group_messages(messages) {
-            log::error!("Failed to queue WebRTC signaling group-protocol batch");
+            log::error!("Failed to queue camera offer group-protocol batch");
         }
     }));
 
     if result.is_err() {
-        log::error!("sendWebRtcSignal panic");
+        log::error!("sendCameraSignal panic");
     }
 }

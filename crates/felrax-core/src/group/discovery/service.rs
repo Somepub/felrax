@@ -112,7 +112,7 @@ impl DiscoveryService {
         );
     }
 
-    pub(crate) fn accept_roster_revision(
+    pub(crate) fn check_roster_revision(
         &self,
         group_id: GroupId,
         sender_key: [u8; 32],
@@ -120,25 +120,41 @@ impl DiscoveryService {
         revision: u64,
         full_roster: bool,
     ) -> RosterRevisionStatus {
-        let mut state = self.state.lock();
+        let state = self.state.lock();
         let key = (group_id, sender_key, epoch);
         let previous = state.received_roster_revisions.get(&key).copied();
         if full_roster {
-            if previous.is_some_and(|previous| revision <= previous) {
+            if previous.is_some_and(|previous| revision < previous) {
                 return RosterRevisionStatus::Duplicate;
             }
-            state.received_roster_revisions.insert(key, revision);
-            state.last_roster_requests.remove(&group_id);
             return RosterRevisionStatus::Accept;
         }
         if previous.is_some_and(|previous| revision <= previous) {
             return RosterRevisionStatus::Duplicate;
         }
         if previous.is_some_and(|previous| previous.saturating_add(1) == revision) {
-            state.received_roster_revisions.insert(key, revision);
             return RosterRevisionStatus::Accept;
         }
         RosterRevisionStatus::Gap
+    }
+
+    pub(crate) fn record_roster_revision(
+        &self,
+        group_id: GroupId,
+        sender_key: [u8; 32],
+        epoch: [u8; 16],
+        revision: u64,
+        full_roster: bool,
+    ) {
+        let mut state = self.state.lock();
+        let key = (group_id, sender_key, epoch);
+        let previous = state.received_roster_revisions.get(&key).copied();
+        if previous.is_none_or(|previous| revision > previous) {
+            state.received_roster_revisions.insert(key, revision);
+        }
+        if full_roster {
+            state.last_roster_requests.remove(&group_id);
+        }
     }
 
     pub(crate) fn allow_roster_request(&self, group_id: GroupId, now: u64) -> bool {

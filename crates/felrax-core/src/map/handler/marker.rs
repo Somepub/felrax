@@ -3,7 +3,9 @@ use crate::envelope::EnvelopeBuilder;
 use crate::map::web_mercator_to_lat_lon;
 use crate::milsymbol::MilSymbolBuilderState;
 use crate::{
-    felrax_message::{Dot, MilSymbol, PhosphorIcon, Rgba, Style, Text, feature::Geom},
+    felrax_message::{
+        Dot, ImageFeature, MilSymbol, PhosphorIcon, Rgba, Style, Text, feature::Geom,
+    },
     map::{MapSymbolSize, controller::FeatureInput},
     ui_profile::compact_ui,
 };
@@ -24,6 +26,7 @@ pub enum MarkerMode {
     Text,
     MilSymbol,
     PhosphorIcon,
+    Image,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -102,6 +105,7 @@ impl MarkerMode {
             MarkerMode::Text => "text",
             MarkerMode::MilSymbol => "mil_symbol",
             MarkerMode::PhosphorIcon => "phosphor_icon",
+            MarkerMode::Image => "image",
         }
     }
 }
@@ -132,6 +136,7 @@ pub struct MarkerMeta {
     pub phosphor_icon_size_points: u32,
     pub text_value: String,
     pub text_size: MarkerLabelSize,
+    pub image: Option<ImageFeature>,
 }
 
 impl Default for MarkerMeta {
@@ -148,6 +153,7 @@ impl Default for MarkerMeta {
             phosphor_icon_size_points: MapSymbolSize::FeaturePhosphorIcon.points() as u32,
             text_value: String::new(),
             text_size: MarkerLabelSize::Medium,
+            image: None,
         }
     }
 }
@@ -186,6 +192,11 @@ impl MarkerMeta {
     pub fn select_phosphor_icon(&mut self, name: impl Into<String>) {
         self.mode = MarkerMode::PhosphorIcon;
         self.phosphor_icon = Some(name.into());
+    }
+
+    pub fn select_image(&mut self, image: Option<ImageFeature>) {
+        self.mode = MarkerMode::Image;
+        self.image = image;
     }
 }
 
@@ -226,6 +237,7 @@ impl UserEventHandler for MarkerHandler {
             phosphor_icon_size_points,
             text_value,
             text_size,
+            image,
         ) = {
             let meta = self.marker_meta.read();
 
@@ -245,6 +257,7 @@ impl UserEventHandler for MarkerHandler {
                 meta.phosphor_icon_size_points,
                 meta.text_value.clone(),
                 meta.text_size,
+                meta.image.clone(),
             )
         };
 
@@ -301,6 +314,13 @@ impl UserEventHandler for MarkerHandler {
                     fill_rgba: None,
                 }),
             ),
+
+            MarkerMode::Image => {
+                let Some(image) = image else {
+                    return EventPropagation::Stop;
+                };
+                EnvelopeBuilder::feature_build((lat, lon), Geom::Image(image), None)
+            }
 
             MarkerMode::None => {
                 return EventPropagation::Propagate;

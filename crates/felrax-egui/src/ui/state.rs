@@ -67,6 +67,7 @@ pub struct UiState {
     pub show_marker_selection: bool,
     pub show_draw_selection: bool,
     pub show_camera_feed: bool,
+    pub image_capture_requested: bool,
     pub show_tiles_overlay: bool,
     pub show_plugins_selection: bool,
     pub show_servers_selection: bool,
@@ -96,6 +97,7 @@ impl UiState {
             show_marker_selection: false,
             show_draw_selection: false,
             show_camera_feed: false,
+            image_capture_requested: false,
             show_tiles_overlay: false,
             show_plugins_selection: false,
             show_servers_selection: false,
@@ -251,6 +253,7 @@ impl UiState {
         self.show_marker_selection = false;
         self.show_draw_selection = false;
         self.show_camera_feed = false;
+        self.image_capture_requested = false;
         self.show_tiles_overlay = false;
         self.show_plugins_selection = false;
         self.show_servers_selection = false;

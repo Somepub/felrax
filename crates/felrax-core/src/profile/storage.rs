@@ -428,8 +428,10 @@ fn migrate_profile(profile: &mut LocalProfile) {
     {
         profile.settings.linux_location_api_url = default_location_api_url();
     }
-    if profile.settings.radio_gnss_port == 0 {
-        profile.settings.radio_gnss_port = 4349;
+    if profile.schema_version < 2 && profile.settings.radio_gnss_port == 4349 {
+        profile.settings.radio_gnss_port = 4350;
+    } else if profile.settings.radio_gnss_port == 0 {
+        profile.settings.radio_gnss_port = 4350;
     }
     if profile.format_version == 0 {
         profile.format_version = PROFILE_FORMAT_VERSION;

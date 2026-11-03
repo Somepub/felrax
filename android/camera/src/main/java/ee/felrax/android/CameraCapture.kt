@@ -1,21 +1,20 @@
 package ee.felrax.android
 
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.util.Log
 import androidx.core.content.ContextCompat
-import androidx.core.net.toUri
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 
 object CameraCapture {
     private const val TAG = "felrax-camera"
+    @Volatile private var appContext: Context? = null
 
     @JvmStatic
-    external fun sendWebRtcSignal(
+    external fun sendCameraSignal(
         signalType: Int,
         fromUid: String,
         toUid: String,
@@ -23,55 +22,67 @@ object CameraCapture {
     )
 
     @JvmStatic
-    fun start(context: Context, mode: String, host: String, port: Int, uid: String) {
+    fun start(context: Context, mode: String, multicastGroup: String, port: Int, uid: String) {
         val streamMode = when (mode) {
             "RTP_UDP" -> StreamMode.RTP_UDP
             "IROH" -> StreamMode.IROH
             else -> { Log.e(TAG, "Unknown mode: $mode"); return }
         }
-        start(context, streamMode, uid)
+        start(context, streamMode, uid, multicastGroup, port)
     }
 
-    @SuppressLint("BatteryLife")
-    fun start(context: Context, mode: StreamMode, uid: String) {
+    fun start(context: Context, mode: StreamMode, uid: String, multicastGroup: String, port: Int) {
+        appContext = context.applicationContext
         if (ContextCompat.checkSelfPermission(context, android.Manifest.permission.CAMERA)
             != PackageManager.PERMISSION_GRANTED
         ) {
             Log.w(TAG, "Camera permission not granted, requesting…")
             context.startActivity(
                 Intent(context, CameraPermissionActivity::class.java)
+                    .putExtra(CameraStreamingService.EXTRA_MODE, mode.name)
+                    .putExtra(CameraStreamingService.EXTRA_UID, uid)
+                    .putExtra(CameraStreamingService.EXTRA_MULTICAST_GROUP, multicastGroup)
+                    .putExtra(CameraStreamingService.EXTRA_PORT, port)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
             return
         }
+        startService(context, mode, uid, multicastGroup, port)
+    }
 
+    internal fun startService(
+        context: Context,
+        mode: StreamMode,
+        uid: String,
+        multicastGroup: String,
+        port: Int,
+    ) {
+        val intent = Intent(context, CameraStreamingService::class.java)
+            .setAction(CameraStreamingService.ACTION_START)
+            .putExtra(CameraStreamingService.EXTRA_MODE, mode.name)
+            .putExtra(CameraStreamingService.EXTRA_UID, uid)
+            .putExtra(CameraStreamingService.EXTRA_MULTICAST_GROUP, multicastGroup)
+            .putExtra(CameraStreamingService.EXTRA_PORT, port)
         try {
-            val pm = context.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager
-            if (!pm.isIgnoringBatteryOptimizations(context.packageName)) {
-                val intent = Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
-                    data = "package:${context.packageName}".toUri()
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-                Log.i(TAG, "Requesting battery exemption before streaming")
-            }
-        } catch (_: Exception) {}
-
-        when (mode) {
-            StreamMode.RTP_UDP -> {
-                Log.i(TAG, "Starting RTP/UDP stream (multicast)")
-                CameraSender.start(context, CameraSender.Mode.RTP_UDP, uid)
-            }
-            StreamMode.IROH -> {
-                Log.i(TAG, "Starting IROH/QUIC stream")
-                CameraSender.start(context, CameraSender.Mode.IROH, uid)
-            }
+            ContextCompat.startForegroundService(context, intent)
+        } catch (error: SecurityException) {
+            Log.e(TAG, "Camera foreground service could not start", error)
+        } catch (error: IllegalStateException) {
+            Log.e(TAG, "Camera foreground service start is not allowed in the current app state", error)
         }
     }
 
     @JvmStatic
     fun stop() {
-        if (CameraSender.running) CameraSender.stop()
+        val context = appContext
+        if (context != null) {
+            context.startService(
+                Intent(context, CameraStreamingService::class.java)
+                    .setAction(CameraStreamingService.ACTION_STOP)
+            )
+        } else if (CameraSender.running) {
+            CameraSender.stop()
+        }
     }
 
     @JvmStatic
