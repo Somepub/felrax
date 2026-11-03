@@ -30,11 +30,17 @@ pub enum FeatureError {
     #[error("Invalid symbol")]
     InvalidSymbol,
 
+    #[error("Invalid image feature")]
+    InvalidImage,
+
     #[error("Unsupported geometry type")]
     UnsupportedGeometry,
 }
 
 pub struct ShapeFeatureBuilder;
+
+pub const MAX_IMAGE_FEATURE_BYTES: usize = 180 * 1024;
+pub const MAX_IMAGE_FEATURE_DIMENSION: u32 = 1024;
 
 impl ShapeFeatureBuilder {
     pub fn from_proto(feature: FeatureProto, map: &GalileoMap) -> Result<ShapeFeature, MapError> {
@@ -102,6 +108,46 @@ impl ShapeFeatureBuilder {
                         label_size: MarkerLabelSize::from_wire_value(icon.label_size).points(),
                         icon_size_points,
                     },
+                })
+            }
+
+            proto_feature::Geom::Image(image) => {
+                let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
+                if image.image_data.is_empty()
+                    || image.image_data.len() > MAX_IMAGE_FEATURE_BYTES
+                    || image.width == 0
+                    || image.height == 0
+                    || image.width > MAX_IMAGE_FEATURE_DIMENSION
+                    || image.height > MAX_IMAGE_FEATURE_DIMENSION
+                    || u64::from(image.width) * u64::from(image.height) > 1_048_576
+                    || !looks_like_avif(&image.image_data)
+                {
+                    return Err(FeatureError::InvalidImage.into());
+                }
+                let point = lat_lon_to_web_mercator(pos.lat, pos.lon);
+                let color = Color::rgba(
+                    rgba_msg.r as u8,
+                    rgba_msg.g as u8,
+                    rgba_msg.b as u8,
+                    rgba_msg.a as u8,
+                );
+                let size_px = MapSymbolSize::FeaturePhosphorIcon.render_pixels(map).ceil() as u32;
+                let image = rasterize_phosphor_icon("image", color, size_px);
+                let style = image.map_or_else(
+                    || ShapeStyle::Point {
+                        color,
+                        diameter_points: MapSymbolSize::FeaturePhosphorIcon.points() as f64,
+                    },
+                    |image| ShapeStyle::ScreenImage {
+                        image,
+                        anchor: galileo_types::cartesian::Vector2::new(0.5, 0.5),
+                        size_px: galileo_types::cartesian::Size::new(size_px, size_px),
+                    },
+                );
+
+                Ok(ShapeFeature {
+                    geom: Geom::Point(point),
+                    style,
                 })
             }
 
@@ -298,6 +344,14 @@ impl ShapeFeatureBuilder {
     }
 }
 
+fn looks_like_avif(image_data: &[u8]) -> bool {
+    image_data.len() >= 12
+        && &image_data[4..8] == b"ftyp"
+        && image_data[..image_data.len().min(64)]
+            .windows(4)
+            .any(|brand| brand == b"avif" || brand == b"avis")
+}
+
 #[cfg(feature = "milgraphics")]
 fn milgraphic_identity_rgba(sidc: &str) -> Rgba {
     if sidc.starts_with("TG:") || sidc.starts_with("tg:") {
@@ -323,6 +377,7 @@ pub fn feature_layer_kind(feature: &FeatureProto) -> Result<LayerType, MapError>
         Some(proto_feature::Geom::Dot(_)) => Ok(LayerType::Marker),
         Some(proto_feature::Geom::Milsymbol(_)) => Ok(LayerType::Marker),
         Some(proto_feature::Geom::PhosphorIcon(_)) => Ok(LayerType::Marker),
+        Some(proto_feature::Geom::Image(_)) => Ok(LayerType::Marker),
         Some(proto_feature::Geom::Rectangle(_)) => Ok(LayerType::Draw),
         Some(proto_feature::Geom::Circle(_)) => Ok(LayerType::Draw),
         Some(proto_feature::Geom::Text(_)) => Ok(LayerType::Marker),

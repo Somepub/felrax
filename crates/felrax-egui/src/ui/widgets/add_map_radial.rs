@@ -36,6 +36,7 @@ pub enum AddMapAction {
         size_points: u32,
         rgba: [u8; 4],
     },
+    ImagePreset,
     DrawingPreset {
         drawing: AddMapDrawing,
         rgba: [u8; 4],

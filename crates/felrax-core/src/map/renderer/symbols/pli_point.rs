@@ -3,11 +3,12 @@ use crate::{
     map::pli::PliSymbolAppearance,
     map::renderer::{
         RasterizedMilSymbol, pli::PliRenderFeature, rasterize_milsymbol_with_outline,
-        rasterize_milsymbol_with_outline_stale, rasterize_phosphor_badge,
-        rasterize_phosphor_icon_with_outline,
+        rasterize_milsymbol_with_outline_stale, rasterize_phosphor_icon_with_outline,
+        rasterize_phosphor_unread_icon,
     },
     milsymbol::{MilSymbol, MilSymbolOptions},
     profile::PliSymbolStyle,
+    ui_profile::map_render_target_scale,
 };
 use galileo::Color;
 use galileo::decoded_image::DecodedImage;
@@ -21,12 +22,69 @@ use galileo_types::impls::ClosedContour;
 use parking_lot::Mutex;
 use resvg::usvg::Tree;
 use resvg::{render, usvg};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    borrow::Borrow,
+    collections::{HashMap, VecDeque},
+    hash::Hash,
+    sync::Arc,
+};
 use tiny_skia::{Pixmap, Transform};
 
 const PLI_OUTLINE_COLOR: [u8; 4] = [192, 132, 252, 255];
 const PLI_STALE_OUTLINE_COLOR: [u8; 4] = [210, 210, 210, 235];
 const PLI_SYMBOL_OUTLINE_WIDTH_PX: f32 = 2.5;
+const PLI_LABEL_CACHE_ENTRIES: usize = 512;
+const PLI_SYMBOL_CACHE_ENTRIES: usize = 256;
+#[cfg(target_os = "android")]
+const CHAT_BADGE_VISIBLE_SCALE: f32 = 1.5;
+#[cfg(not(target_os = "android"))]
+const CHAT_BADGE_VISIBLE_SCALE: f32 = 1.0;
+
+struct BoundedCache<K, V> {
+    entries: HashMap<K, V>,
+    insertion_order: VecDeque<K>,
+    capacity: usize,
+}
+
+impl<K, V> BoundedCache<K, V>
+where
+    K: Clone + Eq + Hash,
+{
+    fn new(capacity: usize) -> Self {
+        Self {
+            entries: HashMap::new(),
+            insertion_order: VecDeque::new(),
+            capacity,
+        }
+    }
+
+    fn get<Q>(&self, key: &Q) -> Option<&V>
+    where
+        K: Borrow<Q>,
+        Q: Hash + Eq + ?Sized,
+    {
+        self.entries.get(key)
+    }
+
+    fn insert(&mut self, key: K, value: V) {
+        if self.entries.contains_key(&key) {
+            self.entries.insert(key, value);
+            return;
+        }
+        if self.entries.len() >= self.capacity
+            && let Some(oldest) = self.insertion_order.pop_front()
+        {
+            self.entries.remove(&oldest);
+        }
+        self.insertion_order.push_back(key.clone());
+        self.entries.insert(key, value);
+    }
+
+    fn clear(&mut self) {
+        self.entries.clear();
+        self.insertion_order.clear();
+    }
+}
 
 fn pli_outline_color(stale: bool) -> [u8; 4] {
     if stale {
@@ -52,8 +110,8 @@ pub struct PliArrowSymbol {
     icon_size_px: f32,
     label_size_px: f32,
     label_outline_px: f32,
-    label_cache: Mutex<HashMap<String, PliLabelImage>>,
-    symbol_cache: Mutex<HashMap<(PliSymbolAppearance, bool), RasterizedMilSymbol>>,
+    label_cache: Mutex<BoundedCache<String, PliLabelImage>>,
+    symbol_cache: Mutex<BoundedCache<(PliSymbolAppearance, bool), RasterizedMilSymbol>>,
     chat_image: Option<Arc<DecodedImage>>,
 }
 
@@ -81,14 +139,20 @@ impl PliArrowSymbol {
             icon_size_px,
             label_size_px,
             label_outline_px,
-            label_cache: Mutex::new(HashMap::new()),
-            symbol_cache: Mutex::new(HashMap::new()),
-            chat_image: rasterize_phosphor_badge(
-                "chat-circle-text",
+            label_cache: Mutex::new(BoundedCache::new(PLI_LABEL_CACHE_ENTRIES)),
+            symbol_cache: Mutex::new(BoundedCache::new(PLI_SYMBOL_CACHE_ENTRIES)),
+            chat_image: rasterize_phosphor_unread_icon(
+                "chat-dots",
                 chat_size_px.ceil().max(1.0) as u32,
             ),
         }
     }
+}
+
+fn chat_badge_render_size(display_size: f32, render_scale: f32, visible_scale: f32) -> u32 {
+    ((display_size * 1.16).clamp(18.0 * render_scale, 32.0 * render_scale) * visible_scale)
+        .round()
+        .max(1.0) as u32
 }
 
 impl Symbol<PliRenderFeature> for PliArrowSymbol {
@@ -106,6 +170,28 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
         let symbol = feature.symbol.as_ref();
         let style = symbol.map_or(PliSymbolStyle::Hexagon, |symbol| symbol.style);
         let display_size = self.display_size(style);
+
+        if feature.has_unread
+            && let Some(chat_image) = &self.chat_image
+        {
+            let render_scale = map_render_target_scale();
+            let badge_size =
+                chat_badge_render_size(display_size, render_scale, CHAT_BADGE_VISIBLE_SCALE);
+            let badge_size = Size::new(badge_size, badge_size);
+            let offset = display_size * 0.3;
+            bundle.add_marker(
+                p,
+                &MarkerStyle::Image {
+                    image: chat_image.clone(),
+                    anchor: Vector2::new(
+                        0.5 - offset / badge_size.width() as f32,
+                        0.5 + offset / badge_size.height() as f32,
+                    ),
+                    size: Some(badge_size),
+                },
+            );
+        }
+
         match style {
             PliSymbolStyle::Hexagon => self.draw_hexagon(p, feature.stale, bundle),
             PliSymbolStyle::Dot => self.draw_dot(p, feature.stale, bundle),
@@ -142,25 +228,25 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
                 },
             );
         }
+    }
 
-        if feature.has_unread {
-            let Some(chat_image) = &self.chat_image else {
-                return;
-            };
-            let chat_size = chat_image.size();
-            let badge_size = chat_size.width().max(chat_size.height()) as f32;
-            let offset = (display_size + badge_size) * 0.5 + 8.0;
-            bundle.add_marker(
-                p,
-                &MarkerStyle::Image {
-                    image: chat_image.clone(),
-                    anchor: Vector2::new(
-                        0.5 - offset / chat_size.width() as f32,
-                        0.5 + offset / chat_size.height() as f32,
-                    ),
-                    size: Some(chat_size),
-                },
-            );
+    fn trim_memory(&mut self, _aggressive: bool) {
+        self.label_cache.lock().clear();
+        self.symbol_cache.lock().clear();
+    }
+}
+
+#[cfg(test)]
+mod chat_badge_tests {
+    use super::chat_badge_render_size;
+
+    #[test]
+    fn unread_chat_badge_android_visible_size_is_larger() {
+        for base_size in [6.0, 10.0, 22.0, 36.0] {
+            let desktop = chat_badge_render_size(base_size * 1.2, 1.0, 1.0) as f32;
+            let android = chat_badge_render_size(base_size * 1.2 * 0.8, 0.8, 1.5) as f32 / 0.8;
+
+            assert!((android / desktop - 1.5).abs() < 0.06);
         }
     }
 }

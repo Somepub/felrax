@@ -73,12 +73,13 @@ impl FelraxUi {
             self.radial_menu_uid = None;
             return;
         };
-        let (is_pli, is_self, object_info) = {
+        let (is_pli, is_self, object_info, chat_unread) = {
             let state = map_state.read();
             let is_pli = state.pli.read().get(&uid).is_some();
             let is_self = uid == self_uid;
             let object_info = state.object_info.read().get(&uid).cloned();
-            (is_pli, is_self, object_info)
+            let chat_unread = is_pli && state.chat.read().is_unread(&uid);
+            (is_pli, is_self, object_info, chat_unread)
         };
         let object_position = object_info.as_ref().and_then(MapObjectInfo::focus_position);
         let sendable_groups = {
@@ -117,6 +118,7 @@ impl FelraxUi {
                             felrax_core::felrax_message::feature::Geom::Dot(_)
                                 | felrax_core::felrax_message::feature::Geom::Text(_)
                                 | felrax_core::felrax_message::feature::Geom::PhosphorIcon(_)
+                                | felrax_core::felrax_message::feature::Geom::Image(_)
                                 | felrax_core::felrax_message::feature::Geom::Milsymbol(_)
                         )
                     ) =>
@@ -194,6 +196,7 @@ impl FelraxUi {
             coordinates,
             coordinate_format,
         )
+        .with_chat_unread(chat_unread)
         .show(ui);
 
         let close = match result.clicked_action {

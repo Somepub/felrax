@@ -440,23 +440,33 @@ fn roster_revisions_require_a_full_baseline_and_detect_gaps() {
 
     let epoch = [4; 16];
     assert_eq!(
-        service.accept_roster_revision(42, sender_key, epoch, 2, false),
+        service.check_roster_revision(42, sender_key, epoch, 2, false),
         RosterRevisionStatus::Gap
     );
     assert_eq!(
-        service.accept_roster_revision(42, sender_key, epoch, 2, true),
+        service.check_roster_revision(42, sender_key, epoch, 2, true),
+        RosterRevisionStatus::Accept
+    );
+    service.record_roster_revision(42, sender_key, epoch, 2, true);
+    assert_eq!(
+        service.check_roster_revision(42, sender_key, epoch, 2, true),
         RosterRevisionStatus::Accept
     );
     assert_eq!(
-        service.accept_roster_revision(42, sender_key, epoch, 3, false),
+        service.check_roster_revision(42, sender_key, epoch, 3, false),
         RosterRevisionStatus::Accept
     );
     assert_eq!(
-        service.accept_roster_revision(42, sender_key, epoch, 3, false),
+        service.check_roster_revision(42, sender_key, epoch, 3, false),
+        RosterRevisionStatus::Accept
+    );
+    service.record_roster_revision(42, sender_key, epoch, 3, false);
+    assert_eq!(
+        service.check_roster_revision(42, sender_key, epoch, 3, false),
         RosterRevisionStatus::Duplicate
     );
     assert_eq!(
-        service.accept_roster_revision(42, sender_key, epoch, 5, false),
+        service.check_roster_revision(42, sender_key, epoch, 5, false),
         RosterRevisionStatus::Gap
     );
     assert!(service.allow_roster_request(42, 100));

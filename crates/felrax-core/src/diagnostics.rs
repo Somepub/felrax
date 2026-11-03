@@ -48,6 +48,7 @@ pub fn feature_kind(feature: &Feature) -> &'static str {
         Some(Geom::Dot(_)) => "marker",
         Some(Geom::Milsymbol(_)) => "milsymbol",
         Some(Geom::PhosphorIcon(_)) => "phosphor_icon",
+        Some(Geom::Image(_)) => "image",
         Some(Geom::Milgraphic(_)) => "milgraphic",
         Some(Geom::Rectangle(_)) => "rectangle",
         Some(Geom::Circle(_)) => "circle",

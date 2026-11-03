@@ -61,6 +61,7 @@ pub struct MapRadialMenu<'a> {
     map_rect: Rect,
     center: Pos2,
     items: &'a [RadialItem],
+    chat_unread: bool,
     coordinates: Option<(f64, f64)>,
     coordinate_format: CoordinateFormat,
 }
@@ -81,9 +82,15 @@ impl<'a> MapRadialMenu<'a> {
             map_rect,
             center,
             items,
+            chat_unread: false,
             coordinates,
             coordinate_format,
         }
+    }
+
+    fn with_chat_unread(mut self, unread: bool) -> Self {
+        self.chat_unread = unread;
+        self
     }
 
     pub fn show(self, ui: &mut Ui) -> MapRadialResponse {
@@ -116,6 +123,7 @@ impl<'a> MapRadialMenu<'a> {
                 ui.set_min_size(Vec2::splat(menu_size));
                 let result = RadialMenu::new(self.id.with("radial"), self.center, self.items)
                     .style(style)
+                    .with_chat_unread(self.chat_unread)
                     .show(ui);
                 if self.mode == MapRadialMode::AddObject {
                     let theme = UiTheme::tactical_dark();
@@ -173,6 +181,11 @@ impl<'a> SelectObjectRadialMenu<'a> {
             coordinates,
             coordinate_format,
         ))
+    }
+
+    pub(crate) fn with_chat_unread(mut self, unread: bool) -> Self {
+        self.0 = self.0.with_chat_unread(unread);
+        self
     }
 
     pub fn show(self, ui: &mut Ui) -> MapRadialResponse {
@@ -289,6 +302,7 @@ pub struct RadialMenu<'a> {
     center: Pos2,
     items: &'a [RadialItem],
     style: RadialMenuStyle,
+    chat_unread: bool,
 }
 
 impl<'a> RadialMenu<'a> {
@@ -298,11 +312,17 @@ impl<'a> RadialMenu<'a> {
             center,
             items,
             style: RadialMenuStyle::default(),
+            chat_unread: false,
         }
     }
 
     pub fn style(mut self, style: RadialMenuStyle) -> Self {
         self.style = style;
+        self
+    }
+
+    fn with_chat_unread(mut self, unread: bool) -> Self {
+        self.chat_unread = unread;
         self
     }
 
@@ -407,7 +427,12 @@ impl<'a> RadialMenu<'a> {
             ui.painter()
                 .add(Shape::convex_polygon(points, fill, stroke));
 
-            if let RadialItem::Action { icon, enabled, .. } = item {
+            if let RadialItem::Action {
+                icon,
+                action,
+                enabled,
+            } = item
+            {
                 let middle_angle = (angle_start + angle_end) * 0.5;
                 let icon_radius = (self.style.inner_radius + self.style.outer_radius) * 0.5;
                 let icon_position =
@@ -425,6 +450,13 @@ impl<'a> RadialMenu<'a> {
                     self.style.icon_size
                 };
                 ComponentIcons::paint(ui, icon_position, *icon, icon_color, icon_size);
+                if self.chat_unread && *action == RadialAction::Chat {
+                    ui.painter().circle_filled(
+                        icon_position + vec2(icon_size * 0.45, -icon_size * 0.45),
+                        5.0,
+                        theme.toolbar_badge,
+                    );
+                }
             }
         }
 

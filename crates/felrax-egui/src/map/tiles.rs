@@ -27,6 +27,8 @@ use std::{
 };
 use std::{fmt, path::Path};
 
+const MAX_TILE_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum LocalTileFormat {
     Mbtiles,
@@ -381,6 +383,11 @@ impl BoundedTileCache {
 impl PersistentCacheController<str, Bytes> for BoundedTileCache {
     fn get(&self, key: &str) -> Option<Bytes> {
         let path = self.path_for(key);
+        if fs::metadata(&path).ok()?.len() > MAX_TILE_PAYLOAD_BYTES as u64 {
+            let _ = fs::remove_file(&path);
+            self.access_times.lock().remove(&path);
+            return None;
+        }
         let bytes = fs::read(&path).ok()?;
         if self.max_bytes.is_some() {
             self.access_times.lock().insert(path, SystemTime::now());
@@ -399,6 +406,12 @@ impl PersistentCacheController<str, Bytes> for BoundedTileCache {
         }
         self.schedule_trim();
         Ok(())
+    }
+
+    fn remove(&self, key: &str) {
+        let path = self.path_for(key);
+        let _ = fs::remove_file(&path);
+        self.access_times.lock().remove(&path);
     }
 }
 
@@ -581,8 +594,7 @@ pub fn build_tile_layer(
             let mut builder = RasterTileLayerBuilder::new_osm();
             #[cfg(not(target_arch = "wasm32"))]
             {
-                builder = builder
-                    .with_image_cache_limit_bytes(decoded_image_cache_limit(tile_cache_limit));
+                builder = builder.with_image_cache_limit_bytes(decoded_image_cache_limit());
                 if let Some(cache_dir) = tile_cache_dir {
                     builder = builder.with_cache_controller(BoundedTileCache::new(
                         cache_dir,
@@ -609,8 +621,7 @@ pub fn build_tile_layer(
             });
             #[cfg(not(target_arch = "wasm32"))]
             {
-                builder = builder
-                    .with_image_cache_limit_bytes(decoded_image_cache_limit(tile_cache_limit));
+                builder = builder.with_image_cache_limit_bytes(decoded_image_cache_limit());
                 if let Some(cache_dir) = tile_cache_dir {
                     builder = builder.with_cache_controller(BoundedTileCache::new(
                         cache_dir,
@@ -635,17 +646,15 @@ pub fn build_tile_layer(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn decoded_image_cache_limit(limit: TileCacheLimit) -> Option<u64> {
-    limit.bytes().or_else(|| {
-        #[cfg(target_os = "android")]
-        {
-            Some(192 * 1024 * 1024)
-        }
-        #[cfg(not(target_os = "android"))]
-        {
-            Some(512 * 1024 * 1024)
-        }
-    })
+fn decoded_image_cache_limit() -> Option<u64> {
+    #[cfg(target_os = "android")]
+    {
+        Some(64 * 1024 * 1024)
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        Some(192 * 1024 * 1024)
+    }
 }
 
 pub fn switch_base_layer(
@@ -688,6 +697,7 @@ pub fn switch_local_base_layer(
         galileo::error::GalileoError::Configuration(format!("Unable to open local tiles: {error}"))
     })?;
     let mut layer = RasterTileLayerBuilder::new_with_loader(loader)
+        .with_image_cache_limit_bytes(decoded_image_cache_limit())
         .with_messenger(map_state.messenger())
         .build()?;
     layer.set_fade_in_duration(web_time::Duration::ZERO);
@@ -747,8 +757,13 @@ impl RasterTileLoader for LocalRasterLoader {
             Self::Pmtiles(loader) => loader.tile(index)?,
             Self::Directory(loader) => loader.tile(index)?,
         };
+        if bytes.len() > MAX_TILE_PAYLOAD_BYTES {
+            return Err(galileo::error::GalileoError::Generic(
+                "tile response exceeds size limit".into(),
+            ));
+        }
         galileo::platform::instance()
-            .decode_image(Bytes::from(bytes))
+            .decode_tile_image(Bytes::from(bytes))
             .await
     }
 }

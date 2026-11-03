@@ -17,6 +17,10 @@ android {
 
     }
 
+    sourceSets {
+        getByName("main").jniLibs.directories.clear()
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
@@ -37,7 +41,9 @@ android {
         }
     }
 
-    packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
+    packaging {
+        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    }
 }
 
 dependencies {

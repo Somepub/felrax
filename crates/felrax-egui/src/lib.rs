@@ -14,12 +14,22 @@ use eframe::egui::Ui;
 use galileo::error::GalileoError;
 use std::sync::{
     OnceLock,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU8, Ordering},
 };
 use thiserror::Error;
 
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 static SHUTDOWN_CONTEXT: OnceLock<eframe::egui::Context> = OnceLock::new();
+static MEMORY_TRIM_REQUEST: AtomicU8 = AtomicU8::new(0);
+
+pub fn request_memory_trim(aggressive: bool) {
+    MEMORY_TRIM_REQUEST.fetch_max(if aggressive { 2 } else { 1 }, Ordering::AcqRel);
+    request_repaint();
+}
+
+pub(crate) fn take_memory_trim_request() -> u8 {
+    MEMORY_TRIM_REQUEST.swap(0, Ordering::AcqRel)
+}
 
 pub fn request_shutdown() {
     SHUTDOWN_REQUESTED.store(true, Ordering::Release);

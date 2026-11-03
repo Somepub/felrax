@@ -335,17 +335,10 @@ fn phosphor_icon_svg(name: &str, color: galileo::Color, size: u32) -> Option<Str
     ))
 }
 
-pub fn rasterize_phosphor_badge(name: &str, size_px: u32) -> Option<Arc<DecodedImage>> {
-    let glyph = Icon::from_name(name)?.as_str();
+pub fn rasterize_phosphor_unread_icon(name: &str, size_px: u32) -> Option<Arc<DecodedImage>> {
     let size = size_px.max(1);
-    let stroke = (size as f32 * 0.055).clamp(1.5, 4.0);
-    let icon_size = (size as f32 * 0.72).max(8.0);
-    let svg = format!(
-        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{size}" height="{size}"><text x="{}" y="{}" text-anchor="middle" font-family="Phosphor" font-size="{icon_size}" fill="#ffffff" stroke="#2ae674" stroke-width="{stroke}" stroke-linejoin="round" paint-order="stroke fill">{glyph}</text></svg>"##,
-        size as f32 * 0.5,
-        size as f32 * 0.78,
-    );
-    rasterize_symbol_svg(&svg, size, size, 1.0)
+    rasterize_phosphor_icon_with_outline(name, galileo::Color::WHITE, size, 1.0, [24, 24, 32, 255])
+        .map(|icon| icon.image)
 }
 
 #[cfg(test)]
@@ -364,6 +357,7 @@ mod tests {
 
     #[test]
     fn phosphor_icon_keeps_vertical_padding() {
+        assert!(phosphor_icon_svg("image", galileo::Color::WHITE, 64).is_some());
         let svg = phosphor_icon_svg("map-pin", galileo::Color::WHITE, 64).unwrap();
         let rendered = rasterize_symbol_rgba(&svg, 64, 64, 1.0).unwrap();
         let top_row = &rendered.rgba[..(rendered.width * 4) as usize];

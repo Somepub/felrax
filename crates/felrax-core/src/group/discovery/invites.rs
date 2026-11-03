@@ -670,6 +670,13 @@ pub fn accept_invite(
             ) {
                 log::warn!("Unable to publish group joined event: {error}");
             }
+            if let Err(error) = felrax_discovery::GroupEvent::roster_request(
+                profile_store,
+                group_id,
+                &request.sender_device_id,
+            ) {
+                log::warn!("Unable to request group roster after joining: {error}");
+            }
             if let Some(service) = active_service() {
                 service.publish_group_presence(
                     &identity,

@@ -975,7 +975,7 @@ fn application_message_type(content: &ApplicationContent) -> String {
         Some(Cmd::SendChatMessage(_)) => "app/chat/send".to_owned(),
         Some(Cmd::SendPicture(_)) => "app/picture/send".to_owned(),
         Some(Cmd::UpdateStream(_)) => "app/stream/update".to_owned(),
-        Some(Cmd::PublishWebrtcSignal(_)) => "app/webrtc/signal".to_owned(),
+        Some(Cmd::PublishCameraSignal(_)) => "app/camera/signal".to_owned(),
         Some(Cmd::SetGroupMemberRole(_)) => "app/group/role".to_owned(),
         None => "app/unknown".to_owned(),
     }
@@ -991,6 +991,7 @@ fn compact_feature_kind(feature: &felrax_message::CompactFeature) -> &'static st
         Some(Geom::Milsymbol(_)) => "milsymbol",
         Some(Geom::Milgraphic(_)) => "milgraphic",
         Some(Geom::PhosphorIcon(_)) => "phosphor-icon",
+        Some(Geom::Image(_)) => "image",
         None => "feature",
     }
 }

@@ -11,7 +11,8 @@ use felrax_core::ui_profile;
 use felrax_core::{
     coordinates::{format_coordinates, format_mgrs},
     platform::gps::{
-        GpsLocation, GpsOrigin, GpsStateHandle, MAX_ALTITUDE_METERS, MAX_SPEED_METERS_PER_SECOND,
+        GpsLocation, GpsOrigin, GpsStateHandle, LocationFixState, LocationProviderKind,
+        LocationStatusHandle, MAX_ALTITUDE_METERS, MAX_SPEED_METERS_PER_SECOND,
         MIN_ALTITUDE_METERS, MIN_SPEED_METERS_PER_SECOND, within,
     },
     profile::CoordinateFormat,
@@ -30,6 +31,8 @@ enum GpsFix {
 
 pub struct Info {
     gps: GpsStateHandle,
+    location_status: LocationStatusHandle,
+    location_enabled: bool,
     callsign: String,
     coordinate_format: CoordinateFormat,
     cached: bool,
@@ -38,12 +41,16 @@ pub struct Info {
 impl Info {
     pub fn new(
         gps: GpsStateHandle,
+        location_status: LocationStatusHandle,
+        location_enabled: bool,
         callsign: impl Into<String>,
         coordinate_format: CoordinateFormat,
         cached: bool,
     ) -> Self {
         Self {
             gps,
+            location_status,
+            location_enabled,
             callsign: callsign.into(),
             coordinate_format,
             cached,
@@ -87,7 +94,18 @@ impl Info {
         let bottom_inset = if panel_bottom > 0.0 { 0.0 } else { bottom };
         let right_inset = if panel_right > 0.0 { 0.0 } else { right };
         let location = self.gps.read().clone();
+        let location_status = self.location_status.read().clone();
         let fix = self.gps_fix(ui, location.is_some(), self.cached, manual_location_active);
+        let manual_location = manual_location_active
+            || location
+                .as_ref()
+                .is_some_and(|location| location.origin == GpsOrigin::Manual);
+        let (source, source_color) = location_source(
+            location_status.provider,
+            location_status.state,
+            self.location_enabled,
+            manual_location,
+        );
         let can_set_manual = location
             .as_ref()
             .is_none_or(|gps| gps.origin == GpsOrigin::Manual);
@@ -110,8 +128,17 @@ impl Info {
                     .show(ui, |ui| {
                         ui.set_width(if compact { 112.0 } else { 148.0 });
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        let status_clicked =
-                            self.status_row(ui, theme, fix, compact, can_set_manual);
+                        let status_clicked = self.status_row(
+                            ui,
+                            theme,
+                            &location_status,
+                            fix,
+                            source,
+                            source_color,
+                            compact,
+                            can_set_manual,
+                            manual_location,
+                        );
 
                         let values = gps_values(location.as_ref(), self.coordinate_format);
                         let coordinate_labels = match self.coordinate_format {
@@ -185,9 +212,13 @@ impl Info {
         &self,
         ui: &mut Ui,
         theme: UiTheme,
+        status: &felrax_core::platform::gps::LocationStatus,
         fix: GpsFix,
+        source: &str,
+        source_color: Color32,
         compact: bool,
         clickable: bool,
+        manual_location: bool,
     ) -> bool {
         let height = if compact { 27.0 } else { 34.0 };
         let (rect, response) = ui.allocate_exact_size(
@@ -207,35 +238,21 @@ impl Info {
             Stroke::new(1.0, theme.toolbar_border),
         );
 
-        let (label, color, bg, icon) = match fix {
+        let (bg, icon) = match fix {
             GpsFix::Fix => (
-                match self.gps.read().as_ref().map(|gps| gps.origin) {
-                    Some(GpsOrigin::Manual) => "GPS MANUAL",
-                    _ => "GPS DEVICE",
-                },
-                theme.accent_green,
                 Color32::from_rgba_unmultiplied(74, 222, 128, 35),
                 UiIcon::Navigation,
             ),
             GpsFix::Cached => (
-                "LAST KNOWN",
-                Color32::from_rgb(251, 191, 36),
                 Color32::from_rgba_unmultiplied(251, 191, 36, 35),
                 UiIcon::Clock,
             ),
             GpsFix::Acquiring => (
-                "ACQUIRING",
-                Color32::from_rgb(251, 191, 36),
                 Color32::from_rgba_unmultiplied(251, 191, 36, 35),
                 UiIcon::Refresh,
             ),
-            GpsFix::None => ("NO GPS", theme.danger, theme.danger_bg, UiIcon::Alert),
-            GpsFix::Manual => (
-                "PUT MANUAL GPS",
-                theme.primary,
-                theme.primary_soft,
-                UiIcon::MapPin,
-            ),
+            GpsFix::None => (theme.danger_bg, UiIcon::Alert),
+            GpsFix::Manual => (theme.primary_soft, UiIcon::MapPin),
         };
 
         let icon_rect = eframe::egui::Rect::from_center_size(
@@ -251,22 +268,22 @@ impl Info {
         ui.painter()
             .rect_filled(icon_rect, if compact { 5.0 } else { 6.0 }, bg);
         if fix == GpsFix::Acquiring {
-            paint_spinning_acquire(ui, icon_rect.center(), color, compact);
+            paint_spinning_acquire(ui, icon_rect.center(), source_color, compact);
         } else {
             ComponentIcons::paint(
                 ui,
                 icon_rect.center(),
                 icon,
-                color,
+                source_color,
                 if compact { 11.0 } else { 13.0 },
             );
         }
         ui.painter().text(
             pos2(icon_rect.right() + 7.0, rect.center().y),
             Align2::LEFT_CENTER,
-            label,
+            source,
             eframe::egui::FontId::monospace(if compact { 8.0 } else { 10.0 }),
-            color,
+            source_color,
         );
         if clickable {
             ComponentIcons::paint(
@@ -277,7 +294,12 @@ impl Info {
                 if compact { 8.0 } else { 10.0 },
             );
         }
-        response.clicked()
+        let details = if manual_location {
+            "Manual location".to_owned()
+        } else {
+            format!("{} · {}", status.provider.label(), status.state.label())
+        };
+        response.on_hover_text(details).clicked()
     }
 
     fn data_row(&self, ui: &mut Ui, theme: UiTheme, label: &str, value: &str, compact: bool) {
@@ -304,6 +326,59 @@ impl Info {
             });
         });
     }
+}
+
+fn location_source(
+    provider: LocationProviderKind,
+    state: LocationFixState,
+    location_enabled: bool,
+    manual_location: bool,
+) -> (&'static str, Color32) {
+    let source = if manual_location {
+        "MANUAL"
+    } else if !location_enabled || state == LocationFixState::Disabled {
+        "OFF"
+    } else {
+        match (provider, state) {
+            (LocationProviderKind::AndroidGps, _) => "GNSS",
+            (LocationProviderKind::AndroidNetwork, _) => "NETWORK",
+            (LocationProviderKind::WindowsLocation, _) => "WINDOWS",
+            (LocationProviderKind::LinuxGpsd, _) => "GPSD",
+            (LocationProviderKind::LinuxLocationApi | LocationProviderKind::NetworkLocation, _) => {
+                "NETWORK"
+            }
+            (LocationProviderKind::SerialGps, _) => "SERIAL",
+            (LocationProviderKind::Nmea, _) => "NMEA",
+            (LocationProviderKind::Browser, _) => "WEB",
+            (LocationProviderKind::Unknown, LocationFixState::Searching) => "WAIT",
+            (LocationProviderKind::Unknown, _) => "UNKNOWN",
+        }
+    };
+    let color = if manual_location {
+        Color32::from_rgb(96, 165, 250)
+    } else if !location_enabled || state == LocationFixState::Disabled {
+        Color32::from_gray(128)
+    } else {
+        match provider {
+            LocationProviderKind::AndroidGps | LocationProviderKind::LinuxGpsd => {
+                Color32::from_rgb(74, 222, 128)
+            }
+            LocationProviderKind::AndroidNetwork
+            | LocationProviderKind::LinuxLocationApi
+            | LocationProviderKind::NetworkLocation => Color32::from_rgb(56, 189, 248),
+            LocationProviderKind::WindowsLocation => Color32::from_rgb(167, 139, 250),
+            LocationProviderKind::SerialGps => Color32::from_rgb(250, 204, 21),
+            LocationProviderKind::Nmea => Color32::from_rgb(251, 146, 60),
+            LocationProviderKind::Browser => Color32::from_rgb(45, 212, 191),
+            LocationProviderKind::Unknown => match state {
+                LocationFixState::Searching => Color32::from_rgb(251, 191, 36),
+                LocationFixState::Fix => Color32::from_rgb(74, 222, 128),
+                LocationFixState::Unavailable => Color32::from_rgb(255, 132, 140),
+                LocationFixState::Disabled => Color32::from_gray(128),
+            },
+        }
+    };
+    (source, color)
 }
 
 fn gps_values(
