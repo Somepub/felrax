@@ -9,8 +9,8 @@ use crate::{
     ui::{
         components::ComponentIcons,
         panels::{
-            ACTIVE_LOCAL_TILE_ID, AboutPanel, FeatureToolsPanel, GroupsPanel, LOCAL_TILES_ID,
-            MapObjectsPanel, NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel,
+            ACTIVE_LOCAL_TILE_ID, AboutPanel, FeatureToolsPanel, GroupsPanel, GuidePanel,
+            LOCAL_TILES_ID, MapObjectsPanel, NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel,
             PowerProfilerPanel, SettingsPanel, TrackHistoryPanel,
         },
         state::{UiSessionState, UiState, UiStateHandle},
@@ -98,6 +98,7 @@ impl FelraxUi {
         ComponentIcons::install_fonts(egui_ctx);
 
         let profile_store = runtime.context().profile_store.clone();
+        let guide_tour_prompt = !profile_store.profile().read().settings.guide_tour_seen;
         let saved_tile_preference = profile_store
             .profile()
             .read()
@@ -285,6 +286,7 @@ impl FelraxUi {
             platform.network.clone(),
         );
         let about = AboutPanel::new(menu_state.clone());
+        let guide = GuidePanel::new(menu_state.clone());
 
         let chat = Chat::new(map_state_handle.clone(), dispatcher.clone());
 
@@ -338,6 +340,8 @@ impl FelraxUi {
             power_profiler,
             routes,
             about,
+            guide,
+            guide_tour_prompt,
             favorites: FavoritesWidget::default(),
             group_send: GroupSendWidget::default(),
             loading_indicator: LoadingIndicator::default(),

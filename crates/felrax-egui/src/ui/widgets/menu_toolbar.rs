@@ -56,6 +56,11 @@ const TOOLBAR: &[ToolbarItem] = &[
         icon: UiIcon::Settings,
         label: "Settings",
     },
+    ToolbarItem {
+        panel: Panel::Guide,
+        icon: UiIcon::Guide,
+        label: "Field guide",
+    },
 ];
 
 const MORE_MENU: &[ToolbarItem] = &[

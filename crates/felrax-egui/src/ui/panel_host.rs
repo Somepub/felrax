@@ -28,6 +28,7 @@ impl FelraxUi {
         self.power_profiler.show(ui);
         self.routes.show(ui);
         self.about.show(ui);
+        self.guide.show(ui);
 
         if self.chat.is_open() {
             if let Some(mut map) = self.map_state.try_map_mut() {

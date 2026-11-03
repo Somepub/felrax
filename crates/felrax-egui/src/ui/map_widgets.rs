@@ -152,6 +152,7 @@ impl FelraxUi {
         }
 
         let panel_open = self.menu_state.read().active_panel().is_some();
+        let guide_open = self.menu_state.read().is_open(Panel::Guide);
         let settings = self.map_ui_settings();
         self.feature_tools
             .set_favorites_enabled(settings.show_favorites);
@@ -244,7 +245,7 @@ impl FelraxUi {
         }
         let favorites_selection_mode =
             settings.show_favorites && self.add_map_flow == super::app::AddMapFlow::SidebarPicker;
-        let sidebar_result = if settings.show_favorites {
+        let sidebar_result = if settings.show_favorites && !guide_open {
             self.favorites
                 .show(ui, &marker_meta, panel_open, favorites_selection_mode)
         } else {
