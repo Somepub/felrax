@@ -7,13 +7,53 @@ use crossbeam_channel::Receiver;
 use jni::{
     JNIEnv,
     objects::{JByteArray, JClass, JString},
-    sys::{JNI_FALSE, JNI_TRUE, jboolean, jbyteArray},
+    sys::{JNI_FALSE, JNI_TRUE, jboolean, jbyteArray, jdouble, jlong},
 };
 use std::panic::AssertUnwindSafe;
 use std::panic::catch_unwind;
 use std::sync::OnceLock;
 
 static NOTIFICATION_RX: OnceLock<Receiver<NotificationEvent>> = OnceLock::new();
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_dispatchExternalLocation(
+    _env: JNIEnv,
+    _class: JClass,
+    latitude: jdouble,
+    longitude: jdouble,
+    altitude: jdouble,
+    speed: jdouble,
+    heading_deg: jdouble,
+    timestamp: jlong,
+) -> jboolean {
+    let Some(context) = try_get_platform_context() else {
+        return JNI_FALSE;
+    };
+    let Some(gps) = context.gps.as_ref() else {
+        return JNI_FALSE;
+    };
+    let timestamp = if timestamp > 0 {
+        timestamp as u64
+    } else {
+        web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+    };
+    let option = |value: f64| value.is_finite().then_some(value);
+    if gps.dispatch_external_location(
+        latitude,
+        longitude,
+        option(altitude),
+        option(speed),
+        option(heading_deg).filter(|value| (0.0..360.0).contains(value)),
+        timestamp,
+    ) {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_pluginDisconnected(
