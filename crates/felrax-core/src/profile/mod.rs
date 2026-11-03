@@ -24,7 +24,7 @@ pub use storage::{ProfileStoreHandle, WasmProfileStorage, load_profile_store_was
 pub type ProfileHandle = Arc<RwLock<LocalProfile>>;
 
 pub const PROFILE_FORMAT_VERSION: u32 = 1;
-pub const PROFILE_SCHEMA_VERSION: u32 = 1;
+pub const PROFILE_SCHEMA_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MapCamera {
@@ -90,5 +90,5 @@ fn default_profile_format_version() -> u32 {
     PROFILE_FORMAT_VERSION
 }
 fn default_profile_schema_version() -> u32 {
-    PROFILE_SCHEMA_VERSION
+    1
 }

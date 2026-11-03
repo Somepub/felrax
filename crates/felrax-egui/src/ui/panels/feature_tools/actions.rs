@@ -243,7 +243,7 @@ impl FeatureToolsPanel {
         self.options_scroll_requested = true;
     }
 
-    pub(super) fn choose_image(&mut self) {
+    pub(super) fn select_image_mode(&mut self) {
         self.cancel_drawing();
         self.cancel_graphic();
         let mut marker = self.marker_meta.write();
@@ -255,6 +255,10 @@ impl FeatureToolsPanel {
         drop(marker);
         self.image_picker_error = None;
         self.options_scroll_requested = true;
+    }
+
+    pub(super) fn choose_image(&mut self) {
+        self.select_image_mode();
 
         match crate::ui::platform::images::choose_image() {
             Ok(Some(image)) => {
@@ -279,17 +283,7 @@ impl FeatureToolsPanel {
     }
 
     pub(super) fn capture_image(&mut self) {
-        self.cancel_drawing();
-        self.cancel_graphic();
-        let mut marker = self.marker_meta.write();
-        let keep_image = marker.mode == MarkerMode::Image;
-        marker.mode = MarkerMode::Image;
-        if !keep_image {
-            marker.image = None;
-        }
-        drop(marker);
-        self.image_picker_error = None;
-        self.options_scroll_requested = true;
+        self.select_image_mode();
 
         #[cfg(target_os = "android")]
         {

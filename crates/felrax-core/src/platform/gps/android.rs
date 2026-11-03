@@ -39,7 +39,7 @@ impl AndroidGpsManager {
             last_location: Mutex::new(None),
             stop_tx: Mutex::new(None),
             thread_handle: Mutex::new(None),
-            radio_port: Arc::new(Mutex::new(4349)),
+            radio_port: Arc::new(Mutex::new(4350)),
             radio_stop_tx: Mutex::new(None),
             radio_thread_handle: Mutex::new(None),
         }

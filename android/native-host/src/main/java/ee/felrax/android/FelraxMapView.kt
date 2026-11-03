@@ -26,6 +26,7 @@ class FelraxMapView @JvmOverloads constructor(
     private var surfaceReadyChecks = 0
     private var frameRateRequested = false
     private var attachAttempts = 0
+    private var attachRetryDelayMs = INITIAL_ATTACH_RETRY_MS
     private var surfaceRecoveryAttempts = 0
     private var callbacksRegistered = false
     private val retryHandler = Handler(Looper.getMainLooper())
@@ -79,6 +80,7 @@ class FelraxMapView @JvmOverloads constructor(
         surfaceReadyChecks = 0
         frameRateRequested = false
         attachAttempts = 0
+        attachRetryDelayMs = INITIAL_ATTACH_RETRY_MS
         surfaceRecoveryAttempts = 0
         mapSurface = Surface(surfaceTexture)
         requestDisplayFrameRate()
@@ -192,7 +194,7 @@ class FelraxMapView @JvmOverloads constructor(
         if (nativeHandle == 0L) {
             val activity = context.findActivity()
             if (activity == null) {
-                Log.e(TAG, "Felrax map needs an Activity context; the view cannot start")
+                retryRuntime("Activity context is not available")
                 return
             }
             nativeHandle = nativeCreate(
@@ -202,20 +204,12 @@ class FelraxMapView @JvmOverloads constructor(
             )
         }
         if (nativeHandle == 0L) {
-            attachAttempts++
-            if (attachAttempts >= MAX_ATTACH_ATTEMPTS) {
-                Log.e(
-                    TAG,
-                    "Unable to start the Felrax map after $attachAttempts attempts; giving up. " +
-                        "The native log explains why the map device could not be created.",
-                )
-                return
-            }
-            retryHandler.removeCallbacks(retryRunnable)
-            retryHandler.postDelayed(retryRunnable, ATTACH_RETRY_MS)
+            retryRuntime("Runtime is not ready")
             return
         }
         retryHandler.removeCallbacks(retryRunnable)
+        attachAttempts = 0
+        attachRetryDelayMs = INITIAL_ATTACH_RETRY_MS
         if (!surfaceAttached) {
             nativeSurfaceCreated(nativeHandle, surface)
             surfaceAttached = true
@@ -267,6 +261,20 @@ class FelraxMapView @JvmOverloads constructor(
         nativeSurfaceChanged(nativeHandle, width.coerceAtLeast(1), height.coerceAtLeast(1))
     }
 
+    private fun retryRuntime(reason: String) {
+        attachAttempts++
+        if (attachAttempts % RUNTIME_RETRY_LOG_INTERVAL == 0) {
+            Log.w(
+                TAG,
+                "Felrax map startup is still waiting: $reason " +
+                    "(attempt $attachAttempts); retrying while the surface is active",
+            )
+        }
+        retryHandler.removeCallbacks(retryRunnable)
+        retryHandler.postDelayed(retryRunnable, attachRetryDelayMs)
+        attachRetryDelayMs = (attachRetryDelayMs * 2).coerceAtMost(MAX_ATTACH_RETRY_MS)
+    }
+
     private fun flushMoves() {
         if (pendingMoves.isEmpty()) return
         val handle = nativeHandle
@@ -295,7 +303,9 @@ class FelraxMapView @JvmOverloads constructor(
         private const val TAG = "felrax-map-view"
         private const val ATTACH_RETRY_MS = 100L
         private const val SURFACE_RECOVERY_DELAY_MS = 250L
-        private const val MAX_ATTACH_ATTEMPTS = 50
+        private const val INITIAL_ATTACH_RETRY_MS = 100L
+        private const val MAX_ATTACH_RETRY_MS = 2_000L
+        private const val RUNTIME_RETRY_LOG_INTERVAL = 30
         private const val MAX_SURFACE_RECOVERY_ATTEMPTS = 3
         private const val READY_WAIT_WARNING_CHECKS = 50
 

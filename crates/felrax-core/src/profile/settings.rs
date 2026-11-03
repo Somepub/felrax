@@ -680,7 +680,7 @@ fn default_serial_gps_baud_rate() -> u32 {
 }
 
 fn default_radio_gnss_port() -> u16 {
-    4349
+    4350
 }
 
 pub(crate) fn default_location_api_url() -> String {
@@ -699,6 +699,11 @@ mod tests {
         assert_eq!(LocationMode::Network.native_source(), Some(2));
         assert_eq!(LocationMode::WebNetwork.native_source(), None);
         assert_eq!(LocationMode::Manual.native_source(), None);
+    }
+
+    #[test]
+    fn radio_gnss_default_port_is_4350() {
+        assert_eq!(Settings::default().radio_gnss_port, 4350);
     }
 
     #[test]

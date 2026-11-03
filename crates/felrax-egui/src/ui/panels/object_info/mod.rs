@@ -15,8 +15,9 @@ use crate::ui::{
 };
 use crate::ui_runtime::UiRuntime;
 use eframe::egui::{
-    Align, Align2, Color32, FontFamily, FontId, Frame, Id, Label, Layout, Margin, RichText, Sense,
-    Stroke, TextureHandle, TextureOptions, Ui, Vec2, vec2,
+    Align, Align2, Button, Color32, FontFamily, FontId, Frame, Id, Key, Label, Layout, Margin,
+    Modal, Modifiers, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions, Ui, UiBuilder,
+    Vec2, pos2, vec2,
 };
 use felrax_core::felrax_message::ImageFeature;
 use felrax_core::group::GroupId;
@@ -69,6 +70,10 @@ impl ObjectInfoPanel {
             .is_open(Panel::ObjectInfo)
             .then(|| self.active_uid.as_deref())
             .flatten()
+    }
+
+    pub fn is_fullscreen_image_open(&self) -> bool {
+        self.fullscreen_image_uid.is_some()
     }
 
     pub fn show(&mut self, ui: &mut Ui, runtime: &UiRuntime) {
@@ -208,40 +213,44 @@ impl ObjectInfoPanel {
     }
 
     fn show_fullscreen_image(&mut self, ui: &mut Ui, texture: &TextureHandle) {
-        let screen = ui.ctx().content_rect();
-        let mut close = ui
-            .ctx()
-            .input(|input| input.key_pressed(eframe::egui::Key::Escape));
-        eframe::egui::Area::new(Id::new("object_info_fullscreen_image"))
-            .fixed_pos(screen.min)
-            .order(eframe::egui::Order::Foreground)
-            .show(ui.ctx(), |ui| {
-                Frame::new()
-                    .fill(Color32::BLACK)
-                    .inner_margin(Margin::same(12))
-                    .show(ui, |ui| {
-                        ui.set_min_size((screen.size() - Vec2::splat(24.0)).max(Vec2::ZERO));
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            close |= ComponentButtons::action_button(
-                                ui,
-                                UiTheme::tactical_dark(),
-                                "Close",
-                                Id::new("object_info_image_fullscreen_close"),
-                                ButtonVariant::Secondary,
-                                ButtonContent::IconLeading(UiIcon::Close),
-                                ButtonSize::Regular,
-                                true,
-                            );
-                        });
-                        ui.add_space(8.0);
-                        ComponentMedia::texture(
-                            ui,
-                            texture,
-                            TextureFit::contain(ui.available_size()),
-                        );
-                    });
+        let ctx = ui.ctx().clone();
+        let screen = ctx.content_rect();
+        let natural_size = texture.size_vec2().max(Vec2::ONE);
+        let scale = (screen.width() / natural_size.x).min(screen.height() / natural_size.y);
+        let image_rect = Rect::from_center_size(screen.center(), natural_size * scale);
+        let close_rect = Rect::from_min_size(
+            pos2(screen.right() - 60.0, screen.top() + 12.0),
+            vec2(48.0, 48.0),
+        );
+        let mut close = false;
+        let response = Modal::new(Id::new("object_info_fullscreen_image"))
+            .frame(Frame::NONE)
+            .backdrop_color(Color32::BLACK)
+            .show(&ctx, |ui| {
+                ui.set_min_size(screen.size());
+                ui.painter().image(
+                    texture.id(),
+                    image_rect,
+                    Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+                ui.scope_builder(UiBuilder::new().max_rect(close_rect), |ui| {
+                    close = ui
+                        .put(
+                            close_rect,
+                            Button::new(RichText::new("×").size(30.0).color(Color32::WHITE))
+                                .min_size(close_rect.size())
+                                .fill(Color32::from_black_alpha(190))
+                                .stroke(Stroke::new(1.0, Color32::WHITE)),
+                        )
+                        .on_hover_text("Close")
+                        .clicked();
+                });
             });
-        if close {
+        let escape = response.is_top_modal
+            && !response.any_popup_open
+            && ctx.input_mut(|input| input.consume_key(Modifiers::NONE, Key::Escape));
+        if close || escape {
             self.fullscreen_image_uid = None;
         }
     }

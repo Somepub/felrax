@@ -57,6 +57,10 @@ struct FrameDiagnostics {
     frames: u64,
     commands: u64,
     touch_moves: u64,
+    touch_starts: u64,
+    touch_ends: u64,
+    touch_cancels: u64,
+    touch_resets: u64,
     coalesced_moves: u64,
     surface_changes: u64,
     max_input_age: Duration,
@@ -75,21 +79,32 @@ impl FrameDiagnostics {
         self.max_render_time = self.max_render_time.max(render_time);
     }
 
-    fn log_if_due(&mut self) {
+    fn log_if_due(&mut self, active_touches: usize, primary_touch_active: bool) {
         let started = self.window_started.get_or_insert_with(Instant::now);
         if started.elapsed() < Duration::from_secs(1) {
             return;
         }
-        if self.frames == 0 && self.commands == 0 && self.surface_changes == 0 {
+        if self.frames == 0
+            && self.commands == 0
+            && self.surface_changes == 0
+            && active_touches == 0
+            && !primary_touch_active
+        {
             self.window_started = Some(Instant::now());
             return;
         }
         let divisor = self.frames.max(1) as u32;
         log::debug!(
-            "Embedded Felrax performance frames={} commands={} moves={} coalesced={} input_max_ms={:.1} ui_avg_ms={:.1} ui_max_ms={:.1} render_avg_ms={:.1} render_max_ms={:.1} surface_changes={}",
+            "Embedded Felrax performance frames={} commands={} moves={} touch_start={} touch_end={} touch_cancel={} touch_reset={} active_touches={} primary_touch={} coalesced={} input_max_ms={:.1} ui_avg_ms={:.1} ui_max_ms={:.1} render_avg_ms={:.1} render_max_ms={:.1} surface_changes={}",
             self.frames,
             self.commands,
             self.touch_moves,
+            self.touch_starts,
+            self.touch_ends,
+            self.touch_cancels,
+            self.touch_resets,
+            active_touches,
+            primary_touch_active,
             self.coalesced_moves,
             self.max_input_age.as_secs_f64() * 1000.0,
             self.ui_time.div_f64(divisor as f64).as_secs_f64() * 1000.0,
@@ -662,6 +677,7 @@ fn run_view(
     let mut ui = None;
     let mut events = Vec::new();
     let mut primary_touch_id = None;
+    let mut active_touches = HashMap::new();
     let mut size = [1, 1];
     let mut next_repaint: Option<Instant> = Some(Instant::now());
     let mut dirty = true;
@@ -707,8 +723,12 @@ fn run_view(
                 } = &command
                 {
                     diagnostics.max_input_age = diagnostics.max_input_age.max(queued_at.elapsed());
-                    if *action == 2 {
-                        diagnostics.touch_moves += 1;
+                    match action {
+                        0 | 5 => diagnostics.touch_starts += 1,
+                        1 | 6 => diagnostics.touch_ends += 1,
+                        2 => diagnostics.touch_moves += 1,
+                        3 => diagnostics.touch_cancels += 1,
+                        _ => {}
                     }
                 }
                 let ui_repaint_sender = repaint_sender.clone();
@@ -720,11 +740,13 @@ fn run_view(
                     &mut ui,
                     &mut events,
                     &mut primary_touch_id,
+                    &mut active_touches,
                     &mut size,
                     pixels_per_point,
                     activity.as_ref(),
                     ui_repaint_sender,
                     &status,
+                    &mut diagnostics,
                 ) {
                     status.store(MAP_STATUS_STOPPED, Ordering::Release);
                     return;
@@ -770,7 +792,7 @@ fn run_view(
         if retry_render {
             next_repaint = Some(Instant::now() + Duration::from_millis(16));
         }
-        diagnostics.log_if_due();
+        diagnostics.log_if_due(active_touches.len(), primary_touch_id.is_some());
     }
 }
 
@@ -809,11 +831,13 @@ fn apply_command(
     ui: &mut Option<NativeMapUi>,
     events: &mut Vec<egui::Event>,
     primary_touch_id: &mut Option<i32>,
+    active_touches: &mut HashMap<i32, egui::Pos2>,
     size: &mut [u32; 2],
     pixels_per_point: f32,
     activity: Option<&GlobalRef>,
     repaint_sender: mpsc::Sender<Command>,
     status: &Arc<AtomicU8>,
+    diagnostics: &mut FrameDiagnostics,
 ) -> bool {
     match command {
         Command::SurfaceCreated(window) => {
@@ -867,7 +891,31 @@ fn apply_command(
         Command::SurfaceDestroyed(acknowledgement) => {
             status.store(MAP_STATUS_STARTING, Ordering::Release);
             events.clear();
-            *primary_touch_id = None;
+            let had_active_touches = !active_touches.is_empty();
+            let primary_position = primary_touch_id
+                .and_then(|id| active_touches.get(&id).copied())
+                .unwrap_or(egui::Pos2::ZERO);
+            for (id, position) in active_touches.drain() {
+                events.push(egui::Event::Touch {
+                    device_id: egui::TouchDeviceId(0),
+                    id: egui::TouchId(id as u64),
+                    phase: egui::TouchPhase::Cancel,
+                    pos: position,
+                    force: None,
+                });
+            }
+            if had_active_touches {
+                diagnostics.touch_resets += 1;
+            }
+            if primary_touch_id.is_some() {
+                release_primary_touch(
+                    events,
+                    primary_touch_id,
+                    primary_position,
+                    pixels_per_point,
+                    true,
+                );
+            }
             if let Some(renderer) = renderer.as_mut() {
                 renderer.detach_surface();
             }
@@ -877,6 +925,28 @@ fn apply_command(
             action, id, x, y, ..
         } => {
             let position = egui::Pos2::new(x, y);
+            if action == 0 && !active_touches.is_empty() {
+                diagnostics.touch_resets += 1;
+                let primary_position = primary_touch_id
+                    .and_then(|primary_id| active_touches.get(&primary_id).copied())
+                    .unwrap_or(position);
+                for (stale_id, stale_position) in active_touches.drain() {
+                    events.push(egui::Event::Touch {
+                        device_id: egui::TouchDeviceId(0),
+                        id: egui::TouchId(stale_id as u64),
+                        phase: egui::TouchPhase::Cancel,
+                        pos: stale_position,
+                        force: None,
+                    });
+                }
+                release_primary_touch(
+                    events,
+                    primary_touch_id,
+                    primary_position,
+                    pixels_per_point,
+                    true,
+                );
+            }
             let phase = match action {
                 0 => Some(egui::TouchPhase::Start),
                 1 | 6 => Some(egui::TouchPhase::End),
@@ -886,6 +956,20 @@ fn apply_command(
                 _ => None,
             };
             if let Some(phase) = phase {
+                match action {
+                    0 | 5 => {
+                        active_touches.insert(id, position);
+                    }
+                    2 => {
+                        if let Some(active_position) = active_touches.get_mut(&id) {
+                            *active_position = position;
+                        }
+                    }
+                    1 | 3 | 6 => {
+                        active_touches.remove(&id);
+                    }
+                    _ => {}
+                }
                 events.push(egui::Event::Touch {
                     device_id: egui::TouchDeviceId(0),
                     id: egui::TouchId(id as u64),
@@ -909,18 +993,41 @@ fn apply_command(
                         events.push(egui::Event::PointerMoved(position));
                     }
                     1 | 6 if *primary_touch_id == Some(id) => {
-                        events.push(egui::Event::PointerButton {
-                            pos: position,
-                            button: egui::PointerButton::Primary,
-                            pressed: false,
-                            modifiers: egui::Modifiers::default(),
-                        });
-                        events.push(egui::Event::PointerGone);
-                        *primary_touch_id = None;
+                        let next_primary = if action == 6 {
+                            active_touches
+                                .iter()
+                                .next()
+                                .map(|(next_id, next_position)| (*next_id, *next_position))
+                        } else {
+                            None
+                        };
+                        release_primary_touch(
+                            events,
+                            primary_touch_id,
+                            position,
+                            pixels_per_point,
+                            next_primary.is_some(),
+                        );
+                        if let Some((next_id, next_position)) = next_primary {
+                            *primary_touch_id = Some(next_id);
+                            events.push(egui::Event::PointerMoved(next_position));
+                            events.push(egui::Event::PointerButton {
+                                pos: next_position,
+                                button: egui::PointerButton::Primary,
+                                pressed: true,
+                                modifiers: egui::Modifiers::default(),
+                            });
+                        }
                     }
                     3 if *primary_touch_id == Some(id) => {
-                        events.push(egui::Event::PointerGone);
-                        *primary_touch_id = None;
+                        diagnostics.touch_resets += 1;
+                        release_primary_touch(
+                            events,
+                            primary_touch_id,
+                            position,
+                            pixels_per_point,
+                            true,
+                        );
                     }
                     _ => {}
                 }
@@ -937,6 +1044,31 @@ fn apply_command(
     false
 }
 
+fn release_primary_touch(
+    events: &mut Vec<egui::Event>,
+    primary_touch_id: &mut Option<i32>,
+    position: egui::Pos2,
+    pixels_per_point: f32,
+    cancelled: bool,
+) {
+    if primary_touch_id.take().is_some() {
+        let position = if cancelled {
+            let moved_position = position + egui::vec2(12.0 * pixels_per_point, 0.0);
+            events.push(egui::Event::PointerMoved(moved_position));
+            moved_position
+        } else {
+            position
+        };
+        events.push(egui::Event::PointerButton {
+            pos: position,
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::default(),
+        });
+        events.push(egui::Event::PointerGone);
+    }
+}
+
 pub fn create(data_dir: PathBuf, pixels_per_point: f32, activity: Option<GlobalRef>) -> usize {
     let runtime = match android_state()
         .lock()
@@ -944,10 +1076,7 @@ pub fn create(data_dir: PathBuf, pixels_per_point: f32, activity: Option<GlobalR
         .and_then(|state| state.runtime.clone())
     {
         Some(runtime) => runtime,
-        None => {
-            log::warn!("Embedded Felrax map is waiting for the runtime");
-            return 0;
-        }
+        None => return 0,
     };
     let (sender, receiver) = mpsc::channel();
     let status = Arc::new(AtomicU8::new(MAP_STATUS_STARTING));
@@ -985,8 +1114,11 @@ pub fn create(data_dir: PathBuf, pixels_per_point: f32, activity: Option<GlobalR
                 log::error!("Embedded Felrax map render thread panicked: {message}");
             }
         })
-        .ok();
-    let Some(thread) = thread else { return 0 };
+        .map_err(|error| {
+            log::error!("Unable to spawn the embedded Felrax map thread: {error}");
+            error
+        });
+    let Ok(thread) = thread else { return 0 };
     Box::into_raw(Box::new(NativeMapViewHandle {
         sender,
         status,
