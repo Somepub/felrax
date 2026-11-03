@@ -1,0 +1,184 @@
+name: Felrax desktop products
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-products-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  version:
+    name: Resolve release version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+      - name: Read version
+        id: version
+        shell: bash
+        run: |
+          workspace_version="$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version = "\([^"]*\)"/\1/p;}' Cargo.toml | head -n 1)"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="${workspace_version}.ci.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+  linux:
+    name: Linux desktop products
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Read pinned Galileo revision
+        id: galileo-revision
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:galileo)" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out Galileo
+        uses: actions/checkout@v7
+        with:
+          repository: Somepub/galileo
+          ref: ${{ steps.galileo-revision.outputs.sha }}
+          path: galileo
+          submodules: recursive
+          token: ${{ secrets.FELRAX_CI_TOKEN }}
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential clang cmake libdbus-1-dev libfontconfig1-dev \
+            libprotobuf-dev libssl-dev libsystemd-dev libudev-dev \
+            libxkbcommon-dev pkg-config protobuf-compiler rpm
+
+      - name: Install Rust 1.96
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          rustup default 1.96.0
+
+      - name: Build Felrax desktop
+        run: cargo build --locked --release -p felrax-desktop
+
+      - name: Package Linux products
+        run: |
+          mkdir -p target/desktop-products
+          bash scripts/release/package-linux-desktop.sh \
+            --binary target/release/felrax-desktop \
+            --version "${{ needs.version.outputs.version }}" \
+            --arch x86_64 \
+            --output target/desktop-products
+
+      - name: Upload Linux products
+        uses: actions/upload-artifact@v7
+        with:
+          name: felrax-desktop-linux-${{ needs.version.outputs.version }}
+          path: target/desktop-products/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows desktop installer
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Read pinned Galileo revision
+        id: galileo-revision
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:galileo)" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out Galileo
+        uses: actions/checkout@v7
+        with:
+          repository: Somepub/galileo
+          ref: ${{ steps.galileo-revision.outputs.sha }}
+          path: galileo
+          submodules: recursive
+          token: ${{ secrets.FELRAX_CI_TOKEN }}
+
+      - name: Install build tools
+        shell: powershell
+        run: choco install protoc innosetup --yes --no-progress
+
+      - name: Install Rust 1.96
+        shell: powershell
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          rustup default 1.96.0
+
+      - name: Build Felrax desktop
+        shell: powershell
+        run: cargo build --locked --release -p felrax-desktop
+
+      - name: Build Windows installer
+        shell: powershell
+        env:
+          FELRAX_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $output = Join-Path $env:GITHUB_WORKSPACE "target/desktop-products"
+          New-Item -ItemType Directory -Force $output | Out-Null
+          iscc `
+            "/DAppVersion=$env:FELRAX_VERSION" `
+            "/DSourceDir=$(Join-Path $env:GITHUB_WORKSPACE 'target/release')" `
+            "/DOutputDir=$output" `
+            (Join-Path $env:GITHUB_WORKSPACE 'packaging/windows/Felrax.iss')
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: felrax-desktop-windows-${{ needs.version.outputs.version }}
+          path: target/desktop-products/*.exe
+          if-no-files-found: error
+
+  release:
+    name: Publish desktop products
+    if: github.ref_type == 'tag'
+    needs: [version, linux, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download Linux products
+        uses: actions/download-artifact@v7
+        with:
+          name: felrax-desktop-linux-${{ needs.version.outputs.version }}
+          path: release-assets
+
+      - name: Download Windows installer
+        uses: actions/download-artifact@v7
+        with:
+          name: felrax-desktop-windows-${{ needs.version.outputs.version }}
+          path: release-assets
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${tag}" release-assets/* \
+              --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "${tag}" release-assets/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Felrax ${tag#v}" \
+              --generate-notes
+          fi

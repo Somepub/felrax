@@ -97,6 +97,8 @@ enum BuildCommand {
     Android(AndroidBuildArgs),
     #[command(about = "Build the Desktop SDK")]
     Desktop(DesktopBuildArgs),
+    #[command(about = "Build installable Felrax desktop products")]
+    DesktopProducts(DesktopProductsBuildArgs),
 }
 
 #[derive(Debug, Args)]
@@ -185,6 +187,35 @@ struct DesktopBuildArgs {
     target: Option<String>,
 }
 
+#[derive(Debug, Args)]
+struct DesktopProductsBuildArgs {
+    #[arg(
+        long,
+        conflicts_with = "linux",
+        help = "Build the Windows installer (run on Windows)"
+    )]
+    windows: bool,
+    #[arg(
+        long,
+        conflicts_with = "windows",
+        help = "Build Linux .deb, .rpm, and .tar.gz products (run on Linux)"
+    )]
+    linux: bool,
+    #[arg(
+        long,
+        value_name = "VERSION",
+        help = "Product version; defaults to the workspace version"
+    )]
+    version: Option<String>,
+    #[arg(
+        long,
+        value_name = "DIR",
+        default_value = "target/desktop-products",
+        help = "Output directory, relative to the workspace unless absolute"
+    )]
+    output: PathBuf,
+}
+
 impl DesktopBuildArgs {
     fn options(&self) -> Vec<String> {
         let mut options = Vec::new();
@@ -260,6 +291,9 @@ fn main() -> Result<()> {
         }
         CliCommand::Build(BuildCommand::Desktop(args)) => {
             build_desktop(&workspace, &args.options())
+        }
+        CliCommand::Build(BuildCommand::DesktopProducts(args)) => {
+            build_desktop_products(&workspace, &args)
         }
         CliCommand::Version(VersionCommand::Show) => {
             versioning::run_version_command(&workspace, &["show".to_owned()])
@@ -742,6 +776,191 @@ pub(crate) fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> 
     println!("Felrax Desktop SDK package: {}", stage.display());
     if let Some(canvas) = canvas {
         println!("Felrax web canvas:  {}", canvas.display());
+    }
+    Ok(())
+}
+
+fn build_desktop_products(workspace: &Path, args: &DesktopProductsBuildArgs) -> Result<()> {
+    let (build_windows, build_linux) = if args.windows {
+        (true, false)
+    } else if args.linux {
+        (false, true)
+    } else if cfg!(target_os = "windows") {
+        (true, false)
+    } else if cfg!(target_os = "linux") {
+        (false, true)
+    } else {
+        bail!(
+            "choose --windows or --linux; desktop product packaging is supported on Windows and Linux"
+        )
+    };
+
+    if build_windows && !cfg!(target_os = "windows") {
+        bail!("Windows products must be built on Windows; use `--linux` on Linux")
+    }
+    if build_linux && !cfg!(target_os = "linux") {
+        bail!("Linux products must be built on Linux; use `--windows` on Windows")
+    }
+
+    let version = args
+        .version
+        .clone()
+        .unwrap_or(versioning::workspace_version(workspace)?);
+    if version.trim().is_empty() {
+        bail!("product version cannot be empty")
+    }
+
+    let output = if args.output.is_absolute() {
+        args.output.clone()
+    } else {
+        workspace.join(&args.output)
+    };
+    fs::create_dir_all(&output)
+        .with_context(|| format!("create desktop product output {}", output.display()))?;
+
+    let binary = build_desktop_product_binary(workspace)?;
+    if build_windows {
+        package_windows_desktop(workspace, &binary, &version, &output)?;
+    }
+    if build_linux {
+        package_linux_desktop(workspace, &binary, &version, &output)?;
+    }
+
+    println!("Felrax desktop products: {}", output.display());
+    Ok(())
+}
+
+fn build_desktop_product_binary(workspace: &Path) -> Result<PathBuf> {
+    let mut cargo = Command::new("cargo");
+    cargo
+        .args(["build", "--locked", "--release", "-p", "felrax-desktop"])
+        .current_dir(workspace);
+    run_step("Building Felrax desktop executable", &mut cargo)?;
+
+    let target_dir = env::var_os("CARGO_TARGET_DIR")
+        .map(PathBuf::from)
+        .map(|path| {
+            if path.is_absolute() {
+                path
+            } else {
+                workspace.join(path)
+            }
+        })
+        .unwrap_or_else(|| workspace.join("target"));
+    let binary = target_dir
+        .join("release")
+        .join(format!("felrax-desktop{}", env::consts::EXE_SUFFIX));
+    if !binary.is_file() {
+        bail!(
+            "Cargo succeeded but the desktop executable is missing at {}",
+            binary.display()
+        );
+    }
+    Ok(binary)
+}
+
+fn package_windows_desktop(
+    workspace: &Path,
+    binary: &Path,
+    version: &str,
+    output: &Path,
+) -> Result<()> {
+    let installer_script = workspace.join("packaging/windows/Felrax.iss");
+    let source_dir = binary
+        .parent()
+        .context("desktop executable has no parent directory")?;
+    let iscc_path = inno_setup_compiler()?;
+    let mut iscc = Command::new(iscc_path);
+    iscc.args([
+        format!("/DAppVersion={version}"),
+        format!("/DSourceDir={}", source_dir.display()),
+        format!("/DOutputDir={}", output.display()),
+    ])
+    .arg(installer_script)
+    .current_dir(workspace);
+    run_step("Building Felrax Windows installer", &mut iscc)?;
+
+    let installer = output.join(format!("felrax-{version}-windows-x86_64-installer.exe"));
+    if !installer.is_file() {
+        bail!(
+            "Inno Setup succeeded but no installer was produced at {}",
+            installer.display()
+        );
+    }
+    println!("Felrax Windows installer: {}", installer.display());
+    Ok(())
+}
+
+fn inno_setup_compiler() -> Result<PathBuf> {
+    let path_entries = env::var_os("PATH")
+        .into_iter()
+        .flat_map(|paths| env::split_paths(&paths).collect::<Vec<_>>());
+    for directory in path_entries {
+        for filename in ["iscc.exe", "iscc"] {
+            let candidate = directory.join(filename);
+            if candidate.is_file() {
+                return Ok(candidate);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        for root in [
+            env::var_os("ProgramFiles"),
+            env::var_os("ProgramFiles(x86)"),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            for folder in ["Inno Setup 6", "Inno Setup 7"] {
+                let candidate = PathBuf::from(&root).join(folder).join("ISCC.exe");
+                if candidate.is_file() {
+                    return Ok(candidate);
+                }
+            }
+        }
+    }
+
+    bail!(
+        "Inno Setup compiler ISCC.exe was not found. Install it with `choco install innosetup --yes` from an elevated PowerShell, then run this command again."
+    )
+}
+
+fn package_linux_desktop(
+    workspace: &Path,
+    binary: &Path,
+    version: &str,
+    output: &Path,
+) -> Result<()> {
+    let arch = match env::consts::ARCH {
+        "x86_64" | "aarch64" => env::consts::ARCH,
+        other => bail!("Linux packaging does not support architecture {other}"),
+    };
+    let script = workspace.join("scripts/release/package-linux-desktop.sh");
+    let mut package = Command::new("bash");
+    package
+        .arg(script)
+        .arg("--binary")
+        .arg(binary)
+        .arg("--version")
+        .arg(version)
+        .arg("--arch")
+        .arg(arch)
+        .arg("--output")
+        .arg(output)
+        .current_dir(workspace);
+    run_step("Building Felrax Linux products", &mut package)?;
+
+    for suffix in ["deb", "rpm", "tar.gz"] {
+        let product = output.join(format!("felrax-{version}-linux-{arch}.{suffix}"));
+        if !product.is_file() {
+            bail!(
+                "Linux packaging succeeded but no product was produced at {}",
+                product.display()
+            );
+        }
+        println!("Felrax Linux product: {}", product.display());
     }
     Ok(())
 }

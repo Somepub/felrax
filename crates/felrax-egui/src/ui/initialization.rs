@@ -349,6 +349,18 @@ impl FelraxUi {
             notified_group_invites: std::collections::BTreeSet::new(),
             notified_group_events: std::collections::BTreeSet::new(),
             embedded_host,
+            #[cfg(all(
+                feature = "desktop-tray",
+                not(target_os = "android"),
+                not(target_arch = "wasm32")
+            ))]
+            desktop_tray: None,
+            #[cfg(all(
+                feature = "desktop-tray",
+                not(target_os = "android"),
+                not(target_arch = "wasm32")
+            ))]
+            desktop_tray_attempted: false,
             #[cfg(not(target_arch = "wasm32"))]
             camera_feed,
         }
