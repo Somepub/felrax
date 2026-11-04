@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::components::paint_contrast_outlined_galley;
 
 pub(super) fn style_row(
     ui: &mut Ui,
@@ -319,14 +320,43 @@ pub(super) fn paint_feature_preview(
                 Stroke::new(1.0, color.gamma_multiply(0.5)),
             );
         }
-        AddMapAction::QuickText { .. } => {
-            ComponentIcons::paint(
-                ui,
-                rect.center(),
-                UiIcon::Text,
-                color,
-                (extent * 0.58).clamp(14.0, 34.0),
-            );
+        AddMapAction::QuickText { value, size, .. } => {
+            let display =
+                felrax_core::text::ellipsize(value, felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS);
+            if display.trim().is_empty() {
+                ComponentIcons::paint(
+                    ui,
+                    rect.center(),
+                    UiIcon::Text,
+                    color,
+                    (extent * 0.58).clamp(14.0, 34.0),
+                );
+            } else if extent < 48.0 {
+                let first_character = display.chars().next().unwrap_or('T').to_string();
+                let galley = painter.layout_no_wrap(
+                    first_character,
+                    FontId::proportional((extent * 0.68).clamp(12.0, 34.0)),
+                    color,
+                );
+                paint_contrast_outlined_galley(
+                    ui,
+                    rect.center() - galley.size() * 0.5,
+                    galley,
+                    color,
+                );
+            } else {
+                let font_size = felrax_core::map::MarkerLabelSize::from_wire_value(*size)
+                    .points()
+                    .min((extent * 0.34).clamp(14.0, 32.0));
+                let galley = painter.layout(
+                    display,
+                    FontId::proportional(font_size),
+                    color,
+                    (rect.width() - 12.0).max(1.0),
+                );
+                let position = rect.center() - galley.size() * 0.5;
+                paint_contrast_outlined_galley(ui, position, galley, color);
+            }
         }
         AddMapAction::PhosphorIconPreset {
             name,

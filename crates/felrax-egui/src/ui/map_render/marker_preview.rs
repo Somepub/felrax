@@ -1,6 +1,6 @@
 use crate::ui::app::FelraxUi;
-use crate::ui::components::ComponentMedia;
 use crate::ui::components::paint_named_phosphor_icon;
+use crate::ui::components::{ComponentMedia, paint_contrast_outlined_galley};
 use eframe::egui::{
     Color32, Id, Mesh, Shape, TextureHandle, TextureOptions, Ui, Vec2, epaint::Vertex, pos2, vec2,
 };
@@ -72,13 +72,35 @@ impl FelraxUi {
                 );
             }
             MarkerMode::Text => {
-                ComponentIcons::paint(
-                    ui,
-                    pointer,
-                    UiIcon::Text,
-                    theme.map.preview_text,
-                    MapSymbolSize::FeatureMilSymbol.points() * 0.75,
+                let display = felrax_core::text::ellipsize(
+                    &meta.text_value,
+                    felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
                 );
+                if display.trim().is_empty() {
+                    ComponentIcons::paint(
+                        ui,
+                        pointer,
+                        UiIcon::Text,
+                        theme.map.preview_text,
+                        MapSymbolSize::FeatureMilSymbol.points() * 0.75,
+                    );
+                } else {
+                    let color = meta.style.color.gamma_multiply(0.7);
+                    let galley = ui.painter().layout_no_wrap(
+                        display,
+                        FontId::proportional(meta.text_size.points()),
+                        color,
+                    );
+                    paint_contrast_outlined_galley(
+                        ui,
+                        pos2(
+                            pointer.x - galley.size().x * 0.5,
+                            pointer.y - galley.size().y,
+                        ),
+                        galley,
+                        color,
+                    );
+                }
             }
             MarkerMode::MilSymbol => {
                 let builder = meta.milsymbol_builder.unwrap_or_default();

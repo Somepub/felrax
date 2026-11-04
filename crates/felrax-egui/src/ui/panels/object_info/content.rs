@@ -249,7 +249,7 @@ pub(super) fn show_feature_card(
                 copy_row(ui, theme, "SIDC", &format_sidc(&symbol.sidc), true);
             }
             Some(Geom::PhosphorIcon(icon)) => {
-                value_row(ui, theme, "Geometry", "Phosphor icon", false);
+                value_row(ui, theme, "Geometry", "Icon", false);
                 value_row(ui, theme, "Icon", &icon.name, false);
                 if !icon.label.is_empty() {
                     value_row(ui, theme, "Label", &icon.label, false);
