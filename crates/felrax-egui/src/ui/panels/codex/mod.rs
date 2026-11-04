@@ -175,7 +175,7 @@ impl CodexPanel {
                 ComponentIcons::paint(ui, icon_rect.center(), UiIcon::Guide, theme.primary, 20.0);
                 ui.add_space(S12);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new("Codex").size(FXL).strong().color(theme.text));
+                    ui.label(RichText::new("Guide").size(FXL).strong().color(theme.text));
                     ui.label(
                         RichText::new(format!(
                             "Setup, sharing, maps, and troubleshooting · {}",
@@ -435,7 +435,7 @@ pub(crate) fn show_first_launch_prompt(
                         ui.add_space(S10);
                         ui.vertical(|ui| {
                             ui.label(RichText::new("New to Felrax?").size(FXL).strong().color(theme.text));
-                            ui.label(RichText::new("Open the Codex").size(FM).color(theme.text_muted));
+                            ui.label(RichText::new("Open the Guide").size(FM).color(theme.text_muted));
                         });
                     });
                     ui.add_space(S14);
@@ -451,7 +451,7 @@ pub(crate) fn show_first_launch_prompt(
                         profile_store.edit(|profile| profile.settings.guide_tour_seen = true);
                         decision = true;
                     }
-                    if ComponentButtons::button(ui, start, theme, "Open Codex", Id::new("codex_first_launch_start"), ButtonVariant::Primary, ButtonContent::IconLeading(UiIcon::Guide), true) {
+                    if ComponentButtons::button(ui, start, theme, "Open Guide", Id::new("codex_first_launch_start"), ButtonVariant::Primary, ButtonContent::IconLeading(UiIcon::Guide), true) {
                         profile_store.edit(|profile| profile.settings.guide_tour_seen = true);
                         menu_state.write().open_panel(Panel::Codex);
                         decision = true;

@@ -53,7 +53,7 @@ const TOOLBAR: &[ToolbarItem] = &[
     ToolbarItem {
         panel: Panel::Codex,
         icon: UiIcon::Guide,
-        label: "Codex",
+        label: "Guide",
     },
 ];
 
