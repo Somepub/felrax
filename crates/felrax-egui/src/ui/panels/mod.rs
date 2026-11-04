@@ -1,4 +1,5 @@
 mod about;
+mod codex;
 mod feature_tools;
 mod groups;
 mod map_objects;
@@ -18,6 +19,8 @@ mod camera;
 pub use camera::CameraFeedPanel;
 
 pub use about::AboutPanel;
+pub use codex::CodexPanel;
+pub(crate) use codex::show_first_launch_prompt;
 pub use feature_tools::{FeatureToolsPanel, FeatureToolsPickerResult};
 pub(crate) use feature_tools::{add_map_action_color, paint_add_map_action_preview};
 pub use groups::GroupsPanel;

@@ -25,12 +25,6 @@ const TOOLBAR: &[ToolbarItem] = &[
         icon: UiIcon::MapPin,
         label: "Add to Map",
     },
-    #[cfg(not(target_arch = "wasm32"))]
-    ToolbarItem {
-        panel: Panel::Camera,
-        icon: UiIcon::Camera,
-        label: "Camera Feed",
-    },
     ToolbarItem {
         panel: Panel::MapObjects,
         icon: UiIcon::Stack,
@@ -56,9 +50,20 @@ const TOOLBAR: &[ToolbarItem] = &[
         icon: UiIcon::Settings,
         label: "Settings",
     },
+    ToolbarItem {
+        panel: Panel::Codex,
+        icon: UiIcon::Guide,
+        label: "Guide",
+    },
 ];
 
 const MORE_MENU: &[ToolbarItem] = &[
+    #[cfg(not(target_arch = "wasm32"))]
+    ToolbarItem {
+        panel: Panel::Camera,
+        icon: UiIcon::Camera,
+        label: "Camera Feed",
+    },
     ToolbarItem {
         panel: Panel::Plugins,
         icon: UiIcon::Puzzle,
@@ -298,6 +303,25 @@ impl MenuToolbar {
                             )
                             .on_hover_text("More");
 
+                            #[cfg(not(target_arch = "wasm32"))]
+                            if self.active_streams > 0 {
+                                let badge_center = more_rect.right_top() + vec2(-8.0, 8.0);
+                                ui.painter().circle_filled(
+                                    badge_center,
+                                    metrics.badge_radius,
+                                    theme.toolbar_badge,
+                                );
+                                if self.active_streams < 10 {
+                                    ui.painter().text(
+                                        badge_center,
+                                        Align2::CENTER_CENTER,
+                                        self.active_streams.to_string(),
+                                        eframe::egui::FontId::proportional(8.0),
+                                        theme.text,
+                                    );
+                                }
+                            }
+
                             let popup_id = Id::new("menu_toolbar_more_popup");
                             Popup::menu(&more_response)
                                 .id(popup_id)
@@ -332,6 +356,25 @@ impl MenuToolbar {
                                         ) {
                                             clicked_panel = Some(item.panel);
                                             Popup::close_id(ui.ctx(), popup_id);
+                                        }
+
+                                        #[cfg(not(target_arch = "wasm32"))]
+                                        if item.panel == Panel::Camera && self.active_streams > 0 {
+                                            let badge_center = rect.right_top() + vec2(-14.0, 10.0);
+                                            ui.painter().circle_filled(
+                                                badge_center,
+                                                metrics.badge_radius,
+                                                theme.toolbar_badge,
+                                            );
+                                            if self.active_streams < 10 {
+                                                ui.painter().text(
+                                                    badge_center,
+                                                    Align2::CENTER_CENTER,
+                                                    self.active_streams.to_string(),
+                                                    eframe::egui::FontId::proportional(8.0),
+                                                    theme.text,
+                                                );
+                                            }
                                         }
                                     }
                                 });

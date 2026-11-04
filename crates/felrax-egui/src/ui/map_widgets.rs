@@ -158,6 +158,7 @@ impl FelraxUi {
         }
 
         let panel_open = self.menu_state.read().active_panel().is_some();
+        let codex_open = self.menu_state.read().is_open(Panel::Codex);
         let settings = self.map_ui_settings();
         self.feature_tools
             .set_favorites_enabled(settings.show_favorites);
@@ -249,7 +250,8 @@ impl FelraxUi {
 
         let favorites_visible = settings.show_favorites
             && self.camera_feed.receive.fullscreen_uid.is_none()
-            && !self.object_info.is_fullscreen_image_open();
+            && !self.object_info.is_fullscreen_image_open()
+            && !codex_open;
         if !favorites_visible && self.add_map_flow == super::app::AddMapFlow::SidebarPicker {
             self.add_map_flow = super::app::AddMapFlow::Radial;
         }

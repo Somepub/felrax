@@ -13,6 +13,14 @@ object FelraxNative {
     external fun isReady(): Boolean
     external fun registerTrustedWebUi(pluginId: String): Boolean
     external fun registerTrustedTransport(pluginId: String): Boolean
+    external fun dispatchExternalLocation(
+        latitude: Double,
+        longitude: Double,
+        altitude: Double,
+        speed: Double,
+        headingDeg: Double,
+        timestamp: Long,
+    ): Boolean
     external fun startRuntime(
         context: Context,
         dataDir: String,

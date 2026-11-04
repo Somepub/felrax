@@ -9,6 +9,7 @@ use crate::ui::{
     toast::{Toast, Toasts},
     widgets::{Confirmation, ConfirmationResult},
 };
+use crate::ui_runtime::UiRuntime;
 use eframe::egui::{Align2, FontId, Id, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
 use felrax_core::platform::{
     plugins::{InstalledPlugin, PluginLifecycleStatus, PluginManager},
@@ -50,14 +51,28 @@ pub struct PluginsPanel {
     pub(super) tak_server_name: String,
     pub(super) tak_server_host: String,
     pub(super) tak_server_port: String,
+    pub(super) tak_server_api_port: String,
     pub(super) tak_server_protocol: TakServerProtocol,
-    pub(super) tak_server_certificate_package: Option<Vec<u8>>,
     pub(super) tak_server_certificate_package_name: Option<String>,
+    pub(super) tak_server_verify_name: String,
+    pub(super) tak_server_client_certificate_pem: Option<String>,
+    pub(super) tak_server_client_private_key_pem: Option<String>,
+    pub(super) tak_server_ca_certificate_pem: Option<String>,
+    pub(super) tak_server_callsign: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) tak_server_package_password: String,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) tak_server_imports: Vec<felrax_core::tak::TakServerImport>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) tak_server_import_index: usize,
     pub(super) editing_server_id: Option<String>,
     pub(super) edit_tak_server_name: String,
     pub(super) edit_tak_server_host: String,
     pub(super) edit_tak_server_port: String,
+    pub(super) edit_tak_server_api_port: String,
     pub(super) edit_tak_server_protocol: TakServerProtocol,
+    pub(super) edit_tak_server_verify_name: String,
+    pub(super) edit_tak_server_callsign: String,
     #[cfg(target_os = "android")]
     pub(super) tak_import_pending: bool,
 }
@@ -102,14 +117,28 @@ impl PluginsPanel {
             tak_server_name: String::new(),
             tak_server_host: String::new(),
             tak_server_port: "8089".to_owned(),
+            tak_server_api_port: "8443".to_owned(),
             tak_server_protocol: TakServerProtocol::Ssl,
-            tak_server_certificate_package: None,
             tak_server_certificate_package_name: None,
+            tak_server_verify_name: String::new(),
+            tak_server_client_certificate_pem: None,
+            tak_server_client_private_key_pem: None,
+            tak_server_ca_certificate_pem: None,
+            tak_server_callsign: String::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            tak_server_package_password: "atakatak".to_owned(),
+            #[cfg(not(target_arch = "wasm32"))]
+            tak_server_imports: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            tak_server_import_index: 0,
             editing_server_id: None,
             edit_tak_server_name: String::new(),
             edit_tak_server_host: String::new(),
             edit_tak_server_port: String::new(),
+            edit_tak_server_api_port: "8443".to_owned(),
             edit_tak_server_protocol: TakServerProtocol::Ssl,
+            edit_tak_server_verify_name: String::new(),
+            edit_tak_server_callsign: String::new(),
             #[cfg(target_os = "android")]
             tak_import_pending: false,
         }
@@ -161,7 +190,13 @@ impl PluginsPanel {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, storage: &mut UiSessionState, toasts: &mut Toasts) {
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut Ui,
+        storage: &mut UiSessionState,
+        toasts: &mut Toasts,
+        runtime: &UiRuntime,
+    ) {
         let servers_only = self.menu_state.read().show_servers_selection;
         let plugins_only = self.menu_state.read().show_plugins_selection;
         if !servers_only && !plugins_only {
@@ -293,7 +328,7 @@ impl PluginsPanel {
                     return;
                 }
                 PluginsPanelTab::TakServers => {
-                    self.show_tak_servers(ui, theme, toasts);
+                    self.show_tak_servers(ui, theme, toasts, runtime);
                     return;
                 }
                 PluginsPanelTab::Plugins if servers_only => return,

@@ -181,7 +181,8 @@ pub(super) fn group_row(
         ui.id().with(("group_auto", group_id)),
         auto_rect,
         UiIcon::Refresh,
-        "Auto send",
+        "Default group",
+        "Preselect this group in the map-object send dialog. You still press Send.",
         auto_send,
         group_count == 1,
     ) {
@@ -194,6 +195,7 @@ pub(super) fn group_row(
         location_rect,
         UiIcon::MapPin,
         "Location",
+        "Send your reported position to this group.",
         location_send,
         false,
     ) {
@@ -238,6 +240,7 @@ pub(super) fn rect_wide_toggle(
     rect: Rect,
     icon: UiIcon,
     label: &str,
+    hover: &str,
     active: bool,
     locked: bool,
 ) -> bool {
@@ -256,10 +259,10 @@ pub(super) fn rect_wide_toggle(
         !locked,
     );
     if locked {
-        response.on_hover_text("Auto send is always enabled when this is the only group.");
+        response.on_hover_text("This is the only group, so it stays the default destination.");
         false
     } else {
-        response.clicked()
+        response.on_hover_text(hover).clicked()
     }
 }
 

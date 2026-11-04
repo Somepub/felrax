@@ -20,6 +20,7 @@ use eframe::egui::{
     Align2, Color32, FontId, Frame, Id, Margin, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
     pos2, vec2,
 };
+use felrax_core::profile::ProfileStoreHandle;
 use form::*;
 use local::*;
 use online::*;
@@ -39,22 +40,6 @@ struct OnlineTile {
     label: &'static str,
     description: &'static str,
     attribution: &'static str,
-}
-
-impl LocalTileFormat {
-    const ALL: [LocalTileFormat; 3] = [
-        LocalTileFormat::Mbtiles,
-        LocalTileFormat::Pmtiles,
-        LocalTileFormat::Directory,
-    ];
-
-    fn label(self) -> &'static str {
-        match self {
-            LocalTileFormat::Mbtiles => "MBTiles",
-            LocalTileFormat::Pmtiles => "PMTiles",
-            LocalTileFormat::Directory => "XYZ Directory",
-        }
-    }
 }
 
 const ONLINE_TILES: &[OnlineTile] = &[
@@ -144,6 +129,7 @@ where
     L: FnMut(&LocalTileSource) -> Result<(), String>,
 {
     pub menu_state: UiStateHandle,
+    pub profile_store: ProfileStoreHandle,
     pub current: BaseTile,
     pub current_local: Option<&'a str>,
     pub tile_cache_dir: Option<std::path::PathBuf>,
@@ -344,10 +330,17 @@ where
         let active_local_id = Id::new(ACTIVE_LOCAL_TILE_ID);
         let adding_id = Id::new("tiles_panel_adding");
 
-        let mut local_tiles: Vec<LocalTileSource> = ui.ctx().data_mut(|data| {
-            data.get_temp(local_tiles_id)
-                .unwrap_or_else(default_local_tiles)
-        });
+        let saved_local_tiles = self
+            .profile_store
+            .profile()
+            .read()
+            .settings
+            .local_tile_sources
+            .clone();
+        let mut local_tiles: Vec<LocalTileSource> = ui
+            .ctx()
+            .data_mut(|data| data.get_temp(local_tiles_id).unwrap_or(saved_local_tiles));
+        let original_local_tiles = local_tiles.clone();
 
         let mut active_local = self.current_local.map(str::to_owned);
 
@@ -414,6 +407,12 @@ where
         {
             ui.add_space(S8);
             ui.colored_label(theme.danger, error);
+        }
+
+        if local_tiles != original_local_tiles {
+            self.profile_store.edit(|profile| {
+                profile.settings.local_tile_sources = local_tiles;
+            });
         }
 
         selected_source
