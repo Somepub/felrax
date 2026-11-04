@@ -137,6 +137,7 @@ pub struct MarkerMeta {
     pub text_value: String,
     pub text_size: MarkerLabelSize,
     pub image: Option<ImageFeature>,
+    pub image_capture_active: bool,
 }
 
 impl Default for MarkerMeta {
@@ -154,6 +155,7 @@ impl Default for MarkerMeta {
             text_value: String::new(),
             text_size: MarkerLabelSize::Medium,
             image: None,
+            image_capture_active: false,
         }
     }
 }
@@ -161,6 +163,7 @@ impl Default for MarkerMeta {
 impl MarkerMeta {
     pub fn cancel(&mut self) {
         self.mode = MarkerMode::None;
+        self.image_capture_active = false;
     }
 
     pub fn select_dot(&mut self) {
@@ -329,6 +332,7 @@ impl UserEventHandler for MarkerHandler {
 
         self.dispatcher
             .dispatch_feature(FeatureInput::Add { feature });
+        self.marker_meta.write().cancel();
 
         EventPropagation::Stop
     }

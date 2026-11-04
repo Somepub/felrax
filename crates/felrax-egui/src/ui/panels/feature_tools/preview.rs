@@ -40,6 +40,10 @@ pub(super) fn action_display_label(action: &AddMapAction) -> &str {
         AddMapAction::DrawingPreset { drawing, .. } => match drawing {
             AddMapDrawing::Rectangle => "Rectangle",
             AddMapDrawing::Circle => "Circle",
+            AddMapDrawing::Ellipse => "Ellipse",
+            AddMapDrawing::Shape => "Shape",
+            AddMapDrawing::Freehand => "Freehand",
+            AddMapDrawing::Line => "Line",
         },
         #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset { label, .. } => label,
@@ -64,6 +68,22 @@ pub(super) fn action_icon_fallback(action: &AddMapAction) -> UiIcon {
             drawing: AddMapDrawing::Circle,
             ..
         } => UiIcon::Circle,
+        AddMapAction::DrawingPreset {
+            drawing: AddMapDrawing::Ellipse,
+            ..
+        } => UiIcon::Circle,
+        AddMapAction::DrawingPreset {
+            drawing: AddMapDrawing::Shape,
+            ..
+        } => UiIcon::Hexagon,
+        AddMapAction::DrawingPreset {
+            drawing: AddMapDrawing::Freehand,
+            ..
+        } => UiIcon::Pencil,
+        AddMapAction::DrawingPreset {
+            drawing: AddMapDrawing::Line,
+            ..
+        } => UiIcon::Line,
         #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset { min_points: 1, .. } => UiIcon::Target,
         #[cfg(feature = "milgraphics")]
@@ -181,6 +201,10 @@ fn add_map_action_id(action: &AddMapAction) -> Id {
             let drawing = match drawing {
                 AddMapDrawing::Rectangle => "rectangle",
                 AddMapDrawing::Circle => "circle",
+                AddMapDrawing::Ellipse => "ellipse",
+                AddMapDrawing::Shape => "shape",
+                AddMapDrawing::Freehand => "freehand",
+                AddMapDrawing::Line => "line",
             };
             Id::new((
                 "feature_tool_action",
@@ -397,6 +421,18 @@ pub(super) fn paint_feature_preview(
                     painter.circle_filled(rect.center(), radius, color.gamma_multiply(0.2));
                 }
                 painter.circle_stroke(rect.center(), radius, stroke);
+            }
+            AddMapDrawing::Ellipse => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Circle, color, extent * 0.82);
+            }
+            AddMapDrawing::Shape => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Hexagon, color, extent * 0.82);
+            }
+            AddMapDrawing::Freehand => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Pencil, color, extent * 0.82);
+            }
+            AddMapDrawing::Line => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Line, color, extent * 0.82);
             }
         },
         #[cfg(feature = "milgraphics")]

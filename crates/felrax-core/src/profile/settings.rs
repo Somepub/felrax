@@ -292,7 +292,7 @@ impl PliSymbolStyle {
             Self::Hexagon => "Hexagon",
             Self::Milsymbol => "Milsymbol",
             Self::Dot => "Dot",
-            Self::PhosphorIcon => "Phosphor icon",
+            Self::PhosphorIcon => "Icons",
         }
     }
 }

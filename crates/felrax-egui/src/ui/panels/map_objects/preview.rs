@@ -185,6 +185,25 @@ pub(crate) fn paint_object_preview(
                     ui.painter()
                         .circle_stroke(rect.center(), radius, Stroke::new(1.8, outline));
                 }
+                Some(Geom::Drawing(drawing)) => {
+                    let icon =
+                        match felrax_core::felrax_message::drawing::Kind::try_from(drawing.kind)
+                            .ok()
+                        {
+                            Some(felrax_core::felrax_message::drawing::Kind::Ellipse) => {
+                                UiIcon::Circle
+                            }
+                            Some(felrax_core::felrax_message::drawing::Kind::Shape) => {
+                                UiIcon::Hexagon
+                            }
+                            Some(felrax_core::felrax_message::drawing::Kind::Freehand) => {
+                                UiIcon::Pencil
+                            }
+                            Some(felrax_core::felrax_message::drawing::Kind::Line) => UiIcon::Line,
+                            _ => UiIcon::Line,
+                        };
+                    ComponentIcons::paint(ui, rect.center(), icon, outline, 36.0);
+                }
                 Some(Geom::Rectangle(rectangle)) => {
                     let ratio = if rectangle.height_m > 0.0 {
                         (rectangle.width_m / rectangle.height_m).clamp(0.45, 2.2) as f32
