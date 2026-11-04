@@ -17,7 +17,13 @@ impl CodexPanel {
         bullet(
             ui,
             theme,
-            "Location sharing is a device-wide switch. Source, report interval, Android power mode, movement suppression, manual position, and PLI appearance are separate controls.",
+            "Location sharing is a device-wide switch. Source, reporting rate, movement suppression, manual position, and PLI appearance are separate controls.",
+        );
+        #[cfg(target_os = "android")]
+        bullet(
+            ui,
+            theme,
+            "Location power controls how often your phone looks for a new position.",
         );
         bullet(
             ui,
@@ -35,10 +41,11 @@ impl CodexPanel {
             theme,
             "Map Tiles selects Public or Local sources. Tile cache limits downloaded online tiles. To download a region, use a local tile source.",
         );
+        #[cfg(target_os = "android")]
         bullet(
             ui,
             theme,
-            "On Android, Device Display can follow rotation or lock portrait/landscape.",
+            "Device Display can follow rotation or lock portrait or landscape.",
         );
         heading(ui, theme, "Local Storage actions");
         bullet(

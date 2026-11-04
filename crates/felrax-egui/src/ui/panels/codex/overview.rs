@@ -6,15 +6,58 @@ impl CodexPanel {
             ui,
             theme,
             1,
-            "Connect to your team's server",
-            "Open Servers and turn on Public Felrax Server. It is already listed, so you can use it without hosting your own. If your team gave you a Felrax or TAK server address, use that instead.",
+            "Connect with your team",
+            "Use the Felrax server, TAK server, or plugin.",
+        );
+        bullet(
+            ui,
+            theme,
+            "Felrax server. Open Servers to use your team's server or turn on the Public Felrax Server that's already listed.",
+        );
+        bullet(
+            ui,
+            theme,
+            "TAK server. Open Servers and select TAK Servers. Use the connection details or ZIP file from your team.",
+        );
+        #[cfg(target_os = "android")]
+        bullet(
+            ui,
+            theme,
+            "Plugin. Install the .apk, then turn it on in More > Plugins.",
+        );
+        #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+        bullet(
+            ui,
+            theme,
+            "Plugin. Run the .exe installer, then turn it on in More > Plugins.",
+        );
+        #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+        bullet(
+            ui,
+            theme,
+            "Plugin. Install the .deb or .rpm, then turn it on in More > Plugins.",
+        );
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(any(target_os = "android", target_os = "windows", target_os = "linux"))
+        ))]
+        bullet(
+            ui,
+            theme,
+            "Plugin. Install it for your system, then turn it on in More > Plugins.",
+        );
+        #[cfg(target_arch = "wasm32")]
+        bullet(
+            ui,
+            theme,
+            "Plugin. Turn on available plugins in More > Plugins.",
         );
         step(
             ui,
             theme,
             2,
-            "Join a Felrax group",
-            "If your team uses Felrax groups, accept its invitation in Groups. To set up a new team, create a group and invite the people you want to share with.",
+            "Choose how your team shares updates",
+            "For Felrax groups, accept your team's invitation in Groups. Plugins can also use those groups. For TAK, connect to your team's TAK server and select its channels. To start a Felrax group, create one in Groups and invite your team.",
         );
         step(
             ui,
@@ -40,17 +83,20 @@ impl CodexPanel {
             "Share a marker or drawing",
             "Place it using Add to Map. To share it, choose Send to group and select who should receive it. You can also keep it on your own map.",
         );
-        bullet(
-            ui,
-            theme,
-            "If Send to server is on for any TAK servers, the item also goes to those servers. Check the server count in the send dialog before confirming.",
-        );
         codex_link(
             ui,
             theme,
             "Open Servers",
             UiIcon::NetworkWeb,
             Panel::Servers,
+            &self.menu_state,
+        );
+        codex_link(
+            ui,
+            theme,
+            "Open Plugins",
+            UiIcon::Puzzle,
+            Panel::Plugins,
             &self.menu_state,
         );
         codex_link(

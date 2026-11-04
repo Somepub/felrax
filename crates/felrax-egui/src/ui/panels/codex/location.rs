@@ -70,13 +70,13 @@ impl CodexPanel {
         bullet(
             ui,
             theme,
-            "If your position is missing, check that Android Location is on and that Felrax has permission to use it.",
+            "If your position is missing, check that Location is on and Felrax can access it.",
         );
         #[cfg(target_os = "windows")]
         bullet(
             ui,
             theme,
-            "If your position is missing, check that Location services are on in Windows Settings.",
+            "If your position is missing, check that Location services are on.",
         );
         bullet(
             ui,
@@ -98,7 +98,7 @@ impl CodexPanel {
         bullet(
             ui,
             theme,
-            "Android has a separate Location power setting. Reporting rate controls how often Felrax sends your position. Location power controls how often the phone looks for a new position.",
+            "Reporting rate controls how often Felrax sends your position. Location power controls how often your phone looks for a new one.",
         );
         bullet(
             ui,
@@ -106,6 +106,16 @@ impl CodexPanel {
             "Smart movement suppression pauses updates while you are still. Turn it off if teammates need your position while you are stopped.",
         );
         heading(ui, theme, "Place a manual position");
+        let manual_position_action = if cfg!(target_os = "android") {
+            "Tap the map"
+        } else {
+            "Click the map"
+        };
+        let manual_position_instructions = if cfg!(target_os = "android") {
+            "The point you tap becomes your fixed position. Return to a device source in Settings to resume sensor updates."
+        } else {
+            "The point you click becomes your fixed position. Return to a device source in Settings to resume sensor updates."
+        };
         step(
             ui,
             theme,
@@ -117,26 +127,26 @@ impl CodexPanel {
             ui,
             theme,
             2,
-            "Tap the map",
-            "The next map tap becomes the fixed position. Return to a device source in Settings to resume sensor updates.",
+            manual_position_action,
+            manual_position_instructions,
         );
         bullet(
             ui,
             theme,
-            "If the status says Searching or Unavailable, check provider access, GPSD/serial/UDP settings, and whether a fix is reaching the device.",
+            "If the status says Searching or Unavailable, check that location access is enabled and your selected source is available.",
         );
         #[cfg(target_os = "android")]
         {
             callout(
                 ui,
                 theme,
-                "ANDROID BACKGROUND LOCATION",
-                "Adaptive mode reduces updates in the background. Choose Continuous when uninterrupted tracking matters, and check Android battery restrictions if reports stop while Felrax is backgrounded.",
+                "BACKGROUND LOCATION",
+                "Adaptive mode reduces updates in the background. Choose Continuous when uninterrupted tracking matters, and check battery restrictions if reports stop while Felrax is in the background.",
             );
             external_codex_link(
                 ui,
                 theme,
-                "Android location access and background behavior",
+                "Location access and background updates",
                 "https://developer.android.com/develop/sensors-and-location/location/background",
             );
         }

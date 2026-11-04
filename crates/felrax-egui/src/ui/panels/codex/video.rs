@@ -61,10 +61,17 @@ impl CodexPanel {
             theme,
             "If video is missing, confirm the sender is still streaming, your device is on the same channel, the selected route is reachable, and your network allows the transport.",
         );
+        #[cfg(target_os = "android")]
         bullet(
             ui,
             theme,
-            "On Android, allow camera access and choose Front or Back. On desktop, select a listed camera and check OS camera access.",
+            "Allow camera access when prompted, then choose Front or Back.",
+        );
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        bullet(
+            ui,
+            theme,
+            "Choose a listed camera. If it is unavailable, allow Felrax to use the camera in system settings.",
         );
         #[cfg(not(target_arch = "wasm32"))]
         codex_link(
