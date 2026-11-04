@@ -187,6 +187,21 @@ impl FelraxUi {
                             paint_selected_polygon(ui, &points, theme);
                         }
                     }
+                    Some(FeatureGeom::Drawing(_)) => {
+                        if let Some((min, max)) = info.projected_bounds() {
+                            let corners = [
+                                min,
+                                galileo_types::cartesian::Point2::new(min.x(), max.y()),
+                                max,
+                                galileo_types::cartesian::Point2::new(max.x(), min.y()),
+                            ];
+                            let points = corners
+                                .iter()
+                                .filter_map(|corner| map_point_to_screen(*corner))
+                                .collect::<Vec<_>>();
+                            paint_selected_polygon(ui, &points, theme);
+                        }
+                    }
                     #[cfg(feature = "milgraphics")]
                     Some(FeatureGeom::Milgraphic(graphic)) => {
                         let control_points = graphic
@@ -258,14 +273,28 @@ impl FelraxUi {
                             );
                         }
                     }
-                    Some(FeatureGeom::Image(_)) => {
-                        if let Some((lat, lon)) = info.position()
+                    Some(FeatureGeom::Image(image)) => {
+                        if image.show_on_map {
+                            if let Some((min, max)) = info.projected_bounds() {
+                                let corners = [
+                                    min,
+                                    galileo_types::cartesian::Point2::new(min.x(), max.y()),
+                                    max,
+                                    galileo_types::cartesian::Point2::new(max.x(), min.y()),
+                                ];
+                                let points = corners
+                                    .iter()
+                                    .filter_map(|corner| map_point_to_screen(*corner))
+                                    .collect::<Vec<_>>();
+                                paint_selected_polygon(ui, &points, theme);
+                            }
+                        } else if let Some((lat, lon)) = info.position()
                             && let Some(center) = lat_lon_to_screen(lat, lon)
                         {
-                            let size = MapSymbolSize::FeaturePhosphorIcon.display_points();
+                            let icon_size = MapSymbolSize::FeaturePhosphorIcon.display_points();
                             paint_selected_frame(
                                 ui,
-                                Rect::from_center_size(center, vec2(size, size)),
+                                Rect::from_center_size(center, vec2(icon_size, icon_size)),
                                 theme,
                             );
                         }

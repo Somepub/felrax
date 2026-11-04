@@ -11,6 +11,10 @@ pub(super) fn action_label(action: &AddMapAction) -> &str {
         AddMapAction::DrawingPreset { drawing, .. } => match drawing {
             AddMapDrawing::Rectangle => "Rectangle",
             AddMapDrawing::Circle => "Circle",
+            AddMapDrawing::Ellipse => "Ellipse",
+            AddMapDrawing::Shape => "Shape",
+            AddMapDrawing::Freehand => "Freehand",
+            AddMapDrawing::Line => "Line",
         },
         #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset { label, .. } => label,
@@ -68,6 +72,18 @@ pub(super) fn paint_sidebar_action_preview(
                 }
                 ui.painter()
                     .circle_stroke(rect.center(), radius, Stroke::new(1.5, color));
+            }
+            AddMapDrawing::Ellipse => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Circle, color, 20.0);
+            }
+            AddMapDrawing::Shape => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Hexagon, color, 20.0);
+            }
+            AddMapDrawing::Freehand => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Pencil, color, 20.0);
+            }
+            AddMapDrawing::Line => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Line, color, 20.0);
             }
         },
         #[cfg(feature = "milgraphics")]
