@@ -140,7 +140,7 @@ jobs:
             "/DAppVersion=$env:FELRAX_VERSION" `
             "/DSourceDir=$(Join-Path $env:GITHUB_WORKSPACE 'target/release')" `
             "/DOutputDir=$output" `
-            (Join-Path $env:GITHUB_WORKSPACE 'packaging/windows/Felrax.iss')
+            (Join-Path $env:GITHUB_WORKSPACE 'desktop/packaging/windows/Felrax.iss')
 
       - name: Upload Windows installer
         uses: actions/upload-artifact@v7
