@@ -75,6 +75,7 @@ pub enum UiIcon {
     Pulse,
     Pause,
     Play,
+    Guide,
 }
 
 impl UiIcon {
@@ -147,6 +148,7 @@ impl UiIcon {
             Self::Pulse => icons::PULSE.regular(),
             Self::Pause => icons::PAUSE.regular(),
             Self::Play => icons::PLAY.regular(),
+            Self::Guide => icons::BOOK_OPEN_TEXT.regular(),
         }
     }
 }

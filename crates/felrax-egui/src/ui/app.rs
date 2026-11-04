@@ -11,8 +11,9 @@ use crate::{
     ui::{
         get_main_frame,
         panels::{
-            AboutPanel, FeatureToolsPanel, GroupsPanel, MapObjectsPanel, NetworkMonitorPanel,
-            ObjectInfoPanel, PluginsPanel, PowerProfilerPanel, SettingsPanel, TrackHistoryPanel,
+            AboutPanel, CodexPanel, FeatureToolsPanel, GroupsPanel, MapObjectsPanel,
+            NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel, PowerProfilerPanel, SettingsPanel,
+            TrackHistoryPanel,
         },
         state::{Panel, UiSessionState, UiStateHandle},
         toast::{ToastAction, Toasts},
@@ -75,6 +76,8 @@ pub struct FelraxUi {
     pub(super) power_profiler: PowerProfilerPanel,
     pub(super) routes: TrackHistoryPanel,
     pub(super) about: AboutPanel,
+    pub(super) codex: CodexPanel,
+    pub(super) guide_tour_prompt: bool,
     pub(super) favorites: FavoritesWidget,
     pub(super) group_send: GroupSendWidget,
     pub(super) loading_indicator: LoadingIndicator,
@@ -243,6 +246,14 @@ impl FelraxUi {
                 self.paint_marker_cursor_preview(ui, &marker_meta);
                 self.show_map_widgets(ui, current_gps, callsign, marker_meta, dispatcher);
                 if !self.embedded_host {
+                    let mut menu_state = self.menu_state.write();
+                    if menu_state.return_to_codex_when_closed && menu_state.active_panel().is_none()
+                    {
+                        menu_state.return_to_codex_when_closed = false;
+                        menu_state.open_panel(Panel::Codex);
+                    }
+                }
+                if !self.embedded_host {
                     self.show_panels(ui);
                 }
                 overlays_ms = overlays_started_at.elapsed().as_millis();
@@ -253,6 +264,15 @@ impl FelraxUi {
             if matches!(action, ToastAction::OpenGroups) {
                 self.menu_state.write().open_panel(Panel::Groups);
             }
+        }
+        if self.guide_tour_prompt
+            && crate::ui::panels::show_first_launch_prompt(
+                ui.ctx(),
+                &self.profile_store,
+                &self.menu_state,
+            )
+        {
+            self.guide_tour_prompt = false;
         }
         let toast_ms = toast_started_at.elapsed().as_millis();
         let persist_started_at = Instant::now();

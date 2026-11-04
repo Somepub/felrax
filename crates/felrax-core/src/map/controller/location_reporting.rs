@@ -106,9 +106,8 @@ impl MapController {
     pub(super) fn pli_should_report(&self, location: &GpsLocation) -> bool {
         let (enabled, interval, movement_threshold, max_silence) = {
             let profile = self.profile.read();
-            let manual = location.origin == GpsOrigin::Manual;
             (
-                (manual || profile.settings.location_enabled)
+                profile.settings.location_enabled
                     && !profile.groups.active_location_groups().is_empty(),
                 profile.settings.location_interval_seconds() as u64,
                 profile.settings.location_movement_threshold_meters(),
@@ -151,7 +150,7 @@ impl MapController {
 
     pub(crate) fn pli_skip_reason(&self, location: &GpsLocation) -> &'static str {
         let profile = self.profile.read();
-        if location.origin != GpsOrigin::Manual && !profile.settings.location_enabled {
+        if !profile.settings.location_enabled {
             return "location disabled";
         }
         if profile.groups.active_location_groups().is_empty() {

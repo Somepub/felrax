@@ -9,9 +9,11 @@ pub(crate) use identity::{uid_for_public_key, wire_device_id_from_public_key};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 pub use settings::{
-    CoordinateFormat, FelraxServer, LocationMode, LocationPowerMode, ManualIntervalUnit,
-    MapTilePreference, NativeLocationPlatform, PliSymbolSettings, PliSymbolStyle, ReportingRate,
-    ScreenOrientation, Settings, TakServer, TakServerProtocol, TileCacheLimit,
+    CoordinateFormat, FelraxServer, LocalTileFormat, LocalTileSource, LocationMode,
+    LocationPowerMode, ManualIntervalUnit, MapTilePreference, NativeLocationPlatform,
+    PliSymbolSettings, PliSymbolStyle, ReportingRate, ScreenOrientation, Settings, TakServer,
+    TakServerConnectionState, TakServerContact, TakServerGroup, TakServerGroupStatus,
+    TakServerMission, TakServerMissionContent, TakServerProtocol, TakServerStatus, TileCacheLimit,
 };
 use std::sync::Arc;
 

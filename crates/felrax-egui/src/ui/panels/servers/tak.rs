@@ -6,17 +6,25 @@ use crate::ui::{
     },
     toast::{Toast, Toasts},
 };
+use crate::ui_runtime::UiRuntime;
 use eframe::egui::{
     Align, Frame, Id, Layout, Margin, RichText, Sense, Stroke, StrokeKind, Ui, vec2,
 };
 use felrax_core::{
+    map::ChatInput,
     platform::try_get_platform_context,
-    profile::{ProfileStoreHandle, TakServer, TakServerProtocol},
+    profile::{ProfileStoreHandle, TakServer, TakServerProtocol, TakServerStatus},
 };
 use std::cell::Cell;
 
 impl PluginsPanel {
-    pub(crate) fn show_tak_servers(&mut self, ui: &mut Ui, theme: UiTheme, toasts: &mut Toasts) {
+    pub(crate) fn show_tak_servers(
+        &mut self,
+        ui: &mut Ui,
+        theme: UiTheme,
+        toasts: &mut Toasts,
+        runtime: &UiRuntime,
+    ) {
         let Some(context) = try_get_platform_context() else {
             ui.label("TAK servers require an initialized runtime.");
             return;
@@ -29,7 +37,10 @@ impl PluginsPanel {
             self.tak_import_pending = false;
             match result {
                 Ok(path) => {
-                    let imported = load_tak_file(std::path::Path::new(&path));
+                    let imported = load_tak_file(
+                        std::path::Path::new(&path),
+                        &self.tak_server_package_password,
+                    );
                     let _ = std::fs::remove_file(&path);
                     match imported {
                         Ok(import) => self.accept_tak_import(import, toasts),
@@ -57,7 +68,8 @@ impl PluginsPanel {
                     continue;
                 }
 
-                match tak_server_card(ui, theme, &server) {
+                let server_status = runtime.tak_server_status(&server.id);
+                match tak_server_card(ui, theme, &server, server_status.as_ref(), runtime) {
                     TakServerCardAction::ToggleEnabled => {
                         update_tak_server(&context.profile_store, &server.id, |entry| {
                             entry.enabled = !entry.enabled;
@@ -98,6 +110,37 @@ impl PluginsPanel {
                 input_theme.input = theme.bg;
                 input_theme.input_hover = theme.card_hover;
                 plugin_section_label(ui, theme, "Add TAK server");
+                #[cfg(not(target_arch = "wasm32"))]
+                if self.tak_server_imports.len() > 1 {
+                    let selected_name = self
+                        .tak_server_imports
+                        .get(self.tak_server_import_index)
+                        .map(|import| import.name.as_str())
+                        .unwrap_or("TAK server");
+                    let mut selected_index = self.tak_server_import_index;
+                    ComponentInputs::combo(
+                        ui,
+                        "tak_server_import_selection",
+                        selected_name,
+                        InputWidth::Fill,
+                        input_theme,
+                        |ui| {
+                            for (index, import) in self.tak_server_imports.iter().enumerate() {
+                                if ui
+                                    .selectable_label(index == selected_index, &import.name)
+                                    .clicked()
+                                {
+                                    selected_index = index;
+                                }
+                            }
+                        },
+                    );
+                    if selected_index != self.tak_server_import_index {
+                        self.tak_server_import_index = selected_index;
+                        self.apply_selected_tak_import();
+                    }
+                    ui.add_space(S8);
+                }
                 field_label(ui, theme, "Server name");
                 ComponentInputs::text_input(
                     ui,
@@ -154,13 +197,65 @@ impl PluginsPanel {
                     );
                 });
                 ui.add_space(S8);
+                field_label(ui, theme, "Server groups API port (HTTPS)");
+                ComponentInputs::text_input(
+                    ui,
+                    input_theme,
+                    TextInputSpec::text("tak_server_api_port", "8443"),
+                    &mut self.tak_server_api_port,
+                );
+                ui.add_space(S8);
+                field_label(ui, theme, "TAK callsign (optional)");
+                ComponentInputs::text_input(
+                    ui,
+                    input_theme,
+                    TextInputSpec::text("tak_server_callsign", "use Felrax callsign"),
+                    &mut self.tak_server_callsign,
+                );
+                ui.label(
+                    RichText::new(
+                        "CoT location reports keep the Felrax UID and use this callsign.",
+                    )
+                    .size(F9)
+                    .color(theme.text_muted),
+                );
+                if matches!(
+                    self.tak_server_protocol,
+                    TakServerProtocol::Ssl | TakServerProtocol::Quic
+                ) {
+                    ui.add_space(S8);
+                    field_label(ui, theme, "TLS certificate name (optional)");
+                    ComponentInputs::text_input(
+                        ui,
+                        input_theme,
+                        TextInputSpec::text("tak_server_verify_name", "defaults to server host"),
+                        &mut self.tak_server_verify_name,
+                    );
+                }
+                ui.add_space(S8);
+                #[cfg(not(target_arch = "wasm32"))]
+                if matches!(
+                    self.tak_server_protocol,
+                    TakServerProtocol::Ssl | TakServerProtocol::Quic
+                ) {
+                    field_label(ui, theme, "Package password");
+                    ComponentInputs::password_input(
+                        ui,
+                        input_theme,
+                        "tak_server_package_password",
+                        &mut self.tak_server_package_password,
+                        InputWidth::Fill,
+                        "atakatak",
+                    );
+                    ui.add_space(S8);
+                }
                 if matches!(
                     self.tak_server_protocol,
                     TakServerProtocol::Ssl | TakServerProtocol::Quic
                 ) && full_width_button(
                     ui,
                     theme,
-                    "Import certificate file or TAK package",
+                    "Import TAK ZIP package or certificate",
                     Id::new("tak_server_import_package"),
                     ButtonVariant::Secondary,
                     ButtonContent::IconLeading(UiIcon::Upload),
@@ -176,7 +271,7 @@ impl PluginsPanel {
                         }
                     }
                     #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
-                    match import_tak_certificate_package() {
+                    match import_tak_certificate_package(&self.tak_server_package_password) {
                         Ok(Some(import)) => self.accept_tak_import(import, toasts),
                         Ok(None) => {}
                         Err(error) => {
@@ -201,9 +296,15 @@ impl PluginsPanel {
                     .parse::<u16>()
                     .ok()
                     .filter(|port| *port > 0);
+                let valid_api_port = self
+                    .tak_server_api_port
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|port| *port > 0);
                 let valid = !self.tak_server_name.trim().is_empty()
                     && !self.tak_server_host.trim().is_empty()
-                    && valid_port.is_some();
+                    && valid_port.is_some()
+                    && valid_api_port.is_some();
                 if full_width_button(
                     ui,
                     theme,
@@ -218,20 +319,38 @@ impl PluginsPanel {
                         name: self.tak_server_name.trim().to_owned(),
                         host: self.tak_server_host.trim().to_owned(),
                         port: valid_port.unwrap_or_default(),
+                        api_port: valid_api_port.unwrap_or(8443),
                         protocol: self.tak_server_protocol,
                         enabled: true,
                         send_to_tak: true,
                         receive_from_tak: true,
-                        certificate_package: self.tak_server_certificate_package.take(),
-                        certificate_package_name: self.tak_server_certificate_package_name.take(),
+                        certificate_package: None,
+                        certificate_package_name: self.tak_server_certificate_package_name.clone(),
+                        verify_name: (!self.tak_server_verify_name.trim().is_empty())
+                            .then(|| self.tak_server_verify_name.trim().to_owned()),
+                        client_certificate_pem: self.tak_server_client_certificate_pem.take(),
+                        client_private_key_pem: self.tak_server_client_private_key_pem.take(),
+                        ca_certificate_pem: self.tak_server_ca_certificate_pem.take(),
+                        tak_callsign: (!self.tak_server_callsign.trim().is_empty())
+                            .then(|| self.tak_server_callsign.trim().to_owned()),
                     };
                     context.profile_store.edit(|profile| {
                         profile.settings.tak_servers.push(server);
                     });
-                    self.tak_server_name.clear();
-                    self.tak_server_host.clear();
-                    self.tak_server_port = "8089".to_owned();
-                    self.tak_server_protocol = TakServerProtocol::Ssl;
+                    #[cfg(not(target_arch = "wasm32"))]
+                    if !self.tak_server_imports.is_empty() {
+                        self.tak_server_imports.remove(self.tak_server_import_index);
+                        self.tak_server_import_index = 0;
+                        if self.tak_server_imports.is_empty() {
+                            self.reset_tak_server_draft();
+                        } else {
+                            self.apply_selected_tak_import();
+                        }
+                    } else {
+                        self.reset_tak_server_draft();
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    self.reset_tak_server_draft();
                     toasts.add(Toast::success("TAK server added"));
                 }
             });
@@ -242,7 +361,10 @@ impl PluginsPanel {
         self.edit_tak_server_name.clone_from(&server.name);
         self.edit_tak_server_host.clone_from(&server.host);
         self.edit_tak_server_port = server.port.to_string();
+        self.edit_tak_server_api_port = server.api_port.to_string();
         self.edit_tak_server_protocol = server.protocol;
+        self.edit_tak_server_verify_name = server.verify_name.clone().unwrap_or_default();
+        self.edit_tak_server_callsign = server.tak_callsign.clone().unwrap_or_default();
     }
 
     fn show_server_editor(
@@ -321,15 +443,53 @@ impl PluginsPanel {
                         &mut self.edit_tak_server_port,
                     );
                 });
+                ui.add_space(S8);
+                field_label(ui, theme, "Server groups API port (HTTPS)");
+                ComponentInputs::text_input(
+                    ui,
+                    input_theme,
+                    TextInputSpec::text("tak_edit_server_api_port", "8443"),
+                    &mut self.edit_tak_server_api_port,
+                );
+                ui.add_space(S8);
+                field_label(ui, theme, "TAK callsign (optional)");
+                ComponentInputs::text_input(
+                    ui,
+                    input_theme,
+                    TextInputSpec::text("tak_edit_server_callsign", "use Felrax callsign"),
+                    &mut self.edit_tak_server_callsign,
+                );
+                if matches!(
+                    self.edit_tak_server_protocol,
+                    TakServerProtocol::Ssl | TakServerProtocol::Quic
+                ) {
+                    ui.add_space(S8);
+                    field_label(ui, theme, "TLS certificate name (optional)");
+                    ComponentInputs::text_input(
+                        ui,
+                        input_theme,
+                        TextInputSpec::text(
+                            "tak_edit_server_verify_name",
+                            "defaults to server host",
+                        ),
+                        &mut self.edit_tak_server_verify_name,
+                    );
+                }
                 ui.add_space(S10);
                 let valid_port = self
                     .edit_tak_server_port
                     .parse::<u16>()
                     .ok()
                     .filter(|port| *port > 0);
+                let valid_api_port = self
+                    .edit_tak_server_api_port
+                    .parse::<u16>()
+                    .ok()
+                    .filter(|port| *port > 0);
                 let valid = !self.edit_tak_server_name.trim().is_empty()
                     && !self.edit_tak_server_host.trim().is_empty()
-                    && valid_port.is_some();
+                    && valid_port.is_some()
+                    && valid_api_port.is_some();
                 ui.horizontal(|ui| {
                     if ComponentButtons::action_button(
                         ui,
@@ -344,12 +504,20 @@ impl PluginsPanel {
                         let name = self.edit_tak_server_name.trim().to_owned();
                         let host = self.edit_tak_server_host.trim().to_owned();
                         let port = valid_port.unwrap_or_default();
+                        let api_port = valid_api_port.unwrap_or(8443);
                         let protocol = self.edit_tak_server_protocol;
+                        let verify_name = (!self.edit_tak_server_verify_name.trim().is_empty())
+                            .then(|| self.edit_tak_server_verify_name.trim().to_owned());
+                        let tak_callsign = (!self.edit_tak_server_callsign.trim().is_empty())
+                            .then(|| self.edit_tak_server_callsign.trim().to_owned());
                         update_tak_server(&context.profile_store, &server.id, |entry| {
                             entry.name = name;
                             entry.host = host;
                             entry.port = port;
+                            entry.api_port = api_port;
                             entry.protocol = protocol;
+                            entry.verify_name = verify_name;
+                            entry.tak_callsign = tak_callsign;
                         });
                         self.editing_server_id = None;
                         toasts.add(Toast::success("TAK server updated"));
@@ -370,28 +538,71 @@ impl PluginsPanel {
             });
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn accept_tak_import(
         &mut self,
-        (name, bytes, imported): (String, Vec<u8>, Option<ImportedTakServer>),
+        (name, imports): (String, Vec<felrax_core::tak::TakServerImport>),
         toasts: &mut Toasts,
     ) {
         self.tak_server_certificate_package_name = Some(name);
-        self.tak_server_certificate_package = Some(bytes);
-        if let Some(imported) = imported {
-            if self.tak_server_name.trim().is_empty() {
-                self.tak_server_name = imported.name;
-            }
-            if self.tak_server_host.trim().is_empty() {
-                self.tak_server_host = imported.host;
-            }
-            if self.tak_server_port.is_empty()
-                || self.tak_server_port == self.tak_server_protocol.default_port().to_string()
-            {
-                self.tak_server_port = imported.port.to_string();
-            }
-            self.tak_server_protocol = imported.protocol;
+        self.tak_server_imports = imports;
+        self.tak_server_import_index = 0;
+        self.tak_server_package_password.clear();
+        if !self.tak_server_imports.is_empty() {
+            self.apply_selected_tak_import();
         }
-        toasts.add(Toast::success("TAK certificate package imported"));
+        let imported_count = self.tak_server_imports.len();
+        let message = if imported_count > 1 {
+            format!("Imported {imported_count} TAK server entries")
+        } else {
+            "TAK server credentials imported".to_owned()
+        };
+        toasts.add(Toast::success(message));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn apply_selected_tak_import(&mut self) {
+        let Some(imported) = self.tak_server_imports.get(self.tak_server_import_index) else {
+            return;
+        };
+        if !imported.name.trim().is_empty() {
+            self.tak_server_name.clone_from(&imported.name);
+        }
+        if let Some(host) = &imported.host {
+            self.tak_server_host.clone_from(host);
+        }
+        if let Some(port) = imported.port {
+            self.tak_server_port = port.to_string();
+        }
+        if let Some(protocol) = imported.protocol {
+            self.tak_server_protocol = protocol;
+        }
+        if let Some(verify_name) = &imported.verify_name {
+            self.tak_server_verify_name.clone_from(verify_name);
+        }
+        self.tak_server_client_certificate_pem = imported.client_certificate_pem.clone();
+        self.tak_server_client_private_key_pem = imported.client_private_key_pem.clone();
+        self.tak_server_ca_certificate_pem = imported.ca_certificate_pem.clone();
+        self.tak_server_callsign = imported.callsign.clone().unwrap_or_default();
+    }
+
+    fn reset_tak_server_draft(&mut self) {
+        self.tak_server_name.clear();
+        self.tak_server_host.clear();
+        self.tak_server_protocol = TakServerProtocol::Ssl;
+        self.tak_server_port = self.tak_server_protocol.default_port().to_string();
+        self.tak_server_api_port = "8443".to_owned();
+        self.tak_server_verify_name.clear();
+        self.tak_server_client_certificate_pem = None;
+        self.tak_server_client_private_key_pem = None;
+        self.tak_server_ca_certificate_pem = None;
+        self.tak_server_callsign.clear();
+        self.tak_server_certificate_package_name = None;
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.tak_server_imports.clear();
+            self.tak_server_import_index = 0;
+        }
     }
 }
 
@@ -481,7 +692,13 @@ enum TakServerCardAction {
     Remove,
 }
 
-fn tak_server_card(ui: &mut Ui, theme: UiTheme, server: &TakServer) -> TakServerCardAction {
+fn tak_server_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    server: &TakServer,
+    status: Option<&TakServerStatus>,
+    runtime: &UiRuntime,
+) -> TakServerCardAction {
     let mut action = TakServerCardAction::None;
     let fill = if server.enabled {
         theme.accent_green.gamma_multiply(0.10)
@@ -551,6 +768,18 @@ fn tak_server_card(ui: &mut Ui, theme: UiTheme, server: &TakServer) -> TakServer
                             .color(theme.text_muted)
                             .monospace(),
                     );
+                    if let Some(callsign) = server
+                        .tak_callsign
+                        .as_deref()
+                        .filter(|callsign| !callsign.trim().is_empty())
+                    {
+                        ui.label(
+                            RichText::new(format!("TAK callsign: {callsign}"))
+                                .size(F9)
+                                .color(theme.text_muted),
+                        );
+                    }
+                    show_tak_server_details(ui, theme, server, status, runtime);
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let (_, toggle_rect) = ui.allocate_space(vec2(38.0, 22.0));
@@ -617,6 +846,252 @@ fn tak_server_card(ui: &mut Ui, theme: UiTheme, server: &TakServer) -> TakServer
             });
         });
     action
+}
+
+fn show_tak_server_details(
+    ui: &mut Ui,
+    theme: UiTheme,
+    server: &TakServer,
+    status: Option<&TakServerStatus>,
+    runtime: &UiRuntime,
+) {
+    let Some(status) = status else {
+        if server.enabled {
+            ui.label(
+                RichText::new("Connection: starting…")
+                    .size(F9)
+                    .color(theme.text_muted),
+            );
+        } else {
+            ui.label(
+                RichText::new("Connection: disabled")
+                    .size(F9)
+                    .color(theme.text_muted),
+            );
+        }
+        return;
+    };
+    let (connection_label, connection_color) = match status.connection {
+        felrax_core::profile::TakServerConnectionState::Disabled => ("Disabled", theme.text_muted),
+        felrax_core::profile::TakServerConnectionState::Connecting => {
+            ("Connecting", theme.text_muted)
+        }
+        felrax_core::profile::TakServerConnectionState::Connected => {
+            ("Connected", theme.accent_green)
+        }
+        felrax_core::profile::TakServerConnectionState::Reconnecting => {
+            ("Reconnecting", theme.danger)
+        }
+    };
+    ui.label(
+        RichText::new(format!("Connection: {connection_label}"))
+            .size(F9)
+            .color(connection_color),
+    );
+    if let Some(error) = &status.last_error {
+        ui.label(
+            RichText::new(format!("Last connection error: {error}"))
+                .size(F8)
+                .color(theme.danger),
+        );
+    }
+    if status.pending_outbound > 0 || status.dropped_outbound > 0 {
+        ui.label(
+            RichText::new(format!(
+                "CoT queue: {} pending · {} dropped",
+                status.pending_outbound, status.dropped_outbound
+            ))
+            .size(F8)
+            .color(if status.dropped_outbound > 0 {
+                theme.danger
+            } else {
+                theme.text_muted
+            }),
+        );
+    }
+    if status.last_received_at.is_some() || status.last_sent_at.is_some() {
+        let now = felrax_core::time::now_ts().seconds.max(0) as u64;
+        let received = status
+            .last_received_at
+            .map(|timestamp| format!("RX {}s ago", now.saturating_sub(timestamp)))
+            .unwrap_or_else(|| "RX never".to_owned());
+        let sent = status
+            .last_sent_at
+            .map(|timestamp| format!("TX {}s ago", now.saturating_sub(timestamp)))
+            .unwrap_or_else(|| "TX never".to_owned());
+        ui.label(
+            RichText::new(format!("CoT activity: {received} · {sent}"))
+                .size(F8)
+                .color(theme.text_muted),
+        );
+    }
+
+    if !status.groups.checked {
+        ui.label(
+            RichText::new("Server channels: loading…")
+                .size(F9)
+                .color(theme.text_muted),
+        );
+    } else if let Some(error) = &status.groups.error {
+        ui.label(
+            RichText::new(format!("Server channels unavailable: {error}"))
+                .size(F8)
+                .color(theme.danger),
+        );
+    }
+    if !status.groups.groups.is_empty() {
+        let mut groups = status.groups.groups.clone();
+        let mut changed = false;
+        ui.collapsing(
+            RichText::new(format!("Server channels ({})", groups.len()))
+                .size(F8)
+                .color(theme.text_muted),
+            |ui| {
+                for group in &mut groups {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&group.name).size(F8));
+                        if group.inbound {
+                            let mut active = group.active_inbound;
+                            if ui.checkbox(&mut active, "IN").changed() {
+                                group.active_inbound = active;
+                                changed = true;
+                            }
+                        }
+                        if group.outbound {
+                            let mut active = group.active_outbound;
+                            if ui.checkbox(&mut active, "OUT").changed() {
+                                group.active_outbound = active;
+                                changed = true;
+                            }
+                        }
+                    });
+                    group.active = group.active_inbound || group.active_outbound;
+                }
+            },
+        );
+        if changed {
+            if runtime.set_tak_server_groups(&server.id, groups) {
+                log::info!(
+                    "TAK channel subscription update queued server={}",
+                    server.id
+                );
+            }
+        }
+    }
+
+    if status.contacts_checked {
+        ui.collapsing(
+            RichText::new(format!("TAK contacts ({})", status.contacts.len()))
+                .size(F8)
+                .color(theme.text_muted),
+            |ui| {
+                for contact in &status.contacts {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&contact.callsign).size(F8));
+                        if let Some(platform) = &contact.platform {
+                            ui.label(RichText::new(platform).size(F8).color(theme.text_muted));
+                        }
+                        if ui.small_button("Chat").clicked() {
+                            let _ = runtime.dispatcher().dispatch_chat(ChatInput::Open {
+                                uid: contact.uid.clone(),
+                            });
+                        }
+                    });
+                }
+            },
+        );
+    } else {
+        ui.label(
+            RichText::new("TAK contacts: loading…")
+                .size(F9)
+                .color(theme.text_muted),
+        );
+    }
+    if let Some(error) = &status.contacts_error {
+        ui.label(
+            RichText::new(format!("Contacts refresh failed: {error}"))
+                .size(F8)
+                .color(theme.danger),
+        );
+    }
+
+    if status.missions_checked {
+        ui.collapsing(
+            RichText::new(format!("Data Sync missions ({})", status.missions.len()))
+                .size(F8)
+                .color(theme.text_muted),
+            |ui| {
+                for mission in &status.missions {
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(&mission.name).size(F8));
+                        if ui.small_button("Sync CoT").clicked() {
+                            let _ = runtime.sync_tak_mission(&server.id, mission.name.clone());
+                        }
+                        if ui.small_button("Files").clicked() {
+                            let _ =
+                                runtime.list_tak_mission_files(&server.id, mission.name.clone());
+                        }
+                    });
+                    if let Some(description) =
+                        mission.description.as_deref().filter(|v| !v.is_empty())
+                    {
+                        ui.label(RichText::new(description).size(F8).color(theme.text_muted));
+                    }
+                    if let Some(contents) = status.mission_contents.get(&mission.name) {
+                        if contents.is_empty() {
+                            ui.label(
+                                RichText::new("No mission files")
+                                    .size(F8)
+                                    .color(theme.text_muted),
+                            );
+                        }
+                        for content in contents {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new(&content.name).size(F8));
+                                if let Some(size) = content.size {
+                                    ui.label(
+                                        RichText::new(format!(
+                                            "{} KB",
+                                            size.saturating_add(1023) / 1024
+                                        ))
+                                        .size(F8)
+                                        .color(theme.text_muted),
+                                    );
+                                }
+                                if ui.small_button("Download").clicked() {
+                                    let _ = runtime.download_tak_mission_file(
+                                        &server.id,
+                                        mission.name.clone(),
+                                        content.clone(),
+                                    );
+                                }
+                            });
+                        }
+                    }
+                }
+            },
+        );
+    } else {
+        ui.label(
+            RichText::new("Data Sync missions: loading…")
+                .size(F9)
+                .color(theme.text_muted),
+        );
+    }
+    if let Some(error) = &status.missions_error {
+        ui.label(
+            RichText::new(format!("Mission sync failed: {error}"))
+                .size(F8)
+                .color(theme.danger),
+        );
+    }
+    if let Some(directory) = &status.package_directory {
+        ui.label(
+            RichText::new(format!("Mission files saved under: {directory}"))
+                .size(F8)
+                .color(theme.text_muted),
+        );
+    }
 }
 
 fn server_toggle_row(
@@ -697,221 +1172,33 @@ fn update_tak_server(
     });
 }
 
-#[derive(Debug)]
-struct ImportedTakServer {
-    name: String,
-    host: String,
-    port: u16,
-    protocol: TakServerProtocol,
-}
-
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
-fn import_tak_certificate_package()
--> Result<Option<(String, Vec<u8>, Option<ImportedTakServer>)>, String> {
+fn import_tak_certificate_package(
+    password: &str,
+) -> Result<Option<(String, Vec<felrax_core::tak::TakServerImport>)>, String> {
     let Some(path) = rfd::FileDialog::new()
         .add_filter(
-            "TAK package or certificate",
-            &["zip", "p12", "pem", "crt", "key"],
+            "TAK ZIP package or certificate",
+            &["zip", "p12", "pfx", "pem", "crt", "cer", "key"],
         )
         .pick_file()
     else {
         return Ok(None);
     };
-    Ok(Some(load_tak_file(&path)?))
+    Ok(Some(load_tak_file(&path, password)?))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn load_tak_file(
     path: &std::path::Path,
-) -> Result<(String, Vec<u8>, Option<ImportedTakServer>), String> {
+    password: &str,
+) -> Result<(String, Vec<felrax_core::tak::TakServerImport>), String> {
     let name = path
         .file_name()
         .and_then(|value| value.to_str())
         .unwrap_or("TAK certificate package")
         .to_owned();
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-    if bytes.len() > 32 * 1024 * 1024 {
-        return Err("certificate package is larger than 32 MiB".to_owned());
-    }
-    let imported = path
-        .extension()
-        .and_then(|value| value.to_str())
-        .is_some_and(|value| value.eq_ignore_ascii_case("zip"))
-        .then(|| parse_tak_package(&bytes).ok())
-        .flatten();
-    Ok((name, bytes, imported))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn parse_tak_package(bytes: &[u8]) -> Result<ImportedTakServer, String> {
-    use std::io::{Cursor, Read};
-    let mut archive =
-        zip::ZipArchive::new(Cursor::new(bytes)).map_err(|error| error.to_string())?;
-    let mut config = String::new();
-    for index in 0..archive.len() {
-        let file = archive.by_index(index).map_err(|error| error.to_string())?;
-        let name = file.name().to_ascii_lowercase();
-        if name.ends_with(".pref") || name.ends_with(".xml") || name.ends_with(".json") {
-            let mut contents = Vec::new();
-            file.take(2 * 1024 * 1024 + 1)
-                .read_to_end(&mut contents)
-                .map_err(|error| error.to_string())?;
-            if contents.len() <= 2 * 1024 * 1024 {
-                if let Ok(contents) = String::from_utf8(contents) {
-                    config.push_str(&contents);
-                    config.push('\n');
-                }
-            }
-        }
-    }
-    let endpoint = entry_value(&config, &["connectString", "connectionString"])
-        .and_then(|value| parse_tak_endpoint(&value));
-    let protocol = endpoint
-        .as_ref()
-        .map(|endpoint| endpoint.protocol)
-        .or_else(|| {
-            attribute(&config, &["protocol", "streamingProtocol"]).map(|value| {
-                match value.to_ascii_lowercase().as_str() {
-                    "tls" | "ssl" => TakServerProtocol::Ssl,
-                    "quic" => TakServerProtocol::Quic,
-                    _ => TakServerProtocol::Tcp,
-                }
-            })
-        })
-        .unwrap_or_else(|| {
-            if config.to_ascii_lowercase().contains("quic") {
-                TakServerProtocol::Quic
-            } else {
-                TakServerProtocol::Ssl
-            }
-        });
-    let host = endpoint
-        .as_ref()
-        .map(|endpoint| endpoint.host.clone())
-        .or_else(|| attribute(&config, &["hostname", "host", "address", "server"]))
-        .ok_or_else(|| "TAK package does not contain a server address".to_owned())?;
-    let port = endpoint
-        .as_ref()
-        .and_then(|endpoint| endpoint.port)
-        .or_else(|| {
-            attribute(&config, &["port", "serverPort"]).and_then(|value| value.parse().ok())
-        })
-        .unwrap_or_else(|| protocol.default_port());
-    let name = entry_value(&config, &["description", "name"])
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| host.clone());
-    Ok(ImportedTakServer {
-        name,
-        host,
-        port,
-        protocol,
-    })
-}
-
-#[derive(Debug)]
-#[cfg(not(target_arch = "wasm32"))]
-struct TakEndpoint {
-    protocol: TakServerProtocol,
-    host: String,
-    port: Option<u16>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn parse_tak_endpoint(value: &str) -> Option<TakEndpoint> {
-    let (scheme, authority) = value.split_once("://")?;
-    let protocol = match scheme.to_ascii_lowercase().as_str() {
-        "ssl" | "tls" => TakServerProtocol::Ssl,
-        "quic" => TakServerProtocol::Quic,
-        "tcp" => TakServerProtocol::Tcp,
-        _ => return None,
-    };
-    let authority = authority
-        .split_once('/')
-        .map_or(authority, |(authority, _)| authority)
-        .split_once('?')
-        .map_or(authority, |(authority, _)| authority);
-    let authority = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    let (host, port) = if let Some(host) = authority.strip_prefix('[') {
-        let (host, rest) = host.split_once(']')?;
-        let port = rest.strip_prefix(':').and_then(|port| port.parse().ok());
-        (host.to_owned(), port)
-    } else if let Some((host, port)) = authority.rsplit_once(':') {
-        (host.to_owned(), port.parse().ok())
-    } else {
-        (authority.to_owned(), None)
-    };
-    (!host.is_empty()).then_some(TakEndpoint {
-        protocol,
-        host,
-        port,
-    })
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn entry_value(text: &str, names: &[&str]) -> Option<String> {
-    names.iter().find_map(|name| {
-        let mut offset = 0;
-        while let Some(relative) = text[offset..].find(name) {
-            let start = offset + relative;
-            let after = &text[start..];
-            if let Some(value_start) = after.find("value=") {
-                let value = &after[value_start + "value=".len()..];
-                let quote = value.chars().next()?;
-                if quote == '\"' || quote == '\'' {
-                    let value = &value[quote.len_utf8()..];
-                    let end = value.find(quote)?;
-                    let value = value[..end].trim();
-                    if !value.is_empty() {
-                        return Some(value.to_owned());
-                    }
-                }
-            }
-            if let Some(tag_end) = after.find('>') {
-                let value = &after[tag_end + 1..];
-                if let Some(end) = value.find("</entry>") {
-                    let value = value[..end].trim();
-                    if !value.is_empty() && !value.contains('<') {
-                        return Some(value.to_owned());
-                    }
-                }
-            }
-            if let Some(colon) = after.find(':') {
-                if let Some(value) = quoted_value(after[colon + 1..].trim_start()) {
-                    return Some(value);
-                }
-            }
-            offset = start + name.len();
-        }
-        None
-    })
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn quoted_value(value: &str) -> Option<String> {
-    let quote = value.chars().next()?;
-    if quote != '"' && quote != '\'' {
-        return None;
-    }
-    let value = &value[quote.len_utf8()..];
-    let end = value.find(quote)?;
-    let value = value[..end].trim();
-    (!value.is_empty()).then(|| value.to_owned())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn attribute(text: &str, names: &[&str]) -> Option<String> {
-    names.iter().find_map(|name| {
-        [format!("{name}=\""), format!("{name}='")]
-            .into_iter()
-            .find_map(|prefix| {
-                text.find(&prefix).and_then(|start| {
-                    let value = &text[start + prefix.len()..];
-                    let end = value.find(['\"', '\''])?;
-                    let value = value[..end].trim();
-                    (!value.is_empty()).then(|| value.to_owned())
-                })
-            })
-    })
+    let imports = felrax_core::tak::import_tak_file(&bytes, &name, password)?;
+    Ok((name, imports))
 }

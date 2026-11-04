@@ -61,6 +61,7 @@ pub enum LocationProviderKind {
     SerialGps,
     Nmea,
     Browser,
+    External,
 }
 
 impl LocationProviderKind {
@@ -75,6 +76,7 @@ impl LocationProviderKind {
             "Serial GPS" => Self::SerialGps,
             "NMEA UDP" => Self::Nmea,
             "WebView network" => Self::Browser,
+            "External" => Self::External,
             _ => Self::Unknown,
         }
     }
@@ -91,6 +93,7 @@ impl LocationProviderKind {
             Self::SerialGps => "Serial GPS",
             Self::Nmea => "NMEA UDP",
             Self::Browser => "WebView network",
+            Self::External => "External",
         }
     }
 }
