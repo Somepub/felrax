@@ -11,6 +11,7 @@ mod panel_controls;
 mod rows;
 mod selection;
 mod shell;
+mod text;
 mod theme;
 pub(crate) mod tokens;
 mod windows;
@@ -34,5 +35,6 @@ pub use shell::{
     landscape_panel_width, paint_portrait_handle,
 };
 pub(crate) use shell::{PanelHeaderSpec, show_panel_header};
+pub(crate) use text::paint_contrast_outlined_galley;
 pub use theme::UiTheme;
 pub use windows::{ComponentWindows, FloatingWindowResult, FloatingWindowSpec};
