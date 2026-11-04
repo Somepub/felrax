@@ -5,11 +5,13 @@ fn merge_group_roster<'a>(
     existing: &mut group::Group,
     members: impl Iterator<Item = &'a group::GroupMember>,
     sender_device_id: &str,
-) {
+) -> usize {
     let owner_device_id = existing.owner_device_id.clone();
+    let mut added = 0;
     for member in members {
         let Some(previous) = existing.members.get(&member.device_id) else {
             existing.add_or_update_member(member.clone());
+            added += 1;
             continue;
         };
         if member.joined_at < previous.joined_at
@@ -28,6 +30,7 @@ fn merge_group_roster<'a>(
         }
         existing.add_or_update_member(updated);
     }
+    added
 }
 
 impl MapController {
@@ -285,7 +288,15 @@ impl MapController {
                 let Some((remove_local_group, group_deleted, group_name)) = changed else {
                     return Ok(ControllerResult::unchanged());
                 };
-                if remove_local_group && let Some(context) = platform::try_get_platform_context() {
+                if remove_local_group
+                    && self
+                        .profile
+                        .read()
+                        .settings
+                        .notifications
+                        .allows(notifications::NotificationKind::GroupChange)
+                    && let Some(context) = platform::try_get_platform_context()
+                {
                     let title = if group_deleted {
                         "Group deleted"
                     } else {
@@ -300,6 +311,46 @@ impl MapController {
                         .notifications
                         .publish(notifications::NotificationEvent {
                             id: format!("group:event:{}:{now}", display_group_id(group_id)),
+                            kind: notifications::NotificationKind::GroupChange,
+                            title: title.to_owned(),
+                            body,
+                        });
+                }
+                if !remove_local_group
+                    && matches!(
+                        event_type,
+                        felrax_discovery::GroupEventType::GroupJoined
+                            | felrax_discovery::GroupEventType::GroupMemberLeft
+                            | felrax_discovery::GroupEventType::GroupMemberRemoved
+                    )
+                    && sender_device_id != self.profile.read().identity.device_id()
+                    && self
+                        .profile
+                        .read()
+                        .settings
+                        .notifications
+                        .allows(notifications::NotificationKind::GroupChange)
+                    && let Some(context) = platform::try_get_platform_context()
+                {
+                    let (title, body) = match event_type {
+                        felrax_discovery::GroupEventType::GroupJoined => (
+                            "New group member",
+                            format!("A new member joined {group_name}"),
+                        ),
+                        felrax_discovery::GroupEventType::GroupMemberLeft => {
+                            ("Group member left", format!("A member left {group_name}"))
+                        }
+                        felrax_discovery::GroupEventType::GroupMemberRemoved => (
+                            "Group member removed",
+                            format!("A member was removed from {group_name}"),
+                        ),
+                        _ => unreachable!(),
+                    };
+                    context
+                        .notifications
+                        .publish(notifications::NotificationEvent {
+                            id: format!("group:change:{}:{now}", display_group_id(group_id)),
+                            kind: notifications::NotificationKind::GroupChange,
                             title: title.to_owned(),
                             body,
                         });
@@ -810,7 +861,8 @@ impl MapController {
                             request.roster_sync
                                 || member.invite_id.as_deref() == Some(request.invite_id.as_str())
                         });
-                        merge_group_roster(existing, members, &request.sender_device_id);
+                        let added_members =
+                            merge_group_roster(existing, members, &request.sender_device_id);
                         if request.roster_sync {
                             for device_id in &request.removed_device_ids {
                                 existing.members.remove(device_id);
@@ -837,9 +889,15 @@ impl MapController {
                                 });
                             profile.groups.remove(&group_name);
                         }
-                        Some((!removed_from_group, group_name, removed_from_group))
+                        Some((
+                            !removed_from_group,
+                            group_name,
+                            removed_from_group,
+                            added_members,
+                        ))
                     });
-                    let Some((changed, group_name, removed_from_group)) = update else {
+                    let Some((changed, group_name, removed_from_group, added_members)) = update
+                    else {
                         return Ok(ControllerResult::unchanged());
                     };
                     if let Some((sender_key, epoch, revision, full_roster)) = roster_revision {
@@ -852,7 +910,14 @@ impl MapController {
                         );
                     }
                     if removed_from_group {
-                        if let Some(context) = platform::try_get_platform_context() {
+                        if self
+                            .profile
+                            .read()
+                            .settings
+                            .notifications
+                            .allows(notifications::NotificationKind::GroupChange)
+                            && let Some(context) = platform::try_get_platform_context()
+                        {
                             context
                                 .notifications
                                 .publish(notifications::NotificationEvent {
@@ -860,6 +925,7 @@ impl MapController {
                                         "group:removed:{}:{now}",
                                         display_group_id(group_id)
                                     ),
+                                    kind: notifications::NotificationKind::GroupChange,
                                     title: "Removed from group".to_owned(),
                                     body: format!("You were removed from group {group_name}"),
                                 });
@@ -870,6 +936,33 @@ impl MapController {
                         });
                     }
                     if changed {
+                        if added_members > 0
+                            && self
+                                .profile
+                                .read()
+                                .settings
+                                .notifications
+                                .allows(notifications::NotificationKind::GroupChange)
+                            && let Some(context) = platform::try_get_platform_context()
+                        {
+                            context
+                                .notifications
+                                .publish(notifications::NotificationEvent {
+                                    id: format!(
+                                        "group:members:{}:{now}",
+                                        display_group_id(group_id)
+                                    ),
+                                    kind: notifications::NotificationKind::GroupChange,
+                                    title: "Group members changed".to_owned(),
+                                    body: if added_members == 1 {
+                                        format!("A new member was added to {group_name}")
+                                    } else {
+                                        format!(
+                                            "{added_members} new members were added to {group_name}"
+                                        )
+                                    },
+                                });
+                        }
                         if let Some((resolved_group_id, accepted)) = self
                             .discovery
                             .resolved_invite_decision(&request.invite_id, now)

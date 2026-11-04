@@ -514,7 +514,13 @@ class FelraxRuntimeService : Service() {
             .setStyle(NotificationCompat.BigTextStyle().bigText(event.optString("body")))
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setCategory(
+                when (event.optString("kind")) {
+                    "videoStream" -> NotificationCompat.CATEGORY_EVENT
+                    "groupInvite", "groupChange" -> NotificationCompat.CATEGORY_SOCIAL
+                    else -> NotificationCompat.CATEGORY_MESSAGE
+                },
+            )
             .build()
         getSystemService(NotificationManager::class.java).notify(id.hashCode(), notification)
     }

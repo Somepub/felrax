@@ -208,6 +208,8 @@ impl FelraxUi {
         let dispatcher = runtime.dispatcher();
         let map_state_handle = runtime.map_state();
         let platform = runtime.context();
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        let notification_rx = (!embedded_layout).then(|| platform.notifications.subscribe());
         let saved_camera = profile_store
             .profile()
             .read()
@@ -346,6 +348,8 @@ impl FelraxUi {
             chat,
             fps_counter: FpsCounter::default(),
             toasts,
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            notification_rx,
             notified_group_invites: std::collections::BTreeSet::new(),
             notified_group_events: std::collections::BTreeSet::new(),
             embedded_host,

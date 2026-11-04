@@ -17,6 +17,8 @@ use crate::{
         renderer::{RenderEvent, RenderReceiver},
     },
     network::protocol_worker::DecodedGroupApplication,
+    notifications::{NotificationEvent, NotificationKind},
+    platform,
     profile::ProfileHandle,
     text::normalize_feature_text,
     time::now_ts,
@@ -54,6 +56,46 @@ impl GroupApplicationReceiver for MapController {
             source,
         } = application;
         let content_clone = content.clone();
+        let mut notification = if !self_sender
+            && matches!(
+                source,
+                crate::network::monitor::NetworkIngressSource::Stream
+            ) {
+            let message_id = short_binary_id(&env.transport_uid);
+            match content
+                .command
+                .as_ref()
+                .and_then(|command| command.cmd.as_ref())
+            {
+                Some(Cmd::AddFeature(_)) => Some(NotificationEvent {
+                    id: format!("map-object:{message_id}"),
+                    kind: NotificationKind::MapObject,
+                    title: "New map object".to_owned(),
+                    body: format!("A map object was received in {group_name} from {sender_uid}"),
+                }),
+                Some(Cmd::UpdateFeature(_)) => Some(NotificationEvent {
+                    id: format!("map-object:{message_id}"),
+                    kind: NotificationKind::MapObject,
+                    title: "Map object updated".to_owned(),
+                    body: format!("A map object was updated in {group_name} by {sender_uid}"),
+                }),
+                Some(Cmd::RemoveFeatures(_)) => Some(NotificationEvent {
+                    id: format!("map-object:{message_id}"),
+                    kind: NotificationKind::MapObject,
+                    title: "Map object removed".to_owned(),
+                    body: format!("A map object was removed from {group_name} by {sender_uid}"),
+                }),
+                Some(Cmd::UpdateStream(_)) => Some(NotificationEvent {
+                    id: format!("video-stream:{message_id}"),
+                    kind: NotificationKind::VideoStream,
+                    title: "Video stream available".to_owned(),
+                    body: format!("A video stream is available in {group_name} from {sender_uid}"),
+                }),
+                _ => None,
+            }
+        } else {
+            None
+        };
         let cmd = content.command.ok_or(EnvelopeError::InvalidBody)?;
         let cmd = match cmd.cmd {
             Some(Cmd::MoveFeature(moved)) => {
@@ -227,6 +269,9 @@ impl GroupApplicationReceiver for MapController {
                     short_binary_id(&env.transport_uid),
                     transport_size
                 );
+                if removed == 0 {
+                    notification = None;
+                }
                 Ok(result)
             }
 
@@ -489,6 +534,17 @@ impl GroupApplicationReceiver for MapController {
             }
         }?;
         result.ui_changed |= member_activity_changed;
+        if let Some(notification) = notification
+            && self
+                .profile
+                .read()
+                .settings
+                .notifications
+                .allows(notification.kind)
+            && let Some(context) = platform::try_get_platform_context()
+        {
+            context.notifications.publish(notification);
+        }
         Ok(result)
     }
 }
