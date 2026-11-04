@@ -133,6 +133,7 @@ impl FelraxUi {
                             };
                             dispatcher.dispatch_interaction(InteractionInput::SetDraftPoints {
                                 points,
+                                connect_draft_points: false,
                                 graphic_sidc: None,
                                 graphic_label: None,
                                 graphic_stroke: None,

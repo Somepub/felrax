@@ -129,6 +129,7 @@ impl UserEventHandler for MilGraphicHandler {
             self.dispatcher
                 .dispatch_interaction(InteractionInput::SetDraftPoints {
                     points: map_points,
+                    connect_draft_points: false,
                     graphic_sidc: Some(graphic_sidc),
                     graphic_label: Some(graphic_label),
                     graphic_stroke: Some(graphic_stroke),
@@ -163,7 +164,7 @@ pub fn finish_graphic_placement(
             meta.state.graphic.sidc().to_owned(),
             std::mem::take(&mut meta.pending),
         );
-        meta.mode = GraphicMode::Placing;
+        meta.mode = GraphicMode::None;
         result
     };
 

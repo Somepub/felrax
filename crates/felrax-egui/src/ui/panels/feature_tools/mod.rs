@@ -25,7 +25,7 @@ use eframe::egui::{
 use felrax_core::milgraphics::GraphicSidc;
 use felrax_core::{
     dispatcher::DispatcherHandle,
-    felrax_message::{Feature, feature::Geom},
+    felrax_message::{Feature, ImageFeature, feature::Geom},
     map::{
         DrawMode, DrawingStateHandle, GraphicMetaHandle, GraphicMode, InteractionInput,
         MapSymbolSize, MarkerLabelSize, MarkerMode, MarkerStateHandle,
@@ -60,6 +60,8 @@ pub struct FeatureToolsPanel {
     picker_result: Option<FeatureToolsPickerResult>,
     phosphor_search: String,
     image_picker_pending: bool,
+    image_picker_from_camera: bool,
+    image_picker_result: Option<crossbeam_channel::Receiver<Result<Option<ImageFeature>, String>>>,
     image_picker_error: Option<String>,
 }
 
@@ -96,6 +98,8 @@ impl FeatureToolsPanel {
             picker_result: None,
             phosphor_search: String::new(),
             image_picker_pending: false,
+            image_picker_from_camera: false,
+            image_picker_result: None,
             image_picker_error: None,
         }
     }
@@ -248,17 +252,78 @@ impl FeatureToolsPanel {
             return;
         }
         ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(250));
-        if let Some(result) = crate::ui::platform::images::poll_image_selection() {
-            self.image_picker_pending = false;
-            match result {
-                Ok(Some(image)) => {
-                    self.marker_meta.write().select_image(Some(image));
-                    self.image_picker_error = None;
-                }
-                Ok(None) => {}
-                Err(error) => self.image_picker_error = Some(error),
+            .request_repaint_after(std::time::Duration::from_millis(33));
+
+        let worker_result = self
+            .image_picker_result
+            .as_ref()
+            .map(|receiver| receiver.try_recv());
+        match worker_result {
+            Some(Ok(result)) => {
+                self.image_picker_result = None;
+                self.complete_image_picker(result);
             }
+            Some(Err(crossbeam_channel::TryRecvError::Disconnected)) => {
+                self.image_picker_result = None;
+                self.complete_image_picker(Err("Could not prepare the selected image.".to_owned()));
+            }
+            Some(Err(crossbeam_channel::TryRecvError::Empty)) | None => {}
+        }
+
+        #[cfg(target_os = "android")]
+        if self.image_picker_pending
+            && self.image_picker_result.is_none()
+            && let Some(result) = crate::ui::platform::images::poll_image_selection()
+        {
+            match result {
+                Ok(Some(path)) => self.start_image_load(move || {
+                    crate::ui::platform::images::import_selected_image(path).map(Some)
+                }),
+                Ok(None) => self.complete_image_picker(Ok(None)),
+                Err(error) => self.complete_image_picker(Err(error)),
+            }
+        }
+    }
+
+    pub(super) fn complete_image_picker(&mut self, result: Result<Option<ImageFeature>, String>) {
+        self.image_picker_pending = false;
+        let image_from_camera = self.image_picker_from_camera;
+        self.image_picker_from_camera = false;
+        let image_mode_selected = self.marker_meta.read().mode == MarkerMode::Image;
+        match result {
+            Ok(Some(mut image)) if image_mode_selected => {
+                image.captured_with_camera = image_from_camera;
+                let mut marker = self.marker_meta.write();
+                marker.select_image(Some(image));
+                marker.image_capture_active = false;
+                self.image_picker_error = None;
+            }
+            Ok(Some(_)) | Ok(None) => {
+                self.marker_meta.write().image_capture_active = false;
+            }
+            Err(error) => {
+                self.marker_meta.write().image_capture_active = false;
+                self.image_picker_error = Some(error);
+            }
+        }
+    }
+
+    pub(super) fn start_image_load(
+        &mut self,
+        load: impl FnOnce() -> Result<Option<ImageFeature>, String> + Send + 'static,
+    ) {
+        let (sender, receiver) = crossbeam_channel::bounded(1);
+        self.image_picker_result = Some(receiver);
+        self.image_picker_pending = true;
+        self.image_picker_error = None;
+        let worker = std::thread::Builder::new()
+            .name("felrax-image-import".to_owned())
+            .spawn(move || {
+                let _ = sender.send(load());
+            });
+        if let Err(error) = worker {
+            self.image_picker_result = None;
+            self.complete_image_picker(Err(format!("Could not load the selected image: {error}")));
         }
     }
 
@@ -592,16 +657,57 @@ impl FeatureToolsPanel {
                 ui.set_min_width(ui.available_width());
                 ui.horizontal(|ui| {
                     let (preview_rect, _) =
-                        ui.allocate_exact_size(vec2(86.0, 86.0), Sense::hover());
+                        ui.allocate_exact_size(vec2(112.0, 96.0), Sense::hover());
                     ui.painter()
                         .rect_filled(preview_rect, 8.0, theme.primary_soft);
-                    paint_feature_preview(
-                        ui,
-                        preview_rect.shrink(8.0),
-                        &action,
-                        action_icon_fallback(&action),
-                        theme.text,
-                    );
+                    let is_image = matches!(&action, AddMapAction::ImagePreset);
+                    let image = is_image
+                        .then(|| self.marker_meta.read().image.clone())
+                        .flatten();
+                    if is_image && self.image_picker_pending {
+                        paint_image_loading(
+                            ui,
+                            preview_rect,
+                            if self.image_picker_from_camera {
+                                "Preparing photo…"
+                            } else {
+                                "Loading image…"
+                            },
+                            theme,
+                        );
+                    } else if let Some(image) = image {
+                        match crate::ui::platform::images::feature_image_preview(ui, &image) {
+                            crate::ui::platform::images::FeatureImagePreview::Ready(texture) => {
+                                ComponentMedia::paint_texture_contained(
+                                    ui,
+                                    texture.id(),
+                                    texture.size_vec2(),
+                                    preview_rect.shrink(6.0),
+                                    preview_rect.size() - vec2(12.0, 12.0),
+                                );
+                            }
+                            crate::ui::platform::images::FeatureImagePreview::Loading => {
+                                paint_image_loading(ui, preview_rect, "Loading photo…", theme);
+                            }
+                            crate::ui::platform::images::FeatureImagePreview::Failed => {
+                                ui.painter().text(
+                                    preview_rect.center(),
+                                    Align2::CENTER_CENTER,
+                                    "Preview unavailable",
+                                    FontId::proportional(12.0),
+                                    theme.text_muted,
+                                );
+                            }
+                        }
+                    } else {
+                        paint_feature_preview(
+                            ui,
+                            preview_rect.shrink(8.0),
+                            &action,
+                            action_icon_fallback(&action),
+                            theme.text,
+                        );
+                    }
 
                     ui.add_space(12.0);
                     ui.vertical(|ui| {
@@ -616,6 +722,23 @@ impl FeatureToolsPanel {
                 });
             });
     }
+}
+
+fn paint_image_loading(ui: &mut Ui, rect: Rect, label: &str, theme: UiTheme) {
+    ui.put(
+        Rect::from_center_size(
+            pos2(rect.center().x, rect.center().y - 12.0),
+            vec2(22.0, 22.0),
+        ),
+        eframe::egui::Spinner::new(),
+    );
+    ui.painter().text(
+        pos2(rect.center().x, rect.center().y + 20.0),
+        Align2::CENTER_CENTER,
+        label,
+        FontId::proportional(12.0),
+        theme.text_muted,
+    );
 }
 
 fn feature_tabs(ui: &mut Ui, theme: UiTheme, selected: &mut FeatureType) -> bool {

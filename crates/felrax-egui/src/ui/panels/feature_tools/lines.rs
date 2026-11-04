@@ -8,45 +8,67 @@ use felrax_core::milgraphics::GraphicSidc;
 
 impl FeatureToolsPanel {
     pub(super) fn lines_body(&mut self, ui: &mut Ui, theme: UiTheme) {
-        let draw_mode = self.drawing.read().mode;
-
         self.section(ui, theme, "DRAWINGS", |this, ui| {
-            let chip_width = this.two_col_width(ui);
+            let chip_width = this.three_col_width(ui);
 
             ui.horizontal(|ui| {
-                if this.choice_chip(
+                this.drawing_choice_chip(
                     ui,
                     chip_width,
                     "Rectangle",
                     UiIcon::Rect,
-                    draw_mode == DrawMode::Rectangle,
+                    DrawMode::Rectangle,
+                    AddMapDrawing::Rectangle,
                     theme,
-                    AddMapAction::DrawingPreset {
-                        drawing: AddMapDrawing::Rectangle,
-                        rgba: this.drawing.read().style.color.to_array(),
-                        fill: this.drawing.read().style.fill,
-                        stroke_width: this.drawing.read().style.stroke_width,
-                    },
-                ) {
-                    this.start_drawing(DrawMode::Rectangle);
-                }
-
-                if this.choice_chip(
+                );
+                this.drawing_choice_chip(
                     ui,
                     chip_width,
                     "Circle",
                     UiIcon::Circle,
-                    draw_mode == DrawMode::Circle,
+                    DrawMode::Circle,
+                    AddMapDrawing::Circle,
                     theme,
-                    AddMapAction::DrawingPreset {
-                        drawing: AddMapDrawing::Circle,
-                        rgba: this.drawing.read().style.color.to_array(),
-                        fill: this.drawing.read().style.fill,
-                        stroke_width: this.drawing.read().style.stroke_width,
-                    },
-                ) {
-                    this.start_drawing(DrawMode::Circle);
-                }
+                );
+                this.drawing_choice_chip(
+                    ui,
+                    chip_width,
+                    "Ellipse",
+                    UiIcon::Circle,
+                    DrawMode::Ellipse,
+                    AddMapDrawing::Ellipse,
+                    theme,
+                );
+            });
+            ui.add_space(10.0);
+            ui.horizontal(|ui| {
+                this.drawing_choice_chip(
+                    ui,
+                    chip_width,
+                    "Shape",
+                    UiIcon::Hexagon,
+                    DrawMode::Shape,
+                    AddMapDrawing::Shape,
+                    theme,
+                );
+                this.drawing_choice_chip(
+                    ui,
+                    chip_width,
+                    "Freehand",
+                    UiIcon::Pencil,
+                    DrawMode::Freehand,
+                    AddMapDrawing::Freehand,
+                    theme,
+                );
+                this.drawing_choice_chip(
+                    ui,
+                    chip_width,
+                    "Line",
+                    UiIcon::Line,
+                    DrawMode::Line,
+                    AddMapDrawing::Line,
+                    theme,
+                );
             });
         });
 
@@ -74,7 +96,7 @@ impl FeatureToolsPanel {
     fn drawing_style_body(&mut self, ui: &mut Ui, theme: UiTheme) {
         let mode = self.drawing.read().mode;
 
-        if !matches!(mode, DrawMode::Rectangle | DrawMode::Circle) {
+        if mode == DrawMode::None {
             return;
         }
 
@@ -115,13 +137,47 @@ impl FeatureToolsPanel {
 
             ui.add_space(12.0);
 
-            style_row(ui, theme, "Fill", |ui| {
-                let mut fill = style.fill;
+            if matches!(
+                mode,
+                DrawMode::Rectangle | DrawMode::Circle | DrawMode::Ellipse | DrawMode::Shape
+            ) {
+                style_row(ui, theme, "Fill", |ui| {
+                    let mut fill = style.fill;
 
-                if ui.checkbox(&mut fill, "").changed() {
-                    this.drawing.write().style.fill = fill;
-                }
-            });
+                    if ui.checkbox(&mut fill, "").changed() {
+                        this.drawing.write().style.fill = fill;
+                    }
+                });
+            }
         });
+    }
+
+    fn drawing_choice_chip(
+        &mut self,
+        ui: &mut Ui,
+        width: f32,
+        label: &str,
+        icon: UiIcon,
+        mode: DrawMode,
+        drawing: AddMapDrawing,
+        theme: UiTheme,
+    ) {
+        let style = self.drawing.read().style;
+        if self.choice_chip(
+            ui,
+            width,
+            label,
+            icon,
+            self.drawing.read().mode == mode,
+            theme,
+            AddMapAction::DrawingPreset {
+                drawing,
+                rgba: style.color.to_array(),
+                fill: style.fill,
+                stroke_width: style.stroke_width,
+            },
+        ) {
+            self.start_drawing(mode);
+        }
     }
 }

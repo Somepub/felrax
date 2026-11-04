@@ -3081,6 +3081,7 @@ dependencies = [
  "aes-gcm",
  "android-activity",
  "anyhow",
+ "avif-rust",
  "base64 0.22.1",
  "cbc",
  "chrono",

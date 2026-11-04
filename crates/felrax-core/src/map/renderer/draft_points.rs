@@ -5,17 +5,20 @@ use crate::map::{
         shape::{ShapeFeature, ShapeStyle},
     },
 };
+use crate::{felrax_message::Feature, map::feature::ShapeFeatureBuilder};
 #[cfg(feature = "milgraphics")]
 use crate::{
-    felrax_message::{Feature, MilGraphic, Point, feature::Geom as FeatureGeom},
-    map::{feature::ShapeFeatureBuilder, web_mercator_to_lat_lon},
+    felrax_message::{MilGraphic, Point, feature::Geom as FeatureGeom},
+    map::web_mercator_to_lat_lon,
 };
-use galileo::{Map, layer::FeatureId};
-use galileo_types::{cartesian::Point2, geometry::Geom};
+use galileo::{Color, Map, layer::FeatureId};
+use galileo_types::{cartesian::Point2, geometry::Geom, impls::Contour};
 
 #[derive(Default)]
 pub struct DraftPointRenderer {
     point_ids: Vec<FeatureId>,
+    path_ids: Vec<FeatureId>,
+    preview_ids: Vec<FeatureId>,
     graphic_ids: Vec<FeatureId>,
     draw_layer: Option<DrawLayer>,
 }
@@ -26,6 +29,7 @@ impl DraftPointRenderer {
         map: &mut Map,
         layers: &mut LayerRegistry,
         points: Vec<Point2>,
+        connect_draft_points: bool,
         _draft_sidc: Option<&str>,
         _draft_label: Option<&str>,
         _draft_stroke: Option<&str>,
@@ -49,6 +53,16 @@ impl DraftPointRenderer {
 
         {
             let mut layer_write = preview_layer.write();
+            if connect_draft_points && points.len() >= 2 {
+                let id = layer_write.features_mut().add(ShapeFeature {
+                    geom: Geom::Contour(Contour::new(points.clone(), false)),
+                    style: ShapeStyle::Line {
+                        color: Color::rgba(255, 210, 0, 230),
+                        stroke_width_points: 2.0,
+                    },
+                });
+                self.path_ids.push(id);
+            }
             for point in &points {
                 let id = layer_write.features_mut().add(ShapeFeature {
                     geom: Geom::Point(*point),
@@ -64,6 +78,9 @@ impl DraftPointRenderer {
         }
         {
             let layer_read = preview_layer.read();
+            for id in &self.path_ids {
+                layer_read.update_feature(*id);
+            }
             for id in &self.point_ids {
                 layer_read.update_feature(*id);
             }
@@ -81,16 +98,46 @@ impl DraftPointRenderer {
         true
     }
 
+    pub fn set_preview(
+        &mut self,
+        map: &mut Map,
+        layers: &mut LayerRegistry,
+        feature: Option<Feature>,
+    ) -> bool {
+        let cleared = self.clear_preview(map, layers);
+        let Some(feature) = feature else {
+            return cleared;
+        };
+        let Ok(preview) = ShapeFeatureBuilder::from_proto(feature, map) else {
+            return cleared;
+        };
+
+        let preview_layer = layers.ensure_preview_layer(map);
+        let id = preview_layer.write().features_mut().add(preview);
+        preview_layer.read().update_feature(id);
+        self.preview_ids.push(id);
+        map.redraw();
+        true
+    }
+
     pub fn clear(&mut self, map: &mut Map, layers: &mut LayerRegistry) -> bool {
         let has_points = !self.point_ids.is_empty();
+        let has_path = !self.path_ids.is_empty();
+        let has_preview = !self.preview_ids.is_empty();
         let has_graphic = !self.graphic_ids.is_empty();
-        if !has_points && !has_graphic {
+        if !has_points && !has_path && !has_preview && !has_graphic {
             return false;
         }
-        if has_points {
+        if has_points || has_path || has_preview {
             let layer = layers.ensure_preview_layer(map);
             let mut layer_write = layer.write();
             for id in self.point_ids.drain(..) {
+                layer_write.features_mut().remove(id);
+            }
+            for id in self.path_ids.drain(..) {
+                layer_write.features_mut().remove(id);
+            }
+            for id in self.preview_ids.drain(..) {
                 layer_write.features_mut().remove(id);
             }
             layer_write.update_all_features();
@@ -105,6 +152,20 @@ impl DraftPointRenderer {
             }
             self.draw_layer = None;
         }
+        map.redraw();
+        true
+    }
+
+    fn clear_preview(&mut self, map: &mut Map, layers: &mut LayerRegistry) -> bool {
+        if self.preview_ids.is_empty() {
+            return false;
+        }
+        let layer = layers.ensure_preview_layer(map);
+        let mut layer_write = layer.write();
+        for id in self.preview_ids.drain(..) {
+            layer_write.features_mut().remove(id);
+        }
+        layer_write.update_all_features();
         map.redraw();
         true
     }

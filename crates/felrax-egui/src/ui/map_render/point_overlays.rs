@@ -1,5 +1,8 @@
-use crate::ui::{app::FelraxUi, components::UiTheme};
-use eframe::egui::{Align2, Color32, FontId, Id, Pos2, Ui, vec2};
+use crate::ui::{
+    app::FelraxUi,
+    components::{UiTheme, paint_contrast_outlined_galley},
+};
+use eframe::egui::{Color32, FontId, Id, Pos2, Ui, vec2};
 use felrax_core::{
     felrax_message::feature::Geom,
     map::{MapObjectPayload, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator},
@@ -153,13 +156,15 @@ impl FelraxUi {
                 continue;
             }
             match overlay {
-                PointOverlay::Text { offset_y, .. } if !display.trim().is_empty() => {
-                    paint_outlined_text(
+                PointOverlay::Text { .. } if !display.trim().is_empty() => {
+                    paint_contrast_outlined_galley(
                         ui,
-                        center + vec2(0.0, offset_y),
-                        &display,
+                        Pos2::new(
+                            label_anchor.x - galley.size().x * 0.5,
+                            label_anchor.y - galley.size().y,
+                        ),
+                        galley,
                         overlay.color(),
-                        overlay.size().points(),
                     );
                 }
                 PointOverlay::Text { .. } => {}
@@ -281,24 +286,4 @@ fn distance_to_rect(center: Pos2, rect: eframe::egui::Rect) -> f32 {
 
 fn rgba_color(rgba: &felrax_core::felrax_message::Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(rgba.r as u8, rgba.g as u8, rgba.b as u8, rgba.a as u8)
-}
-
-fn paint_outlined_text(ui: &Ui, center: Pos2, text: &str, color: Color32, size: f32) {
-    let font = FontId::proportional(size);
-    for offset in [
-        vec2(-1.0, 0.0),
-        vec2(1.0, 0.0),
-        vec2(0.0, -1.0),
-        vec2(0.0, 1.0),
-    ] {
-        ui.painter().text(
-            center + offset,
-            Align2::CENTER_BOTTOM,
-            text,
-            font.clone(),
-            Color32::BLACK,
-        );
-    }
-    ui.painter()
-        .text(center, Align2::CENTER_BOTTOM, text, font, color);
 }
