@@ -136,6 +136,12 @@ FelraxResult felrax_runtime_wait_outbound(
     size_t* out_len
 );
 
+/* Returns UTF-8 JSON: {"id","kind","title","body"}. */
+FelraxBuffer felrax_runtime_wait_notification(
+    FelraxRuntime* runtime,
+    uint64_t timeout_ms
+);
+
 bool felrax_runtime_set_transport_connected(
     FelraxRuntime* runtime,
     bool connected,

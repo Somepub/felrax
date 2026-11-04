@@ -75,6 +75,30 @@ impl FelraxUi {
             self.notify_pending_group_invites();
             self.notify_group_events();
         }
+
+        #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+        self.notify_desktop_notifications(ctx);
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    fn notify_desktop_notifications(&mut self, ctx: &egui::Context) {
+        let focused = ctx.input(|input| input.focused);
+        let Some(receiver) = self.notification_rx.as_ref() else {
+            return;
+        };
+        while let Ok(event) = receiver.try_recv() {
+            if focused {
+                continue;
+            }
+            if let Err(error) = notify_rust::Notification::new()
+                .appname("Felrax")
+                .summary(&event.title)
+                .body(&event.body)
+                .show()
+            {
+                log::warn!("Unable to show Felrax desktop notification: {error}");
+            }
+        }
     }
 
     fn notify_pending_group_invites(&mut self) {

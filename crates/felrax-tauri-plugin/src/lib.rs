@@ -237,6 +237,10 @@ impl FelraxHandle {
         self.runtime.power_snapshot()
     }
 
+    pub fn wait_notification(&self, timeout: Duration) -> Result<Option<serde_json::Value>> {
+        self.runtime.wait_notification(timeout)
+    }
+
     pub fn receive_tak_cot(&self, cot: &str) -> Result<usize> {
         self.runtime.receive_tak_cot(cot)
     }
@@ -340,6 +344,14 @@ impl FelraxRuntime {
         let bytes = unsafe { std::slice::from_raw_parts(buffer.data, buffer.len).to_vec() };
         unsafe { ffi::felrax_buffer_free(buffer) };
         Ok(serde_json::from_slice(&bytes)?)
+    }
+
+    fn wait_notification(&self, timeout: Duration) -> Result<Option<serde_json::Value>> {
+        self.transport
+            .context()
+            .wait_notification(timeout)?
+            .map(|bytes| serde_json::from_slice(&bytes).map_err(|error| anyhow!(error)))
+            .transpose()
     }
 
     fn receive_tak_cot(&self, cot: &str) -> Result<usize> {

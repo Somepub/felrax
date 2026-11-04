@@ -77,6 +77,9 @@ pub struct FelraxUi {
     pub(super) camera_feed: CameraFeedPanel,
     pub(super) fps_counter: FpsCounter,
     pub(super) toasts: Toasts,
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    pub(super) notification_rx:
+        Option<crossbeam_channel::Receiver<felrax_core::notifications::NotificationEvent>>,
     pub(super) notified_group_invites: BTreeSet<String>,
     pub(super) notified_group_events: BTreeSet<String>,
     pub(super) embedded_host: bool,

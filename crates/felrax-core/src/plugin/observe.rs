@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     group::display_group_id, network::bus::PublishUpdateKind, notifications::NotificationEvent,
+    notifications::NotificationKind,
 };
 use std::collections::HashMap;
 
@@ -239,28 +240,43 @@ impl PluginHost {
 
     pub(super) fn publish(&self, event: PluginEvent) {
         let mut state = self.state.lock();
-        let notification = match &event {
-            PluginEvent::NearbyInviteUpdated { invite } => Some(NotificationEvent {
-                id: format!("invite:{}", invite.request_id),
-                title: "Group invite".to_owned(),
-                body: format!("Join {}", invite.group_name),
-            }),
-            PluginEvent::ChatUpdated { chats } => chats.iter().find_map(|conversation| {
-                conversation.messages.iter().rev().find_map(|message| {
-                    if message.from_self
-                        || !state.notified_chat_messages.insert(message.uid.clone())
-                    {
-                        return None;
+        let mut notifications = Vec::new();
+        match &event {
+            PluginEvent::NearbyInviteUpdated { invite } => {
+                notifications.push(NotificationEvent {
+                    id: format!("invite:{}", invite.request_id),
+                    kind: NotificationKind::GroupInvite,
+                    title: "Group invite".to_owned(),
+                    body: format!("Join {}", invite.group_name),
+                });
+            }
+            PluginEvent::ChatUpdated { chats } => {
+                for conversation in chats {
+                    for message in &conversation.messages {
+                        if message.from_self
+                            || !state.notified_chat_messages.insert(message.uid.clone())
+                        {
+                            continue;
+                        }
+                        notifications.push(NotificationEvent {
+                            id: format!("chat:{}", message.uid),
+                            kind: NotificationKind::Chat,
+                            title: format!("Message from {}", conversation.device_id),
+                            body: message.text.clone(),
+                        });
                     }
-                    Some(NotificationEvent {
-                        id: format!("chat:{}", message.uid),
-                        title: format!("Message from {}", conversation.device_id),
-                        body: message.text.clone(),
-                    })
-                })
-            }),
-            _ => None,
-        };
+                }
+            }
+            _ => {}
+        }
+        let settings = self
+            .profile_store
+            .profile()
+            .read()
+            .settings
+            .notifications
+            .clone();
+        notifications.retain(|event| settings.allows(event.kind));
         state.cursor = state.cursor.saturating_add(1);
         let cursor = state.cursor;
         for session in state.sessions.values_mut() {
@@ -298,7 +314,7 @@ impl PluginHost {
             session.event_signal.notify();
         }
         drop(state);
-        if let Some(notification) = notification {
+        for notification in notifications {
             self.notifications.publish(notification);
         }
     }

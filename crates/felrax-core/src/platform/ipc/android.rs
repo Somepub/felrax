@@ -140,6 +140,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitNotification(
     };
     let output = serde_json::json!({
         "id": event.id,
+        "kind": event.kind,
         "title": event.title,
         "body": event.body,
     })

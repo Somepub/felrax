@@ -1,4 +1,5 @@
 use crate::milsymbol::MilSymbolBuilderState;
+use crate::notifications::NotificationKind;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -321,6 +322,48 @@ fn default_pli_phosphor_icon() -> String {
     "map-pin".to_owned()
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NotificationSettings {
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub map_objects: bool,
+    #[serde(default = "default_true")]
+    pub chat: bool,
+    #[serde(default = "default_true")]
+    pub group_invites: bool,
+    #[serde(default = "default_true")]
+    pub group_changes: bool,
+    #[serde(default = "default_true")]
+    pub video_streams: bool,
+}
+
+impl Default for NotificationSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            map_objects: true,
+            chat: true,
+            group_invites: true,
+            group_changes: true,
+            video_streams: true,
+        }
+    }
+}
+
+impl NotificationSettings {
+    pub fn allows(&self, kind: NotificationKind) -> bool {
+        self.enabled
+            && match kind {
+                NotificationKind::MapObject => self.map_objects,
+                NotificationKind::Chat => self.chat,
+                NotificationKind::GroupInvite => self.group_invites,
+                NotificationKind::GroupChange => self.group_changes,
+                NotificationKind::VideoStream => self.video_streams,
+            }
+    }
+}
+
 impl ReportingRate {
     pub const ALL: &'static [ReportingRate] = &[
         ReportingRate::Realtime,
@@ -511,6 +554,9 @@ pub struct Settings {
     #[serde(default)]
     pub show_fps_widget: bool,
 
+    #[serde(default)]
+    pub notifications: NotificationSettings,
+
     #[serde(default = "default_true")]
     pub confirm_map_object_delete: bool,
 
@@ -567,6 +613,7 @@ impl Default for Settings {
             hide_overlapping_map_objects: false,
             show_favorites: true,
             show_fps_widget: false,
+            notifications: NotificationSettings::default(),
             confirm_map_object_delete: true,
             active_map_tile: None,
             tak_servers: Vec::new(),
@@ -744,5 +791,16 @@ mod tests {
         assert_eq!(TileCacheLimit::Mb500.bytes(), Some(500 * 1024 * 1024));
         assert_eq!(TileCacheLimit::Gb1.bytes(), Some(1024 * 1024 * 1024));
         assert_eq!(TileCacheLimit::Unlimited.bytes(), None);
+    }
+
+    #[test]
+    fn notification_settings_have_independent_switches() {
+        let mut settings = NotificationSettings::default();
+        assert!(settings.allows(NotificationKind::Chat));
+        settings.chat = false;
+        assert!(!settings.allows(NotificationKind::Chat));
+        assert!(settings.allows(NotificationKind::MapObject));
+        settings.enabled = false;
+        assert!(!settings.allows(NotificationKind::MapObject));
     }
 }

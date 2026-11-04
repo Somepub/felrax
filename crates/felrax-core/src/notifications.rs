@@ -1,12 +1,36 @@
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use parking_lot::Mutex;
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
 const NOTIFICATION_QUEUE_CAPACITY: usize = 128;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum NotificationKind {
+    MapObject,
+    Chat,
+    GroupInvite,
+    GroupChange,
+    VideoStream,
+}
+
+impl NotificationKind {
+    pub const fn settings_label(self) -> &'static str {
+        match self {
+            Self::MapObject => "Map objects",
+            Self::Chat => "Chat messages",
+            Self::GroupInvite => "Group invites",
+            Self::GroupChange => "Group changes",
+            Self::VideoStream => "Video streams",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct NotificationEvent {
     pub id: String,
+    pub kind: NotificationKind,
     pub title: String,
     pub body: String,
 }
