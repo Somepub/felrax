@@ -70,11 +70,13 @@ impl PluginsPanel {
         #[cfg(not(target_arch = "wasm32"))]
         if let Err(error) = std::thread::Builder::new()
             .name("felrax-plugin-discovery".to_owned())
-            .spawn(move || loop {
-                if discovery_tx.send(PluginManager::discover()).is_err() {
-                    break;
+            .spawn(move || {
+                loop {
+                    if discovery_tx.send(PluginManager::discover()).is_err() {
+                        break;
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(5));
                 }
-                std::thread::sleep(std::time::Duration::from_secs(5));
             })
         {
             log::error!("Unable to start plugin discovery worker: {error}");
