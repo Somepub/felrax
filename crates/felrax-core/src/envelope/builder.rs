@@ -1,11 +1,12 @@
 use crate::{
     envelope::{random_message_id, random_object_id},
     felrax_message::{
-        Ack, AddFeature, ApplicationContent, CameraSignal, ChatMessage, Command, CompactFeature,
-        CompactMilGraphic, CompactPoint, Envelope, Feature, MilGraphic, MoveFeature, PliSymbolKind,
-        PliUpdate, Point, PublishCameraSignal, RemoveFeatures, Rgba, SendChatMessage,
-        StaticGroupPayload, StreamAnnounce, Style, TransportPayload, UpdateFeature, UpdatePli,
-        UpdateStream, Version, command::Cmd, compact_feature, envelope::Body, feature::Geom,
+        Ack, AddFeature, ApplicationContent, CameraSignal, ChatMessage, Command, CompactDrawing,
+        CompactFeature, CompactMilGraphic, CompactPoint, Drawing, Envelope, Feature, MilGraphic,
+        MoveFeature, PliSymbolKind, PliUpdate, Point, PublishCameraSignal, RemoveFeatures, Rgba,
+        SendChatMessage, StaticGroupPayload, StreamAnnounce, Style, TransportPayload,
+        UpdateFeature, UpdatePli, UpdateStream, Version, command::Cmd, compact_feature, drawing,
+        envelope::Body, feature::Geom,
     },
     group::{GroupId, UNSET, encode_group_id},
     map::{
@@ -303,6 +304,17 @@ impl EnvelopeBuilder {
                 fill_rgba: Some(Self::default_fill_rgba()),
             },
 
+            Geom::Drawing(drawing) => {
+                let kind = drawing::Kind::try_from(drawing.kind).ok();
+                Style {
+                    rgba: Some(Self::default_outline_rgba()),
+                    stroke: FeatureStroke.points(),
+                    size: 1.0,
+                    fill: matches!(kind, Some(drawing::Kind::Ellipse | drawing::Kind::Shape)),
+                    fill_rgba: Some(Self::default_fill_rgba()),
+                }
+            }
+
             _ => Style {
                 rgba: Some(Self::default_outline_rgba()),
                 stroke: FeatureStroke.points(),
@@ -331,6 +343,13 @@ pub fn compact_feature(feature: Feature) -> CompactFeature {
         }),
         Geom::PhosphorIcon(value) => compact_feature::Geom::PhosphorIcon(value),
         Geom::Image(value) => compact_feature::Geom::Image(value),
+        Geom::Drawing(value) => compact_feature::Geom::Drawing(CompactDrawing {
+            kind: value.kind,
+            width_m: value.width_m,
+            height_m: value.height_m,
+            rotation_degrees: value.rotation_degrees,
+            points: value.points.into_iter().map(compact_point).collect(),
+        }),
     });
     CompactFeature {
         uid: feature.uid,
@@ -353,6 +372,13 @@ pub fn expand_feature(feature: CompactFeature) -> Feature {
         }),
         compact_feature::Geom::PhosphorIcon(value) => Geom::PhosphorIcon(value),
         compact_feature::Geom::Image(value) => Geom::Image(value),
+        compact_feature::Geom::Drawing(value) => Geom::Drawing(Drawing {
+            kind: value.kind,
+            width_m: value.width_m,
+            height_m: value.height_m,
+            rotation_degrees: value.rotation_degrees,
+            points: value.points.into_iter().map(expand_point).collect(),
+        }),
     });
     Feature {
         uid: feature.uid,
@@ -407,6 +433,11 @@ mod tests {
             image_data: vec![0, 1, 2, 3],
             width: 2,
             height: 3,
+            captured_with_camera: false,
+            show_on_map: false,
+            display_size_points: 0,
+            z_order: 0,
+            display_width_m: 0.0,
         };
         let feature = Feature {
             uid: "image-feature".to_owned(),

@@ -4,8 +4,8 @@ use super::{
 };
 use crate::{
     felrax_message::{
-        Circle, Dot, Feature, MilGraphic, MilSymbol, PhosphorIcon, Point, Rectangle, Rgba, Style,
-        Text, feature,
+        Circle, Dot, Drawing, Feature, MilGraphic, MilSymbol, PhosphorIcon, Point, Rectangle, Rgba,
+        Style, Text, drawing, feature,
     },
     group::display_group_id,
     map::{MapObjectInfo, MapObjectPayload, MapSymbolSize},
@@ -86,6 +86,63 @@ impl PluginFeature {
                     radius_m: *radius_m,
                 })
             }
+            PluginGeometry::Ellipse {
+                width_m,
+                height_m,
+                rotation_degrees,
+            } => {
+                validate_positive(*width_m, "ellipse width")?;
+                validate_positive(*height_m, "ellipse height")?;
+                if !rotation_degrees.is_finite() {
+                    return Err(plugin_error(
+                        "invalidMapObject",
+                        "ellipse rotation must be finite",
+                    ));
+                }
+                feature::Geom::Drawing(Drawing {
+                    kind: drawing::Kind::Ellipse as i32,
+                    width_m: *width_m,
+                    height_m: *height_m,
+                    rotation_degrees: *rotation_degrees,
+                    points: Vec::new(),
+                })
+            }
+            PluginGeometry::Shape { points } => {
+                validate_drawing_points(points, 3)?;
+                feature::Geom::Drawing(Drawing {
+                    kind: drawing::Kind::Shape as i32,
+                    width_m: 0.0,
+                    height_m: 0.0,
+                    rotation_degrees: 0.0,
+                    points: points.iter().copied().map(Point::from).collect(),
+                })
+            }
+            PluginGeometry::Freehand { points } => {
+                validate_drawing_points(points, 2)?;
+                feature::Geom::Drawing(Drawing {
+                    kind: drawing::Kind::Freehand as i32,
+                    width_m: 0.0,
+                    height_m: 0.0,
+                    rotation_degrees: 0.0,
+                    points: points.iter().copied().map(Point::from).collect(),
+                })
+            }
+            PluginGeometry::Line { points } => {
+                if points.len() != 2 {
+                    return Err(plugin_error(
+                        "invalidMapObject",
+                        "line drawings require exactly two points",
+                    ));
+                }
+                validate_drawing_points(points, 2)?;
+                feature::Geom::Drawing(Drawing {
+                    kind: drawing::Kind::Line as i32,
+                    width_m: 0.0,
+                    height_m: 0.0,
+                    rotation_degrees: 0.0,
+                    points: points.iter().copied().map(Point::from).collect(),
+                })
+            }
             PluginGeometry::Text { value, size } => feature::Geom::Text(Text {
                 value: value.clone(),
                 size: *size,
@@ -147,6 +204,33 @@ impl PluginFeature {
             feature::Geom::Circle(value) => PluginGeometry::Circle {
                 radius_m: value.radius_m,
             },
+            feature::Geom::Drawing(value) => {
+                let kind = drawing::Kind::try_from(value.kind).map_err(|_| {
+                    plugin_error("unsupportedMapObject", "unknown drawing geometry kind")
+                })?;
+                match kind {
+                    drawing::Kind::Ellipse => PluginGeometry::Ellipse {
+                        width_m: value.width_m,
+                        height_m: value.height_m,
+                        rotation_degrees: value.rotation_degrees,
+                    },
+                    drawing::Kind::Shape => PluginGeometry::Shape {
+                        points: value.points.iter().map(PluginPoint::from).collect(),
+                    },
+                    drawing::Kind::Freehand => PluginGeometry::Freehand {
+                        points: value.points.iter().map(PluginPoint::from).collect(),
+                    },
+                    drawing::Kind::Line => PluginGeometry::Line {
+                        points: value.points.iter().map(PluginPoint::from).collect(),
+                    },
+                    drawing::Kind::Unspecified => {
+                        return Err(plugin_error(
+                            "unsupportedMapObject",
+                            "unknown drawing geometry kind",
+                        ));
+                    }
+                }
+            }
             feature::Geom::Text(value) => PluginGeometry::Text {
                 value: value.value.clone(),
                 size: value.size,
@@ -181,6 +265,19 @@ impl PluginFeature {
             geometry,
         })
     }
+}
+
+fn validate_drawing_points(points: &[PluginPoint], minimum: usize) -> Result<(), PluginError> {
+    if points.len() < minimum {
+        return Err(plugin_error(
+            "invalidMapObject",
+            format!("drawing requires at least {minimum} points"),
+        ));
+    }
+    for point in points {
+        validate_point(*point)?;
+    }
+    Ok(())
 }
 
 fn validate_point(point: PluginPoint) -> Result<(), PluginError> {

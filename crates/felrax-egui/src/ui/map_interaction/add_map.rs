@@ -212,6 +212,8 @@ impl FelraxUi {
         dispatcher: &DispatcherHandle,
         marker_meta: &MarkerStateHandle,
     ) {
+        self.feature_tools.cancel_active_placement();
+
         match action {
             AddMapAction::AddObject => {
                 self.menu_state.write().open_panel(Panel::Marker);
@@ -303,6 +305,10 @@ impl FelraxUi {
                 state.start(match drawing {
                     AddMapDrawing::Rectangle => DrawMode::Rectangle,
                     AddMapDrawing::Circle => DrawMode::Circle,
+                    AddMapDrawing::Ellipse => DrawMode::Ellipse,
+                    AddMapDrawing::Shape => DrawMode::Shape,
+                    AddMapDrawing::Freehand => DrawMode::Freehand,
+                    AddMapDrawing::Line => DrawMode::Line,
                 });
                 drop(state);
                 dispatcher.dispatch_interaction(InteractionInput::ClearDraftPoints);
@@ -353,6 +359,7 @@ impl FelraxUi {
                     };
                     dispatcher.dispatch_interaction(InteractionInput::SetDraftPoints {
                         points: vec![first_point],
+                        connect_draft_points: false,
                         graphic_sidc: Some(g_sidc),
                         graphic_label: Some(g_label),
                         graphic_stroke: Some(g_stroke),

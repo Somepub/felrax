@@ -12,7 +12,7 @@ impl FeatureToolsPanel {
                 MarkerMode::Image => "Points · Image".to_owned(),
                 MarkerMode::None => "Choose a symbol".to_owned(),
             },
-            FeatureType::Drawing => "Shapes and tactical graphics".to_owned(),
+            FeatureType::Drawing => "Choose a drawing".to_owned(),
         }
     }
 
@@ -48,17 +48,21 @@ impl FeatureToolsPanel {
         let drawing = self.drawing.read();
 
         if drawing.mode != DrawMode::None {
-            let needed = match drawing.mode {
-                DrawMode::Rectangle | DrawMode::Circle => 2,
-                DrawMode::None => 0,
-            };
-
-            let placed = usize::from(drawing.first_point.is_some());
-
-            return Some(format!(
-                "ADDING {} — {placed}/{needed} POINTS",
-                drawing.mode.as_str().to_uppercase()
-            ));
+            return Some(match drawing.mode {
+                DrawMode::Shape => format!(
+                    "ADDING SHAPE — {} POINTS · DOUBLE-CLICK TO FINISH",
+                    drawing.points.len()
+                ),
+                DrawMode::Freehand => "ADDING FREEHAND — DRAG TO DRAW".to_owned(),
+                DrawMode::Rectangle | DrawMode::Circle | DrawMode::Ellipse | DrawMode::Line => {
+                    let placed = usize::from(drawing.first_point.is_some());
+                    format!(
+                        "ADDING {} — {placed}/2 POINTS",
+                        drawing.mode.as_str().to_uppercase()
+                    )
+                }
+                DrawMode::None => return None,
+            });
         }
 
         let marker_mode = self.marker_meta.read().mode;
@@ -104,12 +108,12 @@ impl FeatureToolsPanel {
         active_graphic: Option<GraphicSidc>,
         theme: UiTheme,
     ) {
-        let chip_width = self.two_col_width(ui);
+        let chip_width = self.three_col_width(ui);
         let mut index = 0;
 
         while index < graphics.len() {
             ui.horizontal(|ui| {
-                for column in 0..2 {
+                for column in 0..3 {
                     if let Some(graphic) = graphics.get(index + column).copied() {
                         if self.choice_chip(
                             ui,
@@ -132,7 +136,7 @@ impl FeatureToolsPanel {
                 }
             });
 
-            index += 2;
+            index += 3;
 
             if index < graphics.len() {
                 ui.add_space(S10);
@@ -187,10 +191,10 @@ impl FeatureToolsPanel {
         )
     }
 
-    pub(super) fn two_col_width(&self, ui: &Ui) -> f32 {
+    pub(super) fn three_col_width(&self, ui: &Ui) -> f32 {
         let gap = ui.spacing().item_spacing.x;
 
-        ((ui.available_width() - gap) / 2.0).floor().max(1.0)
+        ((ui.available_width() - gap * 2.0) / 3.0).floor().max(1.0)
     }
 
     pub(super) fn select_dot(&mut self) {
@@ -249,6 +253,7 @@ impl FeatureToolsPanel {
         let mut marker = self.marker_meta.write();
         let keep_image = marker.mode == MarkerMode::Image;
         marker.mode = MarkerMode::Image;
+        marker.image_capture_active = false;
         if !keep_image {
             marker.image = None;
         }
@@ -259,42 +264,44 @@ impl FeatureToolsPanel {
 
     pub(super) fn choose_image(&mut self) {
         self.select_image_mode();
+        self.image_picker_from_camera = false;
 
+        #[cfg(target_os = "android")]
         match crate::ui::platform::images::choose_image() {
-            Ok(Some(image)) => {
-                self.marker_meta.write().select_image(Some(image));
-                self.image_picker_pending = false;
-            }
             Ok(None) => {
-                #[cfg(target_os = "android")]
-                {
-                    self.image_picker_pending = true;
-                }
-                #[cfg(not(target_os = "android"))]
-                {
-                    self.image_picker_pending = false;
-                }
+                self.image_picker_pending = true;
+                self.image_picker_error = None;
             }
-            Err(error) => {
-                self.image_picker_pending = false;
-                self.image_picker_error = Some(error);
-            }
+            Ok(Some(image)) => self.complete_image_picker(Ok(Some(image))),
+            Err(error) => self.complete_image_picker(Err(error)),
         }
+
+        #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+        self.start_image_load(crate::ui::platform::images::choose_image);
+
+        #[cfg(target_arch = "wasm32")]
+        self.complete_image_picker(crate::ui::platform::images::choose_image());
     }
 
     pub(super) fn capture_image(&mut self) {
         self.select_image_mode();
+        self.image_picker_from_camera = false;
 
         #[cfg(target_os = "android")]
         {
             match felrax_core::platform::invite_io::capture_image_file() {
-                Ok(()) => self.image_picker_pending = true,
+                Ok(()) => {
+                    self.marker_meta.write().image_capture_active = true;
+                    self.image_picker_from_camera = true;
+                    self.image_picker_pending = true;
+                }
                 Err(error) => self.image_picker_error = Some(error),
             }
         }
 
         #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
         {
+            self.marker_meta.write().image_capture_active = true;
             let mut menu = self.menu_state.write();
             menu.close_all();
             menu.image_capture_requested = true;
@@ -303,6 +310,7 @@ impl FeatureToolsPanel {
 
         #[cfg(target_arch = "wasm32")]
         {
+            self.marker_meta.write().image_capture_active = false;
             self.image_picker_error =
                 Some("Camera capture is unavailable in the web build.".to_owned());
         }
@@ -386,7 +394,7 @@ impl FeatureToolsPanel {
             .dispatch_interaction(InteractionInput::ClearDraftPoints);
     }
 
-    pub(super) fn cancel_active_placement(&mut self) {
+    pub(crate) fn cancel_active_placement(&mut self) {
         self.cancel_drawing();
         self.marker_meta.write().cancel();
         self.cancel_graphic();
@@ -412,6 +420,10 @@ impl FeatureToolsPanel {
             let drawing_kind = match drawing.mode {
                 DrawMode::Rectangle => AddMapDrawing::Rectangle,
                 DrawMode::Circle => AddMapDrawing::Circle,
+                DrawMode::Ellipse => AddMapDrawing::Ellipse,
+                DrawMode::Shape => AddMapDrawing::Shape,
+                DrawMode::Freehand => AddMapDrawing::Freehand,
+                DrawMode::Line => AddMapDrawing::Line,
                 DrawMode::None => return None,
             };
             return Some(AddMapAction::DrawingPreset {

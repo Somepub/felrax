@@ -987,6 +987,7 @@ fn compact_feature_kind(feature: &felrax_message::CompactFeature) -> &'static st
         Some(Geom::Dot(_)) => "marker",
         Some(Geom::Rectangle(_)) => "rectangle",
         Some(Geom::Circle(_)) => "circle",
+        Some(Geom::Drawing(_)) => "drawing",
         Some(Geom::Text(_)) => "text",
         Some(Geom::Milsymbol(_)) => "milsymbol",
         Some(Geom::Milgraphic(_)) => "milgraphic",
