@@ -120,9 +120,11 @@ impl RuntimeHost {
         let renderer = platform.dispatcher.renderer();
         let profile = platform.dispatcher.profile();
         let context = platform.context.clone();
+        let tak_data_dir = context.profile_store.data_dir();
         let tak_servers = Arc::new(tak::TakServerManager::start(
             profile.clone(),
             dispatcher_handle.clone(),
+            tak_data_dir,
         ));
         let replay_cache_enabled = profile.read().settings.server_replay_cache_enabled;
         if !replay_cache_enabled {

@@ -2,6 +2,7 @@ use crate::UiError;
 #[cfg(not(target_arch = "wasm32"))]
 use bytes::Bytes;
 use felrax_core::profile::TileCacheLimit;
+pub use felrax_core::profile::{LocalTileFormat, LocalTileSource};
 use galileo::Messenger;
 use galileo::layer::RasterTileLayer;
 #[cfg(not(target_arch = "wasm32"))]
@@ -28,22 +29,6 @@ use std::{
 use std::{fmt, path::Path};
 
 const MAX_TILE_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub enum LocalTileFormat {
-    Mbtiles,
-    Pmtiles,
-    Directory,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct LocalTileSource {
-    pub id: String,
-    pub name: String,
-    pub path: String,
-    pub format: LocalTileFormat,
-    pub size_mb: u64,
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum BaseTile {
