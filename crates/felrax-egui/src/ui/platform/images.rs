@@ -1,10 +1,27 @@
-use eframe::egui::ColorImage;
+use eframe::egui::{ColorImage, Id, TextureHandle, TextureOptions, Ui};
 use felrax_core::{
     felrax_message::ImageFeature,
     map::{MAX_IMAGE_FEATURE_BYTES, MAX_IMAGE_FEATURE_DIMENSION},
 };
 use image::{ImageEncoder, ImageReader, Limits};
+use std::hash::{Hash, Hasher};
+#[cfg(target_os = "android")]
+use std::path::PathBuf;
 use std::{io::Cursor, path::Path};
+
+#[derive(Clone)]
+pub enum FeatureImagePreview {
+    Loading,
+    Ready(TextureHandle),
+    Failed,
+}
+
+#[derive(Clone)]
+struct FeatureImageTextureCache {
+    receiver: Option<crossbeam_channel::Receiver<Result<ColorImage, String>>>,
+    texture: Option<TextureHandle>,
+    failed: bool,
+}
 
 const MAX_IMAGE_IMPORT_BYTES: u64 = 32 * 1024 * 1024;
 const MAX_IMAGE_FEATURE_DECODE_BYTES: u64 = 32 * 1024 * 1024;
@@ -34,23 +51,21 @@ pub fn choose_image() -> Result<Option<ImageFeature>, String> {
     }
 }
 
-pub fn poll_image_selection() -> Option<Result<Option<ImageFeature>, String>> {
-    #[cfg(target_os = "android")]
-    {
-        return felrax_core::platform::invite_io::poll_image_file_selection().map(|result| {
-            result.and_then(|path| {
-                if path == "cancelled" {
-                    return Ok(None);
-                }
-                import_path(Path::new(&path)).map(Some)
-            })
-        });
-    }
+#[cfg(target_os = "android")]
+pub fn poll_image_selection() -> Option<Result<Option<PathBuf>, String>> {
+    felrax_core::platform::invite_io::poll_image_file_selection().map(|result| {
+        result.and_then(|path| {
+            if path == "cancelled" {
+                return Ok(None);
+            }
+            Ok(Some(PathBuf::from(path)))
+        })
+    })
+}
 
-    #[cfg(not(target_os = "android"))]
-    {
-        None
-    }
+#[cfg(target_os = "android")]
+pub fn import_selected_image(path: PathBuf) -> Result<ImageFeature, String> {
+    import_path(&path)
 }
 
 pub fn decode_feature_image(image: &ImageFeature) -> Result<ColorImage, String> {
@@ -78,10 +93,85 @@ pub fn decode_feature_image(image: &ImageFeature) -> Result<ColorImage, String> 
     if decoded.width() != image.width || decoded.height() != image.height {
         return Err("Image dimensions do not match the encoded image.".to_owned());
     }
+    felrax_core::map::cache_image_feature_rgba(image, decoded.as_raw())
+        .map_err(|_| "Could not prepare image for map display.".to_owned())?;
     Ok(ColorImage::from_rgba_unmultiplied(
         [image.width as usize, image.height as usize],
         decoded.as_raw(),
     ))
+}
+
+pub fn feature_image_preview(ui: &Ui, image: &ImageFeature) -> FeatureImagePreview {
+    #[cfg(target_arch = "wasm32")]
+    {
+        return match decode_feature_image(image) {
+            Ok(decoded) => FeatureImagePreview::Ready(ui.ctx().load_texture(
+                "feature_image_preview",
+                decoded,
+                TextureOptions::LINEAR,
+            )),
+            Err(_) => FeatureImagePreview::Failed,
+        };
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        image.image_data.hash(&mut hasher);
+        image.width.hash(&mut hasher);
+        image.height.hash(&mut hasher);
+        let cache_id = Id::new(("feature_image_preview", hasher.finish()));
+        let mut cache = ui
+            .ctx()
+            .data(|data| data.get_temp::<FeatureImageTextureCache>(cache_id));
+
+        if cache.is_none() {
+            let (sender, receiver) = crossbeam_channel::bounded(1);
+            let image = image.clone();
+            let spawn_result = std::thread::Builder::new()
+                .name("felrax-image-preview-decode".to_owned())
+                .spawn(move || {
+                    let _ = sender.send(decode_feature_image(&image));
+                });
+            cache = Some(FeatureImageTextureCache {
+                receiver: spawn_result.is_ok().then_some(receiver),
+                texture: None,
+                failed: spawn_result.is_err(),
+            });
+        }
+
+        let mut cache = cache.expect("image preview cache initialized");
+        if let Some(receiver) = cache.receiver.as_ref() {
+            match receiver.try_recv() {
+                Ok(Ok(decoded)) => {
+                    cache.texture = Some(ui.ctx().load_texture(
+                        "feature_image_preview",
+                        decoded,
+                        TextureOptions::LINEAR,
+                    ));
+                    cache.receiver = None;
+                }
+                Ok(Err(_)) | Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    cache.failed = true;
+                    cache.receiver = None;
+                }
+                Err(crossbeam_channel::TryRecvError::Empty) => {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(33));
+                }
+            }
+        }
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(cache_id, cache.clone()));
+
+        if let Some(texture) = cache.texture {
+            FeatureImagePreview::Ready(texture)
+        } else if cache.failed {
+            FeatureImagePreview::Failed
+        } else {
+            FeatureImagePreview::Loading
+        }
+    }
 }
 
 fn import_path(path: &Path) -> Result<ImageFeature, String> {
@@ -178,6 +268,11 @@ fn prepare_decoded_image(
                     image_data,
                     width,
                     height,
+                    captured_with_camera: false,
+                    show_on_map: false,
+                    display_size_points: 0,
+                    z_order: 0,
+                    display_width_m: 0.0,
                 });
             }
         }

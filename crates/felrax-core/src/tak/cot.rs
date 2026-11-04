@@ -1,6 +1,8 @@
 use crate::time;
 use crate::{
-    felrax_message::{Circle, Dot, Feature, MilGraphic, MilSymbol, Pli, Point, Rectangle, feature},
+    felrax_message::{
+        Circle, Dot, Drawing, Feature, MilSymbol, Pli, Point, Rectangle, drawing, feature,
+    },
     map::{MapObjectInfo, MapObjectPayload},
 };
 use thiserror::Error;
@@ -125,6 +127,17 @@ impl TakCotParser {
         let point = point.ok_or(TakCotError::MissingPoint)?;
         let geom = match shape {
             Some(TakShape::Circle(radius)) => feature::Geom::Circle(Circle { radius_m: radius }),
+            Some(TakShape::Ellipse {
+                width,
+                height,
+                rotation_degrees,
+            }) => feature::Geom::Drawing(Drawing {
+                kind: drawing::Kind::Ellipse as i32,
+                width_m: width,
+                height_m: height,
+                rotation_degrees,
+                points: Vec::new(),
+            }),
             Some(TakShape::Rectangle { width, height }) => feature::Geom::Rectangle(Rectangle {
                 width_m: width,
                 height_m: height,
@@ -138,10 +151,29 @@ impl TakCotParser {
                     height_m: height,
                 })
             }
-            Some(TakShape::Drawing(points)) if points.len() >= 2 => {
-                feature::Geom::Milgraphic(MilGraphic {
-                    sidc: event_type.clone(),
-                    control_points: points,
+            Some(TakShape::Drawing(mut points)) if points.len() >= 2 => {
+                let closes = points.len() >= 4
+                    && points
+                        .first()
+                        .zip(points.last())
+                        .is_some_and(|(first, last)| {
+                            (first.lat - last.lat).abs() < 1e-7
+                                && (first.lon - last.lon).abs() < 1e-7
+                        });
+                let kind = if closes {
+                    points.pop();
+                    drawing::Kind::Shape
+                } else if points.len() == 2 {
+                    drawing::Kind::Line
+                } else {
+                    drawing::Kind::Freehand
+                };
+                feature::Geom::Drawing(Drawing {
+                    kind: kind as i32,
+                    width_m: 0.0,
+                    height_m: 0.0,
+                    rotation_degrees: 0.0,
+                    points,
                 })
             }
             _ if explicit_sidc.is_some() || Self::is_milsymbol(&event_type, contact, track) => {
@@ -313,6 +345,49 @@ pub fn encode_feature(feature: &Feature, updated_at: u64) -> Option<String> {
             ));
             "u-d-c"
         }
+        feature::Geom::Drawing(drawing) => match drawing::Kind::try_from(drawing.kind).ok()? {
+            drawing::Kind::Ellipse => {
+                let major = drawing.width_m.abs() * 0.5;
+                let minor = drawing.height_m.abs() * 0.5;
+                if !major.is_finite()
+                    || major <= 0.0
+                    || !minor.is_finite()
+                    || minor <= 0.0
+                    || !drawing.rotation_degrees.is_finite()
+                {
+                    return None;
+                }
+                detail.push_str(&format!(
+                    "<shape><ellipse major='{major:.2}' minor='{minor:.2}' angle='{:.2}'/></shape>",
+                    drawing.rotation_degrees,
+                ));
+                "u-d-e"
+            }
+            drawing::Kind::Shape | drawing::Kind::Freehand | drawing::Kind::Line => {
+                if drawing.points.len() < 2 {
+                    return None;
+                }
+                let mut points = drawing.points.iter().collect::<Vec<_>>();
+                if drawing::Kind::try_from(drawing.kind).ok()? == drawing::Kind::Shape
+                    && points
+                        .first()
+                        .zip(points.last())
+                        .is_some_and(|(first, last)| {
+                            (first.lat - last.lat).abs() >= 1e-7
+                                || (first.lon - last.lon).abs() >= 1e-7
+                        })
+                {
+                    points.push(points[0]);
+                }
+                let links = points
+                    .into_iter()
+                    .map(|point| format!("<link point='{:.7},{:.7}'/>", point.lat, point.lon))
+                    .collect::<String>();
+                detail.push_str(&format!("<shape>{links}</shape>"));
+                "u-d-f"
+            }
+            drawing::Kind::Unspecified => return None,
+        },
         feature::Geom::Text(text) => {
             detail.push_str(&format!("<remarks>{}</remarks>", xml_escape(&text.value)));
             "u-d-p"
@@ -392,6 +467,16 @@ fn feature_position(feature: &Feature) -> Option<Point> {
                     lon: lon / count,
                 })
             }
+            feature::Geom::Drawing(drawing) if !drawing.points.is_empty() => {
+                let (lat, lon) = drawing.points.iter().fold((0.0, 0.0), |(lat, lon), point| {
+                    (lat + point.lat, lon + point.lon)
+                });
+                let count = drawing.points.len() as f64;
+                Some(Point {
+                    lat: lat / count,
+                    lon: lon / count,
+                })
+            }
             _ => None,
         })
 }
@@ -414,14 +499,22 @@ fn xml_escape(value: &str) -> String {
 #[derive(Debug)]
 enum TakShape {
     Circle(f64),
-    Rectangle { width: f64, height: f64 },
+    Ellipse {
+        width: f64,
+        height: f64,
+        rotation_degrees: f64,
+    },
+    Rectangle {
+        width: f64,
+        height: f64,
+    },
     Drawing(Vec<Point>),
 }
 
 impl TakShape {
     fn center(&self) -> Option<Point> {
         match self {
-            Self::Circle(_) | Self::Rectangle { .. } => None,
+            Self::Circle(_) | Self::Ellipse { .. } | Self::Rectangle { .. } => None,
             Self::Drawing(points) if !points.is_empty() => {
                 let (lat, lon) = points.iter().fold((0.0, 0.0), |(lat, lon), point| {
                     (lat + point.lat, lon + point.lon)
@@ -440,13 +533,31 @@ impl TakShape {
 impl TakCotParser {
     fn shape_from_xml(xml: &str) -> Option<TakShape> {
         let shape = Self::tag_contents(xml, "shape").unwrap_or(xml);
-        if let Some(tag) =
-            Self::start_tag(shape, "circle").or_else(|| Self::start_tag(shape, "ellipse"))
-        {
-            let radius = Self::attribute(tag, "radius")
-                .or_else(|| Self::attribute(tag, "major"))
-                .and_then(|value| value.parse::<f64>().ok())?;
+        if let Some(tag) = Self::start_tag(shape, "circle") {
+            let radius = Self::attribute(tag, "radius")?.parse::<f64>().ok()?;
             return (radius.is_finite() && radius > 0.0).then_some(TakShape::Circle(radius));
+        }
+        if let Some(tag) = Self::start_tag(shape, "ellipse") {
+            let major = Self::attribute(tag, "major")?.parse::<f64>().ok()?;
+            let minor = Self::attribute(tag, "minor")
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or(major);
+            let rotation_degrees = Self::attribute(tag, "angle")
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or(0.0);
+            if major.is_finite()
+                && major > 0.0
+                && minor.is_finite()
+                && minor > 0.0
+                && rotation_degrees.is_finite()
+            {
+                return Some(TakShape::Ellipse {
+                    width: major * 2.0,
+                    height: minor * 2.0,
+                    rotation_degrees,
+                });
+            }
+            return None;
         }
         if let Some(tag) = Self::start_tag(shape, "rectangle") {
             let width = Self::attribute(tag, "width")

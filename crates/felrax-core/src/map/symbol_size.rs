@@ -23,6 +23,26 @@ pub enum MapSymbolSize {
 }
 
 impl MapSymbolSize {
+    pub const IMAGE_DISPLAY_SIZE_METERS: [u32; 4] = [250, 500, 1_000, 5_000];
+
+    pub fn resolve_image_display_width_m(width_m: f64) -> f64 {
+        let legacy_size = match width_m {
+            10.0 => Some(Self::IMAGE_DISPLAY_SIZE_METERS[0] as f64),
+            25.0 => Some(Self::IMAGE_DISPLAY_SIZE_METERS[1] as f64),
+            50.0 => Some(Self::IMAGE_DISPLAY_SIZE_METERS[2] as f64),
+            100.0 => Some(Self::IMAGE_DISPLAY_SIZE_METERS[3] as f64),
+            _ => None,
+        };
+        if let Some(size) = legacy_size {
+            return size;
+        }
+        if width_m.is_finite() && width_m > 0.0 {
+            width_m.clamp(1.0, 100_000.0)
+        } else {
+            Self::IMAGE_DISPLAY_SIZE_METERS[1] as f64
+        }
+    }
+
     pub fn points(self) -> f32 {
         match self {
             Self::GpsMarker => 12.0,

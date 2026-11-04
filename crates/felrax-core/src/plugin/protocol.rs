@@ -630,6 +630,21 @@ pub enum PluginGeometry {
     Circle {
         radius_m: f64,
     },
+    Ellipse {
+        width_m: f64,
+        height_m: f64,
+        #[serde(default)]
+        rotation_degrees: f64,
+    },
+    Shape {
+        points: Vec<PluginPoint>,
+    },
+    Freehand {
+        points: Vec<PluginPoint>,
+    },
+    Line {
+        points: Vec<PluginPoint>,
+    },
     Text {
         value: String,
         size: u32,

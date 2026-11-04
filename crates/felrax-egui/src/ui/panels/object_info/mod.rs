@@ -16,8 +16,8 @@ use crate::ui::{
 use crate::ui_runtime::UiRuntime;
 use eframe::egui::{
     Align, Align2, Button, Color32, FontFamily, FontId, Frame, Id, Key, Label, Layout, Margin,
-    Modal, Modifiers, Rect, RichText, Sense, Stroke, TextureHandle, TextureOptions, Ui, UiBuilder,
-    Vec2, pos2, vec2,
+    Modal, Modifiers, Rect, RichText, Sense, Stroke, TextureHandle, Ui, UiBuilder, Vec2, pos2,
+    vec2,
 };
 use felrax_core::felrax_message::ImageFeature;
 use felrax_core::group::GroupId;
@@ -28,18 +28,9 @@ use felrax_core::{
     time::{format_device_last_report, format_timestamp_local},
 };
 
-struct ImageTextureCache {
-    uid: String,
-    image_data: Vec<u8>,
-    width: u32,
-    height: u32,
-    texture: Result<TextureHandle, String>,
-}
-
 pub struct ObjectInfoPanel {
     menu_state: UiStateHandle,
     active_uid: Option<String>,
-    image_texture_cache: Option<ImageTextureCache>,
     fullscreen_image_uid: Option<String>,
 }
 
@@ -48,7 +39,6 @@ impl ObjectInfoPanel {
         Self {
             menu_state,
             active_uid: None,
-            image_texture_cache: None,
             fullscreen_image_uid: None,
         }
     }
@@ -79,7 +69,6 @@ impl ObjectInfoPanel {
     pub fn show(&mut self, ui: &mut Ui, runtime: &UiRuntime) {
         if !self.menu_state.read().is_open(Panel::ObjectInfo) {
             self.fullscreen_image_uid = None;
-            self.image_texture_cache = None;
             return;
         }
 
@@ -131,10 +120,10 @@ impl ObjectInfoPanel {
             _ => None,
         });
         if image.is_none() {
-            self.image_texture_cache = None;
             self.fullscreen_image_uid = None;
         }
-        let image_texture = image.map(|image| self.image_texture(ui, &uid, image));
+        let image_preview =
+            image.map(|image| crate::ui::platform::images::feature_image_preview(ui, image));
         let mut open_fullscreen = false;
 
         let response = PanelShell::new("object_info_panel")
@@ -143,8 +132,8 @@ impl ObjectInfoPanel {
             .icon(UiIcon::Info)
             .show(ui, |ui, theme| match info.as_ref() {
                 Some(info) => {
-                    if let (Some(image), Some(texture)) = (image, image_texture.as_ref()) {
-                        open_fullscreen |= show_image_card(ui, image, texture, theme);
+                    if let (Some(image), Some(preview)) = (image, image_preview.as_ref()) {
+                        open_fullscreen |= show_image_card(ui, image, preview, theme);
                     }
                     show_object_info(
                         ui,
@@ -170,46 +159,19 @@ impl ObjectInfoPanel {
             self.fullscreen_image_uid = Some(uid.clone());
         }
         if self.fullscreen_image_uid.as_deref() == Some(uid.as_str()) {
-            if let Some(Ok(texture)) = image_texture.as_ref() {
-                self.show_fullscreen_image(ui, texture);
-            } else {
-                self.fullscreen_image_uid = None;
+            match image_preview.as_ref() {
+                Some(crate::ui::platform::images::FeatureImagePreview::Ready(texture)) => {
+                    self.show_fullscreen_image(ui, texture);
+                }
+                Some(crate::ui::platform::images::FeatureImagePreview::Loading) => {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(33));
+                }
+                Some(crate::ui::platform::images::FeatureImagePreview::Failed) | None => {
+                    self.fullscreen_image_uid = None;
+                }
             }
         }
-    }
-
-    fn image_texture(
-        &mut self,
-        ui: &Ui,
-        uid: &str,
-        image: &ImageFeature,
-    ) -> Result<TextureHandle, String> {
-        let cache_matches = self.image_texture_cache.as_ref().is_some_and(|cache| {
-            cache.uid == uid
-                && cache.image_data == image.image_data
-                && cache.width == image.width
-                && cache.height == image.height
-        });
-        if !cache_matches {
-            let texture = crate::ui::platform::images::decode_feature_image(image).map(|decoded| {
-                ui.ctx().load_texture(
-                    format!("image_feature:{uid}"),
-                    decoded,
-                    TextureOptions::LINEAR,
-                )
-            });
-            self.image_texture_cache = Some(ImageTextureCache {
-                uid: uid.to_owned(),
-                image_data: image.image_data.clone(),
-                width: image.width,
-                height: image.height,
-                texture,
-            });
-        }
-        self.image_texture_cache
-            .as_ref()
-            .map(|cache| cache.texture.clone())
-            .unwrap_or_else(|| Err("Image preview is unavailable.".to_owned()))
     }
 
     fn show_fullscreen_image(&mut self, ui: &mut Ui, texture: &TextureHandle) {
@@ -259,7 +221,7 @@ impl ObjectInfoPanel {
 fn show_image_card(
     ui: &mut Ui,
     image: &ImageFeature,
-    texture: &Result<TextureHandle, String>,
+    preview: &crate::ui::platform::images::FeatureImagePreview,
     theme: UiTheme,
 ) -> bool {
     let mut open_fullscreen = false;
@@ -284,18 +246,28 @@ fn show_image_card(
                     ButtonVariant::Secondary,
                     ButtonContent::IconLeading(UiIcon::Image),
                     ButtonSize::Compact,
-                    texture.is_ok(),
+                    matches!(
+                        preview,
+                        crate::ui::platform::images::FeatureImagePreview::Ready(_)
+                    ),
                 );
             });
         });
-        match texture {
-            Ok(texture) => {
+        match preview {
+            crate::ui::platform::images::FeatureImagePreview::Ready(texture) => {
                 ui.add_space(8.0);
                 let width = ui.available_width();
                 ComponentMedia::texture(ui, texture, TextureFit::contain(vec2(width, 280.0)));
             }
-            Err(error) => {
-                ui.label(RichText::new(error).color(theme.danger));
+            crate::ui::platform::images::FeatureImagePreview::Loading => {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.add(eframe::egui::Spinner::new());
+                    ui.label(RichText::new("Loading image…").color(theme.text_muted));
+                });
+            }
+            crate::ui::platform::images::FeatureImagePreview::Failed => {
+                ui.label(RichText::new("Image preview is unavailable.").color(theme.danger));
             }
         }
     });

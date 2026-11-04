@@ -484,6 +484,15 @@ pub(super) fn object_kind(info: &MapObjectInfo) -> &'static str {
             Some(Geom::Milgraphic(_)) => "Military graphic",
             Some(Geom::Rectangle(_)) => "Rectangle",
             Some(Geom::Circle(_)) => "Circle",
+            Some(Geom::Drawing(drawing)) => {
+                match felrax_core::felrax_message::drawing::Kind::try_from(drawing.kind).ok() {
+                    Some(felrax_core::felrax_message::drawing::Kind::Ellipse) => "Ellipse",
+                    Some(felrax_core::felrax_message::drawing::Kind::Shape) => "Shape",
+                    Some(felrax_core::felrax_message::drawing::Kind::Freehand) => "Freehand",
+                    Some(felrax_core::felrax_message::drawing::Kind::Line) => "Line",
+                    _ => "Drawing",
+                }
+            }
             Some(Geom::Text(_)) => "Text",
             None => "Feature",
         },
@@ -509,7 +518,7 @@ pub(super) fn is_drawing(info: &MapObjectInfo) -> bool {
     matches!(
         &info.payload,
         MapObjectPayload::Feature(feature)
-            if matches!(feature.geom.as_ref(), Some(Geom::Rectangle(_)) | Some(Geom::Circle(_)) | Some(Geom::Milgraphic(_)))
+            if matches!(feature.geom.as_ref(), Some(Geom::Rectangle(_)) | Some(Geom::Circle(_)) | Some(Geom::Drawing(_)) | Some(Geom::Milgraphic(_)))
     )
 }
 

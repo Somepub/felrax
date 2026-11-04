@@ -4,7 +4,8 @@ use crate::ui_profile::{
     embedded_map_render_scale, map_drawing_stroke_scale, map_render_target_scale,
 };
 #[cfg(feature = "milgraphics")]
-use galileo::render::{LineCap, LinePaint, PolygonPaint};
+use galileo::render::PolygonPaint;
+use galileo::render::{ImagePaint, LineCap, LinePaint};
 use galileo::{
     Color,
     decoded_image::DecodedImage,
@@ -30,6 +31,7 @@ use std::sync::Arc;
 pub enum LayerType {
     Draw,
     Marker,
+    BackgroundImage,
 }
 
 #[derive(Clone, Debug)]
@@ -45,6 +47,11 @@ pub enum ShapeStyle {
         stroke_width_points: f64,
     },
 
+    Line {
+        color: Color,
+        stroke_width_points: f64,
+    },
+
     ScreenCircle {
         fill_rgba: [u8; 4],
         radius_px: f32,
@@ -56,6 +63,11 @@ pub enum ShapeStyle {
         image: Arc<DecodedImage>,
         anchor: Vector2<f32>,
         size_px: Size<u32>,
+    },
+
+    WorldImage {
+        image: Arc<DecodedImage>,
+        vertices: [Point2; 4],
     },
 
     PhosphorIcon {
@@ -124,6 +136,26 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                 sym.render(feature, geometry, min_resolution, bundle);
             }
 
+            ShapeStyle::Line {
+                color,
+                stroke_width_points,
+            } => {
+                let Geom::Contour(contour) = geometry else {
+                    return;
+                };
+                bundle.add_line(
+                    contour,
+                    &LinePaint {
+                        color: *color,
+                        width: *stroke_width_points * stroke_render_scale as f64,
+                        offset: 0.0,
+                        line_cap: LineCap::Round,
+                        dasharray: None,
+                    },
+                    min_resolution,
+                );
+            }
+
             ShapeStyle::ScreenCircle {
                 fill_rgba,
                 radius_px,
@@ -161,6 +193,10 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                         size: Some(*size_px),
                     },
                 );
+            }
+
+            ShapeStyle::WorldImage { image, vertices } => {
+                bundle.add_image(image.clone(), *vertices, ImagePaint { opacity: 255 });
             }
 
             ShapeStyle::PhosphorIcon {
