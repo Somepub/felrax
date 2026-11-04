@@ -50,6 +50,27 @@ felrax build android --debug --all
 felrax build desktop --debug
 felrax build desktop --release
 felrax build desktop --release --webview
+felrax build desktop-products
+felrax build desktop-products --windows
+felrax build desktop-products --linux
+```
+
+Build the native desktop product directly:
+
+```shell
+cargo build --locked --release -p felrax-desktop
+```
+
+Release packages are built by `.github/workflows/desktop-products.yml` from a `v*` tag:
+
+- Windows: `felrax-<version>-windows-x86_64-installer.exe`
+- Linux: `.deb`, `.rpm`, and `.tar.gz` for `x86_64`
+
+On Linux, the tarball is suitable for Arch and other distributions. A Linux desktop session with D-Bus is required for the tray icon. The desktop app stays in the system tray when its window is closed; use `Open Felrax` or `Exit Felrax` from the tray menu.
+
+`felrax build desktop-products` builds every product format for the current operating system by default. Use `--windows` or `--linux` to select a platform explicitly. Windows packaging requires Inno Setup; Linux packaging requires `dpkg-deb`, `rpmbuild`, and `bash`.
+
+```shell
 felrax version show
 felrax version check
 felrax version set 1.0.0 --dry-run

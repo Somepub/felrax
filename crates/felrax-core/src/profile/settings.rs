@@ -31,12 +31,14 @@ impl TakServerProtocol {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TakServer {
     pub id: String,
     pub name: String,
     pub host: String,
     pub port: u16,
+    #[serde(default = "default_tak_api_port")]
+    pub api_port: u16,
     #[serde(default)]
     pub protocol: TakServerProtocol,
     #[serde(default)]
@@ -49,6 +51,131 @@ pub struct TakServer {
     pub certificate_package: Option<Vec<u8>>,
     #[serde(default)]
     pub certificate_package_name: Option<String>,
+    #[serde(default)]
+    pub verify_name: Option<String>,
+    #[serde(default)]
+    pub client_certificate_pem: Option<String>,
+    #[serde(default)]
+    pub client_private_key_pem: Option<String>,
+    #[serde(default)]
+    pub ca_certificate_pem: Option<String>,
+    #[serde(default)]
+    pub tak_callsign: Option<String>,
+}
+
+impl std::fmt::Debug for TakServer {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("TakServer")
+            .field("id", &self.id)
+            .field("name", &self.name)
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("api_port", &self.api_port)
+            .field("protocol", &self.protocol)
+            .field("enabled", &self.enabled)
+            .field("send_to_tak", &self.send_to_tak)
+            .field("receive_from_tak", &self.receive_from_tak)
+            .field("certificate_package_name", &self.certificate_package_name)
+            .field(
+                "has_legacy_certificate_package",
+                &self.certificate_package.is_some(),
+            )
+            .field("verify_name", &self.verify_name)
+            .field(
+                "has_client_certificate",
+                &self.client_certificate_pem.is_some(),
+            )
+            .field(
+                "has_client_private_key",
+                &self.client_private_key_pem.is_some(),
+            )
+            .field("has_ca_certificate", &self.ca_certificate_pem.is_some())
+            .field("tak_callsign", &self.tak_callsign)
+            .finish()
+    }
+}
+
+fn default_tak_api_port() -> u16 {
+    8443
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakServerGroup {
+    pub name: String,
+    pub inbound: bool,
+    pub outbound: bool,
+    pub active_inbound: bool,
+    pub active_outbound: bool,
+    pub active: bool,
+    pub distinguished_name: Option<String>,
+    pub created: Option<String>,
+    pub group_type: Option<String>,
+    pub bitpos: Option<i32>,
+    pub description: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TakServerGroupStatus {
+    pub checked: bool,
+    pub groups: Vec<TakServerGroup>,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum TakServerConnectionState {
+    #[default]
+    Disabled,
+    Connecting,
+    Connected,
+    Reconnecting,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakServerContact {
+    pub uid: String,
+    pub callsign: String,
+    pub last_status: Option<String>,
+    pub last_event_time: Option<String>,
+    pub platform: Option<String>,
+    pub version: Option<String>,
+    pub device_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakServerMission {
+    pub name: String,
+    pub description: Option<String>,
+    pub guid: Option<String>,
+    pub last_edited: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakServerMissionContent {
+    pub name: String,
+    pub hash: String,
+    pub size: Option<u64>,
+    pub mime_type: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TakServerStatus {
+    pub connection: TakServerConnectionState,
+    pub last_error: Option<String>,
+    pub connected_at: Option<u64>,
+    pub last_received_at: Option<u64>,
+    pub last_sent_at: Option<u64>,
+    pub pending_outbound: usize,
+    pub dropped_outbound: u64,
+    pub groups: TakServerGroupStatus,
+    pub contacts_checked: bool,
+    pub contacts: Vec<TakServerContact>,
+    pub contacts_error: Option<String>,
+    pub missions_checked: bool,
+    pub missions: Vec<TakServerMission>,
+    pub missions_error: Option<String>,
+    pub mission_contents: std::collections::BTreeMap<String, Vec<TakServerMissionContent>>,
+    pub package_directory: Option<String>,
 }
 
 impl TakServer {
@@ -124,6 +251,34 @@ impl FelraxServer {
 pub enum MapTilePreference {
     Online(String),
     Local(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LocalTileFormat {
+    Mbtiles,
+    Pmtiles,
+    Directory,
+}
+
+impl LocalTileFormat {
+    pub const ALL: [Self; 3] = [Self::Mbtiles, Self::Pmtiles, Self::Directory];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Mbtiles => "MBTiles",
+            Self::Pmtiles => "PMTiles",
+            Self::Directory => "XYZ Directory",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalTileSource {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub format: LocalTileFormat,
+    pub size_mb: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
@@ -478,6 +633,13 @@ impl CoordinateFormat {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
+    /// Whether the first-launch guide invitation has already been answered.
+    ///
+    /// This lives in the profile so the choice follows the user's encrypted
+    /// profile on desktop, Android, and the web client.
+    #[serde(default)]
+    pub guide_tour_seen: bool,
+
     #[serde(default = "default_location_enabled")]
     pub location_enabled: bool,
 
@@ -564,6 +726,9 @@ pub struct Settings {
     pub active_map_tile: Option<MapTilePreference>,
 
     #[serde(default)]
+    pub local_tile_sources: Vec<LocalTileSource>,
+
+    #[serde(default)]
     pub tak_servers: Vec<TakServer>,
 
     #[serde(default)]
@@ -587,6 +752,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            guide_tour_seen: false,
             location_enabled: true,
             location_mode: LocationMode::default(),
             manual_location_device_override: true,
@@ -616,6 +782,7 @@ impl Default for Settings {
             notifications: NotificationSettings::default(),
             confirm_map_object_delete: true,
             active_map_tile: None,
+            local_tile_sources: Vec::new(),
             tak_servers: Vec::new(),
             felrax_servers: vec![FelraxServer::public_default()],
             tile_cache_limit: TileCacheLimit::default(),

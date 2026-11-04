@@ -3,6 +3,13 @@ mod ui;
 mod ui_runtime;
 mod util;
 
+#[cfg(all(
+    feature = "desktop-tray",
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
+))]
+mod desktop_tray;
+
 pub use crate::ui::{FelraxUi, UiState, UiStateHandle};
 pub use crate::ui::{
     KeyboardHost, KeyboardState, clear_keyboard_host, install_keyboard_host,

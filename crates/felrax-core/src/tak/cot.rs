@@ -11,6 +11,20 @@ use thiserror::Error;
 pub enum TakCotObject {
     Upsert(MapObjectInfo),
     Remove(String),
+    Chat(TakCotChat),
+    Ignore,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakCotChat {
+    pub sender_uid: String,
+    pub sender_callsign: String,
+    pub recipient_uid: Option<String>,
+    pub chatroom: Option<String>,
+    pub group_uid: Option<String>,
+    pub message_uid: String,
+    pub text: String,
+    pub timestamp: u64,
 }
 
 #[derive(Debug, Error)]
@@ -58,8 +72,20 @@ impl TakCotParser {
         let uid = Self::attribute(event_tag, "uid").ok_or(TakCotError::MissingUid)?;
         let object_id = format!("tak:{uid}");
         let event_type = Self::attribute(event_tag, "type").unwrap_or_default();
+        if event_type.starts_with("t-x-takp-")
+            || matches!(event_type.as_str(), "b-t-f-d" | "b-t-f-r")
+            || Self::start_tag(xml, "__chatreceipt").is_some()
+        {
+            return Ok(TakCotObject::Ignore);
+        }
+        if event_type == "b-t-f" || Self::start_tag(xml, "__chat").is_some() {
+            return Self::parse_chat(xml, &uid, timestamp_from_event(event_tag, received_at));
+        }
         if Self::is_delete_event(&event_type) {
-            return Ok(TakCotObject::Remove(object_id));
+            let target_uid = Self::start_tag(xml, "link")
+                .and_then(|tag| Self::attribute(tag, "uid"))
+                .unwrap_or(uid);
+            return Ok(TakCotObject::Remove(format!("tak:{target_uid}")));
         }
 
         let timestamp = Self::attribute(event_tag, "time")
@@ -194,6 +220,66 @@ impl TakCotParser {
     fn is_rectangle_type(event_type: &str) -> bool {
         event_type.eq_ignore_ascii_case("u-d-r") || event_type.ends_with("-d-r")
     }
+
+    fn parse_chat(xml: &str, event_uid: &str, timestamp: u64) -> Result<TakCotObject, TakCotError> {
+        let chat_tag = Self::start_tag(xml, "__chat").ok_or(TakCotError::InvalidXml)?;
+        let remarks_tag = Self::start_tag(xml, "remarks");
+        let remarks = Self::tag_contents(xml, "remarks").unwrap_or_default();
+        let sender_uid = Self::start_tag(xml, "link")
+            .and_then(|tag| Self::attribute(tag, "uid"))
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                remarks_tag
+                    .and_then(|tag| Self::attribute(tag, "source"))
+                    .filter(|value| !value.trim().is_empty())
+                    .map(|source| {
+                        ["BAO.F.ATAK.", "BAO.F.WinTAK.", "BAO.F.iTAK."]
+                            .iter()
+                            .find_map(|prefix| source.strip_prefix(prefix))
+                            .unwrap_or(&source)
+                            .to_owned()
+                    })
+            })
+            .or_else(|| {
+                event_uid
+                    .strip_prefix("GeoChat.")
+                    .and_then(|value| value.split_once('.'))
+                    .map(|(sender, _)| sender.to_owned())
+            })
+            .ok_or(TakCotError::MissingUid)?;
+        let message_uid = Self::attribute(chat_tag, "messageId")
+            .or_else(|| Self::attribute(chat_tag, "id"))
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| event_uid.to_owned());
+        let sender_callsign = Self::attribute(chat_tag, "senderCallsign")
+            .filter(|value| !value.trim().is_empty())
+            .unwrap_or_else(|| sender_uid.clone());
+        let recipient_uid = remarks_tag
+            .and_then(|tag| Self::attribute(tag, "to"))
+            .filter(|value| !value.trim().is_empty());
+        let chatroom =
+            Self::attribute(chat_tag, "chatroom").filter(|value| !value.trim().is_empty());
+        let group_uid = Self::start_tag(xml, "chatgrp")
+            .and_then(|tag| Self::attribute(tag, "uid1"))
+            .filter(|value| !value.trim().is_empty());
+        Ok(TakCotObject::Chat(TakCotChat {
+            sender_uid,
+            sender_callsign,
+            recipient_uid,
+            chatroom,
+            group_uid,
+            message_uid,
+            text: Self::decode_entities(remarks.trim()),
+            timestamp,
+        }))
+    }
+}
+
+fn timestamp_from_event(event_tag: &str, received_at: u64) -> u64 {
+    TakCotParser::attribute(event_tag, "time")
+        .and_then(|value| chrono::DateTime::parse_from_rfc3339(&value).ok())
+        .map(|value| value.timestamp().max(0) as u64)
+        .unwrap_or(received_at)
 }
 
 pub fn encode_map_object(info: &MapObjectInfo) -> Option<String> {
@@ -216,11 +302,22 @@ pub fn encode_pli(pli: &Pli) -> Option<String> {
     let point = pli.pos.as_ref()?;
     let timestamp = cot_timestamp(pli.ts);
     let stale = cot_timestamp(pli.ts.saturating_add(40));
+    let accuracy = pli
+        .accuracy_m
+        .filter(|accuracy| accuracy.is_finite() && *accuracy > 0.0)
+        .unwrap_or(9_999_999.0);
+    let speed = pli
+        .speed_mps
+        .filter(|speed| speed.is_finite() && *speed >= 0.0)
+        .unwrap_or(0.0);
     Some(format!(
-        "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='{}' type='a-f-G-U-C' time='{timestamp}' start='{timestamp}' stale='{stale}' how='m-g'><point lat='{:.7}' lon='{:.7}' hae='0' ce='9999999' le='9999999'/><detail><contact callsign='{}'/><track course='0' speed='0'/></detail></event>",
+        "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='{}' type='a-f-G-U-C' time='{timestamp}' start='{timestamp}' stale='{stale}' how='m-g'><point lat='{:.7}' lon='{:.7}' hae='0' ce='{accuracy:.1}' le='{accuracy:.1}'/><detail><contact callsign='{}' endpoint='*:-1:stcp'/><track course='0' speed='{speed:.2}'/><precisionlocation altsrc='{}'/><takv device='Felrax' platform='Felrax' os='Unknown' version='{}'/><uid Droid='{}'/></detail></event>",
         xml_escape(&pli.uid),
         point.lat,
         point.lon,
+        xml_escape(&pli.callsign),
+        xml_escape(&pli.provider),
+        env!("CARGO_PKG_VERSION"),
         xml_escape(&pli.callsign),
     ))
 }

@@ -342,7 +342,7 @@ fn location_source(
         match (provider, state) {
             (LocationProviderKind::AndroidGps, _) => "GNSS",
             (LocationProviderKind::AndroidNetwork, _) => "NETWORK",
-            (LocationProviderKind::WindowsLocation, _) => "WINDOWS",
+            (LocationProviderKind::WindowsLocation, _) => "WINDOWS API",
             (LocationProviderKind::LinuxGpsd, _) => "GPSD",
             (LocationProviderKind::LinuxLocationApi | LocationProviderKind::NetworkLocation, _) => {
                 "NETWORK"
@@ -350,6 +350,7 @@ fn location_source(
             (LocationProviderKind::SerialGps, _) => "SERIAL",
             (LocationProviderKind::Nmea, _) => "NMEA",
             (LocationProviderKind::Browser, _) => "WEB",
+            (LocationProviderKind::External, _) => "EXTERNAL",
             (LocationProviderKind::Unknown, LocationFixState::Searching) => "WAIT",
             (LocationProviderKind::Unknown, _) => "UNKNOWN",
         }
@@ -370,6 +371,7 @@ fn location_source(
             LocationProviderKind::SerialGps => Color32::from_rgb(250, 204, 21),
             LocationProviderKind::Nmea => Color32::from_rgb(251, 146, 60),
             LocationProviderKind::Browser => Color32::from_rgb(45, 212, 191),
+            LocationProviderKind::External => Color32::from_rgb(192, 132, 252),
             LocationProviderKind::Unknown => match state {
                 LocationFixState::Searching => Color32::from_rgb(251, 191, 36),
                 LocationFixState::Fix => Color32::from_rgb(74, 222, 128),

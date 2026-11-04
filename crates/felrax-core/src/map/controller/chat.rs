@@ -28,6 +28,14 @@ pub enum ChatInput {
         from_uid: String,
         message: ChatMessage,
     },
+    ReceiveTakMessage {
+        sender_uid: String,
+        sender_name: String,
+        recipient_uid: Option<String>,
+        chatroom: Option<String>,
+        group_uid: Option<String>,
+        message: ChatMessage,
+    },
     MarkRead {
         uid: String,
     },
