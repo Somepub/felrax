@@ -25,7 +25,7 @@ impl CodexPanel {
             theme,
             1,
             "Open Groups > Add",
-            "Enter a name. Devices visible nearby appear in the list. Select the devices you want to invite, then create the group.",
+            "Enter a name. Devices connected to the same server or network plugin will appear in the list. Select the devices you want to invite, then create the group.",
         );
         step(
             ui,
@@ -39,7 +39,7 @@ impl CodexPanel {
             theme,
             3,
             "Choose sharing",
-            "In the group list, turn Location on only for groups that should receive your PLI. Default group preselects a destination in the object send dialog. Press Send when you are ready.",
+            "In the group list, turn Location on only for groups that should receive your PLI. Default group preselects a destination in the object send dialog.",
         );
         heading(ui, theme, "What the controls mean");
         bullet(

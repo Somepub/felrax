@@ -2,11 +2,43 @@ use super::*;
 
 impl CodexPanel {
     pub(super) fn show_plugins(&self, ui: &mut Ui, theme: UiTheme) {
+        #[cfg(target_os = "android")]
         callout(
             ui,
             theme,
-            "GETTING A PLUGIN",
-            "Ask your team which plugins are available and how to install them. Installed plugins appear in More > Plugins.",
+            "Install a plugin",
+            "Install the plugin's .apk, then open More > Plugins and switch it on.",
+        );
+        #[cfg(all(not(target_arch = "wasm32"), target_os = "windows"))]
+        callout(
+            ui,
+            theme,
+            "Install a plugin",
+            "Run the plugin's .exe installer, then open More > Plugins and switch it on.",
+        );
+        #[cfg(all(not(target_arch = "wasm32"), target_os = "linux"))]
+        callout(
+            ui,
+            theme,
+            "Install a plugin",
+            "Install the plugin's .deb or .rpm package, then open More > Plugins and switch it on.",
+        );
+        #[cfg(all(
+            not(target_arch = "wasm32"),
+            not(any(target_os = "android", target_os = "windows", target_os = "linux"))
+        ))]
+        callout(
+            ui,
+            theme,
+            "Install a plugin",
+            "Install the plugin for your system, then open More > Plugins and switch it on.",
+        );
+        #[cfg(target_arch = "wasm32")]
+        callout(
+            ui,
+            theme,
+            "Use a plugin",
+            "Turn on available plugins in More > Plugins.",
         );
         heading(ui, theme, "Use a plugin");
         step(
@@ -14,7 +46,7 @@ impl CodexPanel {
             theme,
             1,
             "Open More > Plugins",
-            "Plugins provided for your device appear in this list. If it is empty, ask your organization whether it provides any plugins.",
+            "Installed plugins appear in this list.",
         );
         step(
             ui,
@@ -30,12 +62,17 @@ impl CodexPanel {
             "Check that it is connected",
             "The status appears below the plugin name. If it does not connect, turn it off and on once. If the problem continues, contact the plugin provider or your support team.",
         );
+        let uninstall_instructions = if cfg!(target_os = "android") {
+            "Use the switch to stop using a plugin. To remove it, select its trash button, then confirm in the system prompt."
+        } else {
+            "Use the switch to stop using a plugin. To remove it, select its trash button and confirm."
+        };
         step(
             ui,
             theme,
             4,
             "Turn it off or remove it",
-            "Use the switch to stop using a plugin. To remove an installed plugin, select its trash button and confirm. Android will ask you to finish removing it in the system prompt.",
+            uninstall_instructions,
         );
         codex_link(
             ui,

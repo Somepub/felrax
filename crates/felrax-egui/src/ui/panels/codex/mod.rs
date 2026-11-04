@@ -45,12 +45,12 @@ impl CodexTopic {
         Self::Overview,
         Self::FelraxServer,
         Self::TakServer,
+        Self::Plugins,
         Self::Groups,
         Self::Location,
         Self::Markers,
         Self::OfflineMaps,
         Self::TrackHistory,
-        Self::Plugins,
         Self::Settings,
         Self::Video,
     ];
@@ -62,7 +62,7 @@ impl CodexTopic {
             Self::TakServer => "TAK server",
             Self::Groups => "Groups",
             Self::Location => "Location and PLI",
-            Self::Markers => "Markers and images",
+            Self::Markers => "Markers, drawings and images",
             Self::OfflineMaps => "Tiles",
             Self::TrackHistory => "Track history",
             Self::Plugins => "Plugins",
@@ -78,7 +78,9 @@ impl CodexTopic {
             Self::TakServer => "Import your certificate, connect, and select TAK channels.",
             Self::Groups => "Create a group and choose who receives updates.",
             Self::Location => "Choose a position source and set the update interval.",
-            Self::Markers => "Place map objects and share them with a group.",
+            Self::Markers => {
+                "Add points, photos, or drawings to the map and choose who receives them."
+            }
             Self::OfflineMaps => "Choose a public map or add a local map file.",
             Self::TrackHistory => "Review server history of reported positions.",
             Self::Plugins => "Enable an add-on, check whether it is connected, or remove it.",

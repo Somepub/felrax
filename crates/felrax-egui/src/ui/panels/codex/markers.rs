@@ -23,27 +23,41 @@ impl CodexPanel {
         bullet(
             ui,
             theme,
-            "Point types: Dot, Text, Image, MilSymbol, and Phosphor icon. Style options include labels, size, and color where applicable.",
+            "Points and images: Add a Dot, Text, MilSymbol, icon, or photo. Available options include labels, size, and color.",
         );
         bullet(
             ui,
             theme,
-            "Drawings: Circle and Rectangle. In builds with tactical graphics, choose point, line, or area symbols and add their required map points.",
+            "Drawings: Rectangle, Circle, Ellipse, Shape, Freehand, and Line. Builds with tactical graphics also include tactical lines and areas.",
         );
-        heading(ui, theme, "Add a point, image, or shape");
+        heading(ui, theme, "Add a point, image, or drawing");
         step(
             ui,
             theme,
             1,
-            "Open Add to Map",
-            "Choose a type and set its label, symbol, color, or image before placement.",
+            "Choose what to add",
+            "Open Add to Map. Choose Points for a marker or photo, or Drawing for one of the six drawing tools. Set its style before placing it.",
         );
-        step(
+        let drawing_placement = if cfg!(target_os = "android") {
+            "For a point or photo, tap the map once. For Rectangle, Circle, Ellipse, or Line, tap two places. For Shape, add at least three points, then double-tap to finish. For Freehand, drag across the map."
+        } else {
+            "For a point or photo, click the map once. For Rectangle, Circle, Ellipse, or Line, click two places. For Shape, add at least three points, then double-click to finish. For Freehand, drag across the map."
+        };
+        let open_object_info = if cfg!(target_os = "android") {
+            "Open Map Objects, expand Markers or Drawings, and select an item to focus the map. Tap its symbol and choose Info in the radial menu to see its details."
+        } else {
+            "Open Map Objects, expand Markers or Drawings, and select an item to focus the map. Click its symbol and choose Info in the radial menu to see its details."
+        };
+        step(ui, theme, 2, "Draw it on the map", drawing_placement);
+        bullet(
             ui,
             theme,
-            2,
-            "Place it",
-            "Click or tap the map. A line or tactical graphic may need more than one point. The red bar shows your progress and lets you cancel.",
+            "Drawings can use a color and outline width. Rectangle, Circle, Ellipse, and Shape can also have a fill.",
+        );
+        bullet(
+            ui,
+            theme,
+            "The red bar shows placement progress and lets you cancel.",
         );
         step(
             ui,
@@ -52,34 +66,7 @@ impl CodexPanel {
             "Choose recipients",
             "Select Send to group, choose one or more enabled groups, then press Send. Use Keep internal to save without sending.",
         );
-        step(
-            ui,
-            theme,
-            4,
-            "Find it again",
-            "Open Map Objects, expand Markers or Drawings, and select the item to focus the map. Tap or click its symbol and choose Info in the radial menu to open Object information.",
-        );
-        heading(ui, theme, "Attach a still image");
-        bullet(
-            ui,
-            theme,
-            "Choose Image, then Take photo or Choose image. Confirm the preview/title, place it on the map, and send it through the group picker like other objects.",
-        );
-        bullet(
-            ui,
-            theme,
-            "A photo is a map object, not a live stream. Use Camera Feed > Stream for live video.",
-        );
-        bullet(
-            ui,
-            theme,
-            "Map Objects visibility only hides objects on your map. Deleting an object you own can also remove it from shared groups. Check the confirmation before deleting.",
-        );
-        bullet(
-            ui,
-            theme,
-            "On the map, use Send to share your feature with another group. Your own point markers also offer Edit and Move. You can also move your photos. Already-sent groups are disabled.",
-        );
+        step(ui, theme, 4, "Find it again", open_object_info);
         codex_link(
             ui,
             theme,
