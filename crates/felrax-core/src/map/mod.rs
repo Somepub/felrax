@@ -22,7 +22,7 @@ pub use controller::{
     GpsReceiver, GroupApplicationReceiver, InputEvent, InputReceiver, InteractionInput,
     MaintenanceInput, MapController,
 };
-pub use feature::{MAX_IMAGE_FEATURE_BYTES, MAX_IMAGE_FEATURE_DIMENSION};
+pub use feature::{MAX_IMAGE_FEATURE_BYTES, MAX_IMAGE_FEATURE_DIMENSION, cache_image_feature_rgba};
 pub use focus::{MapFocusViewport, focus_map_object, focus_map_position, map_focus_screen_center};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 pub use handler::{
@@ -79,6 +79,36 @@ pub fn lat_lon_to_web_mercator(lat: f64, lon: f64) -> Point2 {
         R * lon.to_radians(),
         R * (std::f64::consts::FRAC_PI_4 + latitude / 2.0).tan().ln(),
     )
+}
+
+pub fn resolve_image_display_width_m(width_m: f64) -> f64 {
+    MapSymbolSize::resolve_image_display_width_m(width_m)
+}
+
+pub fn image_world_corners(
+    lat: f64,
+    lon: f64,
+    width_m: f64,
+    image_width: u32,
+    image_height: u32,
+) -> [Point2; 4] {
+    let center = lat_lon_to_web_mercator(lat, lon);
+    let latitude_scale = lat
+        .clamp(-85.05112878, 85.05112878)
+        .to_radians()
+        .cos()
+        .abs()
+        .max(0.01);
+    let projected_width = resolve_image_display_width_m(width_m) / latitude_scale;
+    let aspect_height = projected_width * image_height.max(1) as f64 / image_width.max(1) as f64;
+    let half_width = projected_width * 0.5;
+    let half_height = aspect_height * 0.5;
+    [
+        Point2::new(center.x() - half_width, center.y() - half_height),
+        Point2::new(center.x() - half_width, center.y() + half_height),
+        Point2::new(center.x() + half_width, center.y() + half_height),
+        Point2::new(center.x() + half_width, center.y() - half_height),
+    ]
 }
 
 pub fn web_mercator_to_lat_lon(point: Point2) -> (f64, f64) {

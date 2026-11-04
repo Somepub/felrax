@@ -8,6 +8,10 @@ use serde::{Deserialize, Serialize};
 pub enum AddMapDrawing {
     Rectangle,
     Circle,
+    Ellipse,
+    Shape,
+    Freehand,
+    Line,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

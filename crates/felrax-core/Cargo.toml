@@ -18,6 +18,7 @@ stress-visual = []
 galileo = { workspace = true }
 galileo-types = { workspace = true }
 galileo-egui = { workspace = true }
+avif-rust = "0.1.2"
 
 wgpu = { workspace = true }
 egui = { workspace = true }

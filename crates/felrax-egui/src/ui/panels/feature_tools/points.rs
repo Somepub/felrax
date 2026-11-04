@@ -1,4 +1,4 @@
-use super::{FeatureToolsPanel, TOOL_CHIP_H, style_row};
+use super::{FeatureToolsPanel, style_row};
 use crate::ui::components::{
     ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentInputs, InputWidth,
     MilSymbolBuilder, TextInputSpec, UiIcon, UiTheme, paint_named_phosphor_icon,
@@ -16,7 +16,7 @@ impl FeatureToolsPanel {
         let marker_mode = self.marker_meta.read().mode;
 
         self.section(ui, theme, "POINT TYPE", |this, ui| {
-            let chip_width = this.two_col_width(ui);
+            let chip_width = this.three_col_width(ui);
 
             ui.horizontal(|ui| {
                 if this.choice_chip(
@@ -48,10 +48,6 @@ impl FeatureToolsPanel {
                 ) {
                     this.select_text();
                 }
-            });
-
-            ui.add_space(10.0);
-            ui.horizontal(|ui| {
                 if this.choice_chip(
                     ui,
                     chip_width,
@@ -63,7 +59,6 @@ impl FeatureToolsPanel {
                 ) {
                     this.select_image_mode();
                 }
-                ui.allocate_exact_size(vec2(chip_width, TOOL_CHIP_H), Sense::hover());
             });
 
             ui.add_space(10.0);
@@ -82,7 +77,7 @@ impl FeatureToolsPanel {
                 if this.choice_chip(
                     ui,
                     chip_width,
-                    "Phosphor icon",
+                    "Icons",
                     UiIcon::Star,
                     marker_mode == MarkerMode::PhosphorIcon,
                     theme,
@@ -150,7 +145,7 @@ impl FeatureToolsPanel {
                             "Take photo",
                             eframe::egui::Id::new("feature_tools_capture_image"),
                             ButtonVariant::Secondary,
-                            ButtonContent::IconLeading(UiIcon::Camera),
+                            ButtonContent::IconLeading(UiIcon::CameraPhoto),
                             ButtonSize::Regular,
                             !this.image_picker_pending,
                         )
@@ -181,16 +176,24 @@ impl FeatureToolsPanel {
                 }
             });
 
+            let selected_image = { this.marker_meta.read().image.clone() };
             if this.image_picker_pending {
                 ui.add_space(8.0);
-                ui.label(
-                    eframe::egui::RichText::new("Waiting for image selection…")
+                ui.horizontal(|ui| {
+                    ui.add(eframe::egui::Spinner::new());
+                    ui.label(
+                        eframe::egui::RichText::new(if this.image_picker_from_camera {
+                            "Preparing captured photo…"
+                        } else {
+                            "Loading selected image…"
+                        })
                         .color(theme.text_muted),
-                );
+                    );
+                });
             } else if let Some(error) = &this.image_picker_error {
                 ui.add_space(8.0);
                 ui.label(eframe::egui::RichText::new(error).color(theme.danger));
-            } else if let Some(image) = this.marker_meta.read().image.as_ref() {
+            } else if let Some(image) = selected_image {
                 ui.add_space(8.0);
                 ui.label(eframe::egui::RichText::new(&image.title).color(theme.text));
                 ui.label(
@@ -203,6 +206,72 @@ impl FeatureToolsPanel {
                     .size(12.0)
                     .color(theme.text_muted),
                 );
+                let mut show_on_map = image.show_on_map;
+                let preview_state = crate::ui::platform::images::feature_image_preview(ui, &image);
+                let preview_ready = matches!(
+                    &preview_state,
+                    crate::ui::platform::images::FeatureImagePreview::Ready(_)
+                );
+                match preview_state {
+                    crate::ui::platform::images::FeatureImagePreview::Loading => {
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.add(eframe::egui::Spinner::new());
+                            ui.label(
+                                eframe::egui::RichText::new("Loading image preview…")
+                                    .color(theme.text_muted),
+                            );
+                        });
+                    }
+                    crate::ui::platform::images::FeatureImagePreview::Failed => {
+                        ui.add_space(6.0);
+                        ui.label(
+                            eframe::egui::RichText::new("Could not load image preview.")
+                                .color(theme.danger),
+                        );
+                    }
+                    crate::ui::platform::images::FeatureImagePreview::Ready(_) => {}
+                }
+                let toggle = ui.add_enabled_ui(preview_ready, |ui| {
+                    ui.checkbox(&mut show_on_map, "Show image on map")
+                });
+                if toggle.inner.changed()
+                    && let Some(image) = this.marker_meta.write().image.as_mut()
+                {
+                    image.show_on_map = show_on_map;
+                }
+                if show_on_map {
+                    ui.add_space(6.0);
+                    let mut display_width =
+                        felrax_core::map::MapSymbolSize::resolve_image_display_width_m(
+                            image.display_width_m,
+                        );
+                    style_row(ui, theme, "Size", |ui| {
+                        image_display_size_combo(ui, theme, &mut display_width);
+                    });
+                    ui.label(
+                        eframe::egui::RichText::new(
+                            "Ground size; image height keeps its proportions.",
+                        )
+                        .size(12.0)
+                        .color(theme.text_muted),
+                    );
+                    if (display_width - image.display_width_m).abs() > f64::EPSILON
+                        && let Some(image) = this.marker_meta.write().image.as_mut()
+                    {
+                        image.display_width_m = display_width;
+                    }
+
+                    let mut z_order = image.z_order.min(1);
+                    style_row(ui, theme, "Z order", |ui| {
+                        image_z_order_combo(ui, theme, &mut z_order);
+                    });
+                    if z_order != image.z_order
+                        && let Some(image) = this.marker_meta.write().image.as_mut()
+                    {
+                        image.z_order = z_order;
+                    }
+                }
             } else {
                 ui.add_space(8.0);
                 ui.label(
@@ -322,7 +391,7 @@ impl FeatureToolsPanel {
     }
 
     fn phosphor_icon_options(&mut self, ui: &mut Ui, theme: UiTheme) {
-        self.section(ui, theme, "PHOSPHOR ICON", |this, ui| {
+        self.section(ui, theme, "ICONS", |this, ui| {
             let selected = this
                 .marker_meta
                 .read()
@@ -448,6 +517,7 @@ fn all_phosphor_icons() -> &'static [&'static str] {
     NAMES
         .get_or_init(|| {
             let mut names = Icon::names().collect::<Vec<_>>();
+            names.retain(|name| !name.contains("camera") && !name.contains("image"));
             names.sort_unstable();
             names
         })
@@ -514,6 +584,68 @@ fn phosphor_icon_size_combo(ui: &mut Ui, theme: UiTheme, value: &mut u32) {
             {
                 ui.selectable_value(value, size, format!("{label} · {size} pt"));
             }
+        },
+    );
+}
+
+fn image_display_size_combo(ui: &mut Ui, theme: UiTheme, value: &mut f64) {
+    let selected = image_display_size_label(*value);
+    ComponentInputs::combo(
+        ui,
+        "feature_tools.image_display_size",
+        &selected,
+        InputWidth::Fill,
+        theme,
+        |ui: &mut Ui| {
+            for (size, label) in felrax_core::map::MapSymbolSize::IMAGE_DISPLAY_SIZE_METERS
+                .into_iter()
+                .zip(["Small", "Medium", "Large", "Huge"])
+            {
+                ui.selectable_value(
+                    value,
+                    size as f64,
+                    format!("{label} · {}", format_image_size(size as f64)),
+                );
+            }
+        },
+    );
+}
+
+fn image_display_size_label(value: f64) -> String {
+    let value = felrax_core::map::MapSymbolSize::resolve_image_display_width_m(value);
+    let label = match value {
+        250.0 => "Small",
+        500.0 => "Medium",
+        1_000.0 => "Large",
+        5_000.0 => "Huge",
+        _ => "Custom",
+    };
+    format!("{label} · {}", format_image_size(value))
+}
+
+fn format_image_size(size_m: f64) -> String {
+    if size_m >= 1_000.0 {
+        format!("{:.0} km", size_m / 1_000.0)
+    } else {
+        format!("{size_m:.0} m")
+    }
+}
+
+fn image_z_order_combo(ui: &mut Ui, theme: UiTheme, value: &mut u32) {
+    let selected = if *value == 0 {
+        "Back · lowest"
+    } else {
+        "Normal"
+    };
+    ComponentInputs::combo(
+        ui,
+        "feature_tools.image_z_order",
+        selected,
+        InputWidth::Fill,
+        theme,
+        |ui: &mut Ui| {
+            ui.selectable_value(value, 0, "Back · lowest");
+            ui.selectable_value(value, 1, "Normal");
         },
     );
 }

@@ -1,12 +1,14 @@
 use crate::ui::app::FelraxUi;
 use crate::ui::components::ComponentMedia;
 use crate::ui::components::paint_named_phosphor_icon;
-use eframe::egui::{Id, TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2};
+use eframe::egui::{
+    Color32, Id, Mesh, Shape, TextureHandle, TextureOptions, Ui, Vec2, epaint::Vertex, pos2, vec2,
+};
 use felrax_core::map::MarkerStateHandle;
 use felrax_core::ui_profile;
 use felrax_core::{
     felrax_message::MilSymbol as FeatureMilSymbol,
-    map::{MapSymbolSize, rasterize_symbol_rgba},
+    map::{MapSymbolSize, image_world_corners, rasterize_symbol_rgba},
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
 };
 use galileo::Map;
@@ -15,7 +17,8 @@ use crate::ui::components::DEFAULT_PANEL_W;
 
 use crate::ui::components::{ComponentIcons, UiIcon, UiTheme, tokens::*};
 
-use eframe::egui::{Align2, Color32, FontId, Rect};
+use eframe::egui::{Align2, FontId, Rect};
+use galileo_types::cartesian::CartesianPoint2d as _;
 
 use felrax_core::map::MarkerMode;
 
@@ -129,13 +132,80 @@ impl FelraxUi {
                 }
             }
             MarkerMode::Image => {
-                ComponentIcons::paint(
-                    ui,
-                    pointer,
-                    UiIcon::Image,
-                    theme.map.preview_image,
-                    MapSymbolSize::FeaturePhosphorIcon.points(),
-                );
+                let image_preview = meta
+                    .image
+                    .as_ref()
+                    .filter(|image| image.show_on_map)
+                    .and_then(|image| {
+                        match crate::ui::platform::images::feature_image_preview(ui, image) {
+                            crate::ui::platform::images::FeatureImagePreview::Ready(texture) => {
+                                let shared_map = self.map_state.shared_map();
+                                let map = shared_map.try_read()?;
+                                let local_pointer = galileo_types::cartesian::Point2::new(
+                                    (pointer.x - self.map_rect.min.x) as f64,
+                                    (pointer.y - self.map_rect.min.y) as f64,
+                                );
+                                let center = map.view().screen_to_map(local_pointer)?;
+                                let (lat, lon) = felrax_core::map::web_mercator_to_lat_lon(center);
+                                let corners = image_world_corners(
+                                    lat,
+                                    lon,
+                                    image.display_width_m,
+                                    image.width,
+                                    image.height,
+                                );
+                                let screen_corners = corners
+                                    .iter()
+                                    .map(|corner| {
+                                        map.view().map_to_screen(*corner).map(|screen| {
+                                            pos2(
+                                                self.map_rect.min.x + screen.x() as f32,
+                                                self.map_rect.min.y + screen.y() as f32,
+                                            )
+                                        })
+                                    })
+                                    .collect::<Option<Vec<_>>>()?;
+                                Some((texture, screen_corners))
+                            }
+                            crate::ui::platform::images::FeatureImagePreview::Loading
+                            | crate::ui::platform::images::FeatureImagePreview::Failed => None,
+                        }
+                    });
+                if let Some((texture, corners)) = image_preview {
+                    let tint = Color32::from_rgba_unmultiplied(255, 255, 255, 175);
+                    let mut mesh = Mesh::with_texture(texture.id());
+                    for (pos, uv) in corners.into_iter().zip([
+                        pos2(0.0, 1.0),
+                        pos2(0.0, 0.0),
+                        pos2(1.0, 0.0),
+                        pos2(1.0, 1.0),
+                    ]) {
+                        mesh.vertices.push(Vertex {
+                            pos,
+                            uv,
+                            color: tint,
+                        });
+                    }
+                    mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
+                    ui.painter().add(Shape::mesh(mesh));
+                } else {
+                    ComponentIcons::paint(
+                        ui,
+                        pointer,
+                        if meta.image_capture_active
+                            || meta
+                                .image
+                                .as_ref()
+                                .is_some_and(|image| image.captured_with_camera)
+                        {
+                            UiIcon::CameraPhoto
+                        } else {
+                            UiIcon::Image
+                        },
+                        theme.map.preview_image,
+                        MapSymbolSize::FeaturePhosphorIcon.points(),
+                    );
+                }
             }
             MarkerMode::None => {}
         }
