@@ -92,6 +92,7 @@ Release: ${rpm_release}%{?dist}
 Summary: Felrax field map and position sharing
 License: GPL-3.0-only
 BuildArch: ${rpm_arch}
+Source0: felrax.tar.gz
 Requires: fontconfig, dbus-libs, vulkan-loader
 
 %description

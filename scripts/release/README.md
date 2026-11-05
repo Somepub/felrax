@@ -64,7 +64,91 @@ the plugin. The plugin package contains no repository URL and does not download
 the SDK. In the companion build this is handled by the asset preparation step,
 which places the library under `assets/common/felrax/lib/<target>/`.
 
-## CI
+## GitHub Actions desktop and Android releases
 
-CI publication is intentionally disabled for now. Publishing is a local,
-explicit `felrax release publish` action.
+The `Felrax desktop products` workflow builds Linux `.deb`, `.rpm`, and `.tar.gz`
+packages, a Windows installer, and a signed Android APK and AAB. Linux tagged
+releases include a GPG-signed checksum manifest, a public release key, and a
+GPG signature embedded in the RPM. Beta and RC Windows installers can be
+published unsigned while Windows signing is being set up; the workflow labels
+those installers as unsigned. Stable releases require Windows signing. The
+workflow does not build the SDK. Running it manually uploads products as
+workflow artifacts; creating a matching version tag publishes them to a
+GitHub Release. A manual dispatch can produce unsigned Linux artifacts when
+the GPG secrets are not configured; every version tag requires Linux signing.
+Beta and RC tags create GitHub prereleases. Product builds do not run on
+ordinary branch pushes.
+
+Use `0.1.0-beta13` tags from a commit on a `beta/*` branch and `0.1.0-rc1`
+tags from a commit on an `rc/*` branch. Stable tags such as `0.1.0` must point
+to `main`. The tag must match `workspace.package.version` in `Cargo.toml`.
+Pull requests continue to run the lightweight network crate checks.
+
+Configure these GitHub repository secrets for Android signing:
+
+- `ANDROID_KEYSTORE_BASE64`: base64 encoding of the long lived release JKS.
+- `ANDROID_KEYSTORE_PASSWORD`
+- `ANDROID_KEY_ALIAS`
+- `ANDROID_KEY_PASSWORD`
+
+The Android signing key must remain the same for app updates. Store a secure
+backup outside GitHub. The Android build also needs `FELRAX_CI_TOKEN`, a
+read-only token with access to the private `Somepub/galileo` repository.
+
+Configure these GitHub repository secrets for Linux release signing:
+
+- `LINUX_SIGNING_PRIVATE_KEY`: armored export of the dedicated GPG private key.
+- `LINUX_SIGNING_PASSPHRASE`: passphrase protecting that private key.
+
+Configure this repository variable with the full key fingerprint:
+
+- `LINUX_SIGNING_KEY_FINGERPRINT`
+
+Create a dedicated release key locally and keep its private-key backup offline:
+
+```bash
+gpg --quick-generate-key "Felrax Linux Release <releases@felrax.app>" rsa4096 sign 2y
+fingerprint="$(gpg --list-secret-keys --with-colons releases@felrax.app | awk -F: '$1 == "fpr" { print $10; exit }')"
+gpg --armor --export-secret-keys "$fingerprint" > "$HOME/felrax-linux-release-private.asc"
+chmod 600 "$HOME/felrax-linux-release-private.asc"
+gpg --armor --export "$fingerprint" > "$HOME/FELRAX-LINUX-RELEASE-KEY.asc"
+```
+
+Paste the private-key file contents into `LINUX_SIGNING_PRIVATE_KEY`, enter the
+passphrase in `LINUX_SIGNING_PASSPHRASE`, and set the fingerprint as the
+`LINUX_SIGNING_KEY_FINGERPRINT` repository variable. Never commit the private
+key or its backup. Each tagged release contains `SHA256SUMS`, its detached
+`SHA256SUMS.asc` signature, and `FELRAX-LINUX-RELEASE-KEY.asc`. Users verify
+those downloads with:
+
+```bash
+gpg --import FELRAX-LINUX-RELEASE-KEY.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS
+sha256sum --check SHA256SUMS
+```
+
+Publish the full public-key fingerprint separately on `felrax.app` so users
+can check the release key's identity independently of the GitHub release.
+
+To check the RPM's embedded signature after importing the same public key into
+the RPM keyring, run `rpm --checksig felrax-*.rpm`. A future APT repository
+would need signed repository metadata; the current GitHub Release downloads
+use the signed checksum manifest for `.deb` and `.tar.gz` verification.
+
+Configure these repository secrets for Windows signing before publishing a
+stable release:
+
+- `AZURE_TENANT_ID`
+- `AZURE_CLIENT_ID`
+- `AZURE_CLIENT_SECRET`
+
+Configure these repository variables with the Azure Artifact Signing resource
+names:
+
+- `AZURE_ARTIFACT_SIGNING_ENDPOINT`
+- `AZURE_SIGNING_ACCOUNT`
+- `AZURE_CERTIFICATE_PROFILE`
+
+When Azure signing is configured, the workflow signs both the Felrax executable
+and installer. RC and beta tags may publish an installer marked `unsigned` until
+that signing setup is complete.
