@@ -1,7 +1,7 @@
 use eframe::egui::{Context, ViewportCommand};
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder, TrayIconEvent,
-    menu::{Menu, MenuEvent, MenuId, MenuItem},
+    menu::{Menu, MenuEvent, MenuItem},
 };
 
 const OPEN_ID: &str = "felrax.tray.open";
@@ -10,12 +10,10 @@ const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../desktop/assets/felrax-logo
 
 pub(crate) struct DesktopTray {
     _icon: TrayIcon,
-    open_id: MenuId,
-    exit_id: MenuId,
 }
 
 impl DesktopTray {
-    pub(crate) fn create() -> Result<Self, String> {
+    pub(crate) fn create(ctx: &Context) -> Result<Self, String> {
         let open = MenuItem::with_id(OPEN_ID, "Open Felrax", true, None);
         let exit = MenuItem::with_id(EXIT_ID, "Exit Felrax", true, None);
         let menu = Menu::with_items(&[&open, &exit]).map_err(|error| error.to_string())?;
@@ -28,39 +26,25 @@ impl DesktopTray {
             .build()
             .map_err(|error| error.to_string())?;
 
-        Ok(Self {
-            _icon: tray,
-            open_id: open.id().clone(),
-            exit_id: exit.id().clone(),
-        })
-    }
-
-    pub(crate) fn poll(&self, ctx: &Context) -> TrayAction {
-        let mut action = TrayAction::None;
-
-        while let Ok(event) = MenuEvent::receiver().try_recv() {
-            if event.id == self.open_id {
-                action = TrayAction::Open;
-            } else if event.id == self.exit_id {
-                action = TrayAction::Exit;
+        let open_id = open.id().clone();
+        let exit_id = exit.id().clone();
+        let menu_ctx = ctx.clone();
+        MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
+            if event.id == exit_id {
+                crate::request_shutdown();
+            } else if event.id == open_id {
+                crate::desktop_notifications::show_window(&menu_ctx);
             }
-        }
+        }));
 
-        while let Ok(event) = TrayIconEvent::receiver().try_recv() {
+        let tray_ctx = ctx.clone();
+        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
             if matches!(event, TrayIconEvent::DoubleClick { .. }) {
-                action = TrayAction::Open;
+                crate::desktop_notifications::show_window(&tray_ctx);
             }
-        }
+        }));
 
-        match action {
-            TrayAction::Open => {
-                ctx.send_viewport_cmd(ViewportCommand::Visible(true));
-                ctx.send_viewport_cmd(ViewportCommand::Focus);
-            }
-            TrayAction::Exit | TrayAction::None => {}
-        }
-
-        action
+        Ok(Self { _icon: tray })
     }
 
     pub(crate) fn hide_on_close(&self, ctx: &Context) -> bool {
@@ -72,13 +56,6 @@ impl DesktopTray {
         ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         true
     }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum TrayAction {
-    None,
-    Open,
-    Exit,
 }
 
 fn felrax_icon() -> Result<Icon, String> {

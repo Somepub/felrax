@@ -52,6 +52,7 @@ pub enum Panel {
     Plugins,
     Servers,
     Groups,
+    Notifications,
     Settings,
     ObjectInfo,
     MapObjects,
@@ -72,6 +73,7 @@ pub struct UiState {
     pub show_plugins_selection: bool,
     pub show_servers_selection: bool,
     pub show_groups: bool,
+    pub show_notifications: bool,
     pub show_settings: bool,
     pub show_object_info: bool,
     pub show_map_objects: bool,
@@ -82,6 +84,7 @@ pub struct UiState {
     pub show_codex: bool,
     pub return_to_codex_when_closed: bool,
     pub unread_group_notifications: usize,
+    pub unread_notifications: usize,
 }
 
 pub type UiStateHandle = Arc<RwLock<UiState>>;
@@ -103,6 +106,7 @@ impl UiState {
             show_plugins_selection: false,
             show_servers_selection: false,
             show_groups: false,
+            show_notifications: false,
             show_settings: false,
             show_object_info: false,
             show_map_objects: false,
@@ -113,6 +117,7 @@ impl UiState {
             show_codex: false,
             return_to_codex_when_closed: false,
             unread_group_notifications: 0,
+            unread_notifications: 0,
         }
     }
 
@@ -129,6 +134,8 @@ impl UiState {
             Some(Panel::Servers)
         } else if self.show_groups {
             Some(Panel::Groups)
+        } else if self.show_notifications {
+            Some(Panel::Notifications)
         } else if self.show_settings {
             Some(Panel::Settings)
         } else if self.show_object_info {
@@ -185,6 +192,9 @@ impl UiState {
             Panel::Groups => {
                 self.show_groups = true;
             }
+            Panel::Notifications => {
+                self.show_notifications = true;
+            }
             Panel::Settings => {
                 self.show_settings = true;
             }
@@ -229,6 +239,9 @@ impl UiState {
             Panel::Groups => {
                 self.show_groups = false;
             }
+            Panel::Notifications => {
+                self.show_notifications = false;
+            }
             Panel::Settings => {
                 self.show_settings = false;
             }
@@ -261,6 +274,7 @@ impl UiState {
         self.show_plugins_selection = false;
         self.show_servers_selection = false;
         self.show_groups = false;
+        self.show_notifications = false;
         self.show_settings = false;
         self.show_object_info = false;
         self.show_map_objects = false;

@@ -866,6 +866,7 @@ fn package_windows_desktop(
     output: &Path,
 ) -> Result<()> {
     let installer_script = workspace.join("desktop/packaging/windows/Felrax.iss");
+    let icon = workspace.join("desktop/assets/felrax.ico");
     let source_dir = binary
         .parent()
         .context("desktop executable has no parent directory")?;
@@ -874,6 +875,7 @@ fn package_windows_desktop(
     iscc.args([
         format!("/DAppVersion={version}"),
         format!("/DSourceDir={}", source_dir.display()),
+        format!("/DIconPath={}", icon.display()),
         format!("/DOutputDir={}", output.display()),
     ])
     .arg(installer_script)

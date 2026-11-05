@@ -64,6 +64,12 @@ const MORE_MENU: &[ToolbarItem] = &[
         icon: UiIcon::Camera,
         label: "Camera Feed",
     },
+    #[cfg(not(target_arch = "wasm32"))]
+    ToolbarItem {
+        panel: Panel::Notifications,
+        icon: UiIcon::Bell,
+        label: "Notifications",
+    },
     ToolbarItem {
         panel: Panel::Plugins,
         icon: UiIcon::Puzzle,
@@ -156,6 +162,7 @@ impl MenuToolbar {
         let active_panel = self.ui_state.read().active_panel();
         let pending_group_invites = felrax_core::group::discovery::pending_inbound_invites().len();
         let unread_group_notifications = self.ui_state.read().unread_group_notifications;
+        let unread_notifications = self.ui_state.read().unread_notifications;
         let unread_group_messages = {
             let group_ids = self
                 .profile_store
@@ -303,19 +310,28 @@ impl MenuToolbar {
                             )
                             .on_hover_text("More");
 
-                            #[cfg(not(target_arch = "wasm32"))]
-                            if self.active_streams > 0 {
+                            let more_badge_count = unread_notifications.saturating_add({
+                                #[cfg(not(target_arch = "wasm32"))]
+                                {
+                                    self.active_streams
+                                }
+                                #[cfg(target_arch = "wasm32")]
+                                {
+                                    0
+                                }
+                            });
+                            if more_badge_count > 0 {
                                 let badge_center = more_rect.right_top() + vec2(-8.0, 8.0);
                                 ui.painter().circle_filled(
                                     badge_center,
                                     metrics.badge_radius,
                                     theme.toolbar_badge,
                                 );
-                                if self.active_streams < 10 {
+                                if more_badge_count < 10 {
                                     ui.painter().text(
                                         badge_center,
                                         Align2::CENTER_CENTER,
-                                        self.active_streams.to_string(),
+                                        more_badge_count.to_string(),
                                         eframe::egui::FontId::proportional(8.0),
                                         theme.text,
                                     );
@@ -340,11 +356,18 @@ impl MenuToolbar {
                                         let (_, rect) =
                                             ui.allocate_space(vec2(ui.available_width(), 38.0));
                                         let active = active_panel == Some(item.panel);
+                                        let label = if item.panel == Panel::Notifications
+                                            && unread_notifications > 0
+                                        {
+                                            format!("{} ({unread_notifications})", item.label)
+                                        } else {
+                                            item.label.to_owned()
+                                        };
                                         if ComponentButtons::button(
                                             ui,
                                             rect,
                                             theme,
-                                            item.label,
+                                            &label,
                                             popup_id.with(item.label),
                                             if active {
                                                 ButtonVariant::Selected

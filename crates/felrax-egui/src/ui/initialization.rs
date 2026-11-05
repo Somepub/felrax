@@ -34,6 +34,8 @@ use web_time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::panels::CameraFeedPanel;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::panels::NotificationsPanel;
 
 impl FelraxUi {
     pub fn create_initial_map_with_layers(map: Map) -> (Map, UiStateHandle) {
@@ -218,8 +220,19 @@ impl FelraxUi {
         let dispatcher = runtime.dispatcher();
         let map_state_handle = runtime.map_state();
         let platform = runtime.context();
+        #[cfg(not(target_arch = "wasm32"))]
+        let notifications = NotificationsPanel::new(
+            menu_state.clone(),
+            platform.notifications.clone(),
+            egui_ctx.clone(),
+        );
         #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-        let notification_rx = (!embedded_layout).then(|| platform.notifications.subscribe());
+        let desktop_notifications = (!embedded_layout).then(|| {
+            crate::desktop_notifications::DesktopNotificationService::start(
+                platform.notifications.subscribe(),
+                egui_ctx.clone(),
+            )
+        });
         let saved_camera = profile_store
             .profile()
             .read()
@@ -354,6 +367,8 @@ impl FelraxUi {
             routes,
             about,
             codex,
+            #[cfg(not(target_arch = "wasm32"))]
+            notifications,
             guide_tour_prompt,
             favorites: FavoritesWidget::default(),
             group_send: GroupSendWidget::default(),
@@ -362,7 +377,7 @@ impl FelraxUi {
             fps_counter: FpsCounter::default(),
             toasts,
             #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-            notification_rx,
+            _desktop_notifications: desktop_notifications,
             notified_group_invites: std::collections::BTreeSet::new(),
             notified_group_events: std::collections::BTreeSet::new(),
             embedded_host,
