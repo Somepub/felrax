@@ -2,6 +2,7 @@ package ee.felrax.android
 
 import android.Manifest
 import android.app.NativeActivity
+import android.app.AlertDialog
 import android.content.ActivityNotFoundException
 import android.content.ComponentCallbacks2
 import android.content.ComponentName
@@ -19,6 +20,7 @@ import android.util.Log
 import android.view.WindowInsets
 import android.provider.OpenableColumns
 import android.provider.MediaStore
+import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.ContextCompat
@@ -679,6 +681,7 @@ open class FelraxActivity : NativeActivity() {
 
         if (hasFine || hasCoarse) {
             startFelraxService()
+            requestBackgroundLocationAccess()
             return
         }
 
@@ -689,6 +692,36 @@ open class FelraxActivity : NativeActivity() {
             ),
             REQ_LOCATION,
         )
+    }
+
+    private fun requestBackgroundLocationAccess() {
+        if (
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+            ) == PackageManager.PERMISSION_GRANTED
+        ) return
+
+        val preferences = getSharedPreferences("felrax_location_permission", MODE_PRIVATE)
+        if (preferences.getBoolean("background_prompted", false)) return
+        preferences.edit().putBoolean("background_prompted", true).apply()
+
+        AlertDialog.Builder(this)
+            .setTitle("Allow background location")
+            .setMessage("Felrax needs background location permission to resume location sharing after Android restarts its service.")
+            .setPositiveButton("Open app settings") { _, _ ->
+                runCatching {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                            android.net.Uri.fromParts("package", packageName, null),
+                        ),
+                    )
+                }.onFailure { Log.e(TAG, "Unable to open Felrax app settings", it) }
+            }
+            .setNegativeButton("Not now", null)
+            .show()
     }
 
     override fun onRequestPermissionsResult(
@@ -717,6 +750,7 @@ open class FelraxActivity : NativeActivity() {
                 val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
                 if (granted) {
                     startFelraxService()
+                    requestBackgroundLocationAccess()
                 }
             }
         }
