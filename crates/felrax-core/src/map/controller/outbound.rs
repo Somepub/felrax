@@ -22,7 +22,7 @@ impl MapController {
         let (enabled, interval) = {
             let profile = self.profile.read();
             (
-                gps.origin == GpsOrigin::Manual || profile.settings.location_enabled,
+                profile.settings.location_enabled,
                 profile.settings.location_interval_seconds().max(1) as u64,
             )
         };
@@ -107,7 +107,9 @@ impl MapController {
     }
 
     pub fn broadcast_feature_added_to(&self, feature: Feature, groups: &[GroupId]) -> usize {
-        self.send_tak_feature(&feature);
+        if !groups.is_empty() {
+            self.send_tak_feature(&feature);
+        }
         self.broadcast_to(groups, |identity, group, sequence| {
             EnvelopeBuilder::add_feature_command(identity, group, sequence, feature.clone())
         })
@@ -119,7 +121,9 @@ impl MapController {
         groups: &[GroupId],
         publication: &PublishObserver,
     ) -> usize {
-        self.send_tak_feature(&feature);
+        if !groups.is_empty() {
+            self.send_tak_feature(&feature);
+        }
         self.broadcast_to_tracked(groups, Some(publication), |identity, group, sequence| {
             EnvelopeBuilder::add_feature_command(identity, group, sequence, feature.clone())
         })

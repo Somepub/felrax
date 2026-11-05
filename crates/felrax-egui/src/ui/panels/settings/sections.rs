@@ -1238,7 +1238,7 @@ fn location_share_card(ui: &mut Ui, theme: UiTheme, enabled: &mut bool) -> bool 
         ui,
         theme,
         "Share device location",
-        "Allow this device to send position updates",
+        "Allow this device to share live and manually placed positions",
         enabled,
         54.0,
         false,
