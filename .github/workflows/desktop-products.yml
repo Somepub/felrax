@@ -323,7 +323,7 @@ jobs:
 
       - name: Install Android SDK and NDK
         run: |
-          sdkmanager --channel=3 "platforms;android-37" "build-tools;37.0.0" "ndk;30.0.14904198"
+          sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0" "ndk;30.0.14904198"
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
           echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
 
