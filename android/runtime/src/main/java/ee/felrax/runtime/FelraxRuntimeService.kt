@@ -5,6 +5,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -23,6 +24,7 @@ import ee.felrax.android.ipc.IFelraxRuntimeEventCallback
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 class FelraxRuntimeService : Service() {
@@ -35,6 +37,8 @@ class FelraxRuntimeService : Service() {
         Thread(runnable, "felrax-runtime-lifecycle").apply { isDaemon = true }
     }
     private val runtimeStartQueued = AtomicBoolean(false)
+    private val runtimeStartRetryScheduled = AtomicBoolean(false)
+    private val runtimeStartFailures = AtomicInteger(0)
     private val serviceDestroyed = AtomicBoolean(false)
     private val exitRequested = AtomicBoolean(false)
     private val lifecycleHandler = Handler(Looper.getMainLooper())
@@ -63,7 +67,7 @@ class FelraxRuntimeService : Service() {
             if (current != null && !runCatching { current.isRunning }.getOrDefault(false)) {
                 Log.e(TAG, "Felrax runtime stopped unexpectedly; scheduling a restart")
                 runtime = null
-                enqueueRuntimeStart()
+                scheduleRuntimeStartRetry()
             }
             lifecycleHandler.postDelayed(this, RUNTIME_HEALTH_INTERVAL_MS)
         }
@@ -165,6 +169,8 @@ class FelraxRuntimeService : Service() {
     override fun onCreate() {
         super.onCreate()
         ensureNotificationChannel()
+        restoreRuntimeConfiguration()
+        logPreviousProcessExit()
         acquireRuntimeWakeLock()
         lifecycleHandler.postDelayed(runtimeHealthCheck, RUNTIME_HEALTH_INTERVAL_MS)
     }
@@ -184,9 +190,10 @@ class FelraxRuntimeService : Service() {
         return try {
             startForegroundCompat(buildNotification())
             startNotificationPump()
-            intent?.getStringExtra(EXTRA_SERVER_URL)
-                ?.takeIf(String::isNotBlank)
-                ?.let { lastEndpoint = it }
+            if (intent?.hasExtra(EXTRA_SERVER_URL) == true) {
+                lastEndpoint = intent.getStringExtra(EXTRA_SERVER_URL)
+                    ?.takeIf(String::isNotBlank)
+            }
             intent?.getStringExtra(EXTRA_GROUP_PROTOCOL)
                 ?.let(::parseGroupProtocol)
                 ?.let {
@@ -197,13 +204,18 @@ class FelraxRuntimeService : Service() {
                 lastGroupProtocol = FelraxGroupProtocol.STATIC_GROUP_KEY
                 groupProtocolConfigured = true
             }
+            persistRuntimeConfiguration()
             if (intent?.getBooleanExtra(EXTRA_UI_ATTACHED, false) == true) {
                 scheduleBackgroundFallback()
             } else {
                 enqueueRuntimeStart()
             }
-            Log.i(TAG, "Felrax runtime service started startId=$startId")
-            START_REDELIVER_INTENT
+            if (intent == null) {
+                Log.w(TAG, "Felrax runtime service recreated by Android; starting from saved configuration")
+                enqueueRuntimeStart()
+            }
+            Log.i(TAG, "Felrax runtime service started startId=$startId systemRestart=${intent == null}")
+            START_STICKY
         } catch (error: Throwable) {
             Log.e(TAG, "Unable to start Felrax runtime service", error)
             stopSelf()
@@ -222,6 +234,7 @@ class FelraxRuntimeService : Service() {
         serviceDestroyed.set(true)
         LocationProvider.setForegroundActive(false)
         lifecycleHandler.removeCallbacks(backgroundFallback)
+        lifecycleHandler.removeCallbacks(runtimeStartRetry)
         lifecycleHandler.removeCallbacks(runtimeHealthCheck)
         uiLeases.forEach { (token, recipient) ->
             runCatching { token.unlinkToDeath(recipient, 0) }
@@ -251,6 +264,8 @@ class FelraxRuntimeService : Service() {
     }
 
     private fun enqueueRuntimeStart() {
+        lifecycleHandler.removeCallbacks(runtimeStartRetry)
+        runtimeStartRetryScheduled.set(false)
         if (serviceDestroyed.get() || !runtimeStartQueued.compareAndSet(false, true)) return
         runtimeExecutor.execute {
             try {
@@ -267,6 +282,7 @@ class FelraxRuntimeService : Service() {
             runCatching { FelraxNative.isReady() }.getOrDefault(false) && handle.isRunning
         } == true
         if (running) {
+            runtimeStartFailures.set(0)
             startNotificationPump()
             return
         }
@@ -286,10 +302,69 @@ class FelraxRuntimeService : Service() {
             runtime = handle
             handle.startLocation()
             startNotificationPump()
+            runtimeStartFailures.set(0)
+            lifecycleHandler.removeCallbacks(runtimeStartRetry)
+            runtimeStartRetryScheduled.set(false)
             Log.i(TAG, "Background Felrax runtime attached")
         }.onFailure { error ->
+            runtime = null
+            runCatching { FelraxRuntime.stop() }
+                .onFailure { stopError -> Log.w(TAG, "Unable to reset failed Felrax runtime start", stopError) }
             Log.e(TAG, "Unable to start background Felrax runtime", error)
+            scheduleRuntimeStartRetry()
         }
+    }
+
+    private val runtimeStartRetry = Runnable {
+        runtimeStartRetryScheduled.set(false)
+        enqueueRuntimeStart()
+    }
+
+    private fun scheduleRuntimeStartRetry() {
+        if (serviceDestroyed.get() || exitRequested.get()) return
+        if (!runtimeStartRetryScheduled.compareAndSet(false, true)) return
+        val attempt = runtimeStartFailures.getAndIncrement().coerceAtMost(RETRY_DELAYS_MS.lastIndex)
+        val delayMs = RETRY_DELAYS_MS[attempt]
+        Log.w(TAG, "Scheduling Felrax runtime start retry attempt=${attempt + 1} delayMs=$delayMs")
+        lifecycleHandler.postDelayed(runtimeStartRetry, delayMs)
+    }
+
+    private fun restoreRuntimeConfiguration() {
+        val preferences = getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        lastEndpoint = preferences.getString(KEY_SERVER_URL, null)
+        lastGroupProtocol = parseGroupProtocol(
+            preferences.getString(KEY_GROUP_PROTOCOL, null).orEmpty(),
+        ) ?: FelraxGroupProtocol.STATIC_GROUP_KEY
+        groupProtocolConfigured = preferences.getBoolean(KEY_GROUP_PROTOCOL_CONFIGURED, false)
+    }
+
+    private fun persistRuntimeConfiguration() {
+        val preferences = getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        val editor = preferences.edit()
+            .putString(KEY_GROUP_PROTOCOL, lastGroupProtocol.storageNamespace)
+            .putBoolean(KEY_GROUP_PROTOCOL_CONFIGURED, groupProtocolConfigured)
+        if (lastEndpoint == null) {
+            editor.remove(KEY_SERVER_URL)
+        } else {
+            editor.putString(KEY_SERVER_URL, lastEndpoint)
+        }
+        if (!editor.commit()) {
+            Log.e(TAG, "Unable to persist Felrax runtime configuration")
+        }
+    }
+
+    private fun logPreviousProcessExit() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        val manager = getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager ?: return
+        val previousExit = runCatching {
+            manager.getHistoricalProcessExitReasons(packageName, 0, 8)
+                .firstOrNull { it.processName == packageName }
+        }.onFailure { Log.w(TAG, "Unable to read previous Felrax process exit", it) }
+            .getOrNull() ?: return
+        Log.w(
+            TAG,
+            "Previous Felrax process exit timestamp=${previousExit.timestamp} reason=${previousExit.reason} status=${previousExit.status} description=${previousExit.description} pss=${previousExit.pss} rss=${previousExit.rss}",
+        )
     }
 
     private inner class RuntimeSubscription(
@@ -579,6 +654,11 @@ class FelraxRuntimeService : Service() {
         private const val EVENT_CHANNEL_ID = "felrax_events_v2"
         private const val NOTIFICATION_ID = 20_001
         private const val RUNTIME_HEALTH_INTERVAL_MS = 5_000L
+        private const val PREFERENCES_NAME = "felrax_runtime"
+        private const val KEY_SERVER_URL = "server_url"
+        private const val KEY_GROUP_PROTOCOL = "group_protocol"
+        private const val KEY_GROUP_PROTOCOL_CONFIGURED = "group_protocol_configured"
+        private val RETRY_DELAYS_MS = longArrayOf(5_000L, 15_000L, 30_000L, 60_000L)
         private const val WAKE_LOCK_TIMEOUT_MS = 10L * 60L * 1000L
         private const val WAKE_LOCK_RENEW_INTERVAL_MS = 5L * 60L * 1000L
     }
