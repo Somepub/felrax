@@ -1,7 +1,7 @@
 use web_time::{Duration, Instant};
 
 const SATELLITE_RETRY_INTERVAL: Duration = Duration::from_secs(5 * 60);
-const DEFAULT_SATELLITE_SIGNAL_TIMEOUT: Duration = Duration::from_secs(3 * 60);
+const DEFAULT_SATELLITE_SIGNAL_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProviderPreference {
@@ -162,6 +162,12 @@ impl LocationCoordinator {
             return None;
         }
         if !available && self.active == Some(provider) {
+            if provider == ProviderChannel::Satellite
+                && self.preference == ProviderPreference::Auto
+                && self.network_available
+            {
+                self.retry_satellite_at = now + SATELLITE_RETRY_INTERVAL;
+            }
             return self.select_at(self.fallback_provider(provider), now);
         }
         if available && self.active.is_none() {
@@ -286,11 +292,8 @@ impl LocationCoordinator {
 }
 
 fn satellite_timeout_for(interval: Duration) -> Duration {
-    match interval.as_secs() {
-        0..=30 => Duration::from_secs(3 * 60),
-        31..=300 => Duration::from_secs(4 * 60),
-        _ => Duration::from_secs(5 * 60),
-    }
+    let interval_timeout = interval.saturating_mul(2);
+    interval_timeout.clamp(Duration::from_secs(60), Duration::from_secs(120))
 }
 
 impl Default for LocationCoordinator {
@@ -317,14 +320,14 @@ mod tests {
             Some(ProviderAction::Select(ProviderChannel::Satellite))
         );
         coordinator.observe_signal_at(ProviderChannel::Satellite, false, start);
-        assert_eq!(coordinator.tick_at(start + Duration::from_secs(179)), None);
+        assert_eq!(coordinator.tick_at(start + Duration::from_secs(59)), None);
         assert_eq!(
-            coordinator.tick_at(start + Duration::from_secs(180)),
+            coordinator.tick_at(start + Duration::from_secs(60)),
             Some(ProviderAction::Select(ProviderChannel::Network))
         );
-        assert_eq!(coordinator.tick_at(start + Duration::from_secs(479)), None);
+        assert_eq!(coordinator.tick_at(start + Duration::from_secs(359)), None);
         assert_eq!(
-            coordinator.tick_at(start + Duration::from_secs(480)),
+            coordinator.tick_at(start + Duration::from_secs(360)),
             Some(ProviderAction::Select(ProviderChannel::Satellite))
         );
     }
@@ -362,7 +365,11 @@ mod tests {
         );
         coordinator.observe_signal_at(ProviderChannel::Satellite, true, start);
         coordinator.observe_fix_at(ProviderChannel::Satellite, start + Duration::from_secs(10));
-        assert_eq!(coordinator.tick_at(start + Duration::from_secs(120)), None);
+        assert_eq!(coordinator.tick_at(start + Duration::from_secs(69)), None);
+        assert_eq!(
+            coordinator.tick_at(start + Duration::from_secs(70)),
+            Some(ProviderAction::Select(ProviderChannel::Network))
+        );
     }
 
     #[test]
@@ -376,9 +383,9 @@ mod tests {
             start,
         );
         coordinator.observe_signal_at(ProviderChannel::Satellite, false, start);
-        assert_eq!(coordinator.tick_at(start + Duration::from_secs(179)), None);
+        assert_eq!(coordinator.tick_at(start + Duration::from_secs(59)), None);
         assert_eq!(
-            coordinator.tick_at(start + Duration::from_secs(180)),
+            coordinator.tick_at(start + Duration::from_secs(60)),
             Some(ProviderAction::Select(ProviderChannel::Network))
         );
 
@@ -390,9 +397,9 @@ mod tests {
             start,
         );
         coordinator.observe_signal_at(ProviderChannel::Satellite, false, start);
-        assert_eq!(coordinator.tick_at(start + Duration::from_secs(239)), None);
+        assert_eq!(coordinator.tick_at(start + Duration::from_secs(119)), None);
         assert_eq!(
-            coordinator.tick_at(start + Duration::from_secs(240)),
+            coordinator.tick_at(start + Duration::from_secs(120)),
             Some(ProviderAction::Select(ProviderChannel::Network))
         );
     }
