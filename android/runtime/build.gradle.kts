@@ -191,4 +191,5 @@ dependencies {
     api(project(":ime-glue"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.protobuf.javalite)
+    testImplementation("junit:junit:4.13.2")
 }
