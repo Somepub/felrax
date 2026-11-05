@@ -209,8 +209,6 @@ impl MapController {
         };
         if success {
             self.mark_pli_completed(&location);
-            self.pending_pli
-                .retain(|_, pending| !Self::same_pli_fix(pending, &location));
             log::debug!("PLI completed group=\"{}\"", display_group_id(group_id));
         } else {
             let now = now_ts().seconds.max(0) as u64;
@@ -249,13 +247,9 @@ impl MapController {
         let count = groups.len();
         for group in groups {
             if self
-                .last_pli_location
-                .as_ref()
-                .is_some_and(|last| Self::same_pli_fix(last, gps))
-                || self
-                    .pli_in_flight
-                    .get(&group)
-                    .is_some_and(|in_flight| Self::same_pli_fix(in_flight, gps))
+                .pli_in_flight
+                .get(&group)
+                .is_some_and(|in_flight| Self::same_pli_fix(in_flight, gps))
                 || self
                     .pending_pli
                     .get(&group)
