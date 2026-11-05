@@ -9,9 +9,9 @@ use felrax_core::milgraphics::GraphicSidc;
 impl FeatureToolsPanel {
     pub(super) fn lines_body(&mut self, ui: &mut Ui, theme: UiTheme) {
         self.section(ui, theme, "DRAWINGS", |this, ui| {
-            let chip_width = this.three_col_width(ui);
+            let chip_width = this.tool_chip_width(ui);
 
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 this.drawing_choice_chip(
                     ui,
                     chip_width,
@@ -41,7 +41,7 @@ impl FeatureToolsPanel {
                 );
             });
             ui.add_space(10.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 this.drawing_choice_chip(
                     ui,
                     chip_width,
