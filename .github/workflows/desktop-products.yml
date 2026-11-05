@@ -385,7 +385,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Publish desktop products
+    name: Publish release artifacts
     if: github.ref_type == 'tag'
     needs: [version, linux, windows, android]
     runs-on: ubuntu-24.04
