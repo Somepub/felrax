@@ -1,9 +1,11 @@
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+use crate::desktop_notifications::DesktopNotificationService;
 #[cfg(all(
     feature = "desktop-tray",
     not(target_os = "android"),
     not(target_arch = "wasm32")
 ))]
-use crate::desktop_tray::{DesktopTray, TrayAction};
+use crate::desktop_tray::DesktopTray;
 use crate::map;
 use crate::ui_runtime::UiRuntime;
 use crate::{
@@ -36,6 +38,8 @@ use web_time::{Duration, Instant};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::panels::CameraFeedPanel;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::panels::NotificationsPanel;
 
 const DISPLAY_SCALE_EPSILON: f32 = 0.01;
 
@@ -77,6 +81,8 @@ pub struct FelraxUi {
     pub(super) routes: TrackHistoryPanel,
     pub(super) about: AboutPanel,
     pub(super) codex: CodexPanel,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) notifications: NotificationsPanel,
     pub(super) guide_tour_prompt: bool,
     pub(super) favorites: FavoritesWidget,
     pub(super) group_send: GroupSendWidget,
@@ -87,8 +93,7 @@ pub struct FelraxUi {
     pub(super) fps_counter: FpsCounter,
     pub(super) toasts: Toasts,
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-    pub(super) notification_rx:
-        Option<crossbeam_channel::Receiver<felrax_core::notifications::NotificationEvent>>,
+    pub(super) _desktop_notifications: Option<DesktopNotificationService>,
     pub(super) notified_group_invites: BTreeSet<String>,
     pub(super) notified_group_events: BTreeSet<String>,
     pub(super) embedded_host: bool,
@@ -396,17 +401,10 @@ impl FelraxUi {
     fn poll_desktop_tray(&mut self, ctx: &eframe::egui::Context) {
         if !self.desktop_tray_attempted {
             self.desktop_tray_attempted = true;
-            match DesktopTray::create() {
+            match DesktopTray::create(ctx) {
                 Ok(tray) => self.desktop_tray = Some(tray),
                 Err(error) => log::warn!("Desktop tray is unavailable: {error}"),
             }
-        }
-
-        if let Some(tray) = self.desktop_tray.as_ref() {
-            if tray.poll(ctx) == TrayAction::Exit {
-                crate::request_shutdown();
-            }
-            ctx.request_repaint_after(std::time::Duration::from_millis(250));
         }
     }
 }

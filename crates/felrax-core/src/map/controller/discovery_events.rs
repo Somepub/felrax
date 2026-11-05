@@ -288,6 +288,31 @@ impl MapController {
                 let Some((remove_local_group, group_deleted, group_name)) = changed else {
                     return Ok(ControllerResult::unchanged());
                 };
+                let target_device_id =
+                    <[u8; 32]>::try_from(event.target_signing_public_key.as_slice())
+                        .ok()
+                        .map(|key| profile::uid_for_public_key(&key));
+                let (sender_callsign, target_callsign) = {
+                    let profile = self.profile.read();
+                    let group = profile
+                        .groups
+                        .entries
+                        .values()
+                        .find(|group| group.id == group_id);
+                    let callsign = |device_id: &str| {
+                        group
+                            .and_then(|group| group.members.get(device_id))
+                            .map(|member| member.display_name.trim().to_owned())
+                            .filter(|name| !name.is_empty())
+                    };
+                    (
+                        callsign(&sender_device_id).unwrap_or_else(|| "A group member".to_owned()),
+                        target_device_id
+                            .as_deref()
+                            .and_then(callsign)
+                            .unwrap_or_else(|| "A group member".to_owned()),
+                    )
+                };
                 if remove_local_group
                     && self
                         .profile
@@ -334,15 +359,18 @@ impl MapController {
                 {
                     let (title, body) = match event_type {
                         felrax_discovery::GroupEventType::GroupJoined => (
-                            "New group member",
-                            format!("A new member joined {group_name}"),
+                            "Group membership changed".to_owned(),
+                            format!("{sender_callsign} joined {group_name}"),
                         ),
-                        felrax_discovery::GroupEventType::GroupMemberLeft => {
-                            ("Group member left", format!("A member left {group_name}"))
-                        }
+                        felrax_discovery::GroupEventType::GroupMemberLeft => (
+                            "Group membership changed".to_owned(),
+                            format!("{sender_callsign} left {group_name}"),
+                        ),
                         felrax_discovery::GroupEventType::GroupMemberRemoved => (
-                            "Group member removed",
-                            format!("A member was removed from {group_name}"),
+                            "Group membership changed".to_owned(),
+                            format!(
+                                "{target_callsign} was removed from {group_name} by {sender_callsign}"
+                            ),
                         ),
                         _ => unreachable!(),
                     };
@@ -351,7 +379,7 @@ impl MapController {
                         .publish(notifications::NotificationEvent {
                             id: format!("group:change:{}:{now}", display_group_id(group_id)),
                             kind: notifications::NotificationKind::GroupChange,
-                            title: title.to_owned(),
+                            title,
                             body,
                         });
                 }
@@ -861,6 +889,11 @@ impl MapController {
                             request.roster_sync
                                 || member.invite_id.as_deref() == Some(request.invite_id.as_str())
                         });
+                        let added_member_names = members
+                            .clone()
+                            .filter(|member| !existing.members.contains_key(&member.device_id))
+                            .map(|member| member.display_name.clone())
+                            .collect::<Vec<_>>();
                         let added_members =
                             merge_group_roster(existing, members, &request.sender_device_id);
                         if request.roster_sync {
@@ -894,9 +927,16 @@ impl MapController {
                             group_name,
                             removed_from_group,
                             added_members,
+                            added_member_names,
                         ))
                     });
-                    let Some((changed, group_name, removed_from_group, added_members)) = update
+                    let Some((
+                        changed,
+                        group_name,
+                        removed_from_group,
+                        added_members,
+                        added_member_names,
+                    )) = update
                     else {
                         return Ok(ControllerResult::unchanged());
                     };
@@ -953,12 +993,18 @@ impl MapController {
                                         display_group_id(group_id)
                                     ),
                                     kind: notifications::NotificationKind::GroupChange,
-                                    title: "Group members changed".to_owned(),
-                                    body: if added_members == 1 {
-                                        format!("A new member was added to {group_name}")
+                                    title: "Group membership changed".to_owned(),
+                                    body: if added_member_names.is_empty() {
+                                        format!("New members joined {group_name}")
+                                    } else if added_members == 1 {
+                                        format!(
+                                            "{} was added to {group_name}",
+                                            added_member_names[0]
+                                        )
                                     } else {
                                         format!(
-                                            "{added_members} new members were added to {group_name}"
+                                            "{} were added to {group_name}",
+                                            added_member_names.join(", ")
                                         )
                                     },
                                 });

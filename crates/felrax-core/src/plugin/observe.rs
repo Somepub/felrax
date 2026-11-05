@@ -243,11 +243,20 @@ impl PluginHost {
         let mut notifications = Vec::new();
         match &event {
             PluginEvent::NearbyInviteUpdated { invite } => {
+                let sender_callsign = invite
+                    .members
+                    .get(&invite.sender_device_id)
+                    .map(|member| member.display_name.trim())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or("Group member");
                 notifications.push(NotificationEvent {
                     id: format!("invite:{}", invite.request_id),
                     kind: NotificationKind::GroupInvite,
-                    title: "Group invite".to_owned(),
-                    body: format!("Join {}", invite.group_name),
+                    title: "Group invitation".to_owned(),
+                    body: format!(
+                        "{sender_callsign} invited you to join {}",
+                        invite.group_name
+                    ),
                 });
             }
             PluginEvent::ChatUpdated { chats } => {
@@ -258,11 +267,45 @@ impl PluginHost {
                         {
                             continue;
                         }
+                        let profile = self.profile_store.profile();
+                        let profile = profile.read();
+                        let group = profile
+                            .groups
+                            .entries
+                            .values()
+                            .find(|group| display_group_id(group.id) == conversation.device_id);
+                        let group_name = group.map(|group| group.name.clone());
+                        let sender_name = group
+                            .and_then(|group| group.members.get(&message.sender_uid))
+                            .map(|member| member.display_name.trim().to_owned())
+                            .filter(|name| !name.is_empty())
+                            .or_else(|| {
+                                profile.groups.entries.values().find_map(|group| {
+                                    group
+                                        .members
+                                        .get(&message.sender_uid)
+                                        .map(|member| member.display_name.trim().to_owned())
+                                        .filter(|name| !name.is_empty())
+                                })
+                            })
+                            .or_else(|| {
+                                let name = message.sender_name.trim();
+                                (!name.is_empty() && name != message.sender_uid)
+                                    .then(|| name.to_owned())
+                            })
+                            .unwrap_or_else(|| "Group member".to_owned());
                         notifications.push(NotificationEvent {
                             id: format!("chat:{}", message.uid),
                             kind: NotificationKind::Chat,
-                            title: format!("Message from {}", conversation.device_id),
-                            body: message.text.clone(),
+                            title: group_name.map_or_else(
+                                || format!("Chat from {sender_name}"),
+                                |group_name| format!("Chat from {sender_name} in {group_name}"),
+                            ),
+                            body: if message.text.trim().is_empty() {
+                                "Sent a message".to_owned()
+                            } else {
+                                message.text.clone()
+                            },
                         });
                     }
                 }

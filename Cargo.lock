@@ -3281,7 +3281,6 @@ dependencies = [
  "uuid",
  "wasm-bindgen",
  "web-time",
- "windows-sys 0.61.2",
  "zeroize",
  "zip",
 ]

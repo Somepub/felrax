@@ -56,46 +56,24 @@ impl GroupApplicationReceiver for MapController {
             source,
         } = application;
         let content_clone = content.clone();
-        let mut notification = if !self_sender
+        let should_notify = !self_sender
             && matches!(
                 source,
                 crate::network::monitor::NetworkIngressSource::Stream
-            ) {
-            let message_id = short_binary_id(&env.transport_uid);
-            match content
-                .command
-                .as_ref()
-                .and_then(|command| command.cmd.as_ref())
-            {
-                Some(Cmd::AddFeature(_)) => Some(NotificationEvent {
-                    id: format!("map-object:{message_id}"),
-                    kind: NotificationKind::MapObject,
-                    title: "New map object".to_owned(),
-                    body: format!("A map object was received in {group_name} from {sender_uid}"),
-                }),
-                Some(Cmd::UpdateFeature(_)) => Some(NotificationEvent {
-                    id: format!("map-object:{message_id}"),
-                    kind: NotificationKind::MapObject,
-                    title: "Map object updated".to_owned(),
-                    body: format!("A map object was updated in {group_name} by {sender_uid}"),
-                }),
-                Some(Cmd::RemoveFeatures(_)) => Some(NotificationEvent {
-                    id: format!("map-object:{message_id}"),
-                    kind: NotificationKind::MapObject,
-                    title: "Map object removed".to_owned(),
-                    body: format!("A map object was removed from {group_name} by {sender_uid}"),
-                }),
-                Some(Cmd::UpdateStream(_)) => Some(NotificationEvent {
-                    id: format!("video-stream:{message_id}"),
-                    kind: NotificationKind::VideoStream,
-                    title: "Video stream available".to_owned(),
-                    body: format!("A video stream is available in {group_name} from {sender_uid}"),
-                }),
-                _ => None,
-            }
-        } else {
-            None
+            );
+        let notification_group_name = {
+            let profile = self.profile.read();
+            profile
+                .groups
+                .name_for_id(group_id)
+                .map(str::trim)
+                .filter(|name| !name.is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| group_name.clone())
         };
+        let message_id = short_binary_id(&env.transport_uid);
+        let sender_callsign = group_member_callsign(&self.profile, group_id, &sender_uid);
+        let mut notification = None;
         let cmd = content.command.ok_or(EnvelopeError::InvalidBody)?;
         let cmd = match cmd.cmd {
             Some(Cmd::MoveFeature(moved)) => {
@@ -166,6 +144,16 @@ impl GroupApplicationReceiver for MapController {
                     transport_size
                 );
 
+                if should_notify {
+                    notification = Some(map_feature_notification(
+                        &message_id,
+                        "New",
+                        &feature,
+                        &notification_group_name,
+                        &sender_callsign,
+                    ));
+                }
+
                 let info = network_feature_info(
                     feature.clone(),
                     &content_clone,
@@ -218,6 +206,16 @@ impl GroupApplicationReceiver for MapController {
                     transport_size
                 );
 
+                if should_notify {
+                    notification = Some(map_feature_notification(
+                        &message_id,
+                        "Updated",
+                        &feature,
+                        &notification_group_name,
+                        &sender_callsign,
+                    ));
+                }
+
                 let info = network_feature_info(
                     feature.clone(),
                     &content_clone,
@@ -243,6 +241,19 @@ impl GroupApplicationReceiver for MapController {
                     return Ok(ControllerResult::unchanged());
                 }
 
+                let removed_description = rem.uids.iter().find_map(|uid| {
+                    let state = self.map_state.read();
+                    state
+                        .object_info
+                        .read()
+                        .get(uid)
+                        .and_then(|info| match &info.payload {
+                            MapObjectPayload::Feature(feature) => {
+                                Some(map_feature_description(feature).0)
+                            }
+                            _ => None,
+                        })
+                });
                 let timestamp = content_timestamp(&content_clone);
                 let mut result = ControllerResult::unchanged();
                 let mut removed = 0;
@@ -269,8 +280,18 @@ impl GroupApplicationReceiver for MapController {
                     short_binary_id(&env.transport_uid),
                     transport_size
                 );
-                if removed == 0 {
-                    notification = None;
+                if removed > 0 && should_notify {
+                    let removed_description =
+                        removed_description.unwrap_or_else(|| "map object".to_owned());
+                    notification = Some(NotificationEvent {
+                        id: format!("map-object:{message_id}"),
+                        kind: NotificationKind::MapObject,
+                        title: format!("Removed {removed_description}"),
+                        body: format!(
+                            "{sender_callsign} removed {} from {notification_group_name}",
+                            notification_object_noun(&removed_description)
+                        ),
+                    });
                 }
                 Ok(result)
             }
@@ -510,6 +531,15 @@ impl GroupApplicationReceiver for MapController {
             Some(Cmd::UpdateStream(cmd)) => {
                 let stream = cmd.stream.ok_or(EnvelopeError::InvalidCommand)?;
 
+                if should_notify {
+                    notification = Some(NotificationEvent {
+                        id: format!("video-stream:{message_id}"),
+                        kind: NotificationKind::VideoStream,
+                        title: "Video stream available".to_owned(),
+                        body: format!("Stream from {sender_callsign} in {notification_group_name}"),
+                    });
+                }
+
                 self.receive_camera(map, CameraEvent::StreamAnnounce { group_id, stream })
             }
 
@@ -547,6 +577,118 @@ impl GroupApplicationReceiver for MapController {
         }
         Ok(result)
     }
+}
+
+fn group_member_callsign(profile: &ProfileHandle, group_id: GroupId, device_id: &str) -> String {
+    profile
+        .read()
+        .groups
+        .entries
+        .values()
+        .find(|group| group.id == group_id)
+        .and_then(|group| group.members.get(device_id))
+        .map(|member| member.display_name.trim().to_owned())
+        .filter(|callsign| !callsign.is_empty())
+        .unwrap_or_else(|| "Group member".to_owned())
+}
+
+fn map_feature_notification(
+    message_id: &str,
+    action: &str,
+    feature: &Feature,
+    group_name: &str,
+    sender_callsign: &str,
+) -> NotificationEvent {
+    let (description, detail) = map_feature_description(feature);
+    let verb = action_lower(action);
+    let preposition = if action == "New" { "to" } else { "in" };
+    let mut object = notification_object_noun(&description);
+    if let Some(detail) = detail {
+        object.push(' ');
+        object.push_str(&detail);
+    }
+    NotificationEvent {
+        id: format!("map-object:{message_id}"),
+        kind: NotificationKind::MapObject,
+        title: format!("{action} {description}"),
+        body: format!("{sender_callsign} {verb} {object} {preposition} {group_name}"),
+    }
+}
+
+fn notification_object_noun(description: &str) -> String {
+    let article = if matches!(description, "icon" | "image" | "ellipse") {
+        "an"
+    } else {
+        "a"
+    };
+    format!("{article} {description}")
+}
+
+fn action_lower(action: &str) -> &'static str {
+    match action {
+        "New" => "added",
+        "Updated" => "updated",
+        _ => "changed",
+    }
+}
+
+fn map_feature_description(feature: &Feature) -> (String, Option<String>) {
+    use crate::felrax_message::{drawing, feature::Geom};
+
+    match feature.geom.as_ref() {
+        Some(Geom::Dot(_)) => ("marker".to_owned(), None),
+        Some(Geom::Rectangle(_)) => ("rectangle".to_owned(), None),
+        Some(Geom::Circle(_)) => ("circle".to_owned(), None),
+        Some(Geom::Text(text)) => (
+            "text label".to_owned(),
+            nonempty_notification_detail(&text.value),
+        ),
+        Some(Geom::Milsymbol(symbol)) => (
+            "MIL symbol".to_owned(),
+            symbol
+                .text_fields
+                .get("unique_designation")
+                .and_then(|value| nonempty_notification_detail(value)),
+        ),
+        Some(Geom::Milgraphic(_)) => ("MIL graphic".to_owned(), None),
+        Some(Geom::PhosphorIcon(icon)) => (
+            "icon".to_owned(),
+            nonempty_notification_detail(if icon.label.trim().is_empty() {
+                &icon.name
+            } else {
+                &icon.label
+            }),
+        ),
+        Some(Geom::Image(image)) => (
+            "image".to_owned(),
+            nonempty_notification_detail(&image.title),
+        ),
+        Some(Geom::Drawing(drawing_feature)) => {
+            let kind = match drawing::Kind::try_from(drawing_feature.kind).ok() {
+                Some(drawing::Kind::Ellipse) => "ellipse",
+                Some(drawing::Kind::Shape) => "shape",
+                Some(drawing::Kind::Freehand) => "freehand drawing",
+                Some(drawing::Kind::Line) => "line",
+                _ => "drawing",
+            };
+            (kind.to_owned(), None)
+        }
+        None => ("map object".to_owned(), None),
+    }
+}
+
+fn nonempty_notification_detail(value: &str) -> Option<String> {
+    let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
+    if value.is_empty() {
+        return None;
+    }
+    let mut chars = value.chars();
+    let detail = chars.by_ref().take(100).collect::<String>();
+    Some(if chars.next().is_some() {
+        format!("\"{detail}...\"")
+    } else {
+        format!("\"{detail}\"")
+    })
 }
 
 impl MapController {

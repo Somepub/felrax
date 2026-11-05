@@ -1,9 +1,10 @@
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use std::{collections::VecDeque, sync::Arc};
 
 const NOTIFICATION_QUEUE_CAPACITY: usize = 128;
+const NOTIFICATION_HISTORY_CAPACITY: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,6 +39,21 @@ pub struct NotificationEvent {
 #[derive(Debug, Default)]
 pub struct NotificationCenter {
     subscribers: Mutex<Vec<Sender<NotificationEvent>>>,
+    history: Mutex<NotificationHistory>,
+}
+
+#[derive(Debug, Default)]
+struct NotificationHistory {
+    events: VecDeque<NotificationEvent>,
+    unread: usize,
+    revision: u64,
+}
+
+#[derive(Debug, Clone)]
+pub struct NotificationInboxSnapshot {
+    pub events: Vec<NotificationEvent>,
+    pub unread: usize,
+    pub revision: u64,
 }
 
 pub type NotificationCenterHandle = Arc<NotificationCenter>;
@@ -49,11 +65,76 @@ impl NotificationCenter {
         receiver
     }
 
+    pub fn subscribe_with_history(
+        &self,
+    ) -> (Receiver<NotificationEvent>, NotificationInboxSnapshot) {
+        let (sender, receiver) = bounded(NOTIFICATION_QUEUE_CAPACITY);
+        let mut subscribers = self.subscribers.lock();
+        let snapshot = self.history.lock().snapshot();
+        subscribers.push(sender);
+        (receiver, snapshot)
+    }
+
+    pub fn inbox_snapshot_since(&self, revision: u64) -> Option<NotificationInboxSnapshot> {
+        let history = self.history.lock();
+        (history.revision != revision).then(|| history.snapshot())
+    }
+
+    pub fn mark_inbox_read(&self) {
+        let mut history = self.history.lock();
+        if history.unread > 0 {
+            history.unread = 0;
+            history.revision = history.revision.wrapping_add(1);
+        }
+    }
+
+    pub fn clear_inbox(&self) -> u64 {
+        let mut history = self.history.lock();
+        history.events.clear();
+        history.unread = 0;
+        history.revision = history.revision.wrapping_add(1);
+        history.revision
+    }
+
     pub fn publish(&self, event: NotificationEvent) {
         let mut subscribers = self.subscribers.lock();
+        let kind = event.kind.settings_label();
+        let title = event.title.clone();
+        {
+            let mut history = self.history.lock();
+            if history.events.len() == NOTIFICATION_HISTORY_CAPACITY {
+                history.events.pop_front();
+            }
+            history.events.push_back(event.clone());
+            history.unread = history.unread.saturating_add(1);
+            history.revision = history.revision.wrapping_add(1);
+        }
+        let mut queued = 0;
+        let mut full = 0;
         subscribers.retain(|sender| match sender.try_send(event.clone()) {
-            Ok(()) | Err(TrySendError::Full(_)) => true,
+            Ok(()) => {
+                queued += 1;
+                true
+            }
+            Err(TrySendError::Full(_)) => {
+                full += 1;
+                true
+            }
             Err(TrySendError::Disconnected(_)) => false,
         });
+        log::info!(
+            "Notification published kind={kind} title={title:?} subscribers={} queued={queued} full={full}",
+            subscribers.len()
+        );
+    }
+}
+
+impl NotificationHistory {
+    fn snapshot(&self) -> NotificationInboxSnapshot {
+        NotificationInboxSnapshot {
+            events: self.events.iter().cloned().collect(),
+            unread: self.unread,
+            revision: self.revision,
+        }
     }
 }

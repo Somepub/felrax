@@ -6,7 +6,7 @@ impl CodexPanel {
             ui,
             theme,
             "Get a map file",
-            "Ask your team or map provider for an MBTiles or PMTiles file, or an XYZ map folder. Felrax opens these files but does not download a whole map area for you.",
+            "Ask your team or map provider for an MBTiles or PMTiles file, or an XYZ map folder.",
         );
         heading(ui, theme, "Add a local map");
         step(
