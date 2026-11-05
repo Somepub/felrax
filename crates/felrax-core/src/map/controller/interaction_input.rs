@@ -89,6 +89,7 @@ impl MapController {
 
             InteractionInput::SetDraftPoints {
                 points,
+                connect_draft_points,
                 graphic_sidc,
                 graphic_label,
                 graphic_stroke,
@@ -100,12 +101,26 @@ impl MapController {
                     &self.map_state,
                     RenderEvent::SetDraftPoints {
                         points,
+                        connect_draft_points,
                         draft_graphic_sidc: graphic_sidc,
                         draft_graphic_label: graphic_label,
                         draft_graphic_stroke: graphic_stroke,
                         draft_graphic_fill: graphic_fill,
                         draft_graphic_stroke_width: graphic_stroke_width,
                     },
+                )?;
+
+                Ok(ControllerResult {
+                    map_changed: true,
+                    ui_changed: false,
+                })
+            }
+
+            InteractionInput::SetDraftPreview { feature } => {
+                self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::SetDraftPreview { feature },
                 )?;
 
                 Ok(ControllerResult {

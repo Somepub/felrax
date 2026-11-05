@@ -4,16 +4,17 @@ use crate::ui_profile::{
     embedded_map_render_scale, map_drawing_stroke_scale, map_render_target_scale,
 };
 #[cfg(feature = "milgraphics")]
-use galileo::render::{LineCap, LinePaint, PolygonPaint};
+use galileo::render::PolygonPaint;
+#[cfg(feature = "milgraphics")]
+use galileo::render::text::{
+    FontStyle, FontWeight, HorizontalAlignment, TextStyle, VerticalAlignment,
+};
+use galileo::render::{ImagePaint, LineCap, LinePaint};
 use galileo::{
     Color,
     decoded_image::DecodedImage,
     layer::feature_layer::Feature as FeatureTrait,
-    render::{
-        point_paint::MarkerStyle,
-        render_bundle::RenderBundle,
-        text::{FontStyle, FontWeight, HorizontalAlignment, TextStyle, VerticalAlignment},
-    },
+    render::{point_paint::MarkerStyle, render_bundle::RenderBundle},
     symbol::{CirclePointSymbol, SimplePolygonSymbol, Symbol},
 };
 #[cfg(feature = "milgraphics")]
@@ -30,6 +31,7 @@ use std::sync::Arc;
 pub enum LayerType {
     Draw,
     Marker,
+    BackgroundImage,
 }
 
 #[derive(Clone, Debug)]
@@ -42,6 +44,11 @@ pub enum ShapeStyle {
     Polygon {
         fill: Color,
         outline: Color,
+        stroke_width_points: f64,
+    },
+
+    Line {
+        color: Color,
         stroke_width_points: f64,
     },
 
@@ -58,12 +65,13 @@ pub enum ShapeStyle {
         size_px: Size<u32>,
     },
 
+    WorldImage {
+        image: Arc<DecodedImage>,
+        vertices: [Point2; 4],
+    },
+
     PhosphorIcon {
         image: Option<Arc<DecodedImage>>,
-        label: String,
-        label_color: Color,
-        label_size: f32,
-        icon_size_points: f32,
     },
 
     #[cfg(feature = "milgraphics")]
@@ -124,6 +132,26 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                 sym.render(feature, geometry, min_resolution, bundle);
             }
 
+            ShapeStyle::Line {
+                color,
+                stroke_width_points,
+            } => {
+                let Geom::Contour(contour) = geometry else {
+                    return;
+                };
+                bundle.add_line(
+                    contour,
+                    &LinePaint {
+                        color: *color,
+                        width: *stroke_width_points * stroke_render_scale as f64,
+                        offset: 0.0,
+                        line_cap: LineCap::Round,
+                        dasharray: None,
+                    },
+                    min_resolution,
+                );
+            }
+
             ShapeStyle::ScreenCircle {
                 fill_rgba,
                 radius_px,
@@ -163,13 +191,11 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                 );
             }
 
-            ShapeStyle::PhosphorIcon {
-                image,
-                label,
-                label_color,
-                label_size,
-                icon_size_points,
-            } => {
+            ShapeStyle::WorldImage { image, vertices } => {
+                bundle.add_image(image.clone(), *vertices, ImagePaint { opacity: 255 });
+            }
+
+            ShapeStyle::PhosphorIcon { image, .. } => {
                 let Geom::Point(point) = geometry else {
                     return;
                 };
@@ -182,29 +208,6 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                             anchor: Vector2::new(0.5, 0.5),
                             size: Some(image.size()),
                         },
-                    );
-                }
-
-                if !label.trim().is_empty() {
-                    let style = TextStyle {
-                        font_family: vec!["Noto Sans".into()],
-                        font_size: *label_size * render_scale,
-                        font_color: *label_color,
-                        horizontal_alignment: HorizontalAlignment::Center,
-                        vertical_alignment: VerticalAlignment::Middle,
-                        weight: FontWeight::NORMAL,
-                        style: FontStyle::Normal,
-                        outline_width: 2.0 * render_scale,
-                        outline_color: Color::BLACK,
-                    };
-                    bundle.add_label(
-                        point,
-                        label,
-                        &style,
-                        Vector2::new(0.0, -*icon_size_points * 0.72 * render_scale),
-                        false,
-                        false,
-                        None,
                     );
                 }
             }

@@ -1,13 +1,17 @@
 use super::radial_menu::{MapRadialMenu, MapRadialMode, RadialAction, RadialItem};
 use crate::ui::components::UiIcon;
 use eframe::egui::{Id, Pos2, Rect, Ui};
-use felrax_core::{map::MapSymbolSize, profile::CoordinateFormat};
+use felrax_core::{map::FEATURE_ICON_SIZE_POINTS, profile::CoordinateFormat};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AddMapDrawing {
     Rectangle,
     Circle,
+    Ellipse,
+    Shape,
+    Freehand,
+    Line,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -58,7 +62,7 @@ pub enum AddMapAction {
 }
 
 fn default_phosphor_icon_size_points() -> u32 {
-    MapSymbolSize::FeaturePhosphorIcon.points() as u32
+    FEATURE_ICON_SIZE_POINTS
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

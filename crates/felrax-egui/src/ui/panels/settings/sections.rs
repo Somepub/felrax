@@ -22,6 +22,7 @@ impl SettingsPanel {
         let callsign_draft = &mut self.callsign_draft;
         let radio_gnss_port_draft = &mut self.radio_gnss_port_draft;
         let pli_icon_search = &mut self.pli_icon_search;
+        let pli_vehicle_search = &mut self.pli_vehicle_search;
         let pli_settings_open = &mut self.pli_settings_open;
         let mut callsign_saved = false;
 
@@ -104,6 +105,7 @@ impl SettingsPanel {
                             theme,
                             &mut profile.settings.pli_symbol,
                             pli_icon_search,
+                            pli_vehicle_search,
                         );
                     },
                 );
@@ -871,6 +873,7 @@ fn pli_symbol_settings(
     theme: UiTheme,
     settings: &mut felrax_core::profile::PliSymbolSettings,
     icon_search: &mut String,
+    vehicle_search: &mut String,
 ) -> bool {
     ComponentLayout::section_title(ui, theme, "PLI SYMBOL");
     ui.add_space(S10);
@@ -886,6 +889,7 @@ fn pli_symbol_settings(
                     PliSymbolStyle::Milsymbol => UiIcon::MilSymbolInfantry,
                     PliSymbolStyle::Dot => UiIcon::Circle,
                     PliSymbolStyle::PhosphorIcon => UiIcon::Star,
+                    PliSymbolStyle::VehicleModel => UiIcon::Cube,
                 };
                 if ComponentSelection::choice_chip(
                     ui,
@@ -918,13 +922,18 @@ fn pli_symbol_settings(
                 Stroke::new(1.0, theme.border),
                 StrokeKind::Inside,
             );
+            let preview_icon = if settings.style == PliSymbolStyle::VehicleModel {
+                &settings.vehicle_model
+            } else {
+                &settings.phosphor_icon
+            };
             paint_pli_symbol_preview(
                 ui,
                 theme,
                 preview.shrink(3.0),
                 settings.style,
                 &settings.milsymbol_builder.to_sidc(),
-                &settings.phosphor_icon,
+                preview_icon,
             );
             ui.add_space(S8);
             ui.vertical(|ui| {
@@ -1061,9 +1070,147 @@ fn pli_symbol_settings(
                     });
             });
         }
+        PliSymbolStyle::VehicleModel => {
+            changed |= pli_vehicle_model_settings(ui, theme, settings, vehicle_search);
+        }
         PliSymbolStyle::Hexagon | PliSymbolStyle::Dot => {}
     }
 
+    changed
+}
+
+fn pli_vehicle_model_settings(
+    ui: &mut Ui,
+    theme: UiTheme,
+    settings: &mut felrax_core::profile::PliSymbolSettings,
+    search: &mut String,
+) -> bool {
+    let selected = VehicleModelIdentity::from_icon_identifier(&settings.vehicle_model)
+        .unwrap_or_else(|| {
+            VehicleModelIdentity::catalogued(VehicleModelCategory::Aircraft, "A-10")
+        });
+    let mut category = selected.category;
+    let mut category_changed = false;
+    ComponentSelect::field_row(ui, "Class", theme, 76.0, 38.0, |ui| {
+        ComponentSelect::combo(
+            ui,
+            theme,
+            ui.id().with("settings_pli_vehicle_class"),
+            category.display_name(),
+            260.0,
+            |ui| {
+                for option in VehicleModelCategory::ALL {
+                    if ComponentSelect::option_row(
+                        ui,
+                        ("settings_pli_vehicle_class_option", option),
+                        category == option,
+                        option.display_name(),
+                        |ui, rect| {
+                            let name = option.models().first().copied().unwrap_or("A-10");
+                            let model = VehicleModelIdentity::catalogued(option, name);
+                            paint_pli_symbol_preview(
+                                ui,
+                                theme,
+                                rect,
+                                PliSymbolStyle::VehicleModel,
+                                "",
+                                &model.icon_identifier(),
+                            );
+                        },
+                    ) {
+                        category = option;
+                        category_changed = true;
+                        ui.close();
+                    }
+                }
+            },
+        );
+    });
+
+    let current_name = if category_changed {
+        category.models().first().copied().unwrap_or("A-10")
+    } else {
+        selected.name.as_str()
+    };
+    let mut model_name = if category.models().contains(&current_name) {
+        current_name
+    } else {
+        category.models().first().copied().unwrap_or("A-10")
+    }
+    .to_owned();
+    ComponentSelect::field_row(ui, "Search", theme, 76.0, 38.0, |ui| {
+        ComponentInputs::text_input(
+            ui,
+            theme,
+            TextInputSpec::text("settings.pli_vehicle_search", "Find a vehicle model…"),
+            search,
+        );
+    });
+
+    let query = search.trim().to_ascii_lowercase();
+    let visible_models = category
+        .models()
+        .iter()
+        .copied()
+        .filter(|name| name.to_ascii_lowercase().contains(&query))
+        .collect::<Vec<_>>();
+    let selected_model_label = model_name.clone();
+    ComponentSelect::field_row(ui, "Model", theme, 76.0, 42.0, |ui| {
+        ComponentSelect::combo(
+            ui,
+            theme,
+            ui.id().with(("settings_pli_vehicle_model", category)),
+            &selected_model_label,
+            320.0,
+            |ui| {
+                let options_id = ui.id().with(("settings_pli_vehicle_options", category));
+                ScrollArea::vertical()
+                    .id_salt(options_id)
+                    .max_height(320.0)
+                    .show_rows(ui, 40.0, visible_models.len(), |ui, rows| {
+                        for index in rows {
+                            let Some(option) = visible_models.get(index).copied() else {
+                                continue;
+                            };
+                            let model = VehicleModelIdentity::catalogued(category, option);
+                            if ComponentSelect::option_row(
+                                ui,
+                                ("settings_pli_vehicle_option", category, option),
+                                model_name == option,
+                                option,
+                                |ui, rect| {
+                                    paint_pli_symbol_preview(
+                                        ui,
+                                        theme,
+                                        rect,
+                                        PliSymbolStyle::VehicleModel,
+                                        "",
+                                        &model.icon_identifier(),
+                                    );
+                                },
+                            ) {
+                                model_name = option.to_owned();
+                                ui.close();
+                            }
+                        }
+                    });
+                if visible_models.is_empty() {
+                    ui.label("No matching vehicle models");
+                }
+            },
+        );
+    });
+
+    let next = VehicleModelIdentity {
+        category,
+        name: model_name,
+        course_degrees: None,
+    };
+    let icon_identifier = next.icon_identifier();
+    let changed = icon_identifier != settings.vehicle_model;
+    if changed {
+        settings.vehicle_model = icon_identifier;
+    }
     changed
 }
 
@@ -1091,7 +1238,7 @@ fn location_share_card(ui: &mut Ui, theme: UiTheme, enabled: &mut bool) -> bool 
         ui,
         theme,
         "Share device location",
-        "Allow this device to send position updates",
+        "Allow this device to share live and manually placed positions",
         enabled,
         54.0,
         false,

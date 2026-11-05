@@ -109,6 +109,20 @@ pub(super) fn show_object_info(
                 ui.add_space(5.0);
 
                 value_row(ui, theme, "Callsign", &pli.callsign, false);
+                if let Some(model) = pli
+                    .symbol_icon
+                    .as_deref()
+                    .and_then(felrax_core::map::VehicleModelIdentity::from_icon_identifier)
+                {
+                    value_row(
+                        ui,
+                        theme,
+                        "Vehicle class",
+                        model.category.display_name(),
+                        false,
+                    );
+                    value_row(ui, theme, "Vehicle model", &model.name, false);
+                }
                 if let Some(pos) = &pli.pos {
                     copy_row(
                         ui,
@@ -217,6 +231,29 @@ pub(super) fn show_feature_card(
                 value_row(ui, theme, "Geometry", "Circle", false);
                 value_row(ui, theme, "Radius", &format!("{} m", circle.radius_m), true);
             }
+            Some(Geom::Drawing(drawing)) => {
+                let kind = felrax_core::felrax_message::drawing::Kind::try_from(drawing.kind).ok();
+                let label = match kind {
+                    Some(felrax_core::felrax_message::drawing::Kind::Ellipse) => "Ellipse",
+                    Some(felrax_core::felrax_message::drawing::Kind::Shape) => "Shape",
+                    Some(felrax_core::felrax_message::drawing::Kind::Freehand) => "Freehand",
+                    Some(felrax_core::felrax_message::drawing::Kind::Line) => "Line",
+                    _ => "Drawing",
+                };
+                value_row(ui, theme, "Geometry", label, false);
+                if kind == Some(felrax_core::felrax_message::drawing::Kind::Ellipse) {
+                    value_row(ui, theme, "Width", &format!("{} m", drawing.width_m), true);
+                    value_row(
+                        ui,
+                        theme,
+                        "Height",
+                        &format!("{} m", drawing.height_m),
+                        true,
+                    );
+                } else {
+                    value_row(ui, theme, "Points", &drawing.points.len().to_string(), true);
+                }
+            }
             Some(Geom::Text(text)) => {
                 value_row(ui, theme, "Geometry", "Text", false);
                 value_row(ui, theme, "Text", &text.value, false);
@@ -226,10 +263,21 @@ pub(super) fn show_feature_card(
                 copy_row(ui, theme, "SIDC", &format_sidc(&symbol.sidc), true);
             }
             Some(Geom::PhosphorIcon(icon)) => {
-                value_row(ui, theme, "Geometry", "Phosphor icon", false);
-                value_row(ui, theme, "Icon", &icon.name, false);
-                if !icon.label.is_empty() {
-                    value_row(ui, theme, "Label", &icon.label, false);
+                if let Some(model) =
+                    felrax_core::map::VehicleModelIdentity::from_icon_identifier(&icon.name)
+                {
+                    value_row(ui, theme, "Geometry", "Vehicle model", false);
+                    value_row(ui, theme, "Class", model.category.display_name(), false);
+                    value_row(ui, theme, "Model", &model.name, false);
+                    if let Some(course) = model.course_degrees {
+                        value_row(ui, theme, "Heading", &format!("{course}°"), false);
+                    }
+                } else {
+                    value_row(ui, theme, "Geometry", "Icon", false);
+                    value_row(ui, theme, "Icon", &icon.name, false);
+                    if !icon.label.is_empty() {
+                        value_row(ui, theme, "Label", &icon.label, false);
+                    }
                 }
             }
             Some(Geom::Image(image)) => {

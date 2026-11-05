@@ -1,5 +1,7 @@
 use super::tokens::*;
-use crate::ui::components::{ComponentInputs, ComponentMedia, TextInputSpec, UiTheme};
+use crate::ui::components::{
+    ComponentInputs, ComponentMedia, ComponentSelect, TextInputSpec, UiTheme,
+};
 use eframe::egui::{
     self, Align2, Color32, ComboBox, FontId, Frame, Id, Image, ImageSource, Layout, Margin, Popup,
     Rect, RichText, Sense, Spinner, Stroke, TextureHandle, TextureOptions, Ui, UiBuilder, load,
@@ -703,48 +705,7 @@ fn section_title(ui: &mut Ui, title: &str, colors: BuilderColors) {
 }
 
 fn field_row(ui: &mut Ui, label: &str, colors: BuilderColors, add_field: impl FnOnce(&mut Ui)) {
-    if ui_profile::compact_ui() {
-        ui.vertical(|ui| {
-            ui.label(RichText::new(label).size(FM).color(colors.muted));
-            ui.add_space(4.0);
-
-            ui.allocate_ui_with_layout(
-                vec2(ui.available_width(), FIELD_H),
-                Layout::left_to_right(egui::Align::Center),
-                |ui| {
-                    ui.set_min_width(ui.available_width());
-                    add_field(ui);
-                },
-            );
-        });
-        ui.add_space(8.0);
-        return;
-    }
-
-    ui.horizontal(|ui| {
-        ui.set_min_height(50.0);
-
-        let (label_rect, _) = ui.allocate_exact_size(vec2(FIELD_LABEL_W, 22.0), Sense::hover());
-        ui.painter().text(
-            label_rect.left_center(),
-            Align2::LEFT_CENTER,
-            label,
-            FontId::proportional(FM),
-            colors.muted,
-        );
-
-        ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), FIELD_H),
-            Layout::left_to_right(egui::Align::Center),
-            |ui| {
-                let width = ui.available_width();
-                ui.set_min_width(width);
-                ui.set_max_width(width);
-
-                add_field(ui);
-            },
-        );
-    });
+    ComponentSelect::field_row(ui, label, colors.theme(), FIELD_LABEL_W, 50.0, add_field);
 }
 
 fn styled_combo(
@@ -754,52 +715,19 @@ fn styled_combo(
     colors: BuilderColors,
     add_contents: impl FnOnce(&mut Ui),
 ) {
-    let id = Id::new(id);
-    let button_id = ui.make_persistent_id(id);
     let popup_height = if ui_profile::compact_ui() {
         (ui.ctx().content_rect().height() * 0.5).clamp(140.0, 280.0)
     } else {
         320.0
     };
-
-    ui.scope(|ui| {
-        let field_width = ui.available_width();
-        let style = ui.style_mut();
-
-        style.spacing.interact_size.y = FIELD_H;
-
-        style.visuals.widgets.inactive.bg_fill = colors.field;
-        style.visuals.widgets.hovered.bg_fill = colors.field_hover;
-        style.visuals.widgets.active.bg_fill = colors.field_hover;
-
-        style.visuals.widgets.inactive.fg_stroke = Stroke::new(SW, colors.text);
-        style.visuals.widgets.hovered.fg_stroke = Stroke::new(SW, colors.text);
-        style.visuals.widgets.active.fg_stroke = Stroke::new(SW, colors.text);
-
-        style.visuals.widgets.inactive.bg_stroke = Stroke::new(SW, Color32::from_rgb(82, 82, 85));
-        style.visuals.widgets.hovered.bg_stroke = Stroke::new(SW, Color32::from_rgb(96, 96, 99));
-
-        ui.set_min_width(field_width);
-        ui.set_max_width(field_width);
-
-        let shown = shorten(selected_text, 18);
-
-        ComboBox::from_id_salt(id)
-            .selected_text(RichText::new(shown).color(colors.text).size(FM))
-            .width(field_width)
-            .height(popup_height)
-            .show_ui(ui, add_contents);
-
-        if ui_profile::compact_ui()
-            && ComboBox::is_open(ui.ctx(), button_id)
-            && ui.input(|input| {
-                input.pointer.is_decidedly_dragging()
-                    || input.smooth_scroll_delta().length_sq() > 0.0
-            })
-        {
-            Popup::close_id(ui.ctx(), button_id.with("popup"));
-        }
-    });
+    ComponentSelect::combo(
+        ui,
+        colors.theme(),
+        id,
+        &shorten(selected_text, 18),
+        popup_height,
+        add_contents,
+    );
 }
 
 fn symbol_option_row(
@@ -809,39 +737,29 @@ fn symbol_option_row(
     sidc: &str,
     standard: DStandard,
 ) -> bool {
-    ui.horizontal(|ui| {
-        let (image_rect, image_response) =
-            ui.allocate_exact_size(vec2(MAIN_ICON_THUMB_W, MAIN_ICON_THUMB_H), Sense::click());
-        let texture = ui
-            .is_rect_visible(image_rect)
-            .then(|| symbol_thumbnail(ui, sidc, standard))
-            .flatten();
-
-        if let Some(texture) = texture {
-            ui.put(
-                image_rect,
-                Image::new(ImageSource::Texture(load::SizedTexture::new(
-                    texture.id(),
-                    image_rect.size(),
-                ))),
-            );
-        } else {
-            ui.put(image_rect, Spinner::new());
-        }
-
-        let label_width = ui.available_width().max(1.0);
-
-        let label_clicked = ui
-            .add_sized(
-                [label_width, MAIN_ICON_THUMB_H],
-                egui::Button::selectable(selected, label).truncate(),
-            )
-            .on_hover_text(label)
-            .clicked();
-
-        image_response.clicked() || label_clicked
-    })
-    .inner
+    ComponentSelect::option_row(
+        ui,
+        ("milsymbol_option", sidc, standard.wire_value()),
+        selected,
+        label,
+        |ui, image_rect| {
+            let texture = ui
+                .is_rect_visible(image_rect)
+                .then(|| symbol_thumbnail(ui, sidc, standard))
+                .flatten();
+            if let Some(texture) = texture {
+                ui.put(
+                    image_rect,
+                    Image::new(ImageSource::Texture(load::SizedTexture::new(
+                        texture.id(),
+                        image_rect.size(),
+                    ))),
+                );
+            } else {
+                ui.put(image_rect, Spinner::new());
+            }
+        },
+    )
 }
 
 fn symbol_thumbnail(ui: &mut Ui, sidc: &str, standard: DStandard) -> Option<TextureHandle> {

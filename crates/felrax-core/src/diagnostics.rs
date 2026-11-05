@@ -52,6 +52,7 @@ pub fn feature_kind(feature: &Feature) -> &'static str {
         Some(Geom::Milgraphic(_)) => "milgraphic",
         Some(Geom::Rectangle(_)) => "rectangle",
         Some(Geom::Circle(_)) => "circle",
+        Some(Geom::Drawing(_)) => "drawing",
         Some(Geom::Text(_)) => "text",
         None => "feature",
     }

@@ -88,10 +88,12 @@ impl FelraxUi {
                     if let Some(pos) = &pli.pos
                         && let Some(center) = lat_lon_to_screen(pos.lat, pos.lon)
                     {
-                        let style =
-                            felrax_core::felrax_message::PliSymbolKind::try_from(pli.symbol_style)
-                                .map(PliSymbolStyle::from)
-                                .unwrap_or_default();
+                        let style = felrax_core::map::PliSymbolAppearance::from_wire(
+                            pli.symbol_style,
+                            pli.symbol_sidc.clone(),
+                            pli.symbol_icon.clone(),
+                        )
+                        .style;
                         match style {
                             PliSymbolStyle::Hexagon => {
                                 let size = MapSymbolSize::PliHexagon.display_points();
@@ -127,7 +129,7 @@ impl FelraxUi {
                                     theme,
                                 );
                             }
-                            PliSymbolStyle::PhosphorIcon => {
+                            PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => {
                                 let size = MapSymbolSize::FeaturePhosphorIcon.display_points();
                                 paint_selected_frame(
                                     ui,
@@ -179,6 +181,21 @@ impl FelraxUi {
                                 center + galileo_types::cartesian::Vector2::new(-half_w, half_h),
                                 center + galileo_types::cartesian::Vector2::new(half_w, half_h),
                                 center + galileo_types::cartesian::Vector2::new(half_w, -half_h),
+                            ];
+                            let points = corners
+                                .iter()
+                                .filter_map(|corner| map_point_to_screen(*corner))
+                                .collect::<Vec<_>>();
+                            paint_selected_polygon(ui, &points, theme);
+                        }
+                    }
+                    Some(FeatureGeom::Drawing(_)) => {
+                        if let Some((min, max)) = info.projected_bounds() {
+                            let corners = [
+                                min,
+                                galileo_types::cartesian::Point2::new(min.x(), max.y()),
+                                max,
+                                galileo_types::cartesian::Point2::new(max.x(), min.y()),
                             ];
                             let points = corners
                                 .iter()
@@ -258,14 +275,28 @@ impl FelraxUi {
                             );
                         }
                     }
-                    Some(FeatureGeom::Image(_)) => {
-                        if let Some((lat, lon)) = info.position()
+                    Some(FeatureGeom::Image(image)) => {
+                        if image.show_on_map {
+                            if let Some((min, max)) = info.projected_bounds() {
+                                let corners = [
+                                    min,
+                                    galileo_types::cartesian::Point2::new(min.x(), max.y()),
+                                    max,
+                                    galileo_types::cartesian::Point2::new(max.x(), min.y()),
+                                ];
+                                let points = corners
+                                    .iter()
+                                    .filter_map(|corner| map_point_to_screen(*corner))
+                                    .collect::<Vec<_>>();
+                                paint_selected_polygon(ui, &points, theme);
+                            }
+                        } else if let Some((lat, lon)) = info.position()
                             && let Some(center) = lat_lon_to_screen(lat, lon)
                         {
-                            let size = MapSymbolSize::FeaturePhosphorIcon.display_points();
+                            let icon_size = MapSymbolSize::FeaturePhosphorIcon.display_points();
                             paint_selected_frame(
                                 ui,
-                                Rect::from_center_size(center, vec2(size, size)),
+                                Rect::from_center_size(center, vec2(icon_size, icon_size)),
                                 theme,
                             );
                         }

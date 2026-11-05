@@ -15,8 +15,9 @@ use felrax_core::{
         feature::Geom as FeatureGeom,
     },
     map::{
-        DrawMode, FeatureInput, InteractionInput, MapClickContext, MapFocusViewport, MapSymbolSize,
-        MarkerStateHandle, focus_map_position, lat_lon_to_web_mercator,
+        DrawMode, FEATURE_ICON_SIZE_POINTS, FeatureInput, InteractionInput, MapClickContext,
+        MapFocusViewport, MapSymbolSize, MarkerStateHandle, focus_map_position,
+        lat_lon_to_web_mercator,
     },
 };
 #[cfg(feature = "milgraphics")]
@@ -212,6 +213,8 @@ impl FelraxUi {
         dispatcher: &DispatcherHandle,
         marker_meta: &MarkerStateHandle,
     ) {
+        self.feature_tools.cancel_active_placement();
+
         match action {
             AddMapAction::AddObject => {
                 self.menu_state.write().open_panel(Panel::Marker);
@@ -255,7 +258,7 @@ impl FelraxUi {
                 label,
                 label_rgba,
                 label_size,
-                size_points,
+                size_points: _,
                 rgba,
             } => {
                 let feature = EnvelopeBuilder::feature_build(
@@ -270,9 +273,9 @@ impl FelraxUi {
                             a: rgba[3].into(),
                         }),
                         label_size,
-                        size_points,
+                        size_points: FEATURE_ICON_SIZE_POINTS,
                     }),
-                    Some(quick_phosphor_icon_style(rgba, size_points)),
+                    Some(quick_phosphor_icon_style(rgba, FEATURE_ICON_SIZE_POINTS)),
                 );
                 dispatcher.dispatch_feature(FeatureInput::Add { feature });
             }
@@ -303,6 +306,10 @@ impl FelraxUi {
                 state.start(match drawing {
                     AddMapDrawing::Rectangle => DrawMode::Rectangle,
                     AddMapDrawing::Circle => DrawMode::Circle,
+                    AddMapDrawing::Ellipse => DrawMode::Ellipse,
+                    AddMapDrawing::Shape => DrawMode::Shape,
+                    AddMapDrawing::Freehand => DrawMode::Freehand,
+                    AddMapDrawing::Line => DrawMode::Line,
                 });
                 drop(state);
                 dispatcher.dispatch_interaction(InteractionInput::ClearDraftPoints);
@@ -353,6 +360,7 @@ impl FelraxUi {
                     };
                     dispatcher.dispatch_interaction(InteractionInput::SetDraftPoints {
                         points: vec![first_point],
+                        connect_draft_points: false,
                         graphic_sidc: Some(g_sidc),
                         graphic_label: Some(g_label),
                         graphic_stroke: Some(g_stroke),
@@ -418,7 +426,7 @@ impl FelraxUi {
                 label,
                 label_rgba,
                 label_size,
-                size_points,
+                size_points: _,
                 rgba,
             } => {
                 feature.geom = Some(FeatureGeom::PhosphorIcon(FeaturePhosphorIcon {
@@ -431,9 +439,9 @@ impl FelraxUi {
                         a: rgba[3].into(),
                     }),
                     label_size,
-                    size_points,
+                    size_points: FEATURE_ICON_SIZE_POINTS,
                 }));
-                feature.style = Some(quick_phosphor_icon_style(rgba, size_points));
+                feature.style = Some(quick_phosphor_icon_style(rgba, FEATURE_ICON_SIZE_POINTS));
             }
             AddMapAction::MilSymbolPreset {
                 sidc,

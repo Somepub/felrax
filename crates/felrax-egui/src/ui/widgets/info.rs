@@ -342,7 +342,7 @@ fn location_source(
         match (provider, state) {
             (LocationProviderKind::AndroidGps, _) => "GNSS",
             (LocationProviderKind::AndroidNetwork, _) => "NETWORK",
-            (LocationProviderKind::WindowsLocation, _) => "WINDOWS",
+            (LocationProviderKind::WindowsLocation, _) => "WINDOWS API",
             (LocationProviderKind::LinuxGpsd, _) => "GPSD",
             (LocationProviderKind::LinuxLocationApi | LocationProviderKind::NetworkLocation, _) => {
                 "NETWORK"

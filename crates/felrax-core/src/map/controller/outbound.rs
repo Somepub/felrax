@@ -22,7 +22,7 @@ impl MapController {
         let (enabled, interval) = {
             let profile = self.profile.read();
             (
-                gps.origin == GpsOrigin::Manual || profile.settings.location_enabled,
+                profile.settings.location_enabled,
                 profile.settings.location_interval_seconds().max(1) as u64,
             )
         };
@@ -49,10 +49,14 @@ impl MapController {
             speed_mps: gps.speed,
             provider: gps.provider.label().to_owned(),
             elapsed_realtime_ns: gps.elapsed_realtime_ns.unwrap_or_default(),
+            course_degrees: gps.heading_deg,
             symbol_style: felrax_message::PliSymbolKind::from(profile.settings.pli_symbol.style)
                 as i32,
             symbol_sidc: Some(profile.settings.pli_symbol.milsymbol_builder.to_sidc()),
-            symbol_icon: Some(profile.settings.pli_symbol.phosphor_icon.clone()),
+            symbol_icon: Some(
+                crate::map::PliSymbolAppearance::from(&profile.settings.pli_symbol)
+                    .phosphor_icon,
+            ),
         };
         let Some(cot) = tak::encode_pli(&pli) else {
             return;
@@ -103,7 +107,9 @@ impl MapController {
     }
 
     pub fn broadcast_feature_added_to(&self, feature: Feature, groups: &[GroupId]) -> usize {
-        self.send_tak_feature(&feature);
+        if !groups.is_empty() {
+            self.send_tak_feature(&feature);
+        }
         self.broadcast_to(groups, |identity, group, sequence| {
             EnvelopeBuilder::add_feature_command(identity, group, sequence, feature.clone())
         })
@@ -115,7 +121,9 @@ impl MapController {
         groups: &[GroupId],
         publication: &PublishObserver,
     ) -> usize {
-        self.send_tak_feature(&feature);
+        if !groups.is_empty() {
+            self.send_tak_feature(&feature);
+        }
         self.broadcast_to_tracked(groups, Some(publication), |identity, group, sequence| {
             EnvelopeBuilder::add_feature_command(identity, group, sequence, feature.clone())
         })
@@ -205,8 +213,10 @@ impl MapController {
         };
         if success {
             self.mark_pli_completed(&location);
-            self.pending_pli
-                .retain(|_, pending| !Self::same_pli_fix(pending, &location));
+            if !self.pli_appearance_dirty.contains(&group_id) {
+                self.pending_pli
+                    .retain(|_, pending| !Self::same_pli_fix(pending, &location));
+            }
             log::debug!("PLI completed group=\"{}\"", display_group_id(group_id));
         } else {
             let now = now_ts().seconds.max(0) as u64;
@@ -266,6 +276,27 @@ impl MapController {
         }
     }
 
+    pub(crate) fn queue_pli_appearance(&mut self, gps: &GpsLocation) {
+        if self.profile_store.is_hosted_view() {
+            return;
+        }
+        let groups = self
+            .profile
+            .read()
+            .groups
+            .active_location_groups()
+            .into_iter()
+            .map(|group| group.id)
+            .collect::<Vec<_>>();
+        for group in &groups {
+            self.pending_pli.insert(*group, gps.clone());
+            self.pli_appearance_dirty.insert(*group);
+        }
+        if !groups.is_empty() && self.next_pli_group_send_at.is_none() {
+            self.next_pli_group_send_at = Some(web_time::Instant::now());
+        }
+    }
+
     pub fn pli_send_due(&self) -> bool {
         !self.pending_pli.is_empty()
             && self
@@ -299,6 +330,7 @@ impl MapController {
                 self.next_pli_group_send_at = None;
                 return 0;
             };
+            self.pli_appearance_dirty.remove(&group);
             self.pli_in_flight.insert(group, gps);
         } else {
             self.next_pli_group_send_at =

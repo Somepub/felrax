@@ -12,7 +12,7 @@ use crate::ui_profile::map_render_target_scale;
 use crate::{
     felrax_message::{self, Feature as FeatureProto},
     map::{
-        MapError, MapObjectPayload, MapSymbolSize,
+        FEATURE_ICON_SIZE_POINTS, MapError, MapObjectPayload, MapSymbolSize,
         feature::{ShapeFeatureBuilder, feature_layer_kind},
         pli::PliLocationUpdate,
         state::MapStateHandle,
@@ -34,6 +34,7 @@ pub use raster::{
     rasterize_milsymbol_with_outline_stale, rasterize_phosphor_icon,
     rasterize_phosphor_icon_with_outline, rasterize_phosphor_unread_icon, rasterize_symbol_rgba,
     rasterize_symbol_rgba_contained, rasterize_symbol_rgba_with_outline, rasterize_symbol_svg,
+    rasterize_vehicle_model_with_outline,
 };
 pub use registry::FeatureRegistry;
 pub use self_marker::SelfMarkerRenderer;
@@ -142,7 +143,15 @@ impl MapRenderer {
                                 .as_any()
                                 .downcast_ref::<layers::MarkerLayer>()
                                 .is_some_and(|candidate| Arc::ptr_eq(candidate, &target))
-                        })
+                        }) || self
+                            .layers
+                            .get_background_image_layer()
+                            .is_some_and(|target| {
+                                layer
+                                    .as_any()
+                                    .downcast_ref::<layers::BackgroundImageLayer>()
+                                    .is_some_and(|candidate| Arc::ptr_eq(candidate, &target))
+                            })
                     }
                     MapObjectLayer::Drawings => {
                         self.layers.get_draw_layer().is_some_and(|target| {
@@ -269,6 +278,7 @@ impl MapRenderer {
         let registry_kind = match &kind {
             LayerType::Marker => LayerType::Marker,
             LayerType::Draw => LayerType::Draw,
+            LayerType::BackgroundImage => LayerType::BackgroundImage,
         };
 
         let shape = ShapeFeatureBuilder::from_proto(feature.clone(), map)?;
@@ -386,6 +396,7 @@ impl MapRenderer {
         let layer = match kind {
             LayerType::Marker => self.layers.ensure_marker_layer(map),
             LayerType::Draw => self.layers.ensure_draw_layer(map),
+            LayerType::BackgroundImage => self.layers.ensure_background_image_layer(map),
         };
 
         let id = {
@@ -404,6 +415,7 @@ impl MapRenderer {
         let layer = match kind {
             LayerType::Marker => self.layers.ensure_marker_layer(map),
             LayerType::Draw => self.layers.ensure_draw_layer(map),
+            LayerType::BackgroundImage => self.layers.ensure_background_image_layer(map),
         };
 
         let mut layer = layer.write();
@@ -452,7 +464,7 @@ impl MapRenderer {
             let read = draw_layer.read();
 
             for (feature_id, _) in read.get_features_at(&position, geometry_tolerance) {
-                if let Some(uid) = self.feature_uid(feature_id) {
+                if let Some(uid) = self.feature_uid(feature_id, LayerType::Draw) {
                     log::trace!("Selection hit-test matched draw feature uid={uid}");
                     if !hits.contains(&uid) {
                         hits.push(uid);
@@ -472,7 +484,7 @@ impl MapRenderer {
                     .collect::<Vec<_>>();
                 if screen_corners.len() == 4
                     && distance_to_screen_polygon(screen_position, &screen_corners) <= 2.0
-                    && let Some(uid) = self.feature_uid(feature_id)
+                    && let Some(uid) = self.feature_uid(feature_id, LayerType::Draw)
                     && !hits.contains(&uid)
                 {
                     log::trace!("Selection hit-test matched rendered milgraphic uid={uid}");
@@ -481,64 +493,87 @@ impl MapRenderer {
             }
         }
 
-        if self.object_layer_visible(map, MapObjectLayer::Markers)
-            && let Some(marker_layer) = self.layers.get_marker_layer()
-        {
-            let read = marker_layer.read();
-
+        if self.object_layer_visible(map, MapObjectLayer::Markers) {
+            let marker_layers = [
+                (self.layers.get_marker_layer(), LayerType::Marker),
+                (
+                    self.layers.get_background_image_layer(),
+                    LayerType::BackgroundImage,
+                ),
+            ];
             let screen_scale =
                 (map.view().dpi_scale_factor() * map_render_target_scale()).max(0.01) as f64;
             let mut marker_hits = Vec::new();
-            for (feature_id, feature) in read.features().iter() {
-                let Geom::Point(point) = feature.geom else {
+            for (marker_layer, layer_type) in marker_layers {
+                let Some(marker_layer) = marker_layer else {
                     continue;
                 };
-                let Some(anchor) = map.view().map_to_screen(point) else {
-                    continue;
-                };
-                let distance = match &feature.style {
-                    ShapeStyle::Point {
-                        diameter_points, ..
-                    } => {
-                        let radius = diameter_points * 0.5 + 2.0;
-                        screen_distance(screen_position, anchor) - radius
+                let read = marker_layer.read();
+                for (feature_id, feature) in read.features().iter() {
+                    if let ShapeStyle::WorldImage { vertices, .. } = &feature.style {
+                        let screen_corners = vertices
+                            .iter()
+                            .filter_map(|corner| map.view().map_to_screen(*corner))
+                            .collect::<Vec<_>>();
+                        if screen_corners.len() == 4
+                            && distance_to_screen_polygon(screen_position, &screen_corners) <= 2.0
+                            && let Some(uid) = self.feature_uid(feature_id, layer_type)
+                        {
+                            marker_hits.push((uid, 0.0));
+                        }
+                        continue;
                     }
-                    ShapeStyle::ScreenCircle { radius_px, .. } => {
-                        screen_distance(screen_position, anchor)
-                            - (*radius_px as f64 / screen_scale + 2.0)
-                    }
-                    ShapeStyle::ScreenImage {
-                        anchor: image_anchor,
-                        size_px,
-                        ..
-                    } => {
-                        let width = size_px.width() as f64 / screen_scale;
-                        let height = size_px.height() as f64 / screen_scale;
-                        let left = anchor.x() - image_anchor.dx() as f64 * width;
-                        let top = anchor.y() - image_anchor.dy() as f64 * height;
-                        distance_to_screen_rect(
-                            screen_position,
-                            left - 2.0,
-                            top - 2.0,
-                            left + width + 2.0,
-                            top + height + 2.0,
-                        )
-                    }
-                    ShapeStyle::PhosphorIcon {
-                        icon_size_points, ..
-                    } => {
-                        let radius =
-                            MapSymbolSize::render_points_at_points(*icon_size_points) as f64 * 0.5
+                    let Geom::Point(point) = feature.geom else {
+                        continue;
+                    };
+                    let Some(anchor) = map.view().map_to_screen(point) else {
+                        continue;
+                    };
+                    let distance = match &feature.style {
+                        ShapeStyle::Point {
+                            diameter_points, ..
+                        } => {
+                            let radius = diameter_points * 0.5 + 2.0;
+                            screen_distance(screen_position, anchor) - radius
+                        }
+                        ShapeStyle::ScreenCircle { radius_px, .. } => {
+                            screen_distance(screen_position, anchor)
+                                - (*radius_px as f64 / screen_scale + 2.0)
+                        }
+                        ShapeStyle::ScreenImage {
+                            anchor: image_anchor,
+                            size_px,
+                            ..
+                        } => {
+                            let width = size_px.width() as f64 / screen_scale;
+                            let height = size_px.height() as f64 / screen_scale;
+                            let left = anchor.x() - image_anchor.dx() as f64 * width;
+                            let top = anchor.y() - image_anchor.dy() as f64 * height;
+                            distance_to_screen_rect(
+                                screen_position,
+                                left - 2.0,
+                                top - 2.0,
+                                left + width + 2.0,
+                                top + height + 2.0,
+                            )
+                        }
+                        ShapeStyle::WorldImage { .. } => continue,
+                        ShapeStyle::PhosphorIcon { .. } => {
+                            let radius = MapSymbolSize::render_points_at_points(
+                                MapSymbolSize::phosphor_icon_points(FEATURE_ICON_SIZE_POINTS),
+                            ) as f64
+                                * 0.5
                                 + 6.0;
-                        screen_distance(screen_position, anchor) - radius
-                    }
-                    _ => screen_distance(screen_position, anchor) - 2.0,
-                };
+                            screen_distance(screen_position, anchor) - radius
+                        }
+                        _ => screen_distance(screen_position, anchor) - 2.0,
+                    };
 
-                if distance <= 0.0
-                    && let Some(uid) = self.feature_uid(feature_id)
-                {
-                    marker_hits.push((uid, distance));
+                    if distance <= 0.0
+                        && let Some(uid) = self.feature_uid(feature_id, layer_type)
+                    {
+                        marker_hits.push((uid, distance));
+                    }
                 }
             }
             marker_hits.sort_by(|left, right| left.1.total_cmp(&right.1));
@@ -559,14 +594,8 @@ impl MapRenderer {
         hits
     }
 
-    fn feature_uid(&self, feature_id: FeatureId) -> Option<String> {
-        self.registry.all().find_map(|feature| {
-            if feature.feature_id == feature_id {
-                Some(feature.uid.clone())
-            } else {
-                None
-            }
-        })
+    fn feature_uid(&self, feature_id: FeatureId, layer: LayerType) -> Option<String> {
+        self.registry.uid_from_layer_feature_id(feature_id, layer)
     }
 }
 
@@ -664,6 +693,7 @@ impl RenderReceiver for MapRenderer {
 
             RenderEvent::SetDraftPoints {
                 points,
+                connect_draft_points,
                 draft_graphic_sidc,
                 draft_graphic_label,
                 draft_graphic_stroke,
@@ -674,12 +704,23 @@ impl RenderReceiver for MapRenderer {
                     map,
                     &mut self.layers,
                     points,
+                    connect_draft_points,
                     draft_graphic_sidc.as_deref(),
                     draft_graphic_label.as_deref(),
                     draft_graphic_stroke.as_deref(),
                     draft_graphic_fill.as_deref(),
                     draft_graphic_stroke_width,
                 );
+
+                Ok(RenderResult {
+                    map_changed: changed,
+                })
+            }
+
+            RenderEvent::SetDraftPreview { feature } => {
+                let changed = self
+                    .draft_points
+                    .set_preview(map, &mut self.layers, feature);
 
                 Ok(RenderResult {
                     map_changed: changed,

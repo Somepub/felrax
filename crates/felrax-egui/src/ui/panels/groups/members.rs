@@ -337,7 +337,7 @@ pub(super) fn show_members_view(
             };
             let role_detail = entry.role.map_or_else(String::new, |role| {
                 format!(
-                    " → {}",
+                    " ({})",
                     match role {
                         MemberRole::Owner => "Owner",
                         MemberRole::Admin => "Admin",

@@ -12,6 +12,7 @@ pub enum UiIcon {
     Pin,
     MapPin,
     Camera,
+    CameraPhoto,
     Image,
     Stack,
     Puzzle,
@@ -74,6 +75,7 @@ pub enum UiIcon {
     Pulse,
     Pause,
     Play,
+    Guide,
 }
 
 impl UiIcon {
@@ -84,6 +86,7 @@ impl UiIcon {
             Self::Check => icons::CHECK.regular(),
             Self::Pin | Self::MapPin => icons::MAP_PIN.regular(),
             Self::Camera => icons::VIDEO_CAMERA.regular(),
+            Self::CameraPhoto => icons::CAMERA.regular(),
             Self::Image => icons::IMAGE.regular(),
             Self::Stack => icons::STACK.regular(),
             Self::Puzzle => icons::PUZZLE_PIECE.regular(),
@@ -145,6 +148,7 @@ impl UiIcon {
             Self::Pulse => icons::PULSE.regular(),
             Self::Pause => icons::PAUSE.regular(),
             Self::Play => icons::PLAY.regular(),
+            Self::Guide => icons::BOOK_OPEN_TEXT.regular(),
         }
     }
 }

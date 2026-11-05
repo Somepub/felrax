@@ -47,6 +47,7 @@ message Feature {
     MilGraphic milgraphic = 15;
     PhosphorIcon phosphor_icon = 16;
     ImageFeature image = 17;
+    Drawing drawing = 18;
   }
 }
 
@@ -79,6 +80,7 @@ message CompactFeature {
     CompactMilGraphic milgraphic = 15;
     PhosphorIcon phosphor_icon = 16;
     ImageFeature image = 17;
+    CompactDrawing drawing = 18;
   }
 }
 
@@ -113,13 +115,40 @@ message Point {
 }
 
 message Dot {}
+
 message Rectangle {
   double width_m = 1;
   double height_m = 2;
 }
+
 message Circle {
   double radius_m = 1;
 }
+
+message Drawing {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    ELLIPSE = 1;
+    SHAPE = 2;
+    FREEHAND = 3;
+    LINE = 4;
+  }
+
+  Kind kind = 1;
+  double width_m = 2;
+  double height_m = 3;
+  double rotation_degrees = 4;
+  repeated Point points = 5;
+}
+
+message CompactDrawing {
+  Drawing.Kind kind = 1;
+  double width_m = 2;
+  double height_m = 3;
+  double rotation_degrees = 4;
+  repeated CompactPoint points = 5;
+}
+
 message Text {
   string value = 1;
   uint32 size = 2;
@@ -141,6 +170,7 @@ message PliUpdate {
   PliSymbolKind symbol_style = 7;
   optional string symbol_sidc = 8;
   optional string symbol_icon = 9;
+  optional double course_degrees = 11;
 }
 
 message Pli {
@@ -157,6 +187,7 @@ message Pli {
   PliSymbolKind symbol_style = 9;
   optional string symbol_sidc = 10;
   optional string symbol_icon = 11;
+  optional double course_degrees = 13;
 }
 
 enum PliSymbolKind {
@@ -164,6 +195,7 @@ enum PliSymbolKind {
   PLI_SYMBOL_KIND_MILSYMBOL = 1;
   PLI_SYMBOL_KIND_DOT = 2;
   PLI_SYMBOL_KIND_PHOSPHOR_ICON = 3;
+  PLI_SYMBOL_KIND_VEHICLE_MODEL = 4;
 }
 
 message MilSymbol {
@@ -190,6 +222,11 @@ message ImageFeature {
   bytes image_data = 2;
   uint32 width = 3;
   uint32 height = 4;
+  bool captured_with_camera = 5;
+  bool show_on_map = 6;
+  uint32 display_size_points = 7;
+  uint32 z_order = 8;
+  double display_width_m = 9;
 }
 
 message SendChatMessage {

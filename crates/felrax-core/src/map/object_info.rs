@@ -1,6 +1,6 @@
-use crate::felrax_message::{Feature, Pli, feature::Geom};
+use crate::felrax_message::{Feature, Pli, drawing, feature::Geom};
 use crate::group::GroupId;
-use crate::map::{lat_lon_to_web_mercator, web_mercator_to_lat_lon};
+use crate::map::{image_world_corners, lat_lon_to_web_mercator, web_mercator_to_lat_lon};
 use egui::ahash::{HashMap, HashSet};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 
@@ -45,23 +45,15 @@ impl MapObjectInfo {
                     return Some((pos.lat, pos.lon));
                 }
 
-                let Some(Geom::Milgraphic(graphic)) = &feature.geom else {
-                    return None;
+                let points = match feature.geom.as_ref()? {
+                    Geom::Milgraphic(graphic) => &graphic.control_points,
+                    Geom::Drawing(drawing) => &drawing.points,
+                    _ => return None,
                 };
-                let count = graphic.control_points.len() as f64;
+                let count = points.len() as f64;
                 (count > 0.0).then(|| {
-                    let lat = graphic
-                        .control_points
-                        .iter()
-                        .map(|point| point.lat)
-                        .sum::<f64>()
-                        / count;
-                    let lon = graphic
-                        .control_points
-                        .iter()
-                        .map(|point| point.lon)
-                        .sum::<f64>()
-                        / count;
+                    let lat = points.iter().map(|point| point.lat).sum::<f64>() / count;
+                    let lon = points.iter().map(|point| point.lon).sum::<f64>() / count;
                     (lat, lon)
                 })
             }
@@ -74,6 +66,32 @@ impl MapObjectInfo {
         };
 
         match feature.geom.as_ref()? {
+            Geom::Image(image) if image.show_on_map => {
+                let pos = feature.pos.as_ref()?;
+                let corners = image_world_corners(
+                    pos.lat,
+                    pos.lon,
+                    image.display_width_m,
+                    image.width,
+                    image.height,
+                );
+                let mut bounds = (
+                    f64::INFINITY,
+                    f64::INFINITY,
+                    f64::NEG_INFINITY,
+                    f64::NEG_INFINITY,
+                );
+                for corner in corners {
+                    bounds.0 = bounds.0.min(corner.x());
+                    bounds.1 = bounds.1.min(corner.y());
+                    bounds.2 = bounds.2.max(corner.x());
+                    bounds.3 = bounds.3.max(corner.y());
+                }
+                Some((
+                    Point2::new(bounds.0, bounds.1),
+                    Point2::new(bounds.2, bounds.3),
+                ))
+            }
             Geom::Rectangle(rectangle) => {
                 let pos = feature.pos.as_ref()?;
                 let center = lat_lon_to_web_mercator(pos.lat, pos.lon);
@@ -93,6 +111,30 @@ impl MapObjectInfo {
                     Point2::new(center.x() + radius, center.y() + radius),
                 ))
             }
+            Geom::Drawing(drawing) => match drawing::Kind::try_from(drawing.kind).ok()? {
+                drawing::Kind::Ellipse => {
+                    let pos = feature.pos.as_ref()?;
+                    let center = lat_lon_to_web_mercator(pos.lat, pos.lon);
+                    let half_width = drawing.width_m.abs() * 0.5;
+                    let half_height = drawing.height_m.abs() * 0.5;
+                    let rotation = drawing.rotation_degrees.to_radians();
+                    let (sin_rotation, cos_rotation) = rotation.sin_cos();
+                    let extent_x = (half_width.powi(2) * cos_rotation.powi(2)
+                        + half_height.powi(2) * sin_rotation.powi(2))
+                    .sqrt();
+                    let extent_y = (half_width.powi(2) * sin_rotation.powi(2)
+                        + half_height.powi(2) * cos_rotation.powi(2))
+                    .sqrt();
+                    Some((
+                        Point2::new(center.x() - extent_x, center.y() - extent_y),
+                        Point2::new(center.x() + extent_x, center.y() + extent_y),
+                    ))
+                }
+                drawing::Kind::Shape | drawing::Kind::Freehand | drawing::Kind::Line => {
+                    projected_bounds_for_points(&drawing.points)
+                }
+                drawing::Kind::Unspecified => None,
+            },
             Geom::Milgraphic(graphic) => {
                 let mut points = graphic
                     .control_points
@@ -213,6 +255,24 @@ impl MapObjectInfo {
             payload,
         }
     }
+}
+
+fn projected_bounds_for_points(
+    points: &[crate::felrax_message::Point],
+) -> Option<(Point2, Point2)> {
+    let mut points = points
+        .iter()
+        .map(|point| lat_lon_to_web_mercator(point.lat, point.lon));
+    let first = points.next()?;
+    let (mut min_x, mut max_x) = (first.x(), first.x());
+    let (mut min_y, mut max_y) = (first.y(), first.y());
+    for point in points {
+        min_x = min_x.min(point.x());
+        max_x = max_x.max(point.x());
+        min_y = min_y.min(point.y());
+        max_y = max_y.max(point.y());
+    }
+    Some((Point2::new(min_x, min_y), Point2::new(max_x, max_y)))
 }
 
 #[derive(Debug, Default)]
