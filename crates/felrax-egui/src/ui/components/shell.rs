@@ -12,7 +12,7 @@ pub const DEFAULT_PANEL_W: f32 = 572.0;
 pub const DEFAULT_LANDSCAPE_WIDTH_FRACTION: f32 = 0.55;
 
 pub fn landscape_panel_width(ctx: &eframe::egui::Context) -> f32 {
-    let (screen, _) = panel_screen_geometry(ctx.content_rect());
+    let (screen, _) = panel_screen_geometry(ctx.content_rect(), ctx.pixels_per_point());
     if ui_profile::compact_ui() {
         screen.width() * DEFAULT_LANDSCAPE_WIDTH_FRACTION
     } else {
@@ -608,7 +608,7 @@ impl ResponsivePanel {
 
     pub fn show(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui, ResponsivePanelContext)) {
         let ctx = ui.ctx().clone();
-        let (screen, portrait) = panel_screen_geometry(ctx.content_rect());
+        let (screen, portrait) = panel_screen_geometry(ctx.content_rect(), ctx.pixels_per_point());
         let theme = UiTheme::tactical_dark();
 
         let panel_rect = self.panel_rect(screen, portrait);

@@ -332,6 +332,7 @@ impl GroupApplicationReceiver for MapController {
                     ts: update.ts,
                     accuracy_m: update.accuracy_m,
                     speed_mps: update.speed_mps,
+                    course_degrees: update.course_degrees,
                     provider: String::new(),
                     elapsed_realtime_ns: 0,
                     symbol_style: update.symbol_style,
@@ -433,7 +434,10 @@ impl GroupApplicationReceiver for MapController {
                     .is_some_and(|existing| {
                         existing.updated_at == location.ts
                             && existing.groups.contains(&group_id)
-                            && existing.position() == Some((pos.lat, pos.lon))
+                            && matches!(
+                                &existing.payload,
+                                MapObjectPayload::Pli(existing_pli) if existing_pli == &location
+                            )
                     });
                 if duplicate {
                     let state = self.map_state.read();
@@ -483,6 +487,7 @@ impl GroupApplicationReceiver for MapController {
                         received_at: now,
                         accuracy: location.accuracy_m,
                         speed_mps: location.speed_mps,
+                        course_degrees: location.course_degrees,
                         provider: None,
                         elapsed_realtime_ns: None,
                         symbol: Some(map::pli::PliSymbolAppearance::from_wire(
