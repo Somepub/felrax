@@ -10,6 +10,7 @@ use std::{
 };
 
 const CHANNEL_POLL: Duration = Duration::from_millis(100);
+static WINDOW_HIDDEN: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "windows")]
 const WINDOWS_APP_USER_MODEL_ID: &str = "Somepub.Felrax";
 
@@ -44,7 +45,15 @@ impl DesktopNotificationService {
                         event.kind.settings_label(),
                         event.title
                     );
-                    show_notification(&event, &worker_ctx);
+                    if is_window_foreground(&worker_ctx) {
+                        log::debug!(
+                            "Skipping system notification because Felrax is focused kind={} title={:?}",
+                            event.kind.settings_label(),
+                            event.title
+                        );
+                    } else {
+                        show_notification(&event, &worker_ctx);
+                    }
                 }
             })
             .map_err(|error| {
@@ -66,10 +75,27 @@ impl Drop for DesktopNotificationService {
 }
 
 pub(crate) fn show_window(ctx: &Context) {
+    WINDOW_HIDDEN.store(false, Ordering::Release);
     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
     ctx.send_viewport_cmd(ViewportCommand::Focus);
     ctx.request_repaint();
+}
+
+pub(crate) fn mark_window_hidden() {
+    WINDOW_HIDDEN.store(true, Ordering::Release);
+}
+
+fn is_window_foreground(ctx: &Context) -> bool {
+    if WINDOW_HIDDEN.load(Ordering::Acquire) {
+        return false;
+    }
+    ctx.input(|input| {
+        let viewport = input.viewport();
+        viewport.focused == Some(true)
+            && viewport.minimized != Some(true)
+            && viewport.visible() != Some(false)
+    })
 }
 
 fn show_notification(event: &NotificationEvent, egui_ctx: &Context) {

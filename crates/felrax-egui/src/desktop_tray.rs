@@ -53,6 +53,7 @@ impl DesktopTray {
         }
 
         ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+        crate::desktop_notifications::mark_window_hidden();
         ctx.send_viewport_cmd(ViewportCommand::Visible(false));
         true
     }
