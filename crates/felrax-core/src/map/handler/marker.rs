@@ -210,7 +210,7 @@ impl MarkerMeta {
             self.style.color = Color32::from_rgb(112, 132, 88);
         }
         self.phosphor_icon = Some(model.icon_identifier());
-        self.phosphor_label = model.name;
+        self.phosphor_label = model.map_label().to_owned();
     }
 
     pub fn select_image(&mut self, image: Option<ImageFeature>) {

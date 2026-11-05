@@ -6,7 +6,9 @@ use crate::map::{
     renderer::{
         distance_to_screen_polygon,
         layers::{LayerRegistry, PliLayer},
-        symbols::pli_point::PliArrowSymbol,
+        symbols::pli_point::{
+            PLI_COURSE_ARROW_LENGTH_PX, PliArrowSymbol, course_arrow_shape,
+        },
     },
 };
 use crate::milsymbol::{MilSymbol, MilSymbolOptions};
@@ -29,6 +31,7 @@ pub struct PliRenderFeature {
     pub ts: u64,
     pub has_unread: bool,
     pub symbol: Option<PliSymbolAppearance>,
+    pub course_degrees: Option<f64>,
 }
 
 impl Feature for PliRenderFeature {
@@ -115,6 +118,11 @@ impl PliRenderer {
             .cloned()
             .unwrap_or_else(|| project_location(update.lat, update.lon));
         let callsign = display_callsign(&record.callsign, &record.uid);
+        let symbol = update
+            .symbol
+            .as_ref()
+            .map(|symbol| symbol.with_course_degrees(update.course_degrees));
+        let course_degrees = update.course_degrees.filter(|course| course.is_finite());
 
         let mut layer = layer.write();
 
@@ -127,7 +135,8 @@ impl PliRenderer {
                         || feature.callsign != callsign
                         || feature.stale != record.stale
                         || feature.has_unread != record.unread
-                        || feature.symbol != update.symbol;
+                        || feature.symbol != symbol
+                        || feature.course_degrees != course_degrees;
                     if position_changed {
                         feature.geom = geom;
                     }
@@ -135,7 +144,8 @@ impl PliRenderer {
                     feature.stale = record.stale;
                     feature.ts = record.ts;
                     feature.has_unread = record.unread;
-                    feature.symbol.clone_from(&update.symbol);
+                    feature.symbol.clone_from(&symbol);
+                    feature.course_degrees = course_degrees;
 
                     if !visual_changed {
                         return false;
@@ -155,7 +165,8 @@ impl PliRenderer {
                     stale: record.stale,
                     ts: record.ts,
                     has_unread: record.unread,
-                    symbol: update.symbol.clone(),
+                    symbol,
+                    course_degrees,
                 });
 
                 layer.update_feature(id);
@@ -379,8 +390,10 @@ impl PliRenderer {
             let label_width = feature.callsign.chars().count() as f64 * label_size + 12.0;
             let label_height = label_size * 1.5;
             let label_gap = (label_size * 0.22).clamp(3.0, 8.0);
-            let label_offset =
-                pli_symbol_top_extent(feature, marker_size) + label_gap + label_height;
+            let label_offset = pli_symbol_top_extent(feature, marker_size)
+                + label_gap
+                + label_height
+                + pli_heading_label_clearance(feature, style);
             let label_distance = distance_to_rect(
                 screen_pos,
                 screen_anchor.x() - label_width * 0.5 - 1.0,
@@ -389,11 +402,35 @@ impl PliRenderer {
                 screen_anchor.y() - label_offset + label_height + 1.0,
             );
 
-            if marker_distance <= 3.0 || label_distance <= 0.0 {
+            let heading_arrow_distance = feature
+                .course_degrees
+                .filter(|course| course.is_finite())
+                .filter(|_| style != PliSymbolStyle::VehicleModel)
+                .map(|course| {
+                    let start_distance = match style {
+                        PliSymbolStyle::Hexagon | PliSymbolStyle::Dot => marker_size,
+                        PliSymbolStyle::Milsymbol => marker_size * 0.58,
+                        PliSymbolStyle::PhosphorIcon => marker_size * 0.5,
+                        PliSymbolStyle::VehicleModel => 0.0,
+                    };
+                    let arrow = course_arrow_shape(course, start_distance as f32).map(|(x, y)| {
+                        Point2::new(screen_anchor.x() + x as f64, screen_anchor.y() + y as f64)
+                    });
+                    distance_to_screen_polygon(screen_pos, &arrow)
+                })
+                .unwrap_or(f64::INFINITY);
+
+            if marker_distance <= 3.0
+                || heading_arrow_distance <= 3.0
+                || label_distance <= 0.0
+            {
                 log::trace!(
-                    "PLI hit-test matched uid={uid}, click={screen_pos:?}, anchor={screen_anchor:?}, marker_distance={marker_distance}, label_distance={label_distance}"
+                    "PLI hit-test matched uid={uid}, click={screen_pos:?}, anchor={screen_anchor:?}, marker_distance={marker_distance}, arrow_distance={heading_arrow_distance}, label_distance={label_distance}"
                 );
-                hits.push((uid.clone(), marker_distance.min(label_distance)));
+                hits.push((
+                    uid.clone(),
+                    marker_distance.min(heading_arrow_distance).min(label_distance),
+                ));
             }
 
             if closest
@@ -475,6 +512,17 @@ fn pli_symbol_top_extent(feature: &PliRenderFeature, marker_size: f64) -> f64 {
             })
             .unwrap_or(marker_size * 0.5),
     }
+}
+
+fn pli_heading_label_clearance(feature: &PliRenderFeature, style: PliSymbolStyle) -> f64 {
+    if style == PliSymbolStyle::VehicleModel {
+        return 0.0;
+    }
+    feature
+        .course_degrees
+        .filter(|course| course.is_finite())
+        .map(|course| course.to_radians().cos().max(0.0) * PLI_COURSE_ARROW_LENGTH_PX as f64)
+        .unwrap_or(0.0)
 }
 
 fn hexagon_polygon(center: Point2, radius: f64) -> [Point2; 6] {

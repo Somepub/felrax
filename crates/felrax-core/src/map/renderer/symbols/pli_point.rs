@@ -33,6 +33,7 @@ use tiny_skia::{Pixmap, Transform};
 const PLI_OUTLINE_COLOR: [u8; 4] = [192, 132, 252, 255];
 const PLI_STALE_OUTLINE_COLOR: [u8; 4] = [210, 210, 210, 235];
 const PLI_SYMBOL_OUTLINE_WIDTH_PX: f32 = 2.5;
+pub const PLI_COURSE_ARROW_LENGTH_PX: f32 = 10.0;
 const PLI_LABEL_CACHE_ENTRIES: usize = 512;
 const PLI_SYMBOL_CACHE_ENTRIES: usize = 256;
 #[cfg(target_os = "android")]
@@ -171,6 +172,12 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
         let style = symbol.map_or(PliSymbolStyle::Hexagon, |symbol| symbol.style);
         let display_size = self.display_size(style);
 
+        if style != PliSymbolStyle::VehicleModel
+            && let Some(course) = feature.course_degrees.filter(|course| course.is_finite())
+        {
+            self.draw_course_arrow(p, course, style, symbol, feature.stale, bundle);
+        }
+
         if feature.has_unread
             && let Some(chat_image) = &self.chat_image
         {
@@ -217,8 +224,21 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
 
         let label_gap = (self.label_size_px * 0.22).clamp(3.0, 8.0);
         if let Some(label) = self.label_image(&feature.callsign) {
+            let heading_clearance = if style == PliSymbolStyle::VehicleModel {
+                0.0
+            } else {
+                feature
+                    .course_degrees
+                    .filter(|course| course.is_finite())
+                    .map(|course| {
+                        (course.to_radians().cos().max(0.0)
+                            * PLI_COURSE_ARROW_LENGTH_PX as f64) as f32
+                    })
+                    .unwrap_or(0.0)
+            };
             let label_offset_y = self.symbol_top_extent(style, symbol, feature.stale)
                 + label_gap
+                + heading_clearance
                 + label.size.height() as f32;
             let anchor_y = label_offset_y / label.size.height() as f32;
             bundle.add_marker(
@@ -314,6 +334,46 @@ impl PliArrowSymbol {
             self.dot_size_px,
             fill,
             Some((PLI_SYMBOL_OUTLINE_WIDTH_PX, rgba8(outline))),
+            Vector2::new(0.0, 0.0),
+            false,
+        );
+    }
+
+    fn draw_course_arrow(
+        &self,
+        point: &Point3,
+        course_degrees: f64,
+        style: PliSymbolStyle,
+        symbol: Option<&PliSymbolAppearance>,
+        stale: bool,
+        bundle: &mut RenderBundle,
+    ) {
+        let angle = course_degrees.to_radians() as f32;
+        let (dx, dy) = (angle.sin(), -angle.cos());
+        let edge_distance = match style {
+            PliSymbolStyle::Hexagon => {
+                hexagon_edge_distance(dx, dy) * self.hexagon_size_px
+            }
+            PliSymbolStyle::Dot => self.dot_size_px,
+            PliSymbolStyle::Milsymbol
+            | PliSymbolStyle::PhosphorIcon
+            | PliSymbolStyle::VehicleModel => symbol
+                .and_then(|symbol| self.symbol_image(symbol, stale))
+                .map(|image| image_edge_distance(&image, dx, dy))
+                .unwrap_or_else(|| self.display_size(style) * 0.5),
+        };
+        let arrow = course_arrow_shape(course_degrees, edge_distance + 0.5);
+        let fill = if stale {
+            [185, 185, 185, 255]
+        } else {
+            [37, 204, 247, 255]
+        };
+        bundle.add_screen_shape(
+            point,
+            &arrow,
+            1.0,
+            fill,
+            Some((1.25, [12, 12, 18, 255])),
             Vector2::new(0.0, 0.0),
             false,
         );
@@ -419,6 +479,85 @@ impl PliArrowSymbol {
             .insert(callsign.to_owned(), label.clone());
         Some(label)
     }
+}
+
+pub(crate) fn course_arrow_shape(
+    course_degrees: f64,
+    start_distance: f32,
+) -> [(f32, f32); 7] {
+    let angle = course_degrees.to_radians() as f32;
+    let direction = (angle.sin(), -angle.cos());
+    let perpendicular = (angle.cos(), angle.sin());
+    let tip_distance = start_distance + PLI_COURSE_ARROW_LENGTH_PX;
+    let head_base_distance = tip_distance - 3.5;
+    let shaft_half_width = 0.8;
+    let head_half_width = 2.6;
+    let point = |distance: f32, side: f32| {
+        (
+            direction.0 * distance + perpendicular.0 * side,
+            direction.1 * distance + perpendicular.1 * side,
+        )
+    };
+    [
+        point(start_distance, -shaft_half_width),
+        point(head_base_distance, -shaft_half_width),
+        point(head_base_distance, -head_half_width),
+        point(tip_distance, 0.0),
+        point(head_base_distance, head_half_width),
+        point(head_base_distance, shaft_half_width),
+        point(start_distance, shaft_half_width),
+    ]
+}
+
+fn hexagon_edge_distance(dx: f32, dy: f32) -> f32 {
+    let vertices = [
+        (1.0, 0.0),
+        (0.5, 0.866_025_4),
+        (-0.5, 0.866_025_4),
+        (-1.0, 0.0),
+        (-0.5, -0.866_025_4),
+        (0.5, -0.866_025_4),
+    ];
+    let mut nearest = f32::INFINITY;
+    for index in 0..vertices.len() {
+        let a = vertices[index];
+        let b = vertices[(index + 1) % vertices.len()];
+        let edge = (b.0 - a.0, b.1 - a.1);
+        let denominator = dx * edge.1 - dy * edge.0;
+        if denominator.abs() < f32::EPSILON {
+            continue;
+        }
+        let distance = (a.0 * edge.1 - a.1 * edge.0) / denominator;
+        let segment_position = (a.0 * dy - a.1 * dx) / denominator;
+        if distance >= 0.0 && (0.0..=1.0).contains(&segment_position) {
+            nearest = nearest.min(distance);
+        }
+    }
+    nearest
+}
+
+fn image_edge_distance(image: &RasterizedMilSymbol, dx: f32, dy: f32) -> f32 {
+    let width = image.size.width() as f32;
+    let height = image.size.height() as f32;
+    let left = -image.anchor.dx() * width;
+    let right = (1.0 - image.anchor.dx()) * width;
+    let top = -image.anchor.dy() * height;
+    let bottom = (1.0 - image.anchor.dy()) * height;
+    let horizontal = if dx > f32::EPSILON {
+        right / dx
+    } else if dx < -f32::EPSILON {
+        left / dx
+    } else {
+        f32::INFINITY
+    };
+    let vertical = if dy > f32::EPSILON {
+        bottom / dy
+    } else if dy < -f32::EPSILON {
+        top / dy
+    } else {
+        f32::INFINITY
+    };
+    horizontal.min(vertical).max(0.0)
 }
 
 fn pli_circle_contour() -> ClosedContour<Point2<f32>> {

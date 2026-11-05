@@ -1201,15 +1201,10 @@ fn pli_vehicle_model_settings(
         );
     });
 
-    let mut heading = selected.course_degrees.unwrap_or(0);
-    ComponentSelect::field_row(ui, "Heading", theme, 76.0, 30.0, |ui| {
-        ui.add(Slider::new(&mut heading, 0..=359).suffix("°"));
-    });
-
     let next = VehicleModelIdentity {
         category,
         name: model_name,
-        course_degrees: Some(heading),
+        course_degrees: None,
     };
     let icon_identifier = next.icon_identifier();
     let changed = icon_identifier != settings.vehicle_model;

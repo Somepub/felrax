@@ -331,7 +331,12 @@ fn default_pli_phosphor_icon() -> String {
 }
 
 fn default_pli_vehicle_model() -> String {
-    VehicleModelIdentity::catalogued(VehicleModelCategory::Aircraft, "A-10").icon_identifier()
+    VehicleModelIdentity {
+        category: VehicleModelCategory::Aircraft,
+        name: "A-10".to_owned(),
+        course_degrees: None,
+    }
+    .icon_identifier()
 }
 
 impl ReportingRate {

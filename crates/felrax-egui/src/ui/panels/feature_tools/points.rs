@@ -283,7 +283,7 @@ impl FeatureToolsPanel {
                 {
                     let mut marker = this.marker_meta.write();
                     marker.phosphor_icon = Some(next.icon_identifier());
-                    marker.phosphor_label = next.name;
+                    marker.phosphor_label = next.map_label().to_owned();
                 }
             });
         });
@@ -650,7 +650,7 @@ fn vehicle_action(panel: &FeatureToolsPanel) -> AddMapAction {
         });
     AddMapAction::PhosphorIconPreset {
         name: model.icon_identifier(),
-        label: model.name,
+        label: model.map_label().to_owned(),
         label_rgba: Some(marker.phosphor_label_color.to_array()),
         label_size: marker.phosphor_label_size.wire_value(),
         size_points: FEATURE_ICON_SIZE_POINTS,

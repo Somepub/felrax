@@ -15,8 +15,8 @@ use crate::ui::{
 };
 use controls::*;
 use eframe::egui::{
-    Align, Align2, Button, DragValue, FontId, Id, Rect, RichText, ScrollArea, Sense, Slider,
-    Stroke, StrokeKind, Ui, pos2, vec2,
+    Align, Align2, Button, DragValue, FontId, Id, Rect, RichText, ScrollArea, Sense, Stroke,
+    StrokeKind, Ui, pos2, vec2,
 };
 use egui_phosphor_icons::Icon;
 use felrax_core::dispatcher::{DispatcherEvent, DispatcherHandle};

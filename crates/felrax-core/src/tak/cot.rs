@@ -67,6 +67,7 @@ impl TakCotParser {
             .and_then(|value| chrono::DateTime::parse_from_rfc3339(&value).ok())
             .map(|value| value.timestamp().max(0) as u64)
             .unwrap_or(received_at);
+        let course_degrees = Self::track_course_from_xml(xml);
         let point = Self::point_from_tag(xml, "point");
         let shape = Self::shape_from_xml(xml);
         let contact = Self::start_tag(xml, "contact");
@@ -91,7 +92,8 @@ impl TakCotParser {
                 callsign,
                 pos: Some(point),
                 ts: timestamp,
-                symbol_style: PliSymbolKind::PhosphorIcon as i32,
+                course_degrees,
+                symbol_style: PliSymbolKind::VehicleModel as i32,
                 symbol_icon: Some(model.icon_identifier()),
                 ..Default::default()
             };
@@ -112,6 +114,7 @@ impl TakCotParser {
                 callsign,
                 pos: Some(point),
                 ts: timestamp,
+                course_degrees,
                 ..Default::default()
             };
             return Ok(TakCotObject::Upsert(MapObjectInfo::pli(
@@ -252,14 +255,19 @@ pub fn encode_pli(pli: &Pli) -> Option<String> {
     } else {
         "a-f-G-U-C"
     };
+    let course_degrees = pli
+        .course_degrees
+        .filter(|course| course.is_finite())
+        .map(|course| course.rem_euclid(360.0))
+        .unwrap_or_default();
     let model_detail = vehicle_model.as_ref().map_or_else(
-        || "<track course='0' speed='0'/>".to_owned(),
+        || format!("<track course='{course_degrees}' speed='0'/>"),
         |model| {
             format!(
                 "<model type='vehicle' name='{}' category='{}'/><track course='{}' speed='0'/>",
                 xml_escape(&model.name),
                 model.category.cot_value(),
-                model.course_degrees.unwrap_or_default(),
+                course_degrees,
             )
         },
     );
@@ -510,10 +518,15 @@ impl TakCotParser {
             return None;
         }
         let category = Self::attribute(model_tag, "category").unwrap_or_default();
-        let course = Self::start_tag(xml, "track")
+        Some(VehicleModelIdentity::from_cot(&category, &name, None))
+    }
+
+    fn track_course_from_xml(xml: &str) -> Option<f64> {
+        Self::start_tag(xml, "track")
             .and_then(|tag| Self::attribute(tag, "course"))
-            .and_then(|value| value.parse::<f64>().ok());
-        Some(VehicleModelIdentity::from_cot(&category, &name, course))
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|course| course.is_finite())
+            .map(|course| course.rem_euclid(360.0))
     }
 
     fn shape_from_xml(xml: &str) -> Option<TakShape> {
