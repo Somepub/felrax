@@ -91,6 +91,7 @@ Version: ${rpm_version}
 Release: ${rpm_release}%{?dist}
 Summary: Felrax field map and position sharing
 BuildArch: ${rpm_arch}
+Source0: felrax.tar.gz
 Requires: fontconfig, dbus-libs, vulkan-loader
 
 %description

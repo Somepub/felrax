@@ -12,8 +12,8 @@ android {
         applicationId = "ee.felrax.android"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = project.version.toString()
+        versionCode = providers.gradleProperty("androidVersionCode").orNull?.toIntOrNull() ?: 1
+        versionName = providers.gradleProperty("felraxVersion").orElse(project.version.toString()).get()
 
     }
 
@@ -21,15 +21,29 @@ android {
         getByName("main").jniLibs.directories.clear()
     }
 
+    val releaseKeystore = providers.environmentVariable("FELRAX_ANDROID_KEYSTORE").orNull
+    if (!releaseKeystore.isNullOrBlank()) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = providers.environmentVariable("FELRAX_ANDROID_STORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("FELRAX_ANDROID_KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("FELRAX_ANDROID_KEY_PASSWORD").orNull
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                     getDefaultProguardFile("proguard-android-optimize.txt"),
                     "proguard-rules.pro"
             )
         }
     }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
