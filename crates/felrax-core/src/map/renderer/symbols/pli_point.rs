@@ -33,6 +33,7 @@ use tiny_skia::{Pixmap, Transform};
 const PLI_OUTLINE_COLOR: [u8; 4] = [192, 132, 252, 255];
 const PLI_STALE_OUTLINE_COLOR: [u8; 4] = [210, 210, 210, 235];
 const PLI_SYMBOL_OUTLINE_WIDTH_PX: f32 = 2.5;
+const PLI_VEHICLE_MODEL_SCALE: f32 = 1.5;
 pub const PLI_COURSE_ARROW_LENGTH_PX: f32 = 10.0;
 const PLI_LABEL_CACHE_ENTRIES: usize = 512;
 const PLI_SYMBOL_CACHE_ENTRIES: usize = 256;
@@ -231,8 +232,8 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
                     .course_degrees
                     .filter(|course| course.is_finite())
                     .map(|course| {
-                        (course.to_radians().cos().max(0.0)
-                            * PLI_COURSE_ARROW_LENGTH_PX as f64) as f32
+                        (course.to_radians().cos().max(0.0) * PLI_COURSE_ARROW_LENGTH_PX as f64)
+                            as f32
                     })
                     .unwrap_or(0.0)
             };
@@ -279,7 +280,8 @@ impl PliArrowSymbol {
             PliSymbolStyle::Hexagon => self.hexagon_size_px,
             PliSymbolStyle::Dot => self.dot_size_px,
             PliSymbolStyle::Milsymbol => self.milsymbol_size_px,
-            PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => self.icon_size_px,
+            PliSymbolStyle::PhosphorIcon => self.icon_size_px,
+            PliSymbolStyle::VehicleModel => self.icon_size_px * PLI_VEHICLE_MODEL_SCALE,
         }
     }
 
@@ -351,9 +353,7 @@ impl PliArrowSymbol {
         let angle = course_degrees.to_radians() as f32;
         let (dx, dy) = (angle.sin(), -angle.cos());
         let edge_distance = match style {
-            PliSymbolStyle::Hexagon => {
-                hexagon_edge_distance(dx, dy) * self.hexagon_size_px
-            }
+            PliSymbolStyle::Hexagon => hexagon_edge_distance(dx, dy) * self.hexagon_size_px,
             PliSymbolStyle::Dot => self.dot_size_px,
             PliSymbolStyle::Milsymbol
             | PliSymbolStyle::PhosphorIcon
@@ -456,7 +456,9 @@ impl PliArrowSymbol {
                 rasterize_vehicle_model_with_outline(
                     &model,
                     color,
-                    self.icon_size_px.ceil().max(1.0) as u32,
+                    (self.icon_size_px * PLI_VEHICLE_MODEL_SCALE)
+                        .ceil()
+                        .max(1.0) as u32,
                     PLI_SYMBOL_OUTLINE_WIDTH_PX,
                     outline_color,
                     stale,
@@ -481,10 +483,7 @@ impl PliArrowSymbol {
     }
 }
 
-pub(crate) fn course_arrow_shape(
-    course_degrees: f64,
-    start_distance: f32,
-) -> [(f32, f32); 7] {
+pub(crate) fn course_arrow_shape(course_degrees: f64, start_distance: f32) -> [(f32, f32); 7] {
     let angle = course_degrees.to_radians() as f32;
     let direction = (angle.sin(), -angle.cos());
     let perpendicular = (angle.cos(), angle.sin());
