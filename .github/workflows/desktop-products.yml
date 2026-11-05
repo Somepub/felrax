@@ -311,7 +311,6 @@ jobs:
           rustup toolchain install 1.96.0 --profile minimal
           rustup default 1.96.0
           rustup target add aarch64-linux-android
-          cargo install cargo-ndk --version 4.1.2 --locked
 
       - name: Set up Java
         uses: actions/setup-java@v6
@@ -324,14 +323,9 @@ jobs:
 
       - name: Install Android SDK and NDK
         run: |
-          sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;30.0.14904198"
+          sdkmanager --channel=3 "platforms;android-37" "build-tools;37.0.0" "ndk;30.0.14904198"
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
           echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
-
-      - name: Build native Android SDK
-        run: |
-          cargo build --locked --release -p felrax
-          target/release/felrax build android --release --full
 
       - name: Configure Android signing key
         shell: bash
