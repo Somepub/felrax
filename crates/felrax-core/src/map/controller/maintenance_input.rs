@@ -66,7 +66,7 @@ impl MapController {
                 let gps = self.map_state.read().current_gps.read().clone();
                 if let Some(gps) = gps {
                     self.last_pli_location = None;
-                    self.queue_pli(&gps);
+                    self.queue_pli_appearance(&gps);
                 }
                 Ok(ControllerResult {
                     map_changed: false,
