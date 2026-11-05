@@ -352,6 +352,7 @@ fn location_source(
             (LocationProviderKind::Browser, _) => "WEB",
             (LocationProviderKind::External, _) => "EXTERNAL",
             (LocationProviderKind::Unknown, LocationFixState::Searching) => "WAIT",
+            (LocationProviderKind::Unknown, LocationFixState::Unavailable) => "NO FIX",
             (LocationProviderKind::Unknown, _) => "UNKNOWN",
         }
     };

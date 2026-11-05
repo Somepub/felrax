@@ -166,10 +166,12 @@ impl AndroidGpsManager {
             selected
                 .map(android_gps::provider_kind_for_channel)
                 .unwrap_or(LocationProviderKind::Unknown),
-            if settings.enabled {
+            if !settings.enabled {
+                LocationFixState::Disabled
+            } else if selected.is_some() {
                 LocationFixState::Searching
             } else {
-                LocationFixState::Disabled
+                LocationFixState::Unavailable
             },
             settings.enabled && selected.is_some(),
         ));
@@ -507,6 +509,7 @@ mod android_gps {
             used_in_fix,
             state == 2
         );
+        let availability_only = state == 4;
         let mut status = LocationStatus::now(
             provider_kind(provider),
             match state {
@@ -521,17 +524,23 @@ mod android_gps {
         status.satellites_visible = satellite_count.clamp(0, u16::MAX as i32) as u16;
         if let Some(context) = platform::try_get_platform_context() {
             if let Some(manager) = context.gps.as_ref() {
-                manager.dispatch_status(status);
+                if !availability_only && state != 3 {
+                    manager.dispatch_status(status);
+                }
                 if provider == 1 {
                     manager.coordinator.lock().observe_signal(
                         ProviderChannel::Satellite,
                         provider_enabled != 0 && state == 2,
                     );
                 }
-                let action = manager
-                    .coordinator
-                    .lock()
-                    .observe_availability(provider_channel(provider), provider_enabled != 0);
+                let action = if state == 3 {
+                    None
+                } else {
+                    manager
+                        .coordinator
+                        .lock()
+                        .observe_availability(provider_channel(provider), provider_enabled != 0)
+                };
                 if let Some(action) = action {
                     manager.apply_provider_action(action);
                 }
