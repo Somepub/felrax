@@ -87,11 +87,15 @@ pub enum InteractionInput {
     },
     SetDraftPoints {
         points: Vec<Point2>,
+        connect_draft_points: bool,
         graphic_sidc: Option<String>,
         graphic_label: Option<String>,
         graphic_stroke: Option<String>,
         graphic_fill: Option<String>,
         graphic_stroke_width: Option<f32>,
+    },
+    SetDraftPreview {
+        feature: Option<Feature>,
     },
     ClearDraftPoints,
 }

@@ -9,8 +9,10 @@ mod media;
 mod milsymbol;
 mod panel_controls;
 mod rows;
+mod select;
 mod selection;
 mod shell;
+mod text;
 mod theme;
 pub(crate) mod tokens;
 mod windows;
@@ -26,6 +28,7 @@ pub use panel_controls::{
     ComponentPanelControls, PANEL_CONTROL_GAP, PANEL_CONTROL_SIZE, PanelControlItem,
 };
 pub use rows::{ActionRow, ComponentRows, FieldRow};
+pub use select::ComponentSelect;
 pub use selection::{ChoiceChip, ComponentSelection, Segment, SegmentStyle};
 pub use shell::DEFAULT_LANDSCAPE_WIDTH_FRACTION;
 pub use shell::{
@@ -34,5 +37,6 @@ pub use shell::{
     landscape_panel_width, paint_portrait_handle,
 };
 pub(crate) use shell::{PanelHeaderSpec, show_panel_header};
+pub(crate) use text::paint_contrast_outlined_galley;
 pub use theme::UiTheme;
 pub use windows::{ComponentWindows, FloatingWindowResult, FloatingWindowSpec};

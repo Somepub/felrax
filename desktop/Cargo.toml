@@ -15,7 +15,7 @@ hotreload = [
 stress-visual = ["felrax-core/stress-visual"]
 
 [dependencies]
-felrax-egui = { workspace = true }
+felrax-egui = { workspace = true, features = ["desktop-tray"] }
 felrax-core = { workspace = true }
 
 galileo = { workspace = true }

@@ -94,6 +94,7 @@ impl GpsReceiver for MapController {
                     accuracy: (gps.accuracy.is_finite() && gps.accuracy > 0.0)
                         .then_some(gps.accuracy),
                     speed_mps: gps.speed,
+                    course_degrees: gps.heading_deg,
                     provider: Some(gps.provider.label().to_owned()),
                     elapsed_realtime_ns: gps.elapsed_realtime_ns,
                     symbol: None,
@@ -142,10 +143,14 @@ impl GpsReceiver for MapController {
                 speed_mps: gps.speed,
                 provider: gps.provider.label().to_owned(),
                 elapsed_realtime_ns: gps.elapsed_realtime_ns.unwrap_or_default(),
+                course_degrees: gps.heading_deg,
                 symbol_style: felrax_message::PliSymbolKind::from(profile.settings.pli_symbol.style)
                     as i32,
                 symbol_sidc: Some(profile.settings.pli_symbol.milsymbol_builder.to_sidc()),
-                symbol_icon: Some(profile.settings.pli_symbol.phosphor_icon.clone()),
+                symbol_icon: Some(
+                    crate::map::PliSymbolAppearance::from(&profile.settings.pli_symbol)
+                        .phosphor_icon,
+                ),
             };
             let groups = profile
                 .groups

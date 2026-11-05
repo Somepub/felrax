@@ -53,4 +53,15 @@ impl FeatureRegistry {
             }
         })
     }
+
+    pub fn uid_from_layer_feature_id(
+        &self,
+        feature_id: FeatureId,
+        layer: LayerType,
+    ) -> Option<String> {
+        self.features.values().find_map(|feature| {
+            (feature.feature_id == feature_id && feature.layer == layer)
+                .then(|| feature.uid.clone())
+        })
+    }
 }

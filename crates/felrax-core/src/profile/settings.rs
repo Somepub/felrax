@@ -1,4 +1,7 @@
-use crate::milsymbol::MilSymbolBuilderState;
+use crate::{
+    map::{VehicleModelCategory, VehicleModelIdentity},
+    milsymbol::MilSymbolBuilderState,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -252,6 +255,34 @@ pub enum MapTilePreference {
     Local(String),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LocalTileFormat {
+    Mbtiles,
+    Pmtiles,
+    Directory,
+}
+
+impl LocalTileFormat {
+    pub const ALL: [Self; 3] = [Self::Mbtiles, Self::Pmtiles, Self::Directory];
+
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Mbtiles => "MBTiles",
+            Self::Pmtiles => "PMTiles",
+            Self::Directory => "XYZ Directory",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalTileSource {
+    pub id: String,
+    pub name: String,
+    pub path: String,
+    pub format: LocalTileFormat,
+    pub size_mb: u64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
 pub enum ScreenOrientation {
     #[default]
@@ -404,6 +435,7 @@ pub enum PliSymbolStyle {
     Milsymbol,
     Dot,
     PhosphorIcon,
+    VehicleModel,
 }
 
 impl PliSymbolStyle {
@@ -412,6 +444,7 @@ impl PliSymbolStyle {
         Self::Milsymbol,
         Self::Dot,
         Self::PhosphorIcon,
+        Self::VehicleModel,
     ];
 
     pub fn label(self) -> &'static str {
@@ -419,7 +452,8 @@ impl PliSymbolStyle {
             Self::Hexagon => "Hexagon",
             Self::Milsymbol => "Milsymbol",
             Self::Dot => "Dot",
-            Self::PhosphorIcon => "Phosphor icon",
+            Self::PhosphorIcon => "Icons",
+            Self::VehicleModel => "Vehicles",
         }
     }
 }
@@ -432,6 +466,8 @@ pub struct PliSymbolSettings {
     pub milsymbol_builder: MilSymbolBuilderState,
     #[serde(default = "default_pli_phosphor_icon")]
     pub phosphor_icon: String,
+    #[serde(default = "default_pli_vehicle_model")]
+    pub vehicle_model: String,
 }
 
 impl Default for PliSymbolSettings {
@@ -440,12 +476,22 @@ impl Default for PliSymbolSettings {
             style: PliSymbolStyle::default(),
             milsymbol_builder: MilSymbolBuilderState::default(),
             phosphor_icon: default_pli_phosphor_icon(),
+            vehicle_model: default_pli_vehicle_model(),
         }
     }
 }
 
 fn default_pli_phosphor_icon() -> String {
     "map-pin".to_owned()
+}
+
+fn default_pli_vehicle_model() -> String {
+    VehicleModelIdentity {
+        category: VehicleModelCategory::Aircraft,
+        name: "A-10".to_owned(),
+        course_degrees: None,
+    }
+    .icon_identifier()
 }
 
 impl ReportingRate {
@@ -562,6 +608,13 @@ impl CoordinateFormat {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
+    /// Whether the first-launch guide invitation has already been answered.
+    ///
+    /// This lives in the profile so the choice follows the user's encrypted
+    /// profile on desktop, Android, and the web client.
+    #[serde(default)]
+    pub guide_tour_seen: bool,
+
     #[serde(default = "default_location_enabled")]
     pub location_enabled: bool,
 
@@ -645,6 +698,9 @@ pub struct Settings {
     pub active_map_tile: Option<MapTilePreference>,
 
     #[serde(default)]
+    pub local_tile_sources: Vec<LocalTileSource>,
+
+    #[serde(default)]
     pub tak_servers: Vec<TakServer>,
 
     #[serde(default)]
@@ -668,6 +724,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            guide_tour_seen: false,
             location_enabled: true,
             location_mode: LocationMode::default(),
             manual_location_device_override: true,
@@ -696,6 +753,7 @@ impl Default for Settings {
             show_fps_widget: false,
             confirm_map_object_delete: true,
             active_map_tile: None,
+            local_tile_sources: Vec::new(),
             tak_servers: Vec::new(),
             felrax_servers: vec![FelraxServer::public_default()],
             tile_cache_limit: TileCacheLimit::default(),

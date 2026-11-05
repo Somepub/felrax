@@ -1,7 +1,10 @@
 use crate::time;
 use crate::{
-    felrax_message::{Circle, Dot, Feature, MilGraphic, MilSymbol, Pli, Point, Rectangle, feature},
-    map::{MapObjectInfo, MapObjectPayload},
+    felrax_message::{
+        Circle, Dot, Drawing, Feature, MilSymbol, Pli, PliSymbolKind, Point, Rectangle, drawing,
+        feature,
+    },
+    map::{MapObjectInfo, MapObjectPayload, VehicleModelIdentity},
 };
 use thiserror::Error;
 
@@ -90,6 +93,7 @@ impl TakCotParser {
             .and_then(|value| chrono::DateTime::parse_from_rfc3339(&value).ok())
             .map(|value| value.timestamp().max(0) as u64)
             .unwrap_or(received_at);
+        let course_degrees = Self::track_course_from_xml(xml);
         let point = Self::point_from_tag(xml, "point");
         let shape = Self::shape_from_xml(xml);
         let contact = Self::start_tag(xml, "contact");
@@ -102,6 +106,33 @@ impl TakCotParser {
             .or_else(|| Self::attribute(event_tag, "callsign"))
             .unwrap_or_else(|| uid.clone());
 
+        if let Some(model) = Self::vehicle_model_from_xml(&event_type, xml) {
+            let point = point.ok_or(TakCotError::MissingPoint)?;
+            let callsign = if callsign == uid && !model.name.is_empty() {
+                model.name.clone()
+            } else {
+                callsign
+            };
+            let pli = Pli {
+                uid: object_id,
+                callsign,
+                pos: Some(point),
+                ts: timestamp,
+                course_degrees,
+                symbol_style: PliSymbolKind::VehicleModel as i32,
+                symbol_icon: Some(model.icon_identifier()),
+                ..Default::default()
+            };
+            return Ok(TakCotObject::Upsert(MapObjectInfo::pli(
+                pli,
+                received_at,
+                format!("tak:{uid}"),
+                Vec::new(),
+                false,
+                xml.len(),
+            )));
+        }
+
         if shape.is_none() && Self::is_pli(&event_type, contact, track) {
             let point = point.ok_or(TakCotError::MissingPoint)?;
             let pli = Pli {
@@ -109,6 +140,7 @@ impl TakCotParser {
                 callsign,
                 pos: Some(point),
                 ts: timestamp,
+                course_degrees,
                 ..Default::default()
             };
             return Ok(TakCotObject::Upsert(MapObjectInfo::pli(
@@ -125,6 +157,17 @@ impl TakCotParser {
         let point = point.ok_or(TakCotError::MissingPoint)?;
         let geom = match shape {
             Some(TakShape::Circle(radius)) => feature::Geom::Circle(Circle { radius_m: radius }),
+            Some(TakShape::Ellipse {
+                width,
+                height,
+                rotation_degrees,
+            }) => feature::Geom::Drawing(Drawing {
+                kind: drawing::Kind::Ellipse as i32,
+                width_m: width,
+                height_m: height,
+                rotation_degrees,
+                points: Vec::new(),
+            }),
             Some(TakShape::Rectangle { width, height }) => feature::Geom::Rectangle(Rectangle {
                 width_m: width,
                 height_m: height,
@@ -138,10 +181,29 @@ impl TakCotParser {
                     height_m: height,
                 })
             }
-            Some(TakShape::Drawing(points)) if points.len() >= 2 => {
-                feature::Geom::Milgraphic(MilGraphic {
-                    sidc: event_type.clone(),
-                    control_points: points,
+            Some(TakShape::Drawing(mut points)) if points.len() >= 2 => {
+                let closes = points.len() >= 4
+                    && points
+                        .first()
+                        .zip(points.last())
+                        .is_some_and(|(first, last)| {
+                            (first.lat - last.lat).abs() < 1e-7
+                                && (first.lon - last.lon).abs() < 1e-7
+                        });
+                let kind = if closes {
+                    points.pop();
+                    drawing::Kind::Shape
+                } else if points.len() == 2 {
+                    drawing::Kind::Line
+                } else {
+                    drawing::Kind::Freehand
+                };
+                feature::Geom::Drawing(Drawing {
+                    kind: kind as i32,
+                    width_m: 0.0,
+                    height_m: 0.0,
+                    rotation_degrees: 0.0,
+                    points,
                 })
             }
             _ if explicit_sidc.is_some() || Self::is_milsymbol(&event_type, contact, track) => {
@@ -270,6 +332,20 @@ pub fn encode_pli(pli: &Pli) -> Option<String> {
     let point = pli.pos.as_ref()?;
     let timestamp = cot_timestamp(pli.ts);
     let stale = cot_timestamp(pli.ts.saturating_add(40));
+    let vehicle_model = pli
+        .symbol_icon
+        .as_deref()
+        .and_then(VehicleModelIdentity::from_icon_identifier);
+    let event_type = if vehicle_model.is_some() {
+        "u-d-v-m"
+    } else {
+        "a-f-G-U-C"
+    };
+    let course_degrees = pli
+        .course_degrees
+        .filter(|course| course.is_finite())
+        .map(|course| course.rem_euclid(360.0))
+        .unwrap_or_default();
     let accuracy = pli
         .accuracy_m
         .filter(|accuracy| accuracy.is_finite() && *accuracy > 0.0)
@@ -278,8 +354,19 @@ pub fn encode_pli(pli: &Pli) -> Option<String> {
         .speed_mps
         .filter(|speed| speed.is_finite() && *speed >= 0.0)
         .unwrap_or(0.0);
+    let model_detail = vehicle_model.as_ref().map_or_else(
+        || format!("<track course='{course_degrees}' speed='{speed:.2}'/>"),
+        |model| {
+            format!(
+                "<model type='vehicle' name='{}' category='{}'/><track course='{}' speed='{speed:.2}'/>",
+                xml_escape(&model.name),
+                model.category.cot_value(),
+                course_degrees,
+            )
+        },
+    );
     Some(format!(
-        "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='{}' type='a-f-G-U-C' time='{timestamp}' start='{timestamp}' stale='{stale}' how='m-g'><point lat='{:.7}' lon='{:.7}' hae='0' ce='{accuracy:.1}' le='{accuracy:.1}'/><detail><contact callsign='{}' endpoint='*:-1:stcp'/><track course='0' speed='{speed:.2}'/><precisionlocation altsrc='{}'/><takv device='Felrax' platform='Felrax' os='Unknown' version='{}'/><uid Droid='{}'/></detail></event>",
+        "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='{}' type='{event_type}' time='{timestamp}' start='{timestamp}' stale='{stale}' how='m-g'><point lat='{:.7}' lon='{:.7}' hae='0' ce='{accuracy:.1}' le='{accuracy:.1}'/><detail><contact callsign='{}' endpoint='*:-1:stcp'/>{model_detail}<precisionlocation altsrc='{}'/><takv device='Felrax' platform='Felrax' os='Unknown' version='{}'/><uid Droid='{}'/></detail></event>",
         xml_escape(&pli.uid),
         point.lat,
         point.lon,
@@ -313,6 +400,49 @@ pub fn encode_feature(feature: &Feature, updated_at: u64) -> Option<String> {
             ));
             "u-d-c"
         }
+        feature::Geom::Drawing(drawing) => match drawing::Kind::try_from(drawing.kind).ok()? {
+            drawing::Kind::Ellipse => {
+                let major = drawing.width_m.abs() * 0.5;
+                let minor = drawing.height_m.abs() * 0.5;
+                if !major.is_finite()
+                    || major <= 0.0
+                    || !minor.is_finite()
+                    || minor <= 0.0
+                    || !drawing.rotation_degrees.is_finite()
+                {
+                    return None;
+                }
+                detail.push_str(&format!(
+                    "<shape><ellipse major='{major:.2}' minor='{minor:.2}' angle='{:.2}'/></shape>",
+                    drawing.rotation_degrees,
+                ));
+                "u-d-e"
+            }
+            drawing::Kind::Shape | drawing::Kind::Freehand | drawing::Kind::Line => {
+                if drawing.points.len() < 2 {
+                    return None;
+                }
+                let mut points = drawing.points.iter().collect::<Vec<_>>();
+                if drawing::Kind::try_from(drawing.kind).ok()? == drawing::Kind::Shape
+                    && points
+                        .first()
+                        .zip(points.last())
+                        .is_some_and(|(first, last)| {
+                            (first.lat - last.lat).abs() >= 1e-7
+                                || (first.lon - last.lon).abs() >= 1e-7
+                        })
+                {
+                    points.push(points[0]);
+                }
+                let links = points
+                    .into_iter()
+                    .map(|point| format!("<link point='{:.7},{:.7}'/>", point.lat, point.lon))
+                    .collect::<String>();
+                detail.push_str(&format!("<shape>{links}</shape>"));
+                "u-d-f"
+            }
+            drawing::Kind::Unspecified => return None,
+        },
         feature::Geom::Text(text) => {
             detail.push_str(&format!("<remarks>{}</remarks>", xml_escape(&text.value)));
             "u-d-p"
@@ -334,10 +464,26 @@ pub fn encode_feature(feature: &Feature, updated_at: u64) -> Option<String> {
             "u-d-f"
         }
         feature::Geom::PhosphorIcon(icon) => {
-            if !icon.label.is_empty() {
-                detail.push_str(&format!("<remarks>{}</remarks>", xml_escape(&icon.label)));
+            if let Some(model) = VehicleModelIdentity::from_icon_identifier(&icon.name) {
+                let callsign = if icon.label.trim().is_empty() {
+                    model.name.as_str()
+                } else {
+                    icon.label.as_str()
+                };
+                detail.push_str(&format!(
+                    "<contact callsign='{}'/><model type='vehicle' name='{}' category='{}'/><track course='{}' speed='0'/>",
+                    xml_escape(callsign),
+                    xml_escape(&model.name),
+                    model.category.cot_value(),
+                    model.course_degrees.unwrap_or_default(),
+                ));
+                "u-d-v-m"
+            } else {
+                if !icon.label.is_empty() {
+                    detail.push_str(&format!("<remarks>{}</remarks>", xml_escape(&icon.label)));
+                }
+                "u-d-p"
             }
-            "u-d-p"
         }
         feature::Geom::Image(image) => {
             if !image.title.is_empty() {
@@ -392,6 +538,16 @@ fn feature_position(feature: &Feature) -> Option<Point> {
                     lon: lon / count,
                 })
             }
+            feature::Geom::Drawing(drawing) if !drawing.points.is_empty() => {
+                let (lat, lon) = drawing.points.iter().fold((0.0, 0.0), |(lat, lon), point| {
+                    (lat + point.lat, lon + point.lon)
+                });
+                let count = drawing.points.len() as f64;
+                Some(Point {
+                    lat: lat / count,
+                    lon: lon / count,
+                })
+            }
             _ => None,
         })
 }
@@ -414,14 +570,22 @@ fn xml_escape(value: &str) -> String {
 #[derive(Debug)]
 enum TakShape {
     Circle(f64),
-    Rectangle { width: f64, height: f64 },
+    Ellipse {
+        width: f64,
+        height: f64,
+        rotation_degrees: f64,
+    },
+    Rectangle {
+        width: f64,
+        height: f64,
+    },
     Drawing(Vec<Point>),
 }
 
 impl TakShape {
     fn center(&self) -> Option<Point> {
         match self {
-            Self::Circle(_) | Self::Rectangle { .. } => None,
+            Self::Circle(_) | Self::Ellipse { .. } | Self::Rectangle { .. } => None,
             Self::Drawing(points) if !points.is_empty() => {
                 let (lat, lon) = points.iter().fold((0.0, 0.0), |(lat, lon), point| {
                     (lat + point.lat, lon + point.lon)
@@ -438,15 +602,57 @@ impl TakShape {
 }
 
 impl TakCotParser {
+    fn vehicle_model_from_xml(event_type: &str, xml: &str) -> Option<VehicleModelIdentity> {
+        let model_tag = Self::start_tag(xml, "model")?;
+        let model_type = Self::attribute(model_tag, "type").unwrap_or_default();
+        if !event_type.eq_ignore_ascii_case("u-d-v-m")
+            && !model_type.eq_ignore_ascii_case("vehicle")
+        {
+            return None;
+        }
+        let name = Self::attribute(model_tag, "name")?;
+        if name.trim().is_empty() {
+            return None;
+        }
+        let category = Self::attribute(model_tag, "category").unwrap_or_default();
+        Some(VehicleModelIdentity::from_cot(&category, &name, None))
+    }
+
+    fn track_course_from_xml(xml: &str) -> Option<f64> {
+        Self::start_tag(xml, "track")
+            .and_then(|tag| Self::attribute(tag, "course"))
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|course| course.is_finite())
+            .map(|course| course.rem_euclid(360.0))
+    }
+
     fn shape_from_xml(xml: &str) -> Option<TakShape> {
         let shape = Self::tag_contents(xml, "shape").unwrap_or(xml);
-        if let Some(tag) =
-            Self::start_tag(shape, "circle").or_else(|| Self::start_tag(shape, "ellipse"))
-        {
-            let radius = Self::attribute(tag, "radius")
-                .or_else(|| Self::attribute(tag, "major"))
-                .and_then(|value| value.parse::<f64>().ok())?;
+        if let Some(tag) = Self::start_tag(shape, "circle") {
+            let radius = Self::attribute(tag, "radius")?.parse::<f64>().ok()?;
             return (radius.is_finite() && radius > 0.0).then_some(TakShape::Circle(radius));
+        }
+        if let Some(tag) = Self::start_tag(shape, "ellipse") {
+            let major = Self::attribute(tag, "major")?.parse::<f64>().ok()?;
+            let minor = Self::attribute(tag, "minor")
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or(major);
+            let rotation_degrees = Self::attribute(tag, "angle")
+                .and_then(|value| value.parse::<f64>().ok())
+                .unwrap_or(0.0);
+            if major.is_finite()
+                && major > 0.0
+                && minor.is_finite()
+                && minor > 0.0
+                && rotation_degrees.is_finite()
+            {
+                return Some(TakShape::Ellipse {
+                    width: major * 2.0,
+                    height: minor * 2.0,
+                    rotation_degrees,
+                });
+            }
+            return None;
         }
         if let Some(tag) = Self::start_tag(shape, "rectangle") {
             let width = Self::attribute(tag, "width")

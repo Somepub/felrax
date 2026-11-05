@@ -6,8 +6,8 @@ use crate::ui::{
     state::UiStateHandle,
 };
 use eframe::egui::{
-    Align, Align2, Area, Color32, Frame, Id, Layout, Order, RichText, Sense, Stroke, StrokeKind,
-    Ui, vec2,
+    Align, Align2, Area, Color32, Frame, Id, Layout, Margin, Order, RichText, Sense, Stroke,
+    StrokeKind, Ui, vec2,
 };
 use felrax_core::ui_profile;
 use felrax_core::{
@@ -45,6 +45,16 @@ impl GroupSendWidget {
         if self.current.is_none() {
             self.current = map_state.read().pending_feature_shares.write().pop_front();
             self.selected.clear();
+            if self.current.is_some()
+                && let Some(group_id) = profile_store
+                    .profile()
+                    .read()
+                    .groups
+                    .auto_send_group()
+                    .map(|group| group.id)
+            {
+                self.selected.insert(group_id);
+            }
         }
         let Some(feature) = self.current.as_ref() else {
             return;
@@ -59,12 +69,18 @@ impl GroupSendWidget {
             return;
         }
 
-        let groups = {
+        let (groups, tak_server_count) = {
             let profile = profile_store.profile();
             let profile = profile.read();
             let mut groups = profile.groups.entries.values().cloned().collect::<Vec<_>>();
             groups.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-            groups
+            let tak_server_count = profile
+                .settings
+                .tak_servers
+                .iter()
+                .filter(|server| server.enabled && server.send_to_tak)
+                .count();
+            (groups, tak_server_count)
         };
         let sent_groups = {
             let state = map_state.read();
@@ -149,6 +165,33 @@ impl GroupSendWidget {
                                     ui.add_space(S12);
                                 });
                             } else {
+                                if tak_server_count > 0 {
+                                    Frame::new()
+                                        .fill(theme.primary_soft)
+                                        .stroke(Stroke::new(SW, theme.border_active))
+                                        .corner_radius(R8)
+                                        .inner_margin(Margin::same(9))
+                                        .show(ui, |ui| {
+                                            let server_word = if tak_server_count == 1 {
+                                                "server"
+                                            } else {
+                                                "servers"
+                                            };
+                                            ui.label(
+                                                RichText::new(format!(
+                                                    "Sending to a Felrax group also forwards this object to {tak_server_count} TAK {server_word} with Send to server enabled."
+                                                ))
+                                                .size(FS)
+                                                .color(theme.text),
+                                            );
+                                            ui.label(
+                                                RichText::new("Turn off Send to server on the TAK server card to prevent that.")
+                                                    .size(F9)
+                                                    .color(theme.text_muted),
+                                            );
+                                        });
+                                    ui.add_space(S8);
+                                }
                                 let group_list_max_h = if ui_profile::compact_ui() {
                                     (screen.height() * 0.34).clamp(132.0, 280.0)
                                 } else {
@@ -459,6 +502,7 @@ fn feature_label(feature: &Feature) -> &'static str {
         Some(Geom::Milgraphic(_)) => "Military graphic",
         Some(Geom::Rectangle(_)) => "Rectangle",
         Some(Geom::Circle(_)) => "Circle",
+        Some(Geom::Drawing(_)) => "Drawing",
         Some(Geom::Text(_)) => "Text",
         None => "Map object",
     }

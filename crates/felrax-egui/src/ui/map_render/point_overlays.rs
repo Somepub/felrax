@@ -1,14 +1,21 @@
-use crate::ui::{app::FelraxUi, components::UiTheme};
-use eframe::egui::{Align2, Color32, FontId, Id, Pos2, Ui, vec2};
+use crate::ui::{
+    app::FelraxUi,
+    components::{UiTheme, paint_contrast_outlined_galley},
+};
+use eframe::egui::{Color32, FontId, Id, Pos2, Ui, vec2};
 use felrax_core::{
     felrax_message::feature::Geom,
-    map::{MapObjectPayload, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator},
+    map::{
+        FEATURE_ICON_SIZE_POINTS, MapObjectPayload, MapSymbolSize, MarkerLabelSize,
+        lat_lon_to_web_mercator,
+    },
 };
 use galileo_types::cartesian::CartesianPoint2d as _;
 use std::collections::HashSet;
 
 const SELF_LABEL_HIDE_STATE: &str = "map_point_overlay_self_label_hide_state";
 const SELF_LABEL_HIDE_RELEASE_PX: f32 = 8.0;
+const POINT_LABEL_EDGE_GUTTER_PX: f32 = 5.0;
 
 impl FelraxUi {
     pub(crate) fn paint_point_overlays(&self, ui: &mut Ui) {
@@ -56,8 +63,10 @@ impl FelraxUi {
                                     value: icon.label.clone(),
                                     size: MarkerLabelSize::from_wire_value(icon.label_size),
                                     offset_y: -MapSymbolSize::render_points_at_points(
-                                        MapSymbolSize::phosphor_icon_points(icon.size_points),
-                                    ) * 0.72,
+                                        MapSymbolSize::phosphor_icon_points(
+                                            FEATURE_ICON_SIZE_POINTS,
+                                        ),
+                                    ) * 0.52,
                                     color: icon
                                         .label_rgba
                                         .as_ref()
@@ -118,14 +127,27 @@ impl FelraxUi {
             let galley =
                 ui.painter()
                     .layout_no_wrap(display.clone(), font.clone(), overlay.color());
-            let label_anchor = center + vec2(0.0, overlay.offset_y());
-            let label_rect = eframe::egui::Rect::from_min_size(
-                Pos2::new(
-                    label_anchor.x - galley.size().x * 0.5,
-                    label_anchor.y - galley.size().y,
-                ),
-                galley.size(),
-            );
+            let glyph_bounds = galley.mesh_bounds;
+            let min_label_left =
+                self.map_rect.left() + POINT_LABEL_EDGE_GUTTER_PX - glyph_bounds.min.x;
+            let max_label_left =
+                (self.map_rect.right() - POINT_LABEL_EDGE_GUTTER_PX - glyph_bounds.max.x)
+                    .max(min_label_left);
+            let label_left =
+                (center.x - galley.size().x * 0.5).clamp(min_label_left, max_label_left);
+            let desired_label_top = center.y + overlay.offset_y() - galley.size().y;
+            let min_label_top =
+                self.map_rect.top() + POINT_LABEL_EDGE_GUTTER_PX - glyph_bounds.min.y;
+            let max_label_top =
+                (self.map_rect.bottom() - POINT_LABEL_EDGE_GUTTER_PX - glyph_bounds.max.y)
+                    .max(min_label_top);
+            let label_top = desired_label_top.clamp(min_label_top, max_label_top);
+            let label_position = Pos2::new(label_left, label_top);
+            let label_rect = eframe::egui::Rect::from_min_max(
+                label_position + glyph_bounds.min.to_vec2(),
+                label_position + glyph_bounds.max.to_vec2(),
+            )
+            .expand(POINT_LABEL_EDGE_GUTTER_PX);
             let self_marker_overlap = priority_marker_positions
                 .iter()
                 .find(|(_, _, is_self)| *is_self)
@@ -153,14 +175,8 @@ impl FelraxUi {
                 continue;
             }
             match overlay {
-                PointOverlay::Text { offset_y, .. } if !display.trim().is_empty() => {
-                    paint_outlined_text(
-                        ui,
-                        center + vec2(0.0, offset_y),
-                        &display,
-                        overlay.color(),
-                        overlay.size().points(),
-                    );
+                PointOverlay::Text { .. } if !display.trim().is_empty() => {
+                    paint_contrast_outlined_galley(ui, label_position, galley, overlay.color());
                 }
                 PointOverlay::Text { .. } => {}
             }
@@ -281,24 +297,4 @@ fn distance_to_rect(center: Pos2, rect: eframe::egui::Rect) -> f32 {
 
 fn rgba_color(rgba: &felrax_core::felrax_message::Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(rgba.r as u8, rgba.g as u8, rgba.b as u8, rgba.a as u8)
-}
-
-fn paint_outlined_text(ui: &Ui, center: Pos2, text: &str, color: Color32, size: f32) {
-    let font = FontId::proportional(size);
-    for offset in [
-        vec2(-1.0, 0.0),
-        vec2(1.0, 0.0),
-        vec2(0.0, -1.0),
-        vec2(0.0, 1.0),
-    ] {
-        ui.painter().text(
-            center + offset,
-            Align2::CENTER_BOTTOM,
-            text,
-            font.clone(),
-            Color32::BLACK,
-        );
-    }
-    ui.painter()
-        .text(center, Align2::CENTER_BOTTOM, text, font, color);
 }

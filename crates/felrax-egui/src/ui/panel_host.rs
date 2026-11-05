@@ -29,6 +29,7 @@ impl FelraxUi {
         self.power_profiler.show(ui);
         self.routes.show(ui);
         self.about.show(ui);
+        self.codex.show(ui);
 
         if self.chat.is_open() {
             let map = self.map_state.map();

@@ -1,3 +1,9 @@
+#[cfg(all(
+    feature = "desktop-tray",
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
+))]
+use crate::desktop_tray::{DesktopTray, TrayAction};
 use crate::map;
 use crate::ui_runtime::UiRuntime;
 use crate::{
@@ -5,8 +11,9 @@ use crate::{
     ui::{
         get_main_frame,
         panels::{
-            AboutPanel, FeatureToolsPanel, GroupsPanel, MapObjectsPanel, NetworkMonitorPanel,
-            ObjectInfoPanel, PluginsPanel, PowerProfilerPanel, SettingsPanel, TrackHistoryPanel,
+            AboutPanel, CodexPanel, FeatureToolsPanel, GroupsPanel, MapObjectsPanel,
+            NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel, PowerProfilerPanel, SettingsPanel,
+            TrackHistoryPanel,
         },
         state::{Panel, UiSessionState, UiStateHandle},
         toast::{ToastAction, Toasts},
@@ -69,6 +76,8 @@ pub struct FelraxUi {
     pub(super) power_profiler: PowerProfilerPanel,
     pub(super) routes: TrackHistoryPanel,
     pub(super) about: AboutPanel,
+    pub(super) codex: CodexPanel,
+    pub(super) guide_tour_prompt: bool,
     pub(super) favorites: FavoritesWidget,
     pub(super) group_send: GroupSendWidget,
     pub(super) loading_indicator: LoadingIndicator,
@@ -80,6 +89,18 @@ pub struct FelraxUi {
     pub(super) notified_group_invites: BTreeSet<String>,
     pub(super) notified_group_events: BTreeSet<String>,
     pub(super) embedded_host: bool,
+    #[cfg(all(
+        feature = "desktop-tray",
+        not(target_os = "android"),
+        not(target_arch = "wasm32")
+    ))]
+    pub(super) desktop_tray: Option<DesktopTray>,
+    #[cfg(all(
+        feature = "desktop-tray",
+        not(target_os = "android"),
+        not(target_arch = "wasm32")
+    ))]
+    pub(super) desktop_tray_attempted: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,9 +116,28 @@ impl FelraxUi {
     }
 
     pub fn show_ui(&mut self, ui: &mut Ui) {
+        #[cfg(all(
+            feature = "desktop-tray",
+            not(target_os = "android"),
+            not(target_arch = "wasm32")
+        ))]
+        self.poll_desktop_tray(ui.ctx());
+
         if shutdown_requested() {
             ui.ctx()
                 .send_viewport_cmd(eframe::egui::ViewportCommand::Close);
+            return;
+        }
+        #[cfg(all(
+            feature = "desktop-tray",
+            not(target_os = "android"),
+            not(target_arch = "wasm32")
+        ))]
+        if self
+            .desktop_tray
+            .as_ref()
+            .is_some_and(|tray| tray.hide_on_close(ui.ctx()))
+        {
             return;
         }
         let frame_started_at = Instant::now();
@@ -206,6 +246,14 @@ impl FelraxUi {
                 self.paint_marker_cursor_preview(ui, &marker_meta);
                 self.show_map_widgets(ui, current_gps, callsign, marker_meta, dispatcher);
                 if !self.embedded_host {
+                    let mut menu_state = self.menu_state.write();
+                    if menu_state.return_to_codex_when_closed && menu_state.active_panel().is_none()
+                    {
+                        menu_state.return_to_codex_when_closed = false;
+                        menu_state.open_panel(Panel::Codex);
+                    }
+                }
+                if !self.embedded_host {
                     self.show_panels(ui);
                 }
                 overlays_ms = overlays_started_at.elapsed().as_millis();
@@ -216,6 +264,15 @@ impl FelraxUi {
             if matches!(action, ToastAction::OpenGroups) {
                 self.menu_state.write().open_panel(Panel::Groups);
             }
+        }
+        if self.guide_tour_prompt
+            && crate::ui::panels::show_first_launch_prompt(
+                ui.ctx(),
+                &self.profile_store,
+                &self.menu_state,
+            )
+        {
+            self.guide_tour_prompt = false;
         }
         let toast_ms = toast_started_at.elapsed().as_millis();
         let persist_started_at = Instant::now();
@@ -326,6 +383,28 @@ impl FelraxUi {
             .set_manual_location_mode(false);
         self.add_map_context = None;
         self.add_map_flow = AddMapFlow::Radial;
+    }
+
+    #[cfg(all(
+        feature = "desktop-tray",
+        not(target_os = "android"),
+        not(target_arch = "wasm32")
+    ))]
+    fn poll_desktop_tray(&mut self, ctx: &eframe::egui::Context) {
+        if !self.desktop_tray_attempted {
+            self.desktop_tray_attempted = true;
+            match DesktopTray::create() {
+                Ok(tray) => self.desktop_tray = Some(tray),
+                Err(error) => log::warn!("Desktop tray is unavailable: {error}"),
+            }
+        }
+
+        if let Some(tray) = self.desktop_tray.as_ref() {
+            if tray.poll(ctx) == TrayAction::Exit {
+                crate::request_shutdown();
+            }
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
     }
 }
 

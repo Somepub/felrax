@@ -179,8 +179,12 @@ pub struct CameraPanel {
     #[cfg(not(target_os = "android"))]
     device_list: Vec<String>,
     image_capture_active: bool,
+    image_capture_processing: bool,
     image_capture_frame: Option<RgbaFrame>,
     image_capture_error: Option<String>,
+    image_capture_result: Option<
+        crossbeam_channel::Receiver<Result<felrax_core::felrax_message::ImageFeature, String>>,
+    >,
     #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
     image_capture_owns_camera: bool,
 }
@@ -228,8 +232,10 @@ impl CameraPanel {
             #[cfg(not(target_os = "android"))]
             device_list: Vec::new(),
             image_capture_active: false,
+            image_capture_processing: false,
             image_capture_frame: None,
             image_capture_error: None,
+            image_capture_result: None,
             #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
             image_capture_owns_camera: false,
         }
@@ -260,6 +266,38 @@ impl CameraPanel {
                 self.set_preview_texture(ctx, frame);
                 changed = true;
             }
+        }
+
+        let capture_result = self
+            .image_capture_result
+            .as_ref()
+            .map(|receiver| receiver.try_recv());
+        match capture_result {
+            Some(Ok(Ok(mut image))) => {
+                image.captured_with_camera = true;
+                self.image_capture_result = None;
+                self.image_capture_processing = false;
+                self.marker_meta.write().select_image(Some(image));
+                self.finish_image_capture(true);
+                changed = true;
+            }
+            Some(Ok(Err(error))) => {
+                self.image_capture_result = None;
+                self.image_capture_processing = false;
+                self.image_capture_error = Some(error);
+                #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+                self.restart_image_capture_camera();
+                changed = true;
+            }
+            Some(Err(crossbeam_channel::TryRecvError::Disconnected)) => {
+                self.image_capture_result = None;
+                self.image_capture_processing = false;
+                self.image_capture_error = Some("Could not prepare the captured photo.".to_owned());
+                #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+                self.restart_image_capture_camera();
+                changed = true;
+            }
+            Some(Err(crossbeam_channel::TryRecvError::Empty)) | None => {}
         }
 
         changed
@@ -414,6 +452,8 @@ impl CameraPanel {
 
     fn start_image_capture(&mut self) {
         self.image_capture_active = true;
+        self.image_capture_processing = false;
+        self.image_capture_result = None;
         self.image_capture_frame = None;
         self.image_capture_error = None;
 
@@ -475,7 +515,12 @@ impl CameraPanel {
                 ui.label(RichText::new(error).color(theme.danger));
             }
 
-            if let Some(texture) = &self.preview_texture {
+            if self.image_capture_processing {
+                ui.horizontal(|ui| {
+                    ui.add(eframe::egui::Spinner::new());
+                    ui.label(RichText::new("Preparing photo…").color(theme.text_muted));
+                });
+            } else if let Some(texture) = &self.preview_texture {
                 let size = texture.size_vec2();
                 let width = ui.available_width();
                 let aspect = if size.y > 0.0 {
@@ -488,19 +533,23 @@ impl CameraPanel {
                     size: vec2(width, width / aspect),
                 });
             } else if self.image_capture_error.is_none() {
-                ui.label(RichText::new("Opening camera…").color(theme.text_muted));
+                ui.horizontal(|ui| {
+                    ui.add(eframe::egui::Spinner::new());
+                    ui.label(RichText::new("Opening camera…").color(theme.text_muted));
+                });
             }
 
             ui.add_space(S10);
             ui.horizontal(|ui| {
-                let capture_enabled = self.image_capture_frame.is_some();
+                let capture_enabled =
+                    self.image_capture_frame.is_some() && !self.image_capture_processing;
                 if ComponentButtons::action_button(
                     ui,
                     theme,
                     "Capture",
                     Id::new("feature_image_capture_shutter"),
                     ButtonVariant::Primary,
-                    ButtonContent::IconLeading(UiIcon::Camera),
+                    ButtonContent::IconLeading(UiIcon::CameraPhoto),
                     ButtonSize::Regular,
                     capture_enabled,
                 ) {
@@ -526,17 +575,37 @@ impl CameraPanel {
         let Some(frame) = self.image_capture_frame.take() else {
             return;
         };
-        match crate::ui::platform::images::prepare_rgba_image(
-            "Camera photo".to_owned(),
-            frame.width as u32,
-            frame.height as u32,
-            frame.rgba,
-        ) {
-            Ok(image) => {
-                self.marker_meta.write().select_image(Some(image));
-                self.finish_image_capture(true);
+        let (sender, receiver) = crossbeam_channel::bounded(1);
+        let worker = std::thread::Builder::new()
+            .name("felrax-camera-image-encode".to_owned())
+            .spawn(move || {
+                let result = crate::ui::platform::images::prepare_rgba_image(
+                    "Camera photo".to_owned(),
+                    frame.width as u32,
+                    frame.height as u32,
+                    frame.rgba,
+                );
+                let _ = sender.send(result);
+            });
+        match worker {
+            Ok(_) => {
+                self.image_capture_result = Some(receiver);
+                self.image_capture_processing = true;
+                self.image_capture_error = None;
+                self.preview_texture = None;
+                #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+                {
+                    felrax_core::camera::desktop::stop_preview();
+                    self.desktop_preview_active = false;
+                    if self.image_capture_owns_camera {
+                        felrax_core::camera::desktop::stop_capture();
+                    }
+                }
             }
-            Err(error) => self.image_capture_error = Some(error),
+            Err(error) => {
+                self.image_capture_error =
+                    Some(format!("Could not prepare the captured photo: {error}"));
+            }
         }
     }
 
@@ -574,9 +643,12 @@ impl CameraPanel {
             self.image_capture_owns_camera = false;
         }
         self.image_capture_active = false;
+        self.image_capture_processing = false;
+        self.image_capture_result = None;
         self.image_capture_frame = None;
         self.preview_texture = None;
         self.image_capture_error = None;
+        self.marker_meta.write().image_capture_active = false;
         if return_to_marker {
             let mut menu = self.menu_state.write();
             menu.show_camera_feed = false;

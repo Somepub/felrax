@@ -1,4 +1,5 @@
 use super::*;
+use crate::ui::components::paint_contrast_outlined_galley;
 
 pub(super) fn style_row(
     ui: &mut Ui,
@@ -35,11 +36,20 @@ pub(super) fn action_display_label(action: &AddMapAction) -> &str {
         AddMapAction::QuickMarker { .. } => "Dot",
         AddMapAction::QuickText { .. } => "Text",
         AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => "MilSymbol",
+        AddMapAction::PhosphorIconPreset { name, .. }
+            if felrax_core::map::VehicleModelIdentity::is_icon_identifier(name) =>
+        {
+            "Vehicles"
+        }
         AddMapAction::PhosphorIconPreset { name, .. } => name,
         AddMapAction::ImagePreset => "Image",
         AddMapAction::DrawingPreset { drawing, .. } => match drawing {
             AddMapDrawing::Rectangle => "Rectangle",
             AddMapDrawing::Circle => "Circle",
+            AddMapDrawing::Ellipse => "Ellipse",
+            AddMapDrawing::Shape => "Shape",
+            AddMapDrawing::Freehand => "Freehand",
+            AddMapDrawing::Line => "Line",
         },
         #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset { label, .. } => label,
@@ -54,6 +64,11 @@ pub(super) fn action_icon_fallback(action: &AddMapAction) -> UiIcon {
         AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => {
             UiIcon::MilSymbolInfantry
         }
+        AddMapAction::PhosphorIconPreset { name, .. }
+            if felrax_core::map::VehicleModelIdentity::is_icon_identifier(name) =>
+        {
+            UiIcon::Cube
+        }
         AddMapAction::PhosphorIconPreset { .. } => UiIcon::Star,
         AddMapAction::ImagePreset => UiIcon::Image,
         AddMapAction::DrawingPreset {
@@ -64,6 +79,22 @@ pub(super) fn action_icon_fallback(action: &AddMapAction) -> UiIcon {
             drawing: AddMapDrawing::Circle,
             ..
         } => UiIcon::Circle,
+        AddMapAction::DrawingPreset {
+            drawing: AddMapDrawing::Ellipse,
+            ..
+        } => UiIcon::Circle,
+        AddMapAction::DrawingPreset {
+            drawing: AddMapDrawing::Shape,
+            ..
+        } => UiIcon::Hexagon,
+        AddMapAction::DrawingPreset {
+            drawing: AddMapDrawing::Freehand,
+            ..
+        } => UiIcon::Pencil,
+        AddMapAction::DrawingPreset {
+            drawing: AddMapDrawing::Line,
+            ..
+        } => UiIcon::Line,
         #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset { min_points: 1, .. } => UiIcon::Target,
         #[cfg(feature = "milgraphics")]
@@ -76,6 +107,7 @@ pub(super) fn action_icon_fallback(action: &AddMapAction) -> UiIcon {
 pub(super) fn feature_preview_chip(
     ui: &mut Ui,
     theme: UiTheme,
+    chip_id: Id,
     label: &str,
     fallback_icon: UiIcon,
     active: bool,
@@ -84,9 +116,8 @@ pub(super) fn feature_preview_chip(
     favorites_enabled: bool,
 ) -> bool {
     let favorites_enabled = favorites_enabled && !matches!(action, AddMapAction::ImagePreset);
-    let action_id = add_map_action_id(action);
     let (rect, _) = ui.allocate_exact_size(vec2(width, TOOL_CHIP_H), Sense::hover());
-    let response = ui.interact(rect, ui.id().with(action_id.with("chip")), Sense::click());
+    let response = ui.interact(rect, ui.id().with(chip_id.with("chip")), Sense::click());
     let fill = if active {
         theme.primary
     } else if response.hovered() {
@@ -119,7 +150,7 @@ pub(super) fn feature_preview_chip(
                 .max_rect(grip_rect)
                 .layout(Layout::top_down(Align::Min)),
         );
-        let drag_id = action_id.with("sidebar_grip");
+        let drag_id = chip_id.with("sidebar_grip");
         let drag = grip_ui.dnd_drag_source(drag_id, action.clone(), |ui| {
             if ui.ctx().is_being_dragged(drag_id) {
                 let (preview_rect, _) = ui.allocate_exact_size(vec2(76.0, 76.0), Sense::hover());
@@ -156,60 +187,6 @@ pub(super) fn feature_preview_chip(
         text_color,
     );
     response.clicked() || grip_clicked
-}
-
-fn add_map_action_id(action: &AddMapAction) -> Id {
-    match action {
-        AddMapAction::AddObject => Id::new(("feature_tool_action", "add_object")),
-        AddMapAction::QuickMarker { rgba } => {
-            Id::new(("feature_tool_action", "quick_marker", *rgba))
-        }
-        AddMapAction::QuickText { rgba, value, size } => {
-            Id::new(("feature_tool_action", "quick_text", *rgba, value, *size))
-        }
-        AddMapAction::QuickMilSymbol => Id::new(("feature_tool_action", "quick_milsymbol")),
-        AddMapAction::PhosphorIconPreset { name, rgba, .. } => {
-            Id::new(("feature_tool_action", "phosphor", name, *rgba))
-        }
-        AddMapAction::ImagePreset => Id::new(("feature_tool_action", "image")),
-        AddMapAction::DrawingPreset {
-            drawing,
-            rgba,
-            fill,
-            stroke_width,
-        } => {
-            let drawing = match drawing {
-                AddMapDrawing::Rectangle => "rectangle",
-                AddMapDrawing::Circle => "circle",
-            };
-            Id::new((
-                "feature_tool_action",
-                "drawing",
-                drawing,
-                *rgba,
-                *fill,
-                stroke_width.to_bits(),
-            ))
-        }
-        #[cfg(feature = "milgraphics")]
-        AddMapAction::MilGraphicPreset {
-            sidc,
-            label,
-            min_points,
-        } => Id::new((
-            "feature_tool_action",
-            "milgraphic",
-            sidc,
-            label,
-            *min_points,
-        )),
-        AddMapAction::MilSymbolPreset {
-            sidc,
-            label,
-            standard,
-            ..
-        } => Id::new(("feature_tool_action", "milsymbol", sidc, label, *standard)),
-    }
 }
 
 pub(super) fn paint_sidebar_drag_grip(ui: &Ui, rect: Rect, color: Color32) {
@@ -295,14 +272,43 @@ pub(super) fn paint_feature_preview(
                 Stroke::new(1.0, color.gamma_multiply(0.5)),
             );
         }
-        AddMapAction::QuickText { .. } => {
-            ComponentIcons::paint(
-                ui,
-                rect.center(),
-                UiIcon::Text,
-                color,
-                (extent * 0.58).clamp(14.0, 34.0),
-            );
+        AddMapAction::QuickText { value, size, .. } => {
+            let display =
+                felrax_core::text::ellipsize(value, felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS);
+            if display.trim().is_empty() {
+                ComponentIcons::paint(
+                    ui,
+                    rect.center(),
+                    UiIcon::Text,
+                    color,
+                    (extent * 0.58).clamp(14.0, 34.0),
+                );
+            } else if extent < 48.0 {
+                let first_character = display.chars().next().unwrap_or('T').to_string();
+                let galley = painter.layout_no_wrap(
+                    first_character,
+                    FontId::proportional((extent * 0.68).clamp(12.0, 34.0)),
+                    color,
+                );
+                paint_contrast_outlined_galley(
+                    ui,
+                    rect.center() - galley.size() * 0.5,
+                    galley,
+                    color,
+                );
+            } else {
+                let font_size = felrax_core::map::MarkerLabelSize::from_wire_value(*size)
+                    .points()
+                    .min((extent * 0.34).clamp(14.0, 32.0));
+                let galley = painter.layout(
+                    display,
+                    FontId::proportional(font_size),
+                    color,
+                    (rect.width() - 12.0).max(1.0),
+                );
+                let position = rect.center() - galley.size() * 0.5;
+                paint_contrast_outlined_galley(ui, position, galley, color);
+            }
         }
         AddMapAction::PhosphorIconPreset {
             name,
@@ -311,13 +317,59 @@ pub(super) fn paint_feature_preview(
             label_size,
             ..
         } => {
-            paint_named_phosphor_icon(
-                ui,
-                rect.center(),
+            let vehicle_texture = felrax_core::map::VehicleModelIdentity::from_icon_identifier(
                 name,
-                color,
-                (extent * 0.76).clamp(18.0, 48.0),
-            );
+            )
+            .and_then(|model| {
+                let cache_id = Id::new(("vehicle_action_preview", name, color.to_array()));
+                if let Some(texture) = ui
+                    .ctx()
+                    .data(|data| data.get_temp::<egui::TextureHandle>(cache_id))
+                {
+                    return Some(texture);
+                }
+                let svg = felrax_core::map::vehicle_model_svg(
+                    &model,
+                    galileo::Color::rgba(color.r(), color.g(), color.b(), color.a()),
+                );
+                let image = felrax_core::map::rasterize_symbol_rgba_with_outline(
+                    &svg,
+                    96,
+                    96,
+                    1.0,
+                    2.0,
+                    [255, 255, 255, 230],
+                )?;
+                let color_image =
+                    ComponentMedia::color_image_from_rgba(image.width, image.height, &image.rgba);
+                let texture = ui.ctx().load_texture(
+                    "vehicle_action_preview",
+                    color_image,
+                    egui::TextureOptions::LINEAR,
+                );
+                ui.ctx()
+                    .data_mut(|data| data.insert_temp(cache_id, texture.clone()));
+                Some(texture)
+            });
+            if let Some(texture) = vehicle_texture {
+                let size = texture.size_vec2();
+                let scale = (extent * 0.72 / size.x).min(extent * 0.72 / size.y);
+                let size = size * scale;
+                ui.painter().image(
+                    texture.id(),
+                    egui::Rect::from_center_size(rect.center(), size),
+                    egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    Color32::WHITE,
+                );
+            } else {
+                paint_named_phosphor_icon(
+                    ui,
+                    rect.center(),
+                    name,
+                    color,
+                    (extent * 0.76).clamp(18.0, 48.0),
+                );
+            }
             if !label.trim().is_empty() && extent >= 48.0 {
                 let display = felrax_core::text::ellipsize(
                     label,
@@ -397,6 +449,18 @@ pub(super) fn paint_feature_preview(
                     painter.circle_filled(rect.center(), radius, color.gamma_multiply(0.2));
                 }
                 painter.circle_stroke(rect.center(), radius, stroke);
+            }
+            AddMapDrawing::Ellipse => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Circle, color, extent * 0.82);
+            }
+            AddMapDrawing::Shape => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Hexagon, color, extent * 0.82);
+            }
+            AddMapDrawing::Freehand => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Pencil, color, extent * 0.82);
+            }
+            AddMapDrawing::Line => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Line, color, extent * 0.82);
             }
         },
         #[cfg(feature = "milgraphics")]
