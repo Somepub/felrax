@@ -1,4 +1,7 @@
-use crate::milsymbol::MilSymbolBuilderState;
+use crate::{
+    map::{VehicleModelCategory, VehicleModelIdentity},
+    milsymbol::MilSymbolBuilderState,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -432,6 +435,7 @@ pub enum PliSymbolStyle {
     Milsymbol,
     Dot,
     PhosphorIcon,
+    VehicleModel,
 }
 
 impl PliSymbolStyle {
@@ -440,6 +444,7 @@ impl PliSymbolStyle {
         Self::Milsymbol,
         Self::Dot,
         Self::PhosphorIcon,
+        Self::VehicleModel,
     ];
 
     pub fn label(self) -> &'static str {
@@ -448,6 +453,7 @@ impl PliSymbolStyle {
             Self::Milsymbol => "Milsymbol",
             Self::Dot => "Dot",
             Self::PhosphorIcon => "Icons",
+            Self::VehicleModel => "Vehicles",
         }
     }
 }
@@ -460,6 +466,8 @@ pub struct PliSymbolSettings {
     pub milsymbol_builder: MilSymbolBuilderState,
     #[serde(default = "default_pli_phosphor_icon")]
     pub phosphor_icon: String,
+    #[serde(default = "default_pli_vehicle_model")]
+    pub vehicle_model: String,
 }
 
 impl Default for PliSymbolSettings {
@@ -468,12 +476,22 @@ impl Default for PliSymbolSettings {
             style: PliSymbolStyle::default(),
             milsymbol_builder: MilSymbolBuilderState::default(),
             phosphor_icon: default_pli_phosphor_icon(),
+            vehicle_model: default_pli_vehicle_model(),
         }
     }
 }
 
 fn default_pli_phosphor_icon() -> String {
     "map-pin".to_owned()
+}
+
+fn default_pli_vehicle_model() -> String {
+    VehicleModelIdentity {
+        category: VehicleModelCategory::Aircraft,
+        name: "A-10".to_owned(),
+        course_degrees: None,
+    }
+    .icon_identifier()
 }
 
 impl ReportingRate {

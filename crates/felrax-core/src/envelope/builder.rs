@@ -12,6 +12,7 @@ use crate::{
     map::{
         MapSymbolSize,
         MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeatureStroke},
+        PliSymbolAppearance,
     },
     platform::gps::GpsLocation,
     profile::{Identity, PliSymbolSettings},
@@ -168,9 +169,10 @@ impl EnvelopeBuilder {
             accuracy_m: (location.accuracy.is_finite() && location.accuracy > 0.0)
                 .then_some(location.accuracy),
             speed_mps: location.speed,
+            course_degrees: location.heading_deg.filter(|course| course.is_finite()),
             symbol_style: PliSymbolKind::from(symbol.style) as i32,
             symbol_sidc: Some(symbol.milsymbol_builder.to_sidc()),
-            symbol_icon: Some(symbol.phosphor_icon.clone()),
+            symbol_icon: Some(PliSymbolAppearance::from(symbol).phosphor_icon),
         }
     }
 
