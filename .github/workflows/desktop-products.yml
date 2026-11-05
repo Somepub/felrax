@@ -241,11 +241,16 @@ jobs:
           FELRAX_VERSION: ${{ needs.version.outputs.version }}
         run: |
           $output = Join-Path $env:GITHUB_WORKSPACE "target/desktop-products"
+          $iconPath = Join-Path $env:GITHUB_WORKSPACE "desktop/assets/felrax.ico"
+          if (-not (Test-Path -LiteralPath $iconPath)) {
+            throw "Installer icon not found: $iconPath"
+          }
           New-Item -ItemType Directory -Force $output | Out-Null
           iscc `
             "/DAppVersion=$env:FELRAX_VERSION" `
             "/DSourceDir=$(Join-Path $env:GITHUB_WORKSPACE 'target/release')" `
             "/DOutputDir=$output" `
+            "/DIconPath=$iconPath" `
             (Join-Path $env:GITHUB_WORKSPACE 'desktop/packaging/windows/Felrax.iss')
 
       - name: Sign Windows installer
