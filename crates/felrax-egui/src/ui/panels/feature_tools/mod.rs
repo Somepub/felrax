@@ -28,7 +28,7 @@ use felrax_core::{
     felrax_message::{Feature, ImageFeature, feature::Geom},
     map::{
         DrawMode, DrawingStateHandle, GraphicMetaHandle, GraphicMode, InteractionInput,
-        MapSymbolSize, MarkerLabelSize, MarkerMode, MarkerStateHandle,
+        MarkerLabelSize, MarkerMode, MarkerStateHandle,
     },
     milsymbol::{Affiliation, DStandard, MilSymbol, MilSymbolBuilderState, MilSymbolTextState},
 };
@@ -59,6 +59,7 @@ pub struct FeatureToolsPanel {
     mode: FeatureToolsMode,
     picker_result: Option<FeatureToolsPickerResult>,
     phosphor_search: String,
+    vehicle_search: String,
     image_picker_pending: bool,
     image_picker_from_camera: bool,
     image_picker_result: Option<crossbeam_channel::Receiver<Result<Option<ImageFeature>, String>>>,
@@ -97,6 +98,7 @@ impl FeatureToolsPanel {
             mode: FeatureToolsMode::Placement,
             picker_result: None,
             phosphor_search: String::new(),
+            vehicle_search: String::new(),
             image_picker_pending: false,
             image_picker_from_camera: false,
             image_picker_result: None,
@@ -139,11 +141,16 @@ impl FeatureToolsPanel {
                 marker.text_size = MarkerLabelSize::from_wire_value(text.size);
             }
             Geom::PhosphorIcon(icon) => {
-                marker.select_phosphor_icon(icon.name.clone());
+                let is_vehicle_model =
+                    felrax_core::map::VehicleModelIdentity::is_icon_identifier(&icon.name);
+                if is_vehicle_model {
+                    marker.phosphor_icon = Some(icon.name.clone());
+                    marker.select_vehicle_model();
+                } else {
+                    marker.select_phosphor_icon(icon.name.clone());
+                }
                 marker.phosphor_label = icon.label.clone();
                 marker.phosphor_label_size = MarkerLabelSize::from_wire_value(icon.label_size);
-                marker.phosphor_icon_size_points =
-                    MapSymbolSize::resolve_phosphor_icon_size_points(icon.size_points);
                 if let Some(rgba) = icon.label_rgba.as_ref() {
                     marker.phosphor_label_color = Color32::from_rgba_unmultiplied(
                         rgba.r as u8,

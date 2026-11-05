@@ -6,7 +6,7 @@ use crate::{
     felrax_message::{
         Dot, ImageFeature, MilSymbol, PhosphorIcon, Rgba, Style, Text, feature::Geom,
     },
-    map::{MapSymbolSize, controller::FeatureInput},
+    map::{MapSymbolSize, VehicleModelCategory, VehicleModelIdentity, controller::FeatureInput},
     ui_profile::compact_ui,
 };
 use egui::Color32;
@@ -26,6 +26,7 @@ pub enum MarkerMode {
     Text,
     MilSymbol,
     PhosphorIcon,
+    VehicleModel,
     Image,
 }
 
@@ -40,7 +41,7 @@ pub enum MarkerLabelSize {
     Huge,
 }
 
-pub const PHOSPHOR_ICON_SIZE_POINTS: [u32; 4] = [24, 36, 48, 64];
+pub const FEATURE_ICON_SIZE_POINTS: u32 = 48;
 
 impl MarkerLabelSize {
     pub const ALL: [Self; 6] = [
@@ -105,6 +106,7 @@ impl MarkerMode {
             MarkerMode::Text => "text",
             MarkerMode::MilSymbol => "mil_symbol",
             MarkerMode::PhosphorIcon => "phosphor_icon",
+            MarkerMode::VehicleModel => "vehicle_model",
             MarkerMode::Image => "image",
         }
     }
@@ -133,7 +135,6 @@ pub struct MarkerMeta {
     pub phosphor_label: String,
     pub phosphor_label_color: Color32,
     pub phosphor_label_size: MarkerLabelSize,
-    pub phosphor_icon_size_points: u32,
     pub text_value: String,
     pub text_size: MarkerLabelSize,
     pub image: Option<ImageFeature>,
@@ -151,7 +152,6 @@ impl Default for MarkerMeta {
             phosphor_label: String::new(),
             phosphor_label_color: Color32::WHITE,
             phosphor_label_size: MarkerLabelSize::Medium,
-            phosphor_icon_size_points: MapSymbolSize::FeaturePhosphorIcon.points() as u32,
             text_value: String::new(),
             text_size: MarkerLabelSize::Medium,
             image: None,
@@ -197,6 +197,22 @@ impl MarkerMeta {
         self.phosphor_icon = Some(name.into());
     }
 
+    pub fn select_vehicle_model(&mut self) {
+        self.mode = MarkerMode::VehicleModel;
+        let model = self
+            .phosphor_icon
+            .as_deref()
+            .and_then(VehicleModelIdentity::from_icon_identifier)
+            .unwrap_or_else(|| {
+                VehicleModelIdentity::catalogued(VehicleModelCategory::Aircraft, "A-10")
+            });
+        if self.style.color == Color32::BLACK {
+            self.style.color = Color32::from_rgb(112, 132, 88);
+        }
+        self.phosphor_icon = Some(model.icon_identifier());
+        self.phosphor_label = model.name;
+    }
+
     pub fn select_image(&mut self, image: Option<ImageFeature>) {
         self.mode = MarkerMode::Image;
         self.image = image;
@@ -237,7 +253,6 @@ impl UserEventHandler for MarkerHandler {
             phosphor_label,
             phosphor_label_color,
             phosphor_label_size,
-            phosphor_icon_size_points,
             text_value,
             text_size,
             image,
@@ -257,7 +272,6 @@ impl UserEventHandler for MarkerHandler {
                 meta.phosphor_label.clone(),
                 meta.phosphor_label_color,
                 meta.phosphor_label_size,
-                meta.phosphor_icon_size_points,
                 meta.text_value.clone(),
                 meta.text_size,
                 meta.image.clone(),
@@ -300,19 +314,19 @@ impl UserEventHandler for MarkerHandler {
                 Some(dot_style(style.color)),
             ),
 
-            MarkerMode::PhosphorIcon => EnvelopeBuilder::feature_build(
+            MarkerMode::PhosphorIcon | MarkerMode::VehicleModel => EnvelopeBuilder::feature_build(
                 (lat, lon),
                 Geom::PhosphorIcon(PhosphorIcon {
                     name: phosphor_icon.unwrap_or_else(|| "map-pin".to_owned()),
                     label: phosphor_label,
                     label_rgba: Some(color_to_rgba(phosphor_label_color)),
                     label_size: phosphor_label_size.wire_value(),
-                    size_points: phosphor_icon_size_points,
+                    size_points: FEATURE_ICON_SIZE_POINTS,
                 }),
                 Some(Style {
                     rgba: Some(color_to_rgba(style.color)),
                     stroke: 0.0,
-                    size: MapSymbolSize::phosphor_icon_points(phosphor_icon_size_points),
+                    size: MapSymbolSize::phosphor_icon_points(FEATURE_ICON_SIZE_POINTS),
                     fill: false,
                     fill_rgba: None,
                 }),

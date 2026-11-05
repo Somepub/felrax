@@ -9,6 +9,7 @@ impl FeatureToolsPanel {
                 MarkerMode::Text => "Points · Text".to_owned(),
                 MarkerMode::MilSymbol => "Points · MilSymbol".to_owned(),
                 MarkerMode::PhosphorIcon => "Points · Icon".to_owned(),
+                MarkerMode::VehicleModel => "Points · Vehicles".to_owned(),
                 MarkerMode::Image => "Points · Image".to_owned(),
                 MarkerMode::None => "Choose a symbol".to_owned(),
             },
@@ -76,6 +77,7 @@ impl FeatureToolsPanel {
                 MarkerMode::Text => "Text",
                 MarkerMode::MilSymbol => "MilSymbol",
                 MarkerMode::PhosphorIcon => "Icon",
+                MarkerMode::VehicleModel => "Vehicles",
                 MarkerMode::Image => "Image",
                 MarkerMode::None => "",
             };
@@ -182,6 +184,7 @@ impl FeatureToolsPanel {
         feature_preview_chip(
             ui,
             theme,
+            eframe::egui::Id::new(("feature_tool_choice", label)),
             label,
             icon,
             active,
@@ -242,8 +245,20 @@ impl FeatureToolsPanel {
             .read()
             .phosphor_icon
             .clone()
+            .filter(|name| !felrax_core::map::VehicleModelIdentity::is_icon_identifier(name))
             .unwrap_or_else(|| "map-pin".to_owned());
         self.marker_meta.write().select_phosphor_icon(name);
+        self.options_scroll_requested = true;
+    }
+
+    pub(super) fn select_vehicle_model(&mut self) {
+        if self.marker_meta.read().mode == MarkerMode::VehicleModel {
+            self.marker_meta.write().cancel();
+            return;
+        }
+        self.cancel_drawing();
+        self.cancel_graphic();
+        self.marker_meta.write().select_vehicle_model();
         self.options_scroll_requested = true;
     }
 
@@ -462,7 +477,18 @@ impl FeatureToolsPanel {
                 label: marker.phosphor_label.clone(),
                 label_rgba: Some(marker.phosphor_label_color.to_array()),
                 label_size: marker.phosphor_label_size.wire_value(),
-                size_points: marker.phosphor_icon_size_points,
+                size_points: felrax_core::map::FEATURE_ICON_SIZE_POINTS,
+                rgba: marker.style.color.to_array(),
+            }),
+            MarkerMode::VehicleModel => Some(AddMapAction::PhosphorIconPreset {
+                name: marker
+                    .phosphor_icon
+                    .clone()
+                    .unwrap_or_else(|| "felrax-vehicle-model:v1/aircraft/0/A-10".to_owned()),
+                label: marker.phosphor_label.clone(),
+                label_rgba: Some(marker.phosphor_label_color.to_array()),
+                label_size: marker.phosphor_label_size.wire_value(),
+                size_points: felrax_core::map::FEATURE_ICON_SIZE_POINTS,
                 rgba: marker.style.color.to_array(),
             }),
             MarkerMode::Image => marker.image.as_ref().map(|_| AddMapAction::ImagePreset),

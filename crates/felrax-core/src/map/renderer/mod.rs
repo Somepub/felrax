@@ -12,7 +12,7 @@ use crate::ui_profile::map_render_target_scale;
 use crate::{
     felrax_message::{self, Feature as FeatureProto},
     map::{
-        MapError, MapObjectPayload, MapSymbolSize,
+        FEATURE_ICON_SIZE_POINTS, MapError, MapObjectPayload, MapSymbolSize,
         feature::{ShapeFeatureBuilder, feature_layer_kind},
         pli::PliLocationUpdate,
         state::MapStateHandle,
@@ -34,6 +34,7 @@ pub use raster::{
     rasterize_milsymbol_with_outline_stale, rasterize_phosphor_icon,
     rasterize_phosphor_icon_with_outline, rasterize_phosphor_unread_icon, rasterize_symbol_rgba,
     rasterize_symbol_rgba_contained, rasterize_symbol_rgba_with_outline, rasterize_symbol_svg,
+    rasterize_vehicle_model_with_outline,
 };
 pub use registry::FeatureRegistry;
 pub use self_marker::SelfMarkerRenderer;
@@ -557,11 +558,10 @@ impl MapRenderer {
                             )
                         }
                         ShapeStyle::WorldImage { .. } => continue,
-                        ShapeStyle::PhosphorIcon {
-                            icon_size_points, ..
-                        } => {
-                            let radius = MapSymbolSize::render_points_at_points(*icon_size_points)
-                                as f64
+                        ShapeStyle::PhosphorIcon { .. } => {
+                            let radius = MapSymbolSize::render_points_at_points(
+                                MapSymbolSize::phosphor_icon_points(FEATURE_ICON_SIZE_POINTS),
+                            ) as f64
                                 * 0.5
                                 + 6.0;
                             screen_distance(screen_position, anchor) - radius

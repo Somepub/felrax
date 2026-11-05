@@ -5,16 +5,16 @@ use crate::ui_profile::{
 };
 #[cfg(feature = "milgraphics")]
 use galileo::render::PolygonPaint;
+#[cfg(feature = "milgraphics")]
+use galileo::render::text::{
+    FontStyle, FontWeight, HorizontalAlignment, TextStyle, VerticalAlignment,
+};
 use galileo::render::{ImagePaint, LineCap, LinePaint};
 use galileo::{
     Color,
     decoded_image::DecodedImage,
     layer::feature_layer::Feature as FeatureTrait,
-    render::{
-        point_paint::MarkerStyle,
-        render_bundle::RenderBundle,
-        text::{FontStyle, FontWeight, HorizontalAlignment, TextStyle, VerticalAlignment},
-    },
+    render::{point_paint::MarkerStyle, render_bundle::RenderBundle},
     symbol::{CirclePointSymbol, SimplePolygonSymbol, Symbol},
 };
 #[cfg(feature = "milgraphics")]
@@ -72,10 +72,6 @@ pub enum ShapeStyle {
 
     PhosphorIcon {
         image: Option<Arc<DecodedImage>>,
-        label: String,
-        label_color: Color,
-        label_size: f32,
-        icon_size_points: f32,
     },
 
     #[cfg(feature = "milgraphics")]
@@ -199,13 +195,7 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                 bundle.add_image(image.clone(), *vertices, ImagePaint { opacity: 255 });
             }
 
-            ShapeStyle::PhosphorIcon {
-                image,
-                label,
-                label_color,
-                label_size,
-                icon_size_points,
-            } => {
+            ShapeStyle::PhosphorIcon { image, .. } => {
                 let Geom::Point(point) = geometry else {
                     return;
                 };
@@ -218,29 +208,6 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                             anchor: Vector2::new(0.5, 0.5),
                             size: Some(image.size()),
                         },
-                    );
-                }
-
-                if !label.trim().is_empty() {
-                    let style = TextStyle {
-                        font_family: vec!["Noto Sans".into()],
-                        font_size: *label_size * render_scale,
-                        font_color: *label_color,
-                        horizontal_alignment: HorizontalAlignment::Center,
-                        vertical_alignment: VerticalAlignment::Middle,
-                        weight: FontWeight::NORMAL,
-                        style: FontStyle::Normal,
-                        outline_width: 2.0 * render_scale,
-                        outline_color: Color::BLACK,
-                    };
-                    bundle.add_label(
-                        point,
-                        label,
-                        &style,
-                        Vector2::new(0.0, -*icon_size_points * 0.72 * render_scale),
-                        false,
-                        false,
-                        None,
                     );
                 }
             }
