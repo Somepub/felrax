@@ -1,0 +1,16 @@
+.git
+.github
+.zed
+target
+**/target
+
+# Local/build outputs that are not needed to compile felrax-server.
+build
+node_modules
+web/*/dist
+android/.gradle
+android/*/build
+*.aar
+*.so
+*.dll
+*.kra
