@@ -23,9 +23,9 @@ impl FeatureToolsPanel {
         let marker_mode = self.marker_meta.read().mode;
 
         self.section(ui, theme, "POINT TYPE", |this, ui| {
-            let chip_width = this.three_col_width(ui);
+            let chip_width = this.tool_chip_width(ui);
 
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if this.choice_chip(
                     ui,
                     chip_width,
@@ -69,7 +69,7 @@ impl FeatureToolsPanel {
             });
 
             ui.add_space(10.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if this.choice_chip(
                     ui,
                     chip_width,

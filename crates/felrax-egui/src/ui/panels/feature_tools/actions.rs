@@ -110,12 +110,13 @@ impl FeatureToolsPanel {
         active_graphic: Option<GraphicSidc>,
         theme: UiTheme,
     ) {
-        let chip_width = self.three_col_width(ui);
+        let columns = self.tool_columns();
+        let chip_width = self.tool_chip_width(ui);
         let mut index = 0;
 
         while index < graphics.len() {
             ui.horizontal(|ui| {
-                for column in 0..3 {
+                for column in 0..columns {
                     if let Some(graphic) = graphics.get(index + column).copied() {
                         if self.choice_chip(
                             ui,
@@ -138,7 +139,7 @@ impl FeatureToolsPanel {
                 }
             });
 
-            index += 3;
+            index += columns;
 
             if index < graphics.len() {
                 ui.add_space(S10);
@@ -194,10 +195,17 @@ impl FeatureToolsPanel {
         )
     }
 
-    pub(super) fn three_col_width(&self, ui: &Ui) -> f32 {
+    pub(super) fn tool_columns(&self) -> usize {
+        if cfg!(target_os = "android") { 2 } else { 3 }
+    }
+
+    pub(super) fn tool_chip_width(&self, ui: &Ui) -> f32 {
         let gap = ui.spacing().item_spacing.x;
 
-        ((ui.available_width() - gap * 2.0) / 3.0).floor().max(1.0)
+        ((ui.available_width() - gap * (self.tool_columns() - 1) as f32)
+            / self.tool_columns() as f32)
+            .floor()
+            .max(1.0)
     }
 
     pub(super) fn select_dot(&mut self) {
