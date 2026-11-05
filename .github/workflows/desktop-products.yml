@@ -1,0 +1,430 @@
+name: Felrax desktop products
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "*.*.*"
+      - "*.*.*-beta*"
+      - "*.*.*-rc*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-products-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  version:
+    name: Resolve release version
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Read version
+        id: version
+        shell: bash
+        run: |
+          workspace_version="$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version = "\([^"]*\)"/\1/p;}' Cargo.toml | head -n 1)"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            version="${GITHUB_REF_NAME}"
+            if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta[0-9]+|rc[0-9]*))?$ ]]; then
+              echo "Unsupported release tag: ${GITHUB_REF_NAME}" >&2
+              echo "Use tags such as 0.1.0-beta13, 0.1.0-rc1, or 0.1.0." >&2
+              exit 1
+            fi
+            if [[ "${version}" != "${workspace_version}" ]]; then
+              echo "Tag ${version} does not match workspace version ${workspace_version}" >&2
+              exit 1
+            fi
+            tag_commit="$(git rev-parse "${GITHUB_REF_NAME}^{commit}")"
+            if [[ "${version}" == *-beta* ]]; then
+              allowed_branch='^origin/beta/'
+            elif [[ "${version}" == *-rc* ]]; then
+              allowed_branch='^origin/rc/'
+            else
+              allowed_branch='^origin/main$'
+            fi
+            if ! git for-each-ref --format='%(refname:short)' --contains "${tag_commit}" refs/remotes/origin \
+              | grep -Eq "${allowed_branch}"; then
+              echo "Tag ${version} must point to a commit on its matching release branch." >&2
+              echo "Beta tags use beta/*, RC tags use rc/*, and stable tags use main." >&2
+              exit 1
+            fi
+          else
+            version="${workspace_version}.ci.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+  linux:
+    name: Linux desktop products
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Read pinned Galileo revision
+        id: galileo-revision
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:galileo)" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out Galileo
+        uses: actions/checkout@v7
+        with:
+          repository: Somepub/galileo
+          ref: ${{ steps.galileo-revision.outputs.sha }}
+          path: galileo
+          submodules: recursive
+          token: ${{ secrets.FELRAX_CI_TOKEN }}
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential clang cmake libdbus-1-dev libfontconfig1-dev \
+            libprotobuf-dev libssl-dev libsystemd-dev libudev-dev \
+            libxkbcommon-dev pkg-config protobuf-compiler gnupg rpm
+
+      - name: Install Rust 1.96
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          rustup default 1.96.0
+
+      - name: Build Felrax desktop
+        run: cargo build --locked --release -p felrax-desktop
+
+      - name: Package Linux products
+        run: |
+          mkdir -p target/desktop-products
+          bash scripts/release/package-linux-desktop.sh \
+            --binary target/release/felrax-desktop \
+            --version "${{ needs.version.outputs.version }}" \
+            --arch x86_64 \
+            --output target/desktop-products
+
+      - name: Sign Linux release products
+        id: linux-signing
+        shell: bash
+        env:
+          LINUX_SIGNING_PRIVATE_KEY: ${{ secrets.LINUX_SIGNING_PRIVATE_KEY }}
+          LINUX_SIGNING_PASSPHRASE: ${{ secrets.LINUX_SIGNING_PASSPHRASE }}
+          LINUX_SIGNING_KEY_FINGERPRINT: ${{ vars.LINUX_SIGNING_KEY_FINGERPRINT }}
+        run: |
+          missing=()
+          for name in LINUX_SIGNING_PRIVATE_KEY LINUX_SIGNING_PASSPHRASE LINUX_SIGNING_KEY_FINGERPRINT; do
+            if [[ -z "${!name}" ]]; then
+              missing+=("${name}")
+            fi
+          done
+
+          if (( ${#missing[@]} > 0 )); then
+            if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+              printf 'Missing GitHub secret or variable: %s\n' "${missing[@]}" >&2
+              exit 1
+            fi
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+            echo "::warning::Linux artifacts are unsigned because release signing is not configured."
+            exit 0
+          fi
+
+          echo "configured=true" >> "${GITHUB_OUTPUT}"
+          bash scripts/release/sign-linux-products.sh target/desktop-products
+
+      - name: Upload Linux products
+        uses: actions/upload-artifact@v7
+        with:
+          name: felrax-desktop-linux-${{ needs.version.outputs.version }}
+          path: target/desktop-products/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows desktop installer
+    needs: version
+    runs-on: windows-latest
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Read pinned Galileo revision
+        id: galileo-revision
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:galileo)" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out Galileo
+        uses: actions/checkout@v7
+        with:
+          repository: Somepub/galileo
+          ref: ${{ steps.galileo-revision.outputs.sha }}
+          path: galileo
+          submodules: recursive
+          token: ${{ secrets.FELRAX_CI_TOKEN }}
+
+      - name: Install build tools
+        shell: powershell
+        run: choco install protoc innosetup --yes --no-progress
+
+      - name: Install Rust 1.96
+        shell: powershell
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          rustup default 1.96.0
+
+      - name: Build Felrax desktop
+        shell: powershell
+        run: cargo build --locked --release -p felrax-desktop
+
+      - name: Check Azure Artifact Signing configuration
+        id: azure-signing
+        shell: powershell
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_CERTIFICATE_PROFILE: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+        run: |
+          $required = @(
+            "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET",
+            "AZURE_ARTIFACT_SIGNING_ENDPOINT", "AZURE_SIGNING_ACCOUNT", "AZURE_CERTIFICATE_PROFILE"
+          )
+          $missing = @()
+          foreach ($name in $required) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              $missing += $name
+            }
+          }
+          if ($missing.Count -gt 0) {
+            if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -notmatch "-(beta|rc)") {
+              throw "Stable Windows releases require Azure Artifact Signing. Missing: $($missing -join ', ')"
+            }
+            [System.IO.File]::AppendAllText(
+              $env:GITHUB_OUTPUT,
+              "configured=false$([Environment]::NewLine)",
+              [System.Text.UTF8Encoding]::new($false)
+            )
+            Write-Warning "Azure Artifact Signing is not configured. This beta/RC Windows installer will be marked unsigned."
+          } else {
+            [System.IO.File]::AppendAllText(
+              $env:GITHUB_OUTPUT,
+              "configured=true$([Environment]::NewLine)",
+              [System.Text.UTF8Encoding]::new($false)
+            )
+          }
+
+      - name: Sign Felrax executable
+        if: steps.azure-signing.outputs.configured == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          files: ${{ github.workspace }}\target\release\felrax-desktop.exe
+
+      - name: Build Windows installer
+        shell: powershell
+        env:
+          FELRAX_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $output = Join-Path $env:GITHUB_WORKSPACE "target/desktop-products"
+          New-Item -ItemType Directory -Force $output | Out-Null
+          iscc `
+            "/DAppVersion=$env:FELRAX_VERSION" `
+            "/DSourceDir=$(Join-Path $env:GITHUB_WORKSPACE 'target/release')" `
+            "/DOutputDir=$output" `
+            (Join-Path $env:GITHUB_WORKSPACE 'desktop/packaging/windows/Felrax.iss')
+
+      - name: Sign Windows installer
+        if: steps.azure-signing.outputs.configured == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          files: ${{ github.workspace }}\target\desktop-products\felrax-${{ needs.version.outputs.version }}-windows-x86_64-installer.exe
+
+      - name: Mark unsigned Windows installer
+        if: steps.azure-signing.outputs.configured != 'true'
+        shell: powershell
+        env:
+          FELRAX_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $path = Join-Path $env:GITHUB_WORKSPACE "target/desktop-products/felrax-$env:FELRAX_VERSION-windows-x86_64-installer.exe"
+          Rename-Item -LiteralPath $path -NewName "felrax-$env:FELRAX_VERSION-windows-x86_64-installer-unsigned.exe"
+
+      - name: Upload Windows installer
+        uses: actions/upload-artifact@v7
+        with:
+          name: felrax-desktop-windows-${{ needs.version.outputs.version }}
+          path: target/desktop-products/*.exe
+          if-no-files-found: error
+
+  android:
+    name: Signed Android APK and App Bundle
+    needs: version
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Read pinned Galileo revision
+        id: galileo-revision
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:galileo)" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out Galileo
+        uses: actions/checkout@v7
+        with:
+          repository: Somepub/galileo
+          ref: ${{ steps.galileo-revision.outputs.sha }}
+          path: galileo
+          submodules: recursive
+          token: ${{ secrets.FELRAX_CI_TOKEN }}
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential clang cmake libdbus-1-dev libfontconfig1-dev \
+            libprotobuf-dev libssl-dev libsystemd-dev libudev-dev \
+            libxkbcommon-dev pkg-config protobuf-compiler
+
+      - name: Set up Rust
+        run: |
+          rustup toolchain install 1.96.0 --profile minimal
+          rustup default 1.96.0
+          rustup target add aarch64-linux-android
+          cargo install cargo-ndk --version 4.1.2 --locked
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK and NDK
+        run: |
+          sdkmanager "platforms;android-37" "build-tools;37.0.0" "ndk;30.0.14904198"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
+          echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
+
+      - name: Build native Android SDK
+        run: |
+          cargo build --locked --release -p felrax
+          target/release/felrax build android --release --full
+
+      - name: Configure Android signing key
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "Missing GitHub secret for Android signing: ${name}" >&2
+              exit 1
+            fi
+          done
+          keystore="${RUNNER_TEMP}/felrax-release.jks"
+          printf '%s' "${KEYSTORE_BASE64}" | base64 --decode > "${keystore}"
+          chmod 600 "${keystore}"
+          {
+            printf 'FELRAX_ANDROID_KEYSTORE=%s\n' "${keystore}"
+            printf 'FELRAX_ANDROID_STORE_PASSWORD=%s\n' "${STORE_PASSWORD}"
+            printf 'FELRAX_ANDROID_KEY_ALIAS=%s\n' "${KEY_ALIAS}"
+            printf 'FELRAX_ANDROID_KEY_PASSWORD=%s\n' "${KEY_PASSWORD}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Build signed APK and AAB
+        working-directory: android
+        env:
+          FELRAX_VERSION: ${{ needs.version.outputs.version }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+        run: |
+          ./gradlew :app:assembleRelease :app:bundleRelease \
+            "-PfelraxVersion=${FELRAX_VERSION}" \
+            "-PandroidVersionCode=${ANDROID_VERSION_CODE}"
+
+      - name: Stage signed Android products
+        shell: bash
+        env:
+          FELRAX_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p target/android-products
+          cp android/app/build/outputs/apk/release/app-release.apk \
+            "target/android-products/felrax-${FELRAX_VERSION}-android.apk"
+          cp android/app/build/outputs/bundle/release/app-release.aab \
+            "target/android-products/felrax-${FELRAX_VERSION}-android.aab"
+
+      - name: Upload Android products
+        uses: actions/upload-artifact@v7
+        with:
+          name: felrax-android-${{ needs.version.outputs.version }}
+          path: target/android-products/*
+          if-no-files-found: error
+
+  release:
+    name: Publish desktop products
+    if: github.ref_type == 'tag'
+    needs: [version, linux, windows, android]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download Linux products
+        uses: actions/download-artifact@v7
+        with:
+          name: felrax-desktop-linux-${{ needs.version.outputs.version }}
+          path: release-assets
+
+      - name: Download Windows installer
+        uses: actions/download-artifact@v7
+        with:
+          name: felrax-desktop-windows-${{ needs.version.outputs.version }}
+          path: release-assets
+
+      - name: Download Android products
+        uses: actions/download-artifact@v7
+        with:
+          name: felrax-android-${{ needs.version.outputs.version }}
+          path: release-assets
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${tag}" release-assets/* \
+              --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            release_flags=()
+            if [[ "${tag}" == *-beta* || "${tag}" == *-rc* ]]; then
+              release_flags+=(--prerelease)
+            fi
+            gh release create "${tag}" release-assets/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Felrax ${tag}" \
+              --generate-notes "${release_flags[@]}"
+          fi
