@@ -12,6 +12,8 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.GeomagneticField
+import android.hardware.display.DisplayManager
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Bundle
@@ -19,6 +21,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
+import android.view.Display
 import androidx.core.location.LocationListenerCompat
 
 object LocationProvider : LocationListenerCompat {
@@ -48,6 +51,9 @@ object LocationProvider : LocationListenerCompat {
     private var orientationListener: SensorEventListener? = null
     private var orientationReliable = true
     private var orientationDisplayRotation = Surface.ROTATION_0
+    private var orientationDisplayManager: DisplayManager? = null
+    private var orientationDisplayListener: DisplayManager.DisplayListener? = null
+    private var headingDeclinationDeg = 0.0
     private var lastHeadingDeg = Double.NaN
     private var lastHeadingSentDeg = Double.NaN
     private var lastHeadingEmitElapsedMs = 0L
@@ -776,11 +782,31 @@ object LocationProvider : LocationListenerCompat {
         orientationListener = listener
         orientationReliable = true
         orientationDisplayRotation = displayRotation()
+        val displays = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        val displayListener = object : DisplayManager.DisplayListener {
+            override fun onDisplayAdded(displayId: Int) = Unit
+            override fun onDisplayRemoved(displayId: Int) = Unit
+            override fun onDisplayChanged(displayId: Int) {
+                if (displayId != Display.DEFAULT_DISPLAY) return
+                val nextRotation = displayRotation()
+                if (nextRotation != orientationDisplayRotation) {
+                    orientationDisplayRotation = nextRotation
+                    resetHeadingFilter()
+                }
+            }
+        }
+        displays?.registerDisplayListener(displayListener, handler)
+        orientationDisplayManager = displays
+        orientationDisplayListener = displayListener
+        resetHeadingFilter()
+        Log.d("ee.felrax.android", "Orientation sensor started type=${sensor.type}")
+    }
+
+    private fun resetHeadingFilter() {
         lastHeadingDeg = Double.NaN
         lastHeadingSentDeg = Double.NaN
         lastHeadingEmitElapsedMs = 0L
         lastHeadingUpdateElapsedMs = 0L
-        Log.d("ee.felrax.android", "Orientation sensor started type=${sensor.type}")
     }
 
     private fun stopOrientationSensor() {
@@ -788,11 +814,11 @@ object LocationProvider : LocationListenerCompat {
         sensorManager?.unregisterListener(listener)
         orientationListener = null
         sensorManager = null
+        orientationDisplayListener?.let { orientationDisplayManager?.unregisterDisplayListener(it) }
+        orientationDisplayListener = null
+        orientationDisplayManager = null
         orientationReliable = true
-        lastHeadingDeg = Double.NaN
-        lastHeadingSentDeg = Double.NaN
-        lastHeadingEmitElapsedMs = 0L
-        lastHeadingUpdateElapsedMs = 0L
+        resetHeadingFilter()
         Log.d("ee.felrax.android", "Orientation sensor stopped")
     }
 
@@ -829,10 +855,7 @@ object LocationProvider : LocationListenerCompat {
             }
         }
         if (!remapped) return
-        val orientation = FloatArray(3)
-        SensorManager.getOrientation(adjusted, orientation)
-        val rawHeading = normalizeHeading(Math.toDegrees(orientation[0].toDouble()))
-        if (!rawHeading.isFinite()) return
+        val rawHeading = SensorHeading.degrees(adjusted, headingDeclinationDeg) ?: return
         val now = SystemClock.elapsedRealtime()
         val smoothedHeading = if (lastHeadingDeg.isNaN()) {
             rawHeading
@@ -864,20 +887,9 @@ object LocationProvider : LocationListenerCompat {
 
     private fun displayRotation(): Int {
         val context = appContext ?: return Surface.ROTATION_0
-        return runCatching {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-                context.display?.rotation ?: Surface.ROTATION_0
-            } else {
-                legacyDisplayRotation(context)
-            }
-        }.getOrDefault(Surface.ROTATION_0)
+        val displays = context.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        return displays?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: Surface.ROTATION_0
     }
-
-    @Suppress("DEPRECATION")
-    private fun legacyDisplayRotation(context: Context): Int =
-        (context.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager)
-            ?.defaultDisplay
-            ?.rotation ?: Surface.ROTATION_0
 
     private fun normalizeHeading(value: Double): Double {
         val normalized = value % 360.0
@@ -948,6 +960,12 @@ object LocationProvider : LocationListenerCompat {
             return
         }
         lastAcceptedLocation = Location(location)
+        headingDeclinationDeg = GeomagneticField(
+            location.latitude.toFloat(),
+            location.longitude.toFloat(),
+            if (location.hasAltitude()) location.altitude.toFloat() else 0f,
+            System.currentTimeMillis(),
+        ).declination.toDouble()
         attemptedRecoveryProviders.clear()
         if (gpsFix) {
             hasGpsFix = true

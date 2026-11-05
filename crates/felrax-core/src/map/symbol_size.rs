@@ -196,28 +196,28 @@ mod tests {
         let logical_render_size = |size: f32| size / target_scale;
 
         assert!(
-            (logical_render_size(MapSymbolSize::FeatureMilSymbol.render_points()) - 26.4).abs()
+            (logical_render_size(MapSymbolSize::FeatureMilSymbol.render_points()) - 22.0).abs()
                 < 0.001
         );
         assert!(
-            (logical_render_size(MapSymbolSize::PliHexagon.render_points()) - 12.0).abs() < 0.001
+            (logical_render_size(MapSymbolSize::PliHexagon.render_points()) - 10.0).abs() < 0.001
         );
         assert!(
-            (logical_render_size(MapSymbolSize::render_points_at_points(48.0)) - 57.6).abs()
+            (logical_render_size(MapSymbolSize::render_points_at_points(48.0)) - 48.0).abs()
                 < 0.001
         );
-        assert!((logical_render_size(MapSymbolSize::PliDot.render_points()) - 7.2).abs() < 0.001);
+        assert!((logical_render_size(MapSymbolSize::PliDot.render_points()) - 6.0).abs() < 0.001);
         assert!(
-            (logical_render_size(MapSymbolSize::PliChatBadge.render_points()) - 30.0).abs() < 0.001
+            (logical_render_size(MapSymbolSize::PliChatBadge.render_points()) - 25.0).abs() < 0.001
         );
         assert!(
-            (logical_render_size(MapSymbolSize::PliLabel.render_points()) - 14.4).abs() < 0.001
+            (logical_render_size(MapSymbolSize::PliLabel.render_points()) - 12.0).abs() < 0.001
         );
         assert!(
-            (logical_render_size(MapSymbolSize::PliMilSymbol.render_points()) - 24.0).abs() < 0.001
+            (logical_render_size(MapSymbolSize::PliMilSymbol.render_points()) - 20.0).abs() < 0.001
         );
         assert!(
-            (logical_render_size(MapSymbolSize::FeaturePhosphorIcon.render_points()) - 43.2).abs()
+            (logical_render_size(MapSymbolSize::FeaturePhosphorIcon.render_points()) - 36.0).abs()
                 < 0.001
         );
     }
