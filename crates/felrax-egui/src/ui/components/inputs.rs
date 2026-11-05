@@ -366,7 +366,15 @@ impl ComponentInputs {
         if response.has_focus() {
             ui.ctx()
                 .request_repaint_after(web_time::Duration::from_millis(16));
-            response.scroll_to_me(Some(eframe::egui::Align::Center));
+            #[cfg(target_os = "android")]
+            let should_scroll_to_focused_input =
+                crate::ui::platform::keyboard::keyboard_inset_bottom_px() > 0;
+            #[cfg(not(target_os = "android"))]
+            let should_scroll_to_focused_input = true;
+
+            if should_scroll_to_focused_input {
+                response.scroll_to_me(Some(eframe::egui::Align::Center));
+            }
         }
 
         Some(changed)
