@@ -128,6 +128,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let profile_dir = felrax_data_dir();
     std::fs::create_dir_all(&profile_dir)?;
     let cache_path = profile_dir.join("tile_cache");
+    let eframe_state_path = profile_dir.join("desktop-egui-state-v2.ron");
     log::info!("Using Felrax data directory {}", profile_dir.display());
 
     let platform = init_platform(
@@ -156,7 +157,9 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let mut native_options = eframe::NativeOptions::default();
     native_options.persist_window = false;
-    native_options.persistence_path = None;
+    // eframe still loads saved window geometry when persist_window is false.
+    // Use a clean state file so old zero-sized windows cannot override defaults.
+    native_options.persistence_path = Some(eframe_state_path);
 
     let window_size = [1200.0, 800.0];
     let min_window_size = [800.0, 600.0];
@@ -169,6 +172,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         .with_min_inner_size(min_window_size)
         .with_title(window_title)
         .with_icon(load_icon()?);
+
+    #[cfg(target_os = "windows")]
+    {
+        native_options.viewport = native_options.viewport.with_maximized(true);
+    }
 
     if let WgpuSetup::CreateNew(create_new) = &mut native_options.wgpu_options.wgpu_setup {
         create_new.power_preference = PowerPreference::HighPerformance;
