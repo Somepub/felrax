@@ -485,7 +485,12 @@ impl FeatureToolsPanel {
                     .phosphor_icon
                     .clone()
                     .unwrap_or_else(|| "felrax-vehicle-model:v1/aircraft/0/A-10".to_owned()),
-                label: marker.phosphor_label.clone(),
+                label: marker
+                    .phosphor_icon
+                    .as_deref()
+                    .and_then(felrax_core::map::VehicleModelIdentity::from_icon_identifier)
+                    .map(|model| model.map_label().to_owned())
+                    .unwrap_or_else(|| marker.phosphor_label.clone()),
                 label_rgba: Some(marker.phosphor_label_color.to_array()),
                 label_size: marker.phosphor_label_size.wire_value(),
                 size_points: felrax_core::map::FEATURE_ICON_SIZE_POINTS,

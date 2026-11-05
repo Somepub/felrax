@@ -186,6 +186,7 @@ impl MapController {
                         received_at: info.last_report_at(),
                         accuracy: pli.accuracy_m,
                         speed_mps: pli.speed_mps,
+                        course_degrees: pli.course_degrees,
                         provider: (!pli.provider.is_empty()).then(|| pli.provider.clone()),
                         elapsed_realtime_ns: (pli.elapsed_realtime_ns > 0)
                             .then_some(pli.elapsed_realtime_ns),
@@ -258,6 +259,7 @@ impl MapController {
                         received_at: info.last_report_at(),
                         accuracy: pli.accuracy_m,
                         speed_mps: pli.speed_mps,
+                        course_degrees: pli.course_degrees,
                         provider: (!pli.provider.is_empty()).then(|| pli.provider.clone()),
                         elapsed_realtime_ns: (pli.elapsed_realtime_ns > 0)
                             .then_some(pli.elapsed_realtime_ns),
@@ -291,6 +293,7 @@ impl MapController {
                     longitude: position.lon,
                     timestamp: pli.ts,
                     origin,
+                    heading_deg: pli.course_degrees,
                     ..GpsLocation::default()
                 };
                 *self.map_state.read().current_gps.write() = Some(gps.clone());

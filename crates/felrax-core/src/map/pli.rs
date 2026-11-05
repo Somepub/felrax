@@ -1,5 +1,6 @@
 use crate::{
     felrax_message::PliSymbolKind,
+    map::{VehicleModelCategory, VehicleModelIdentity},
     profile::{PliSymbolSettings, PliSymbolStyle},
 };
 use parking_lot::RwLock;
@@ -36,6 +37,7 @@ pub struct PliLocationUpdate {
     pub received_at: u64,
     pub accuracy: Option<f64>,
     pub speed_mps: Option<f64>,
+    pub course_degrees: Option<f64>,
     pub provider: Option<String>,
     pub elapsed_realtime_ns: Option<u64>,
     pub symbol: Option<PliSymbolAppearance>,
@@ -51,17 +53,8 @@ pub struct PliSymbolAppearance {
 impl From<&PliSymbolSettings> for PliSymbolAppearance {
     fn from(settings: &PliSymbolSettings) -> Self {
         let phosphor_icon = match settings.style {
-            PliSymbolStyle::VehicleModel => {
-                if crate::map::VehicleModelIdentity::is_icon_identifier(&settings.vehicle_model) {
-                    settings.vehicle_model.clone()
-                } else {
-                    crate::map::VehicleModelIdentity::catalogued(
-                        crate::map::VehicleModelCategory::Aircraft,
-                        "A-10",
-                    )
-                    .icon_identifier()
-                }
-            }
+            PliSymbolStyle::VehicleModel => vehicle_icon_without_heading(&settings.vehicle_model)
+                .unwrap_or_else(default_pli_vehicle_icon),
             _ => settings.phosphor_icon.clone(),
         };
         Self {
@@ -82,19 +75,47 @@ impl PliSymbolAppearance {
         let style = PliSymbolKind::try_from(style)
             .map(PliSymbolStyle::from)
             .unwrap_or_default();
-        let style = if style == PliSymbolStyle::PhosphorIcon
-            && crate::map::VehicleModelIdentity::is_icon_identifier(&phosphor_icon)
-        {
+        let style = if VehicleModelIdentity::is_icon_identifier(&phosphor_icon) {
             PliSymbolStyle::VehicleModel
         } else {
             style
         };
+        let phosphor_icon =
+            vehicle_icon_without_heading(&phosphor_icon).unwrap_or(phosphor_icon);
         Self {
             style,
             milsymbol_sidc: milsymbol_sidc.unwrap_or_default(),
             phosphor_icon,
         }
     }
+
+    pub fn with_course_degrees(&self, course_degrees: Option<f64>) -> Self {
+        let Some(mut model) = VehicleModelIdentity::from_icon_identifier(&self.phosphor_icon)
+        else {
+            return self.clone();
+        };
+        model.course_degrees = course_degrees
+            .filter(|course| course.is_finite())
+            .map(|course| course.round().rem_euclid(360.0) as u16);
+        let mut appearance = self.clone();
+        appearance.phosphor_icon = model.icon_identifier();
+        appearance
+    }
+}
+
+fn vehicle_icon_without_heading(value: &str) -> Option<String> {
+    let mut model = VehicleModelIdentity::from_icon_identifier(value)?;
+    model.course_degrees = None;
+    Some(model.icon_identifier())
+}
+
+fn default_pli_vehicle_icon() -> String {
+    VehicleModelIdentity {
+        category: VehicleModelCategory::Aircraft,
+        name: "A-10".to_owned(),
+        course_degrees: None,
+    }
+    .icon_identifier()
 }
 
 impl From<PliSymbolKind> for PliSymbolStyle {
@@ -104,6 +125,7 @@ impl From<PliSymbolKind> for PliSymbolStyle {
             PliSymbolKind::Milsymbol => Self::Milsymbol,
             PliSymbolKind::Dot => Self::Dot,
             PliSymbolKind::PhosphorIcon => Self::PhosphorIcon,
+            PliSymbolKind::VehicleModel => Self::VehicleModel,
         }
     }
 }
@@ -114,7 +136,8 @@ impl From<PliSymbolStyle> for PliSymbolKind {
             PliSymbolStyle::Hexagon => Self::Hexagon,
             PliSymbolStyle::Milsymbol => Self::Milsymbol,
             PliSymbolStyle::Dot => Self::Dot,
-            PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => Self::PhosphorIcon,
+            PliSymbolStyle::PhosphorIcon => Self::PhosphorIcon,
+            PliSymbolStyle::VehicleModel => Self::VehicleModel,
         }
     }
 }
@@ -313,6 +336,7 @@ mod tests {
             received_at: ts,
             accuracy: None,
             speed_mps: None,
+            course_degrees: None,
             provider: None,
             elapsed_realtime_ns: None,
             symbol: None,
@@ -353,4 +377,5 @@ mod tests {
         assert_eq!(expired.removed, vec!["peer".to_owned()]);
         assert!(state.get("peer").is_none());
     }
+
 }

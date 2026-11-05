@@ -3,8 +3,10 @@ use std::borrow::Cow;
 const ICON_PREFIX: &str = "felrax-vehicle-model:v1/";
 const MAX_ASSET_PACK_BYTES: usize = 1_000_000;
 const VEHICLE_ART: &[u8] = include_bytes!("../../assets/vehicle_models/vehicles.svg");
+const ESTONIAN_VEHICLE_ART: &str =
+    include_str!("../../assets/vehicle_models/estonian-vehicles.svg");
 
-pub const VEHICLE_MODEL_ASSET_PACK_BYTES: usize = VEHICLE_ART.len();
+pub const VEHICLE_MODEL_ASSET_PACK_BYTES: usize = VEHICLE_ART.len() + ESTONIAN_VEHICLE_ART.len();
 
 const _: () = assert!(VEHICLE_MODEL_ASSET_PACK_BYTES <= MAX_ASSET_PACK_BYTES);
 
@@ -37,6 +39,26 @@ const AUTOMOBILES: &[&str] = &[
     "Suburban",
     "Truck",
     "Limousine",
+    "Mercedes-Benz UNIMOG 435",
+    "Mercedes-Benz ACTROS",
+    "Mercedes-Benz 1017",
+    "Mercedes-Benz Arocs 3945 8x8",
+    "Mercedes-Benz Axor 1829A",
+    "Mercedes-Benz Atego 1018A",
+    "MAN TGA",
+    "MAN 4620",
+    "Volvo FH16 550 8x4",
+    "Volvo FMX",
+    "DAF 4440/4442",
+    "SISU E13TP",
+    "Mercedes-Benz 250 GD",
+    "Mercedes-Benz Greenline G280 CDI",
+    "GasGas EC 350F",
+    "CV9035",
+    "Pasi XA-180EST",
+    "Pasi XA-188EST",
+    "Arma 6x6",
+    "NMS 4x4",
 ];
 
 const MARITIME: &[&str] = &["CCA", "CCH", "CCM", "CRRC", "RIB"];
@@ -122,6 +144,14 @@ pub struct VehicleModelIdentity {
 }
 
 impl VehicleModelIdentity {
+    /// Returns the concise default name shown beside a vehicle marker.
+    pub fn map_label(&self) -> &str {
+        ["Mercedes-Benz ", "Volvo ", "MAN ", "DAF ", "SISU ", "GasGas "]
+            .into_iter()
+            .find_map(|manufacturer| self.name.strip_prefix(manufacturer))
+            .unwrap_or(&self.name)
+    }
+
     pub fn from_cot(category: &str, name: &str, course_degrees: Option<f64>) -> Self {
         Self {
             category: VehicleModelCategory::from_cot_value(category),
@@ -198,17 +228,18 @@ pub fn vehicle_model_svg(
         name.pop();
     }
     let opening = format!("<g id=\"{category}-{name}\">");
-    let artwork = extract_profile(pack, &opening)
-        .or_else(|| {
-            let fallback = match identity.category {
-                VehicleModelCategory::Aircraft => "aircraft-a-10",
-                VehicleModelCategory::Automobile => "automobiles-hmmwv",
-                VehicleModelCategory::Maritime => "maritime-rib",
-                VehicleModelCategory::Other => "other-mfb",
-            };
-            extract_profile(pack, &format!("<g id=\"{fallback}\">"))
-        })
-        .unwrap_or_default();
+    let artwork = (if identity.category == VehicleModelCategory::Automobile {
+        extract_profile(ESTONIAN_VEHICLE_ART, &opening).or_else(|| extract_profile(pack, &opening))
+    } else {
+        extract_profile(pack, &opening)
+    })
+    .or_else(|| match identity.category {
+        VehicleModelCategory::Aircraft => extract_profile(pack, "<g id=\"aircraft-a-10\">"),
+        VehicleModelCategory::Automobile => extract_profile(pack, "<g id=\"automobiles-hmmwv\">"),
+        VehicleModelCategory::Maritime => extract_profile(pack, "<g id=\"maritime-rib\">"),
+        VehicleModelCategory::Other => extract_profile(pack, "<g id=\"other-mfb\">"),
+    })
+    .unwrap_or_default();
     let rotation = identity
         .course_degrees
         .map_or(0, |course| i32::from(course));
@@ -280,5 +311,52 @@ fn hex_digit(value: u8) -> Option<u8> {
         b'a'..=b'f' => Some(value - b'a' + 10),
         b'A'..=b'F' => Some(value - b'A' + 10),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        MAX_ASSET_PACK_BYTES, VEHICLE_MODEL_ASSET_PACK_BYTES, VehicleModelCategory,
+        VehicleModelIdentity, vehicle_model_svg,
+    };
+
+    #[test]
+    fn complete_vehicle_catalog_has_embedded_raster_art() {
+        let mut rendered = 0;
+        for category in VehicleModelCategory::ALL {
+            for name in category.models() {
+                let model = VehicleModelIdentity::catalogued(category, *name);
+                let svg = vehicle_model_svg(&model, galileo::Color::rgba(0, 0, 0, 255));
+                assert!(
+                    svg.contains("data:image/webp;base64,"),
+                    "{category:?} {name} did not resolve its embedded artwork"
+                );
+                let raster = crate::map::rasterize_symbol_rgba(&svg, 48, 48, 1.0)
+                    .unwrap_or_else(|| panic!("{category:?} {name} did not rasterize"));
+                assert!(
+                    raster.rgba.chunks_exact(4).any(|pixel| pixel[3] > 0),
+                    "{category:?} {name} rendered transparent"
+                );
+                rendered += 1;
+            }
+        }
+        assert_eq!(rendered, 113);
+        assert!(VEHICLE_MODEL_ASSET_PACK_BYTES <= MAX_ASSET_PACK_BYTES);
+    }
+
+    #[test]
+    fn vehicle_map_label_omits_manufacturer_prefix() {
+        let model = VehicleModelIdentity::catalogued(
+            VehicleModelCategory::Automobile,
+            "Mercedes-Benz ACTROS",
+        );
+        assert_eq!(model.map_label(), "ACTROS");
+
+        let model = VehicleModelIdentity::catalogued(VehicleModelCategory::Automobile, "MAN TGA");
+        assert_eq!(model.map_label(), "TGA");
+
+        let model = VehicleModelIdentity::catalogued(VehicleModelCategory::Automobile, "CV9035");
+        assert_eq!(model.map_label(), "CV9035");
     }
 }
