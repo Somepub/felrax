@@ -10,66 +10,35 @@ impl MapController {
         plugin_owner: Option<(String, bool)>,
     ) -> Result<ControllerResult, MapError> {
         normalize_feature_text(&mut feature);
-        let (mut auto_groups, identity) = {
+        let is_pending_share = plugin_owner.is_none();
+        let identity = {
             let profile = self.profile.read();
-            (
-                profile
-                    .groups
-                    .auto_send_group()
-                    .map(|group| vec![group.id])
-                    .unwrap_or_default(),
-                profile.identity.clone(),
-            )
+            profile.identity.clone()
         };
-        let is_vehicle_model = feature.geom.as_ref().is_some_and(|geom| match geom {
-            crate::felrax_message::feature::Geom::PhosphorIcon(icon) => {
-                crate::map::VehicleModelIdentity::is_icon_identifier(&icon.name)
-            }
-            _ => false,
-        });
-        if plugin_owner.is_some() || is_vehicle_model {
-            auto_groups.clear();
-        }
-
-        let envelope_size = self.broadcast_feature_added_to(feature.clone(), &auto_groups);
         let mut info = MapObjectInfo::feature(
             feature.clone(),
             now_ts().seconds.max(0) as u64,
             identity.uid.clone(),
-            auto_groups.clone(),
+            Vec::new(),
             true,
-            envelope_size,
+            0,
         );
         if let Some((owner_plugin_id, persistent)) = plugin_owner {
             info.owner_plugin_id = Some(owner_plugin_id);
             info.plugin_persistent = persistent;
         }
-        let pending_share = auto_groups.is_empty().then(|| feature.clone());
+        let pending_share = is_pending_share.then(|| feature.clone());
         let kind = feature_kind(&feature);
         let feature_uid = feature.uid.clone();
-        let group_names = {
-            let profile = self.profile.read();
-            auto_groups
-                .iter()
-                .filter_map(|id| profile.groups.name_for_id(*id))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
-
         match self.receive_feature(map, feature, true) {
             Ok(result) => {
                 self.map_state.read().object_info.write().upsert(info);
                 self.persist_object(&feature_uid);
                 log::trace!(
-                    "Map object created source=local kind={} object={} groups=[{}] sharing={}",
+                    "Map object created source=local kind={} object={} sharing={}",
                     kind,
                     short_id(&feature_uid),
-                    group_names,
-                    if auto_groups.is_empty() {
-                        "pending"
-                    } else {
-                        "sent"
-                    }
+                    if is_pending_share { "pending" } else { "local" }
                 );
                 if let Some(feature) = pending_share {
                     self.map_state
@@ -228,7 +197,6 @@ impl MapController {
         mut feature: Feature,
     ) -> Result<ControllerResult, MapError> {
         text::normalize_feature_text(&mut feature);
-        self.send_tak_feature(&feature);
         let groups = self
             .map_state
             .read()
@@ -237,6 +205,9 @@ impl MapController {
             .get(&feature.uid)
             .map(|info| info.groups.clone())
             .unwrap_or_default();
+        if !groups.is_empty() {
+            self.send_tak_feature(&feature);
+        }
         let identity = self.profile.read().identity.clone();
         let envelope_size = self.broadcast_to(&groups, |identity, group, sequence| {
             EnvelopeBuilder::update_feature_command(identity, group, sequence, feature.clone())
@@ -285,11 +256,13 @@ impl MapController {
             Some(MapObjectPayload::Feature(_)) => {
                 let owned = info.as_ref().is_some_and(|info| info.sender_uid == own_uid);
                 if owned {
-                    self.send_tak(Some(tak::encode_remove(&uid)));
                     let groups = info
                         .as_ref()
                         .map(|info| info.groups.as_slice())
                         .unwrap_or_default();
+                    if !groups.is_empty() {
+                        self.send_tak(Some(tak::encode_remove(&uid)));
+                    }
                     self.defer_feature_removed_to(uid.clone(), groups);
                 } else {
                     self.map_state

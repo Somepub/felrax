@@ -1,4 +1,5 @@
 use crate::ui::components::tokens::*;
+use crate::ui_runtime::UiRuntime;
 
 mod chat;
 mod controls;
@@ -17,15 +18,15 @@ use crate::ui::{
 use chat::*;
 use controls::*;
 use eframe::egui::{
-    Align2, Color32, FontId, Id, Key, Modifiers, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
-    pos2, vec2,
+    Align2, Color32, FontId, Frame, Id, Key, Margin, Modifiers, Rect, RichText, Sense, Stroke,
+    StrokeKind, Ui, pos2, vec2,
 };
 use felrax_core::felrax_discovery::{GroupEvent, GroupEventType};
 use felrax_core::group::{
     GROUP_NAME_MAX_CHARS, GroupId, GroupProtocol, discovery, display_group_id,
 };
 use felrax_core::plugin::PluginCommand;
-use felrax_core::profile::{Groups, LocalProfile, ProfileStoreHandle};
+use felrax_core::profile::{Groups, LocalProfile, ProfileStoreHandle, TakServer};
 use felrax_core::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     map::MapStateHandle,
@@ -109,7 +110,7 @@ impl GroupsPanel {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, toasts: &mut Toasts) {
+    pub(crate) fn show(&mut self, ui: &mut Ui, toasts: &mut Toasts, runtime: &UiRuntime) {
         if !self.menu_state.read().show_groups {
             return;
         }
@@ -130,15 +131,41 @@ impl GroupsPanel {
         }
         self.menu_state.write().unread_group_notifications = 0;
 
-        let group_count = {
+        let (group_count, tak_servers) = {
             let profile = self.profile_store.profile();
-            profile.read().groups.entries.len()
+            let profile = profile.read();
+            (
+                profile.groups.entries.len(),
+                profile.settings.tak_servers.clone(),
+            )
         };
-
-        let subtitle = format!(
-            "{group_count} {}",
+        let mut tak_virtual_group_count = 0;
+        let mut tak_group_lookups_pending = 0;
+        for server in tak_servers.iter().filter(|server| server.enabled) {
+            if let Some(status) = runtime.tak_server_group_status(&server.id) {
+                if status.checked {
+                    tak_virtual_group_count += status.groups.len();
+                } else {
+                    tak_group_lookups_pending += 1;
+                }
+            } else {
+                tak_group_lookups_pending += 1;
+            }
+        }
+        let secure_groups = format!(
+            "{group_count} secure {}",
             if group_count == 1 { "group" } else { "groups" }
         );
+        let subtitle = if tak_servers.is_empty() {
+            secure_groups
+        } else if tak_group_lookups_pending > 0 {
+            format!(
+                "{secure_groups} · {tak_virtual_group_count} TAK virtual · checking {}",
+                tak_group_lookups_pending
+            )
+        } else {
+            format!("{secure_groups} · {tak_virtual_group_count} TAK virtual")
+        };
 
         let tab = Cell::new(self.tab);
         let delete_mode = Cell::new(self.delete_mode);
@@ -190,7 +217,7 @@ impl GroupsPanel {
                         self.delete_mode = false;
                         self.selected_for_delete.clear();
                     }
-                    self.show_body(ui, theme, toasts);
+                    self.show_body(ui, theme, toasts, runtime);
                 },
             );
 
@@ -199,11 +226,12 @@ impl GroupsPanel {
         }
     }
 
-    fn show_body(&mut self, ui: &mut Ui, theme: UiTheme, toasts: &mut Toasts) {
+    fn show_body(&mut self, ui: &mut Ui, theme: UiTheme, toasts: &mut Toasts, runtime: &UiRuntime) {
         let mut changed = false;
 
         let profile_handle = self.profile_store.profile();
         let mut profile = profile_handle.write();
+        let tak_servers = profile.settings.tak_servers.clone();
         let LocalProfile {
             identity: stored_identity,
             groups,
@@ -891,6 +919,8 @@ impl GroupsPanel {
             }
         }
 
+        show_tak_virtual_groups(ui, theme, runtime, &tak_servers);
+
         if changed {
             drop(profile);
             for event in group_events {
@@ -900,6 +930,119 @@ impl GroupsPanel {
             }
             finish_group_changes(&self.profile_store, hosted_groups_before);
         }
+    }
+}
+
+fn show_tak_virtual_groups(
+    ui: &mut Ui,
+    theme: UiTheme,
+    runtime: &UiRuntime,
+    servers: &[TakServer],
+) {
+    if servers.is_empty() {
+        return;
+    }
+
+    ui.add_space(S12);
+    ComponentLayout::section_title(ui, theme, "TAK SERVER VIRTUAL GROUPS");
+    ui.label(
+        RichText::new("Read-only groups assigned to each TAK client certificate.")
+            .size(F10)
+            .color(theme.text_muted),
+    );
+    ui.add_space(S8);
+
+    for server in servers {
+        Frame::new()
+            .fill(theme.card)
+            .stroke(Stroke::new(SW, theme.border))
+            .corner_radius(R8)
+            .inner_margin(Margin::same(10))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(&server.name)
+                            .size(FM)
+                            .strong()
+                            .color(theme.text),
+                    );
+                    Frame::new()
+                        .fill(theme.primary_soft)
+                        .corner_radius(R4)
+                        .inner_margin(Margin::symmetric(6, 2))
+                        .show(ui, |ui| {
+                            ui.label(RichText::new("VIRTUAL").size(F8).color(theme.primary_text));
+                        });
+                });
+                ui.add_space(S4);
+
+                if !server.enabled {
+                    ui.label(
+                        RichText::new("Enable this TAK server to load its groups.")
+                            .size(F9)
+                            .color(theme.text_muted),
+                    );
+                    return;
+                }
+
+                let Some(status) = runtime.tak_server_group_status(&server.id) else {
+                    ui.label(
+                        RichText::new("Checking TAK Server groups…")
+                            .size(F9)
+                            .color(theme.text_muted),
+                    );
+                    return;
+                };
+                if !status.checked {
+                    ui.label(
+                        RichText::new("Checking TAK Server groups…")
+                            .size(F9)
+                            .color(theme.text_muted),
+                    );
+                    return;
+                }
+                if status.groups.is_empty() {
+                    ui.label(
+                        RichText::new(if status.error.is_some() {
+                            "Unable to load this certificate’s server groups."
+                        } else {
+                            "No server groups are assigned to this certificate."
+                        })
+                        .size(F9)
+                        .color(if status.error.is_some() {
+                            theme.danger
+                        } else {
+                            theme.text_muted
+                        }),
+                    );
+                }
+                for group in &status.groups {
+                    let direction = match (group.inbound, group.outbound) {
+                        (true, true) => "in + out",
+                        (true, false) => "inbound",
+                        (false, true) => "outbound",
+                        (false, false) => "no direction",
+                    };
+                    let availability = if group.active { "active" } else { "inactive" };
+                    ui.label(
+                        RichText::new(format!("{} · {direction} · {availability}", group.name))
+                            .size(F9)
+                            .color(if group.active {
+                                theme.accent_green
+                            } else {
+                                theme.text_muted
+                            }),
+                    );
+                }
+                if let Some(error) = &status.error {
+                    ui.label(
+                        RichText::new(format!("Last refresh failed: {error}"))
+                            .size(F8)
+                            .color(theme.danger),
+                    );
+                }
+            });
+        ui.add_space(S8);
     }
 }
 
