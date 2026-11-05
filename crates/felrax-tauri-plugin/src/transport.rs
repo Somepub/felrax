@@ -117,6 +117,16 @@ impl TransportContext {
         take_buffer(buffer).map(Some)
     }
 
+    pub fn wait_notification(&self, timeout: Duration) -> Result<Option<Vec<u8>>> {
+        let buffer = self.with_runtime(|runtime| unsafe {
+            ffi::felrax_runtime_wait_notification(runtime, timeout.as_millis().min(30_000) as u64)
+        })?;
+        if buffer.data.is_null() {
+            return Ok(None);
+        }
+        take_buffer(buffer).map(Some)
+    }
+
     pub fn envelope_group_id(&self, envelope: &[u8]) -> Result<Option<Vec<u8>>> {
         const GROUP_ID_CAPACITY: usize = 32;
         let mut out = [0_u8; GROUP_ID_CAPACITY];
@@ -174,6 +184,12 @@ impl RuntimeTransport {
         }
     }
 
+    pub(crate) fn context(&self) -> TransportContext {
+        TransportContext {
+            runtime: self.pointer.clone(),
+        }
+    }
+
     pub(crate) fn raw(&self) -> Result<*mut c_void> {
         let guard = self
             .pointer
@@ -195,9 +211,7 @@ impl RuntimeTransport {
         if !unsafe { ffi::felrax_runtime_attach_host_transport(runtime, id.as_ptr()) } {
             bail!(last_error());
         }
-        let context = TransportContext {
-            runtime: self.pointer.clone(),
-        };
+        let context = self.context();
         if let Err(error) = transport.start(context.clone()) {
             unsafe { ffi::felrax_runtime_detach_host_transport(runtime) };
             return Err(anyhow!(error.to_string()));

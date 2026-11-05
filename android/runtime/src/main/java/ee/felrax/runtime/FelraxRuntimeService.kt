@@ -58,6 +58,7 @@ class FelraxRuntimeService : Service() {
     private val runtimeHealthCheck = object : Runnable {
         override fun run() {
             if (serviceDestroyed.get() || exitRequested.get()) return
+            startNotificationPump()
             val current = runtime
             if (current != null && !runCatching { current.isRunning }.getOrDefault(false)) {
                 Log.e(TAG, "Felrax runtime stopped unexpectedly; scheduling a restart")
@@ -72,6 +73,7 @@ class FelraxRuntimeService : Service() {
     private val visibleUiLeases = ConcurrentHashMap<IBinder, Boolean>()
     private val runtimeGeneration = AtomicLong(0L)
     private val notificationActive = AtomicBoolean(false)
+    private val notificationPermissionMissing = AtomicBoolean(false)
     private var notificationThread: Thread? = null
 
     private val runtimeBinder = object : IFelraxRuntime.Stub() {
@@ -181,6 +183,7 @@ class FelraxRuntimeService : Service() {
 
         return try {
             startForegroundCompat(buildNotification())
+            startNotificationPump()
             intent?.getStringExtra(EXTRA_SERVER_URL)
                 ?.takeIf(String::isNotBlank)
                 ?.let { lastEndpoint = it }
@@ -433,19 +436,29 @@ class FelraxRuntimeService : Service() {
                 NotificationChannel(
                     EVENT_CHANNEL_ID,
                     "Felrax messages",
-                    NotificationManager.IMPORTANCE_DEFAULT,
-                ),
+                    NotificationManager.IMPORTANCE_HIGH,
+                ).apply {
+                    description = "Incoming Felrax messages and group activity"
+                    enableVibration(true)
+                },
             )
         }
     }
 
     private fun startNotificationPump() {
+        if (!hasEventNotificationPermission()) {
+            if (notificationPermissionMissing.compareAndSet(false, true)) {
+                Log.i(TAG, "Waiting for Android notification permission before starting event delivery")
+            }
+            return
+        }
+        notificationPermissionMissing.set(false)
         if (!notificationActive.compareAndSet(false, true)) return
         notificationThread = Thread({
+            Log.i(TAG, "Android notification pump started")
             while (notificationActive.get()) {
                 try {
                     val payload = FelraxNative.waitNotification(30_000L) ?: continue
-                    if (visibleUiLeases.isNotEmpty()) continue
                     postEventNotification(JSONObject(payload.toString(Charsets.UTF_8)))
                 } catch (_: InterruptedException) {
                     Thread.currentThread().interrupt()
@@ -494,7 +507,10 @@ class FelraxRuntimeService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
-        ) return
+        ) {
+            Log.w(TAG, "Dropping Android event notification because POST_NOTIFICATIONS is denied")
+            return
+        }
         val id = event.optString("id").ifBlank { "felrax-event" }
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
             ?: Intent(Intent.ACTION_MAIN).apply {
@@ -514,9 +530,21 @@ class FelraxRuntimeService : Service() {
             .setStyle(NotificationCompat.BigTextStyle().bigText(event.optString("body")))
             .setContentIntent(contentIntent)
             .setAutoCancel(true)
-            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setCategory(
+                when (event.optString("kind")) {
+                    "videoStream" -> NotificationCompat.CATEGORY_EVENT
+                    "groupInvite", "groupChange" -> NotificationCompat.CATEGORY_SOCIAL
+                    else -> NotificationCompat.CATEGORY_MESSAGE
+                },
+            )
             .build()
         getSystemService(NotificationManager::class.java).notify(id.hashCode(), notification)
+        Log.i(
+            TAG,
+            "Posted Android event notification kind=${event.optString("kind")} title=${event.optString("title")}",
+        )
     }
 
     private fun replayCacheFile(protocol: FelraxGroupProtocol): java.io.File =
@@ -534,6 +562,11 @@ class FelraxRuntimeService : Service() {
         else -> null
     }
 
+    private fun hasEventNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+
     companion object {
         const val ACTION_EXIT = "ee.felrax.runtime.action.EXIT"
         const val EXTRA_SERVER_URL = "felrax.serverUrl"
@@ -543,7 +576,7 @@ class FelraxRuntimeService : Service() {
         private const val UI_ATTACH_TIMEOUT_MS = 5_000L
         private const val TAG = "felrax_runtime_service"
         private const val CHANNEL_ID = "felrax_runtime"
-        private const val EVENT_CHANNEL_ID = "felrax_events"
+        private const val EVENT_CHANNEL_ID = "felrax_events_v2"
         private const val NOTIFICATION_ID = 20_001
         private const val RUNTIME_HEALTH_INTERVAL_MS = 5_000L
         private const val WAKE_LOCK_TIMEOUT_MS = 10L * 60L * 1000L

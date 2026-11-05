@@ -5,6 +5,7 @@ mod runtime;
 mod transport;
 
 pub use felrax_core::group::GroupProtocol;
+pub use felrax_core::notifications::{NotificationEvent, NotificationKind};
 pub use native_ui::FelraxNativeUi;
 pub use plugin_sdk::{
     Client, FELRAX_ERR, FELRAX_ERR_DECODE, FELRAX_ERR_INVALID_ARGUMENT, FELRAX_ERR_PANIC,

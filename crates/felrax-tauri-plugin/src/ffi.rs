@@ -66,6 +66,7 @@ unsafe extern "C" {
         out_ptr: *mut *mut u8,
         out_len: *mut usize,
     ) -> i32;
+    pub fn felrax_runtime_wait_notification(runtime: *mut c_void, timeout_ms: u64) -> Buffer;
     pub fn felrax_runtime_set_transport_connected(
         runtime: *mut c_void,
         connected: bool,

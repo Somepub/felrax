@@ -11,9 +11,10 @@ use serde::{Deserialize, Serialize};
 pub use settings::{
     CoordinateFormat, FelraxServer, LocalTileFormat, LocalTileSource, LocationMode,
     LocationPowerMode, ManualIntervalUnit, MapTilePreference, NativeLocationPlatform,
-    PliSymbolSettings, PliSymbolStyle, ReportingRate, ScreenOrientation, Settings, TakServer,
-    TakServerConnectionState, TakServerContact, TakServerGroup, TakServerGroupStatus,
-    TakServerMission, TakServerMissionContent, TakServerProtocol, TakServerStatus, TileCacheLimit,
+    NotificationSettings, PliSymbolSettings, PliSymbolStyle, ReportingRate, ScreenOrientation,
+    Settings, TakServer, TakServerConnectionState, TakServerContact, TakServerGroup,
+    TakServerGroupStatus, TakServerMission, TakServerMissionContent, TakServerProtocol,
+    TakServerStatus, TileCacheLimit,
 };
 use std::sync::Arc;
 

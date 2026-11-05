@@ -3,6 +3,9 @@ mod ui;
 mod ui_runtime;
 mod util;
 
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+mod desktop_notifications;
+
 #[cfg(all(
     feature = "desktop-tray",
     not(target_os = "android"),

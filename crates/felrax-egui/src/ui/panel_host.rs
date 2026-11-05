@@ -12,6 +12,8 @@ impl FelraxUi {
             self.apply_tile_cache_limit(limit);
         }
         self.groups.show(ui, &mut self.toasts, &self.runtime);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.notifications.show(ui);
         if self.groups.is_chat_open() || self.chat.is_open() {
             self.runtime.context().network.request_chat_history();
         }

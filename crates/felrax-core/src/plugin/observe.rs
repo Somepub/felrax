@@ -6,6 +6,7 @@ use super::{
 };
 use crate::{
     group::display_group_id, network::bus::PublishUpdateKind, notifications::NotificationEvent,
+    notifications::NotificationKind,
 };
 use std::collections::HashMap;
 
@@ -239,28 +240,86 @@ impl PluginHost {
 
     pub(super) fn publish(&self, event: PluginEvent) {
         let mut state = self.state.lock();
-        let notification = match &event {
-            PluginEvent::NearbyInviteUpdated { invite } => Some(NotificationEvent {
-                id: format!("invite:{}", invite.request_id),
-                title: "Group invite".to_owned(),
-                body: format!("Join {}", invite.group_name),
-            }),
-            PluginEvent::ChatUpdated { chats } => chats.iter().find_map(|conversation| {
-                conversation.messages.iter().rev().find_map(|message| {
-                    if message.from_self
-                        || !state.notified_chat_messages.insert(message.uid.clone())
-                    {
-                        return None;
+        let mut notifications = Vec::new();
+        match &event {
+            PluginEvent::NearbyInviteUpdated { invite } => {
+                let sender_callsign = invite
+                    .members
+                    .get(&invite.sender_device_id)
+                    .map(|member| member.display_name.trim())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or("Group member");
+                notifications.push(NotificationEvent {
+                    id: format!("invite:{}", invite.request_id),
+                    kind: NotificationKind::GroupInvite,
+                    title: "Group invitation".to_owned(),
+                    body: format!(
+                        "{sender_callsign} invited you to join {}",
+                        invite.group_name
+                    ),
+                });
+            }
+            PluginEvent::ChatUpdated { chats } => {
+                for conversation in chats {
+                    for message in &conversation.messages {
+                        if message.from_self
+                            || !state.notified_chat_messages.insert(message.uid.clone())
+                        {
+                            continue;
+                        }
+                        let profile = self.profile_store.profile();
+                        let profile = profile.read();
+                        let group = profile
+                            .groups
+                            .entries
+                            .values()
+                            .find(|group| display_group_id(group.id) == conversation.device_id);
+                        let group_name = group.map(|group| group.name.clone());
+                        let sender_name = group
+                            .and_then(|group| group.members.get(&message.sender_uid))
+                            .map(|member| member.display_name.trim().to_owned())
+                            .filter(|name| !name.is_empty())
+                            .or_else(|| {
+                                profile.groups.entries.values().find_map(|group| {
+                                    group
+                                        .members
+                                        .get(&message.sender_uid)
+                                        .map(|member| member.display_name.trim().to_owned())
+                                        .filter(|name| !name.is_empty())
+                                })
+                            })
+                            .or_else(|| {
+                                let name = message.sender_name.trim();
+                                (!name.is_empty() && name != message.sender_uid)
+                                    .then(|| name.to_owned())
+                            })
+                            .unwrap_or_else(|| "Group member".to_owned());
+                        notifications.push(NotificationEvent {
+                            id: format!("chat:{}", message.uid),
+                            kind: NotificationKind::Chat,
+                            title: group_name.map_or_else(
+                                || format!("Chat from {sender_name}"),
+                                |group_name| format!("Chat from {sender_name} in {group_name}"),
+                            ),
+                            body: if message.text.trim().is_empty() {
+                                "Sent a message".to_owned()
+                            } else {
+                                message.text.clone()
+                            },
+                        });
                     }
-                    Some(NotificationEvent {
-                        id: format!("chat:{}", message.uid),
-                        title: format!("Message from {}", conversation.device_id),
-                        body: message.text.clone(),
-                    })
-                })
-            }),
-            _ => None,
-        };
+                }
+            }
+            _ => {}
+        }
+        let settings = self
+            .profile_store
+            .profile()
+            .read()
+            .settings
+            .notifications
+            .clone();
+        notifications.retain(|event| settings.allows(event.kind));
         state.cursor = state.cursor.saturating_add(1);
         let cursor = state.cursor;
         for session in state.sessions.values_mut() {
@@ -298,7 +357,7 @@ impl PluginHost {
             session.event_signal.notify();
         }
         drop(state);
-        if let Some(notification) = notification {
+        for notification in notifications {
             self.notifications.publish(notification);
         }
     }

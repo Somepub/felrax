@@ -41,6 +41,17 @@ impl CodexPanel {
             theme,
             "Map Tiles selects Public or Local sources. Tile cache limits downloaded online tiles. To download a region, use a local tile source.",
         );
+        heading(ui, theme, "Notifications");
+        bullet(
+            ui,
+            theme,
+            "The Notifications switch turns alerts on or off. Separate switches control map objects, chat messages, group invites, group changes, and video streams.",
+        );
+        bullet(
+            ui,
+            theme,
+            "Desktop alerts appear while Felrax is minimized or in the tray. On Android, the runtime forwards alerts to Android notifications.",
+        );
         #[cfg(target_os = "android")]
         bullet(
             ui,

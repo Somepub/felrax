@@ -28,6 +28,8 @@ fn process_memory_label() -> String {
 
 impl FelraxUi {
     pub(crate) fn run_maintenance(&mut self, ctx: &egui::Context) {
+        #[cfg(not(target_arch = "wasm32"))]
+        self.notifications.poll();
         self.apply_pending_tile_changes(ctx);
 
         let memory_trim = crate::take_memory_trim_request();

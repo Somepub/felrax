@@ -41,6 +41,7 @@ const SECTION_MAP: u8 = 1 << 2;
 #[cfg(target_os = "android")]
 const SECTION_DISPLAY: u8 = 1 << 3;
 const SECTION_STORAGE: u8 = 1 << 4;
+const SECTION_NOTIFICATIONS: u8 = 1 << 5;
 
 #[cfg(target_os = "android")]
 use felrax_core::profile::ScreenOrientation;

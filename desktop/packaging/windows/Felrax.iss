@@ -7,6 +7,9 @@
 #ifndef OutputDir
 #define OutputDir "."
 #endif
+#ifndef IconPath
+#define IconPath "desktop\assets\felrax.ico"
+#endif
 
 [Setup]
 AppId={{6C9C31A8-4FC3-4F0A-A8B0-3D4D60A5A4E4}
@@ -23,14 +26,16 @@ PrivilegesRequired=admin
 Compression=lzma
 SolidCompression=yes
 WizardStyle=modern
-UninstallDisplayIcon={app}\felrax.exe
+SetupIconFile={#IconPath}
+UninstallDisplayIcon={app}\felrax.ico
 
 [Files]
 Source: "{#SourceDir}\felrax-desktop.exe"; DestDir: "{app}"; DestName: "felrax.exe"; Flags: ignoreversion
+Source: "{#IconPath}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Felrax"; Filename: "{app}\felrax.exe"
-Name: "{autodesktop}\Felrax"; Filename: "{app}\felrax.exe"
+Name: "{group}\Felrax"; Filename: "{app}\felrax.exe"; IconFilename: "{app}\felrax.ico"; AppUserModelID: "Somepub.Felrax"
+Name: "{autodesktop}\Felrax"; Filename: "{app}\felrax.exe"; IconFilename: "{app}\felrax.ico"; AppUserModelID: "Somepub.Felrax"
 
 [Run]
 Filename: "{app}\felrax.exe"; Description: "Launch Felrax"; Flags: nowait postinstall skipifsilent
