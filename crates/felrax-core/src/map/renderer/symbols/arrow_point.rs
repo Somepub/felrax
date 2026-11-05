@@ -132,7 +132,7 @@ fn precompute_contours(steps: usize) -> Vec<ClosedContour<P2f<f32>>> {
                 .map(|(x, y)| {
                     let rx = x * c - y * s;
                     let ry = x * s + y * c;
-                    P2f::new(rx, ry)
+                    P2f::new(rx, -ry)
                 })
                 .collect::<Vec<_>>();
 
@@ -146,4 +146,25 @@ pub fn heading_rad_to_idx(heading_rad: f64) -> u16 {
     let h = heading_rad.rem_euclid(two_pi);
     let idx = (h / two_pi * STEPS as f64).round() as i64;
     (idx.rem_euclid(STEPS as i64)) as u16
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn compass_headings_draw_arrow_tip_in_correct_shader_direction() {
+        let contours = precompute_contours(STEPS);
+        for (degrees, expected_x, expected_y) in [
+            (0.0_f64, 0.0, 1.55),
+            (90.0, 1.55, 0.0),
+            (180.0, 0.0, -1.55),
+            (270.0, -1.55, 0.0),
+        ] {
+            let index = heading_rad_to_idx(degrees.to_radians()) as usize;
+            let tip = contours[index].iter_points().next().unwrap();
+            assert!((tip.x() - expected_x).abs() < 0.001, "heading={degrees}");
+            assert!((tip.y() - expected_y).abs() < 0.001, "heading={degrees}");
+        }
+    }
 }
