@@ -82,15 +82,77 @@ pub(crate) fn paint_pli_symbol_preview(
                 );
             }
         }
-        felrax_core::profile::PliSymbolStyle::PhosphorIcon => {
-            paint_named_phosphor_icon(
-                ui,
-                center,
-                phosphor_icon,
-                Color32::from_rgb(205, 244, 255),
-                radius * 2.0 + 2.5,
-            );
-            paint_named_phosphor_icon(ui, center, phosphor_icon, theme.primary, radius * 2.0);
+        felrax_core::profile::PliSymbolStyle::PhosphorIcon
+        | felrax_core::profile::PliSymbolStyle::VehicleModel => {
+            let model = felrax_core::map::VehicleModelIdentity::from_icon_identifier(phosphor_icon)
+                .or_else(|| {
+                    (style == felrax_core::profile::PliSymbolStyle::VehicleModel).then(|| {
+                        felrax_core::map::VehicleModelIdentity::catalogued(
+                            felrax_core::map::VehicleModelCategory::Aircraft,
+                            "A-10",
+                        )
+                    })
+                });
+            if let Some(model) = model {
+                let cache_id = Id::new(("vehicle_model_preview", phosphor_icon));
+                let texture = ui
+                    .ctx()
+                    .data(|data| data.get_temp::<TextureHandle>(cache_id));
+                let texture = texture.or_else(|| {
+                    let svg = felrax_core::map::vehicle_model_svg(
+                        &model,
+                        galileo::Color::rgba(
+                            theme.primary.r(),
+                            theme.primary.g(),
+                            theme.primary.b(),
+                            theme.primary.a(),
+                        ),
+                    );
+                    let image = rasterize_symbol_rgba_with_outline(
+                        &svg,
+                        96,
+                        96,
+                        1.0,
+                        2.5,
+                        [205, 244, 255, 255],
+                    )?;
+                    let color_image = ComponentMedia::color_image_from_rgba(
+                        image.width,
+                        image.height,
+                        &image.rgba,
+                    );
+                    let texture = ui.ctx().load_texture(
+                        "vehicle_model_preview",
+                        color_image,
+                        TextureOptions::LINEAR,
+                    );
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(cache_id, texture.clone()));
+                    Some(texture)
+                });
+                if let Some(texture) = texture {
+                    let size = texture.size_vec2();
+                    let scale = (rect.width() * 0.72 / size.x)
+                        .min(rect.height() * 0.72 / size.y)
+                        .max(0.0);
+                    let size = size * scale;
+                    ui.painter().image(
+                        texture.id(),
+                        Rect::from_center_size(center, size),
+                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                }
+            } else {
+                paint_named_phosphor_icon(
+                    ui,
+                    center,
+                    phosphor_icon,
+                    Color32::from_rgb(205, 244, 255),
+                    radius * 2.0 + 2.5,
+                );
+                paint_named_phosphor_icon(ui, center, phosphor_icon, theme.primary, radius * 2.0);
+            }
         }
     }
 }
@@ -142,16 +204,18 @@ pub(crate) fn paint_object_preview(
             }
         }
         MapObjectPayload::Pli(pli) => {
-            let style = felrax_core::felrax_message::PliSymbolKind::try_from(pli.symbol_style)
-                .map(felrax_core::profile::PliSymbolStyle::from)
-                .unwrap_or_default();
+            let appearance = felrax_core::map::PliSymbolAppearance::from_wire(
+                pli.symbol_style,
+                pli.symbol_sidc.clone(),
+                pli.symbol_icon.clone(),
+            );
             paint_pli_symbol_preview(
                 ui,
                 theme,
                 canvas.shrink(4.0),
-                style,
-                pli.symbol_sidc.as_deref().unwrap_or_default(),
-                pli.symbol_icon.as_deref().unwrap_or_default(),
+                appearance.style,
+                &appearance.milsymbol_sidc,
+                &appearance.phosphor_icon,
             );
             if canvas.height() >= 72.0 && !pli.callsign.is_empty() {
                 ui.painter().text(
@@ -237,13 +301,24 @@ pub(crate) fn paint_object_preview(
                     );
                 }
                 Some(Geom::PhosphorIcon(icon)) => {
-                    paint_named_phosphor_icon(
-                        ui,
-                        rect.center(),
-                        &icon.name,
-                        outline,
-                        (canvas.width().min(canvas.height()) * 0.48).clamp(16.0, 48.0),
-                    );
+                    if felrax_core::map::VehicleModelIdentity::is_icon_identifier(&icon.name) {
+                        paint_pli_symbol_preview(
+                            ui,
+                            theme,
+                            rect,
+                            felrax_core::profile::PliSymbolStyle::PhosphorIcon,
+                            "",
+                            &icon.name,
+                        );
+                    } else {
+                        paint_named_phosphor_icon(
+                            ui,
+                            rect.center(),
+                            &icon.name,
+                            outline,
+                            (canvas.width().min(canvas.height()) * 0.48).clamp(16.0, 48.0),
+                        );
+                    }
                 }
                 Some(Geom::Image(_)) => {
                     ComponentIcons::paint(ui, rect.center(), UiIcon::Image, outline, 34.0);

@@ -328,7 +328,9 @@ impl PliRenderer {
                 PliSymbolStyle::Hexagon => MapSymbolSize::PliHexagon.display_points(),
                 PliSymbolStyle::Dot => MapSymbolSize::PliDot.display_points(),
                 PliSymbolStyle::Milsymbol => MapSymbolSize::PliMilSymbol.display_points(),
-                PliSymbolStyle::PhosphorIcon => MapSymbolSize::FeaturePhosphorIcon.display_points(),
+                PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => {
+                    MapSymbolSize::FeaturePhosphorIcon.display_points()
+                }
             } as f64;
 
             let marker_distance = match style {
@@ -364,7 +366,7 @@ impl PliRenderer {
                         )
                     })
                 }
-                PliSymbolStyle::PhosphorIcon => distance_to_rect(
+                PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => distance_to_rect(
                     screen_pos,
                     screen_anchor.x() - marker_size * 0.5,
                     screen_anchor.y() - marker_size * 0.5,
@@ -457,7 +459,7 @@ fn pli_symbol_top_extent(feature: &PliRenderFeature, marker_size: f64) -> f64 {
     {
         PliSymbolStyle::Hexagon => marker_size * 0.866_025_4,
         PliSymbolStyle::Dot => marker_size,
-        PliSymbolStyle::PhosphorIcon => marker_size * 0.5,
+        PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => marker_size * 0.5,
         PliSymbolStyle::Milsymbol => feature
             .symbol
             .as_ref()

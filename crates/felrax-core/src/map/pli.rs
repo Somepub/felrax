@@ -50,10 +50,24 @@ pub struct PliSymbolAppearance {
 
 impl From<&PliSymbolSettings> for PliSymbolAppearance {
     fn from(settings: &PliSymbolSettings) -> Self {
+        let phosphor_icon = match settings.style {
+            PliSymbolStyle::VehicleModel => {
+                if crate::map::VehicleModelIdentity::is_icon_identifier(&settings.vehicle_model) {
+                    settings.vehicle_model.clone()
+                } else {
+                    crate::map::VehicleModelIdentity::catalogued(
+                        crate::map::VehicleModelCategory::Aircraft,
+                        "A-10",
+                    )
+                    .icon_identifier()
+                }
+            }
+            _ => settings.phosphor_icon.clone(),
+        };
         Self {
             style: settings.style,
             milsymbol_sidc: settings.milsymbol_builder.to_sidc(),
-            phosphor_icon: settings.phosphor_icon.clone(),
+            phosphor_icon,
         }
     }
 }
@@ -64,12 +78,21 @@ impl PliSymbolAppearance {
         milsymbol_sidc: Option<String>,
         phosphor_icon: Option<String>,
     ) -> Self {
+        let phosphor_icon = phosphor_icon.unwrap_or_default();
+        let style = PliSymbolKind::try_from(style)
+            .map(PliSymbolStyle::from)
+            .unwrap_or_default();
+        let style = if style == PliSymbolStyle::PhosphorIcon
+            && crate::map::VehicleModelIdentity::is_icon_identifier(&phosphor_icon)
+        {
+            PliSymbolStyle::VehicleModel
+        } else {
+            style
+        };
         Self {
-            style: PliSymbolKind::try_from(style)
-                .map(PliSymbolStyle::from)
-                .unwrap_or_default(),
+            style,
             milsymbol_sidc: milsymbol_sidc.unwrap_or_default(),
-            phosphor_icon: phosphor_icon.unwrap_or_default(),
+            phosphor_icon,
         }
     }
 }
@@ -91,7 +114,7 @@ impl From<PliSymbolStyle> for PliSymbolKind {
             PliSymbolStyle::Hexagon => Self::Hexagon,
             PliSymbolStyle::Milsymbol => Self::Milsymbol,
             PliSymbolStyle::Dot => Self::Dot,
-            PliSymbolStyle::PhosphorIcon => Self::PhosphorIcon,
+            PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => Self::PhosphorIcon,
         }
     }
 }

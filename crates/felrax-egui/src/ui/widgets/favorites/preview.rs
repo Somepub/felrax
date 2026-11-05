@@ -7,6 +7,11 @@ pub(super) fn action_label(action: &AddMapAction) -> &str {
         AddMapAction::QuickText { .. } => "Text",
         AddMapAction::ImagePreset => "Image",
         AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => "MilSymbol",
+        AddMapAction::PhosphorIconPreset { name, .. }
+            if felrax_core::map::VehicleModelIdentity::is_icon_identifier(name) =>
+        {
+            "Vehicles"
+        }
         AddMapAction::PhosphorIconPreset { name, .. } => name,
         AddMapAction::DrawingPreset { drawing, .. } => match drawing {
             AddMapDrawing::Rectangle => "Rectangle",
@@ -47,6 +52,11 @@ pub(super) fn paint_sidebar_action_preview(
         }
         AddMapAction::ImagePreset => {
             ComponentIcons::paint(ui, rect.center(), UiIcon::Image, color, 20.0);
+        }
+        AddMapAction::PhosphorIconPreset { name, .. }
+            if felrax_core::map::VehicleModelIdentity::is_icon_identifier(name) =>
+        {
+            ComponentIcons::paint(ui, rect.center(), UiIcon::Cube, color, 20.0);
         }
         AddMapAction::PhosphorIconPreset { name, .. } => {
             paint_named_phosphor_icon(ui, rect.center(), name, color, 20.0);

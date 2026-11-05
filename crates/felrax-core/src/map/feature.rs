@@ -9,9 +9,11 @@ use crate::{
         Feature as FeatureProto, ImageFeature, Rgba, Style, drawing, feature as proto_feature,
     },
     map::{
-        MapError, MapSymbolSize, MarkerLabelSize, image_world_corners, lat_lon_to_web_mercator,
+        FEATURE_ICON_SIZE_POINTS, MapError, MapSymbolSize, VehicleModelIdentity,
+        image_world_corners, lat_lon_to_web_mercator,
         renderer::{
             LayerType, ShapeFeature, ShapeStyle, rasterize_milsymbol, rasterize_phosphor_icon,
+            rasterize_vehicle_model_with_outline,
         },
     },
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
@@ -134,27 +136,26 @@ impl ShapeFeatureBuilder {
                     rgba_msg.b as u8,
                     rgba_msg.a as u8,
                 );
-                let icon_size_points = MapSymbolSize::phosphor_icon_points(icon.size_points);
+                let icon_size_points =
+                    MapSymbolSize::phosphor_icon_points(FEATURE_ICON_SIZE_POINTS);
                 let size_px =
                     MapSymbolSize::render_pixels_at_points(icon_size_points, map).ceil() as u32;
-                let image = rasterize_phosphor_icon(&icon.name, color, size_px);
-                let label_color = icon
-                    .label_rgba
-                    .as_ref()
-                    .map(|value| {
-                        Color::rgba(value.r as u8, value.g as u8, value.b as u8, value.a as u8)
+                let image = VehicleModelIdentity::from_icon_identifier(&icon.name)
+                    .and_then(|model| {
+                        rasterize_vehicle_model_with_outline(
+                            &model,
+                            color,
+                            size_px,
+                            1.5,
+                            [255, 255, 255, 230],
+                            false,
+                        )
+                        .map(|image| image.image)
                     })
-                    .unwrap_or(Color::WHITE);
-
+                    .or_else(|| rasterize_phosphor_icon(&icon.name, color, size_px));
                 Ok(ShapeFeature {
                     geom: Geom::Point(point),
-                    style: ShapeStyle::PhosphorIcon {
-                        image,
-                        label: icon.label,
-                        label_color,
-                        label_size: MarkerLabelSize::from_wire_value(icon.label_size).points(),
-                        icon_size_points,
-                    },
+                    style: ShapeStyle::PhosphorIcon { image },
                 })
             }
 

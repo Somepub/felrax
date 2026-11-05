@@ -21,7 +21,13 @@ impl MapController {
                 profile.identity.clone(),
             )
         };
-        if plugin_owner.is_some() {
+        let is_vehicle_model = feature.geom.as_ref().is_some_and(|geom| match geom {
+            crate::felrax_message::feature::Geom::PhosphorIcon(icon) => {
+                crate::map::VehicleModelIdentity::is_icon_identifier(&icon.name)
+            }
+            _ => false,
+        });
+        if plugin_owner.is_some() || is_vehicle_model {
             auto_groups.clear();
         }
 

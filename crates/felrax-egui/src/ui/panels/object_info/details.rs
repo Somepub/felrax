@@ -286,6 +286,14 @@ pub(super) fn color_row(ui: &mut Ui, theme: UiTheme, label: &str, rgba: Option<&
 pub(super) fn object_type(payload: &MapObjectPayload) -> &'static str {
     match payload {
         MapObjectPayload::Feature(_) => "Feature",
+        MapObjectPayload::Pli(pli)
+            if pli
+                .symbol_icon
+                .as_deref()
+                .is_some_and(felrax_core::map::VehicleModelIdentity::is_icon_identifier) =>
+        {
+            "Vehicle"
+        }
         MapObjectPayload::Pli(_) => "PLI",
         MapObjectPayload::SelfMarker(_) => "Self marker",
     }

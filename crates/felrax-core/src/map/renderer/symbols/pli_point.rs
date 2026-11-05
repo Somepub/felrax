@@ -1,11 +1,11 @@
 use crate::text::usvg_fontdb;
 use crate::{
-    map::pli::PliSymbolAppearance,
     map::renderer::{
         RasterizedMilSymbol, pli::PliRenderFeature, rasterize_milsymbol_with_outline,
         rasterize_milsymbol_with_outline_stale, rasterize_phosphor_icon_with_outline,
-        rasterize_phosphor_unread_icon,
+        rasterize_phosphor_unread_icon, rasterize_vehicle_model_with_outline,
     },
+    map::{VehicleModelCategory, VehicleModelIdentity, pli::PliSymbolAppearance},
     milsymbol::{MilSymbol, MilSymbolOptions},
     profile::PliSymbolStyle,
     ui_profile::map_render_target_scale,
@@ -195,7 +195,9 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
         match style {
             PliSymbolStyle::Hexagon => self.draw_hexagon(p, feature.stale, bundle),
             PliSymbolStyle::Dot => self.draw_dot(p, feature.stale, bundle),
-            PliSymbolStyle::Milsymbol | PliSymbolStyle::PhosphorIcon => {
+            PliSymbolStyle::Milsymbol
+            | PliSymbolStyle::PhosphorIcon
+            | PliSymbolStyle::VehicleModel => {
                 if let Some(image) =
                     symbol.and_then(|symbol| self.symbol_image(symbol, feature.stale))
                 {
@@ -257,7 +259,7 @@ impl PliArrowSymbol {
             PliSymbolStyle::Hexagon => self.hexagon_size_px,
             PliSymbolStyle::Dot => self.dot_size_px,
             PliSymbolStyle::Milsymbol => self.milsymbol_size_px,
-            PliSymbolStyle::PhosphorIcon => self.icon_size_px,
+            PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => self.icon_size_px,
         }
     }
 
@@ -270,7 +272,9 @@ impl PliArrowSymbol {
         match style {
             PliSymbolStyle::Hexagon => self.hexagon_size_px * 0.866_025_4,
             PliSymbolStyle::Dot => self.dot_size_px,
-            PliSymbolStyle::Milsymbol | PliSymbolStyle::PhosphorIcon => symbol
+            PliSymbolStyle::Milsymbol
+            | PliSymbolStyle::PhosphorIcon
+            | PliSymbolStyle::VehicleModel => symbol
                 .and_then(|symbol| self.symbol_image(symbol, stale))
                 .map(|image| image.size.height() as f32 * image.anchor.dy())
                 .unwrap_or_else(|| self.display_size(style) * 0.5),
@@ -358,12 +362,44 @@ impl PliArrowSymbol {
                     Color::rgba(37, 204, 247, 255)
                 };
                 let size = self.icon_size_px.ceil().max(1.0) as u32;
-                rasterize_phosphor_icon_with_outline(
-                    symbol.phosphor_icon.trim(),
+                if let Some(model) =
+                    VehicleModelIdentity::from_icon_identifier(symbol.phosphor_icon.trim())
+                {
+                    rasterize_vehicle_model_with_outline(
+                        &model,
+                        color,
+                        size,
+                        PLI_SYMBOL_OUTLINE_WIDTH_PX,
+                        outline_color,
+                        stale,
+                    )
+                } else {
+                    rasterize_phosphor_icon_with_outline(
+                        symbol.phosphor_icon.trim(),
+                        color,
+                        size,
+                        PLI_SYMBOL_OUTLINE_WIDTH_PX,
+                        outline_color,
+                    )
+                }
+            }
+            PliSymbolStyle::VehicleModel => {
+                let model = VehicleModelIdentity::from_icon_identifier(symbol.phosphor_icon.trim())
+                    .unwrap_or_else(|| {
+                        VehicleModelIdentity::catalogued(VehicleModelCategory::Aircraft, "A-10")
+                    });
+                let color = if stale {
+                    Color::rgba(160, 160, 160, 220)
+                } else {
+                    Color::rgba(37, 204, 247, 255)
+                };
+                rasterize_vehicle_model_with_outline(
+                    &model,
                     color,
-                    size,
+                    self.icon_size_px.ceil().max(1.0) as u32,
                     PLI_SYMBOL_OUTLINE_WIDTH_PX,
                     outline_color,
+                    stale,
                 )
             }
             PliSymbolStyle::Hexagon | PliSymbolStyle::Dot => None,

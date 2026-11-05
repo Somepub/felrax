@@ -7,20 +7,22 @@ mod sections;
 use crate::ui::{
     components::{
         ChoiceChip, ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout,
-        ComponentRows, ComponentSelection, MilSymbolBuilder, PanelShell, TextInputSpec, UiIcon,
-        UiTheme, paint_named_phosphor_icon,
+        ComponentRows, ComponentSelect, ComponentSelection, MilSymbolBuilder, PanelShell,
+        TextInputSpec, UiIcon, UiTheme, paint_named_phosphor_icon,
     },
     state::UiStateHandle,
     widgets::{Confirmation, ConfirmationResult},
 };
 use controls::*;
 use eframe::egui::{
-    Align, Align2, Button, DragValue, FontId, Id, Rect, RichText, ScrollArea, Sense, Stroke,
-    StrokeKind, Ui, pos2, vec2,
+    Align, Align2, Button, DragValue, FontId, Id, Rect, RichText, ScrollArea, Sense, Slider,
+    Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use egui_phosphor_icons::Icon;
 use felrax_core::dispatcher::{DispatcherEvent, DispatcherHandle};
-use felrax_core::map::{MaintenanceInput, MapStateHandle};
+use felrax_core::map::{
+    MaintenanceInput, MapStateHandle, VehicleModelCategory, VehicleModelIdentity,
+};
 use felrax_core::platform::gps::{
     GpsLocation, GpsManager, GpsOrigin, GpsStateHandle, LocationFixState, LocationProviderKind,
     LocationStatusHandle, apply_profile_settings,
@@ -64,6 +66,7 @@ pub struct SettingsPanel {
     callsign_draft: Option<String>,
     radio_gnss_port_draft: Option<String>,
     pli_icon_search: String,
+    pli_vehicle_search: String,
     pli_settings_open: bool,
 }
 
@@ -96,6 +99,7 @@ impl SettingsPanel {
             callsign_draft: None,
             radio_gnss_port_draft: None,
             pli_icon_search: String::new(),
+            pli_vehicle_search: String::new(),
             pli_settings_open: true,
         }
     }
