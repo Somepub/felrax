@@ -1,5 +1,5 @@
 use crate::group::GroupProtocol;
-use crate::notifications::NotificationEvent;
+use crate::notifications::{NotificationCenterHandle, NotificationEvent};
 use crate::{
     camera::android::stream_groups, platform::try_get_platform_context, plugin::capability,
 };
@@ -9,11 +9,21 @@ use jni::{
     objects::{JByteArray, JClass, JString},
     sys::{JNI_FALSE, JNI_TRUE, jboolean, jbyteArray, jdouble, jlong},
 };
-use std::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
-use std::sync::OnceLock;
+use parking_lot::Mutex;
+use std::{
+    collections::VecDeque,
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{Arc, OnceLock},
+    time::{Duration, Instant},
+};
 
-static NOTIFICATION_RX: OnceLock<Receiver<NotificationEvent>> = OnceLock::new();
+struct AndroidNotificationStream {
+    center: NotificationCenterHandle,
+    receiver: Receiver<NotificationEvent>,
+    pending: VecDeque<NotificationEvent>,
+}
+
+static NOTIFICATION_STREAM: OnceLock<Mutex<Option<AndroidNotificationStream>>> = OnceLock::new();
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_dispatchExternalLocation(
@@ -170,16 +180,70 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitNotification(
     _class: JClass,
     timeout_millis: i64,
 ) -> jbyteArray {
-    let Some(context) = try_get_platform_context() else {
+    let timeout = Duration::from_millis(timeout_millis.clamp(0, 30_000) as u64);
+    let deadline = Instant::now() + timeout;
+    let context = loop {
+        if let Some(context) = try_get_platform_context() {
+            break context;
+        }
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return std::ptr::null_mut();
+        }
+        std::thread::sleep(remaining.min(Duration::from_millis(25)));
+    };
+    let center = context.notifications.clone();
+    let mut stream = NOTIFICATION_STREAM.get_or_init(|| Mutex::new(None)).lock();
+    if stream
+        .as_ref()
+        .is_none_or(|current| !Arc::ptr_eq(&current.center, &center))
+    {
+        let (receiver, snapshot) = center.subscribe_with_history();
+        log::info!(
+            "Android notification listener attached; replaying {} recent events",
+            snapshot.events.len()
+        );
+        *stream = Some(AndroidNotificationStream {
+            center,
+            receiver,
+            pending: snapshot.events.into(),
+        });
+    }
+    let Some(stream) = stream.as_mut() else {
         return std::ptr::null_mut();
     };
-    let receiver = NOTIFICATION_RX.get_or_init(|| context.notifications.subscribe());
-    let timeout = std::time::Duration::from_millis(timeout_millis.clamp(0, 30_000) as u64);
-    let Ok(event) = receiver.recv_timeout(timeout) else {
+    let event = if let Some(event) = stream.pending.pop_front() {
+        Some(event)
+    } else {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            None
+        } else {
+            match stream.receiver.recv_timeout(remaining) {
+                Ok(event) => Some(event),
+                Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
+                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                    log::warn!("Android notification listener disconnected");
+                    let center = context.notifications.clone();
+                    let (receiver, snapshot) = center.subscribe_with_history();
+                    let mut replacement = AndroidNotificationStream {
+                        center,
+                        receiver,
+                        pending: snapshot.events.into(),
+                    };
+                    let event = replacement.pending.pop_front();
+                    *stream = replacement;
+                    event
+                }
+            }
+        }
+    };
+    let Some(event) = event else {
         return std::ptr::null_mut();
     };
     let output = serde_json::json!({
         "id": event.id,
+        "kind": event.kind,
         "title": event.title,
         "body": event.body,
     })

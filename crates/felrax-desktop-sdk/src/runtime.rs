@@ -3,9 +3,11 @@ use crate::{
     DesktopTransport, DesktopTransportStatus, FELRAX_ERR, FELRAX_NO_MSG, FELRAX_OK, HostTransport,
     HostTransportHandle, transport::DesktopTransportBinding,
 };
+use crossbeam_channel::Receiver;
 use felrax_core::network::monitor::NetworkIngressSource;
 use felrax_core::{
     group::GroupProtocol,
+    notifications::NotificationEvent,
     platform::{PlatformConfig, init_platform, plugins::PluginManager},
     plugin::PluginHost,
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
@@ -57,6 +59,7 @@ pub struct DesktopRuntime {
     default_protocol: GroupProtocol,
     transport: Mutex<Option<DesktopTransportBinding>>,
     host_transport: Mutex<Option<HostTransportHandle>>,
+    notification_rx: Receiver<NotificationEvent>,
 }
 
 impl DesktopRuntime {
@@ -90,6 +93,7 @@ impl DesktopRuntime {
             },
         )?;
         let plugins = platform.context.plugins.clone();
+        let notification_rx = platform.context.notifications.subscribe();
         let tile_cache = data_dir.join("tile_cache");
         let tile_layer = RasterTileLayerBuilder::new_osm()
             .with_file_cache_modifier_checked(tile_cache, Box::new(remove_parameters_modifier))
@@ -114,6 +118,7 @@ impl DesktopRuntime {
             default_protocol: config.default_protocol,
             transport: Mutex::new(transport),
             host_transport: Mutex::new(None),
+            notification_rx,
         })
     }
 
@@ -141,6 +146,10 @@ impl DesktopRuntime {
 
     pub fn wait_event(&self, session_id: u64, timeout: Duration) -> Option<Vec<u8>> {
         self.plugins.wait_json(session_id, timeout)
+    }
+
+    pub fn wait_notification(&self, timeout: Duration) -> Option<NotificationEvent> {
+        self.notification_rx.recv_timeout(timeout).ok()
     }
 
     pub fn stop(&self) {
@@ -565,6 +574,22 @@ pub unsafe extern "C" fn felrax_runtime_wait_outbound(
         *out_len = buffer.len;
     }
     FELRAX_OK
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_runtime_wait_notification(
+    runtime: *mut DesktopRuntime,
+    timeout_ms: u64,
+) -> FelraxBuffer {
+    let Some(runtime) = (unsafe { runtime.as_ref() }) else {
+        set_last_error("runtime is required");
+        return FelraxBuffer::empty();
+    };
+    runtime
+        .wait_notification(Duration::from_millis(timeout_ms.min(30_000)))
+        .and_then(|event| serde_json::to_vec(&event).ok())
+        .map(FelraxBuffer::from_vec)
+        .unwrap_or_else(FelraxBuffer::empty)
 }
 
 #[unsafe(no_mangle)]

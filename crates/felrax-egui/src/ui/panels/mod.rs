@@ -4,6 +4,8 @@ mod feature_tools;
 mod groups;
 mod map_objects;
 mod network_monitor;
+#[cfg(not(target_arch = "wasm32"))]
+mod notifications;
 mod object_info;
 mod plugins;
 mod power_profiler;
@@ -27,6 +29,8 @@ pub use groups::GroupsPanel;
 pub use map_objects::MapObjectsPanel;
 pub(crate) use map_objects::paint_pli_symbol_preview;
 pub use network_monitor::NetworkMonitorPanel;
+#[cfg(not(target_arch = "wasm32"))]
+pub use notifications::NotificationsPanel;
 pub use object_info::ObjectInfoPanel;
 pub use plugins::PluginsPanel;
 pub use power_profiler::PowerProfilerPanel;

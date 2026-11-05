@@ -666,6 +666,66 @@ impl SettingsPanel {
             },
         );
 
+        ui.add_space(S18);
+
+        collapsible_card(
+            ui,
+            theme,
+            &mut open_sections,
+            SECTION_NOTIFICATIONS,
+            UiIcon::Alert,
+            "NOTIFICATIONS",
+            |ui| {
+                changed |= setting_toggle_card(
+                    ui,
+                    theme,
+                    "Notifications",
+                    "Allow Felrax to deliver notifications while the app is in the background",
+                    &mut profile.settings.notifications.enabled,
+                );
+                ui.add_space(S8);
+                changed |= setting_toggle_card(
+                    ui,
+                    theme,
+                    "Map objects",
+                    "Notify when a map object is received from a group",
+                    &mut profile.settings.notifications.map_objects,
+                );
+                ui.add_space(S8);
+                changed |= setting_toggle_card(
+                    ui,
+                    theme,
+                    "Chat messages",
+                    "Notify when a new chat message arrives",
+                    &mut profile.settings.notifications.chat,
+                );
+                ui.add_space(S8);
+                changed |= setting_toggle_card(
+                    ui,
+                    theme,
+                    "Group invites",
+                    "Notify when someone invites this device to a group",
+                    &mut profile.settings.notifications.group_invites,
+                );
+                ui.add_space(S8);
+                changed |= setting_toggle_card(
+                    ui,
+                    theme,
+                    "Group changes",
+                    "Notify when group membership or access changes",
+                    &mut profile.settings.notifications.group_changes,
+                );
+                ui.add_space(S8);
+                changed |= setting_toggle_card(
+                    ui,
+                    theme,
+                    "Video streams",
+                    "Notify when a group announces a video stream",
+                    &mut profile.settings.notifications.video_streams,
+                );
+            },
+        );
+
         #[cfg(target_os = "android")]
         {
             ui.add_space(S18);
