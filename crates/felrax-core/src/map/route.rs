@@ -913,6 +913,7 @@ mod tests {
             received_at: ts,
             accuracy: None,
             speed_mps: None,
+            course_degrees: None,
             provider: None,
             elapsed_realtime_ns: None,
             symbol: None,

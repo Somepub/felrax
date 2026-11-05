@@ -1,5 +1,8 @@
-use crate::milsymbol::MilSymbol;
 use crate::text::usvg_fontdb;
+use crate::{
+    map::{VehicleModelIdentity, vehicle_model_svg},
+    milsymbol::MilSymbol,
+};
 use egui_phosphor_icons::Icon;
 use galileo::decoded_image::DecodedImage;
 use galileo_types::cartesian::{Size, Vector2};
@@ -144,6 +147,41 @@ pub fn rasterize_phosphor_icon_with_outline(
     let svg = phosphor_icon_svg(name, color, size)?;
     let rendered =
         rasterize_symbol_rgba_with_outline(&svg, size, size, 1.0, outline_width_px, outline_color)?;
+    let pad_x = rendered.width.saturating_sub(size) / 2;
+    let pad_y = rendered.height.saturating_sub(size) / 2;
+    let output_size = Size::new(
+        size.saturating_add(pad_x * 2),
+        size.saturating_add(pad_y * 2),
+    );
+    let image =
+        DecodedImage::from_raw(rendered.rgba, Size::new(rendered.width, rendered.height)).ok()?;
+
+    Some(RasterizedMilSymbol {
+        image: Arc::new(image),
+        size: output_size,
+        anchor: Vector2::new(0.5, 0.5),
+    })
+}
+
+pub fn rasterize_vehicle_model_with_outline(
+    model: &VehicleModelIdentity,
+    color: galileo::Color,
+    size_px: u32,
+    outline_width_px: f32,
+    outline_color: [u8; 4],
+    stale: bool,
+) -> Option<RasterizedMilSymbol> {
+    let size = size_px.max(1);
+    let svg = vehicle_model_svg(model, color);
+    let mut rendered = rasterize_symbol_rgba(&svg, size, size, 1.0)?;
+    if stale {
+        grayscale_rgba(&mut rendered.rgba);
+    }
+    let rendered = outline_raster(
+        rendered,
+        outline_width_px.ceil().max(1.0) as u32,
+        outline_color,
+    )?;
     let pad_x = rendered.width.saturating_sub(size) / 2;
     let pad_y = rendered.height.saturating_sub(size) / 2;
     let output_size = Size::new(

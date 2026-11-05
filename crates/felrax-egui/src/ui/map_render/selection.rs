@@ -88,10 +88,12 @@ impl FelraxUi {
                     if let Some(pos) = &pli.pos
                         && let Some(center) = lat_lon_to_screen(pos.lat, pos.lon)
                     {
-                        let style =
-                            felrax_core::felrax_message::PliSymbolKind::try_from(pli.symbol_style)
-                                .map(PliSymbolStyle::from)
-                                .unwrap_or_default();
+                        let style = felrax_core::map::PliSymbolAppearance::from_wire(
+                            pli.symbol_style,
+                            pli.symbol_sidc.clone(),
+                            pli.symbol_icon.clone(),
+                        )
+                        .style;
                         match style {
                             PliSymbolStyle::Hexagon => {
                                 let size = MapSymbolSize::PliHexagon.display_points();
@@ -127,7 +129,7 @@ impl FelraxUi {
                                     theme,
                                 );
                             }
-                            PliSymbolStyle::PhosphorIcon => {
+                            PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => {
                                 let size = MapSymbolSize::FeaturePhosphorIcon.display_points();
                                 paint_selected_frame(
                                     ui,

@@ -49,10 +49,14 @@ impl MapController {
             speed_mps: gps.speed,
             provider: gps.provider.label().to_owned(),
             elapsed_realtime_ns: gps.elapsed_realtime_ns.unwrap_or_default(),
+            course_degrees: gps.heading_deg,
             symbol_style: felrax_message::PliSymbolKind::from(profile.settings.pli_symbol.style)
                 as i32,
             symbol_sidc: Some(profile.settings.pli_symbol.milsymbol_builder.to_sidc()),
-            symbol_icon: Some(profile.settings.pli_symbol.phosphor_icon.clone()),
+            symbol_icon: Some(
+                crate::map::PliSymbolAppearance::from(&profile.settings.pli_symbol)
+                    .phosphor_icon,
+            ),
         };
         let Some(cot) = tak::encode_pli(&pli) else {
             return;
@@ -260,6 +264,26 @@ impl MapController {
             self.pending_pli.insert(group, gps.clone());
         }
         if count > 0 && self.next_pli_group_send_at.is_none() {
+            self.next_pli_group_send_at = Some(web_time::Instant::now());
+        }
+    }
+
+    pub(crate) fn queue_pli_appearance(&mut self, gps: &GpsLocation) {
+        if self.profile_store.is_hosted_view() {
+            return;
+        }
+        let groups = self
+            .profile
+            .read()
+            .groups
+            .active_location_groups()
+            .into_iter()
+            .map(|group| group.id)
+            .collect::<Vec<_>>();
+        for group in &groups {
+            self.pending_pli.insert(*group, gps.clone());
+        }
+        if !groups.is_empty() && self.next_pli_group_send_at.is_none() {
             self.next_pli_group_send_at = Some(web_time::Instant::now());
         }
     }

@@ -636,6 +636,7 @@ fn collect_route_samples(
                     received_at,
                     accuracy: location.accuracy_m,
                     speed_mps: location.speed_mps,
+                    course_degrees: location.course_degrees,
                     provider: None,
                     elapsed_realtime_ns: None,
                     symbol: None,

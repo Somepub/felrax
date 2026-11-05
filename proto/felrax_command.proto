@@ -170,6 +170,7 @@ message PliUpdate {
   PliSymbolKind symbol_style = 7;
   optional string symbol_sidc = 8;
   optional string symbol_icon = 9;
+  optional double course_degrees = 11;
 }
 
 message Pli {
@@ -186,6 +187,7 @@ message Pli {
   PliSymbolKind symbol_style = 9;
   optional string symbol_sidc = 10;
   optional string symbol_icon = 11;
+  optional double course_degrees = 13;
 }
 
 enum PliSymbolKind {
@@ -193,6 +195,7 @@ enum PliSymbolKind {
   PLI_SYMBOL_KIND_MILSYMBOL = 1;
   PLI_SYMBOL_KIND_DOT = 2;
   PLI_SYMBOL_KIND_PHOSPHOR_ICON = 3;
+  PLI_SYMBOL_KIND_VEHICLE_MODEL = 4;
 }
 
 message MilSymbol {

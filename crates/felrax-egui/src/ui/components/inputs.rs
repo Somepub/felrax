@@ -1,8 +1,9 @@
+use super::ComponentSelect;
 use super::UiTheme;
 use super::tokens::*;
 use eframe::egui::{
-    Align2, ComboBox, FontId, Frame, Id, Label, Margin, Rect, RichText, Slider, Stroke, TextEdit,
-    TextStyle, Ui, pos2, vec2,
+    Align2, FontId, Frame, Id, Label, Margin, Rect, RichText, Slider, Stroke, TextEdit, TextStyle,
+    Ui, pos2, vec2,
 };
 
 #[cfg(target_os = "android")]
@@ -170,31 +171,22 @@ impl ComponentInputs {
         theme: UiTheme,
         add_contents: impl FnOnce(&mut Ui),
     ) {
-        ui.scope(|ui| {
-            let style = ui.style_mut();
-
-            style.spacing.interact_size.y = SEGMENT_H;
-
-            style.visuals.widgets.inactive.bg_fill = theme.input;
-            style.visuals.widgets.hovered.bg_fill = theme.input_hover;
-            style.visuals.widgets.active.bg_fill = theme.input_hover;
-
-            style.visuals.widgets.inactive.fg_stroke = Stroke::new(SW, theme.text);
-            style.visuals.widgets.hovered.fg_stroke = Stroke::new(SW, theme.text);
-            style.visuals.widgets.active.fg_stroke = Stroke::new(SW, theme.text);
-
-            style.visuals.widgets.inactive.bg_stroke = Stroke::new(SW, theme.border);
-            style.visuals.widgets.hovered.bg_stroke = Stroke::new(SW, theme.border);
-
-            ComboBox::from_id_salt(id)
-                .selected_text(
-                    RichText::new(Self::shorten(selected_text, 22))
-                        .color(theme.text)
-                        .size(FM),
-                )
-                .width(width.resolve(ui))
-                .show_ui(ui, add_contents);
-        });
+        let popup_height = if felrax_core::ui_profile::compact_ui() {
+            (ui.ctx().content_rect().height() * 0.5).clamp(140.0, 280.0)
+        } else {
+            320.0
+        };
+        let selected_text = Self::shorten(selected_text, 22);
+        let field_width = width.resolve(ui);
+        ComponentSelect::combo_with_width(
+            ui,
+            theme,
+            id,
+            &selected_text,
+            field_width,
+            popup_height,
+            add_contents,
+        );
     }
 
     pub fn select_row(
@@ -374,7 +366,15 @@ impl ComponentInputs {
         if response.has_focus() {
             ui.ctx()
                 .request_repaint_after(web_time::Duration::from_millis(16));
-            response.scroll_to_me(Some(eframe::egui::Align::Center));
+            #[cfg(target_os = "android")]
+            let should_scroll_to_focused_input =
+                crate::ui::platform::keyboard::keyboard_inset_bottom_px() > 0;
+            #[cfg(not(target_os = "android"))]
+            let should_scroll_to_focused_input = true;
+
+            if should_scroll_to_focused_input {
+                response.scroll_to_me(Some(eframe::egui::Align::Center));
+            }
         }
 
         Some(changed)

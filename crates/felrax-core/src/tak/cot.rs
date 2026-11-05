@@ -1,9 +1,10 @@
 use crate::time;
 use crate::{
     felrax_message::{
-        Circle, Dot, Drawing, Feature, MilSymbol, Pli, Point, Rectangle, drawing, feature,
+        Circle, Dot, Drawing, Feature, MilSymbol, Pli, PliSymbolKind, Point, Rectangle, drawing,
+        feature,
     },
-    map::{MapObjectInfo, MapObjectPayload},
+    map::{MapObjectInfo, MapObjectPayload, VehicleModelIdentity},
 };
 use thiserror::Error;
 
@@ -92,6 +93,7 @@ impl TakCotParser {
             .and_then(|value| chrono::DateTime::parse_from_rfc3339(&value).ok())
             .map(|value| value.timestamp().max(0) as u64)
             .unwrap_or(received_at);
+        let course_degrees = Self::track_course_from_xml(xml);
         let point = Self::point_from_tag(xml, "point");
         let shape = Self::shape_from_xml(xml);
         let contact = Self::start_tag(xml, "contact");
@@ -104,6 +106,33 @@ impl TakCotParser {
             .or_else(|| Self::attribute(event_tag, "callsign"))
             .unwrap_or_else(|| uid.clone());
 
+        if let Some(model) = Self::vehicle_model_from_xml(&event_type, xml) {
+            let point = point.ok_or(TakCotError::MissingPoint)?;
+            let callsign = if callsign == uid && !model.name.is_empty() {
+                model.name.clone()
+            } else {
+                callsign
+            };
+            let pli = Pli {
+                uid: object_id,
+                callsign,
+                pos: Some(point),
+                ts: timestamp,
+                course_degrees,
+                symbol_style: PliSymbolKind::VehicleModel as i32,
+                symbol_icon: Some(model.icon_identifier()),
+                ..Default::default()
+            };
+            return Ok(TakCotObject::Upsert(MapObjectInfo::pli(
+                pli,
+                received_at,
+                format!("tak:{uid}"),
+                Vec::new(),
+                false,
+                xml.len(),
+            )));
+        }
+
         if shape.is_none() && Self::is_pli(&event_type, contact, track) {
             let point = point.ok_or(TakCotError::MissingPoint)?;
             let pli = Pli {
@@ -111,6 +140,7 @@ impl TakCotParser {
                 callsign,
                 pos: Some(point),
                 ts: timestamp,
+                course_degrees,
                 ..Default::default()
             };
             return Ok(TakCotObject::Upsert(MapObjectInfo::pli(
@@ -302,6 +332,20 @@ pub fn encode_pli(pli: &Pli) -> Option<String> {
     let point = pli.pos.as_ref()?;
     let timestamp = cot_timestamp(pli.ts);
     let stale = cot_timestamp(pli.ts.saturating_add(40));
+    let vehicle_model = pli
+        .symbol_icon
+        .as_deref()
+        .and_then(VehicleModelIdentity::from_icon_identifier);
+    let event_type = if vehicle_model.is_some() {
+        "u-d-v-m"
+    } else {
+        "a-f-G-U-C"
+    };
+    let course_degrees = pli
+        .course_degrees
+        .filter(|course| course.is_finite())
+        .map(|course| course.rem_euclid(360.0))
+        .unwrap_or_default();
     let accuracy = pli
         .accuracy_m
         .filter(|accuracy| accuracy.is_finite() && *accuracy > 0.0)
@@ -310,8 +354,19 @@ pub fn encode_pli(pli: &Pli) -> Option<String> {
         .speed_mps
         .filter(|speed| speed.is_finite() && *speed >= 0.0)
         .unwrap_or(0.0);
+    let model_detail = vehicle_model.as_ref().map_or_else(
+        || format!("<track course='{course_degrees}' speed='{speed:.2}'/>"),
+        |model| {
+            format!(
+                "<model type='vehicle' name='{}' category='{}'/><track course='{}' speed='{speed:.2}'/>",
+                xml_escape(&model.name),
+                model.category.cot_value(),
+                course_degrees,
+            )
+        },
+    );
     Some(format!(
-        "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='{}' type='a-f-G-U-C' time='{timestamp}' start='{timestamp}' stale='{stale}' how='m-g'><point lat='{:.7}' lon='{:.7}' hae='0' ce='{accuracy:.1}' le='{accuracy:.1}'/><detail><contact callsign='{}' endpoint='*:-1:stcp'/><track course='0' speed='{speed:.2}'/><precisionlocation altsrc='{}'/><takv device='Felrax' platform='Felrax' os='Unknown' version='{}'/><uid Droid='{}'/></detail></event>",
+        "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='{}' type='{event_type}' time='{timestamp}' start='{timestamp}' stale='{stale}' how='m-g'><point lat='{:.7}' lon='{:.7}' hae='0' ce='{accuracy:.1}' le='{accuracy:.1}'/><detail><contact callsign='{}' endpoint='*:-1:stcp'/>{model_detail}<precisionlocation altsrc='{}'/><takv device='Felrax' platform='Felrax' os='Unknown' version='{}'/><uid Droid='{}'/></detail></event>",
         xml_escape(&pli.uid),
         point.lat,
         point.lon,
@@ -409,10 +464,26 @@ pub fn encode_feature(feature: &Feature, updated_at: u64) -> Option<String> {
             "u-d-f"
         }
         feature::Geom::PhosphorIcon(icon) => {
-            if !icon.label.is_empty() {
-                detail.push_str(&format!("<remarks>{}</remarks>", xml_escape(&icon.label)));
+            if let Some(model) = VehicleModelIdentity::from_icon_identifier(&icon.name) {
+                let callsign = if icon.label.trim().is_empty() {
+                    model.name.as_str()
+                } else {
+                    icon.label.as_str()
+                };
+                detail.push_str(&format!(
+                    "<contact callsign='{}'/><model type='vehicle' name='{}' category='{}'/><track course='{}' speed='0'/>",
+                    xml_escape(callsign),
+                    xml_escape(&model.name),
+                    model.category.cot_value(),
+                    model.course_degrees.unwrap_or_default(),
+                ));
+                "u-d-v-m"
+            } else {
+                if !icon.label.is_empty() {
+                    detail.push_str(&format!("<remarks>{}</remarks>", xml_escape(&icon.label)));
+                }
+                "u-d-p"
             }
-            "u-d-p"
         }
         feature::Geom::Image(image) => {
             if !image.title.is_empty() {
@@ -531,6 +602,30 @@ impl TakShape {
 }
 
 impl TakCotParser {
+    fn vehicle_model_from_xml(event_type: &str, xml: &str) -> Option<VehicleModelIdentity> {
+        let model_tag = Self::start_tag(xml, "model")?;
+        let model_type = Self::attribute(model_tag, "type").unwrap_or_default();
+        if !event_type.eq_ignore_ascii_case("u-d-v-m")
+            && !model_type.eq_ignore_ascii_case("vehicle")
+        {
+            return None;
+        }
+        let name = Self::attribute(model_tag, "name")?;
+        if name.trim().is_empty() {
+            return None;
+        }
+        let category = Self::attribute(model_tag, "category").unwrap_or_default();
+        Some(VehicleModelIdentity::from_cot(&category, &name, None))
+    }
+
+    fn track_course_from_xml(xml: &str) -> Option<f64> {
+        Self::start_tag(xml, "track")
+            .and_then(|tag| Self::attribute(tag, "course"))
+            .and_then(|value| value.parse::<f64>().ok())
+            .filter(|course| course.is_finite())
+            .map(|course| course.rem_euclid(360.0))
+    }
+
     fn shape_from_xml(xml: &str) -> Option<TakShape> {
         let shape = Self::tag_contents(xml, "shape").unwrap_or(xml);
         if let Some(tag) = Self::start_tag(shape, "circle") {

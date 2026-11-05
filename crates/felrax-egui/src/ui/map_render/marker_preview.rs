@@ -8,7 +8,10 @@ use felrax_core::map::MarkerStateHandle;
 use felrax_core::ui_profile;
 use felrax_core::{
     felrax_message::MilSymbol as FeatureMilSymbol,
-    map::{MapSymbolSize, image_world_corners, rasterize_symbol_rgba},
+    map::{
+        FEATURE_ICON_SIZE_POINTS, MapSymbolSize, image_world_corners, rasterize_symbol_rgba,
+        rasterize_symbol_rgba_with_outline,
+    },
     milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
 };
 use galileo::Map;
@@ -127,25 +130,69 @@ impl FelraxUi {
                     );
                 }
             }
-            MarkerMode::PhosphorIcon => {
+            MarkerMode::PhosphorIcon | MarkerMode::VehicleModel => {
                 let color = meta.style.color.gamma_multiply(0.65);
                 let icon_size = MapSymbolSize::render_points_at_points(
-                    MapSymbolSize::phosphor_icon_points(meta.phosphor_icon_size_points),
+                    MapSymbolSize::phosphor_icon_points(FEATURE_ICON_SIZE_POINTS),
                 );
-                paint_named_phosphor_icon(
-                    ui,
-                    pointer,
-                    meta.phosphor_icon.as_deref().unwrap_or("map-pin"),
-                    color,
-                    icon_size,
-                );
+                let name = meta.phosphor_icon.as_deref().unwrap_or("map-pin");
+                let vehicle_texture = felrax_core::map::VehicleModelIdentity::from_icon_identifier(
+                    name,
+                )
+                .and_then(|model| {
+                    let cache_id = Id::new(("vehicle_marker_cursor", name, color.to_array()));
+                    if let Some(texture) = ui
+                        .ctx()
+                        .data(|data| data.get_temp::<TextureHandle>(cache_id))
+                    {
+                        return Some(texture);
+                    }
+                    let svg = felrax_core::map::vehicle_model_svg(
+                        &model,
+                        galileo::Color::rgba(color.r(), color.g(), color.b(), color.a()),
+                    );
+                    let image = rasterize_symbol_rgba_with_outline(
+                        &svg,
+                        96,
+                        96,
+                        1.0,
+                        2.0,
+                        [255, 255, 255, 220],
+                    )?;
+                    let color_image = ComponentMedia::color_image_from_rgba(
+                        image.width,
+                        image.height,
+                        &image.rgba,
+                    );
+                    let texture = ui.ctx().load_texture(
+                        "vehicle_marker_cursor",
+                        color_image,
+                        TextureOptions::LINEAR,
+                    );
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(cache_id, texture.clone()));
+                    Some(texture)
+                });
+                if let Some(texture) = vehicle_texture {
+                    let extent = texture.size_vec2();
+                    let scale = (icon_size / extent.x).min(icon_size / extent.y);
+                    let size = extent * scale;
+                    ui.painter().image(
+                        texture.id(),
+                        Rect::from_center_size(pointer, size),
+                        Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                        Color32::WHITE,
+                    );
+                } else {
+                    paint_named_phosphor_icon(ui, pointer, name, color, icon_size);
+                }
                 if !meta.phosphor_label.trim().is_empty() {
                     let display = felrax_core::text::ellipsize(
                         &meta.phosphor_label,
                         felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
                     );
                     ui.painter().text(
-                        pos2(pointer.x, pointer.y - icon_size * 0.72),
+                        pos2(pointer.x, pointer.y - icon_size * 0.52),
                         Align2::CENTER_BOTTOM,
                         display,
                         FontId::proportional(meta.phosphor_label_size.points()),
