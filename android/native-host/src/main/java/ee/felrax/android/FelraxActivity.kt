@@ -27,6 +27,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import ee.felrax.runtime.FelraxConfig
 import ee.felrax.runtime.FelraxGroupProtocol
+import ee.felrax.runtime.LocationProvider
 import ee.felrax.runtime.FelraxRestTransport
 import ee.felrax.runtime.FelraxRuntime
 import ee.felrax.runtime.FelraxRuntimeHandle
@@ -108,6 +109,7 @@ open class FelraxActivity : NativeActivity() {
     override fun onStart() {
         super.onStart()
         runtimeHost.setUiVisible(true)
+        setNativeAppForegroundSafe(true)
         Log.d(TAG, "onStart")
     }
 
@@ -135,6 +137,7 @@ open class FelraxActivity : NativeActivity() {
 
     override fun onStop() {
         runtimeHost.setUiVisible(false)
+        setNativeAppForegroundSafe(false)
         Log.d(TAG, "onStop")
         super.onStop()
     }
@@ -169,6 +172,7 @@ open class FelraxActivity : NativeActivity() {
     private external fun nativeRequestRedraw()
     private external fun nativeRequestMemoryTrim(aggressive: Boolean)
     private external fun nativeSetRenderingActive(active: Boolean)
+    private external fun nativeSetAppForeground(foreground: Boolean)
     private external fun nativeResetUiState()
 
     protected open fun onNativeUiReady() = Unit
@@ -213,6 +217,14 @@ open class FelraxActivity : NativeActivity() {
             nativeSetRenderingActive(active)
         } catch (error: UnsatisfiedLinkError) {
             Log.e(TAG, "Native renderer lifecycle entry point is unavailable", error)
+        }
+    }
+
+    private fun setNativeAppForegroundSafe(foreground: Boolean) {
+        try {
+            nativeSetAppForeground(foreground)
+        } catch (error: UnsatisfiedLinkError) {
+            Log.e(TAG, "Notification foreground entry point is unavailable", error)
         }
     }
 
@@ -681,6 +693,7 @@ open class FelraxActivity : NativeActivity() {
 
         if (hasFine || hasCoarse) {
             startFelraxService()
+            LocationProvider.startFromContext(applicationContext)
             requestBackgroundLocationAccess()
             return
         }
@@ -749,8 +762,7 @@ open class FelraxActivity : NativeActivity() {
             REQ_LOCATION -> {
                 val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
                 if (granted) {
-                    startFelraxService()
-                    requestBackgroundLocationAccess()
+                    ensureLocationPermissionAndStartService()
                 }
             }
         }

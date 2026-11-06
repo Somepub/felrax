@@ -148,6 +148,16 @@ impl FelraxUi {
         {
             return;
         }
+        #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+        self.runtime
+            .context()
+            .notifications
+            .set_app_foreground(crate::desktop_notifications::is_window_foreground(ui.ctx()));
+        #[cfg(target_os = "android")]
+        self.runtime
+            .context()
+            .notifications
+            .set_app_foreground(true);
         let frame_started_at = Instant::now();
         let (frame_time, frame_has_input) = ui
             .ctx()

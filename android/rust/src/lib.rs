@@ -32,6 +32,7 @@ use jni::{
 use log::LevelFilter;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex as StdMutex, OnceLock};
 use wgpu::Backends;
 
@@ -44,6 +45,7 @@ struct AndroidRuntimeState {
 
 static ANDROID_STATE: OnceLock<StdMutex<AndroidRuntimeState>> = OnceLock::new();
 static ANDROID_RUNTIME_INIT: OnceLock<StdMutex<()>> = OnceLock::new();
+static APP_FOREGROUND: AtomicBool = AtomicBool::new(false);
 
 fn android_state() -> &'static StdMutex<AndroidRuntimeState> {
     ANDROID_STATE.get_or_init(|| {
@@ -103,6 +105,19 @@ pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeSetRenderingA
 ) {
     if let Ok(mut state) = android_state().lock() {
         state.rendering_active = active == JNI_TRUE;
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeSetAppForeground(
+    _env: ::jni::JNIEnv,
+    _activity: ::jni::objects::JObject,
+    foreground: jboolean,
+) {
+    let foreground = foreground == JNI_TRUE;
+    APP_FOREGROUND.store(foreground, Ordering::Release);
+    if let Some(context) = felrax_core::platform::try_get_platform_context() {
+        context.notifications.set_app_foreground(foreground);
     }
 }
 
@@ -223,6 +238,10 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
         &data_dir,
         HostRuntimeSettings::new(felrax_core::group::GroupProtocol::StaticGroupKey),
     )?;
+    runtime
+        .context()
+        .notifications
+        .set_app_foreground(APP_FOREGROUND.load(Ordering::Acquire));
     log::debug!(
         "Android startup runtime ready elapsed={:?}",
         startup_started.elapsed()
