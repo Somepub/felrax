@@ -31,6 +31,8 @@ use thiserror::Error;
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 static SHUTDOWN_CONTEXT: OnceLock<eframe::egui::Context> = OnceLock::new();
 static MEMORY_TRIM_REQUEST: AtomicU8 = AtomicU8::new(0);
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+static SHOW_WINDOW_REQUESTED: AtomicBool = AtomicBool::new(false);
 
 pub fn request_memory_trim(aggressive: bool) {
     MEMORY_TRIM_REQUEST.fetch_max(if aggressive { 2 } else { 1 }, Ordering::AcqRel);
@@ -49,6 +51,21 @@ pub fn request_shutdown() {
     }
 }
 
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+pub fn request_show_main_window() {
+    if let Some(context) = SHUTDOWN_CONTEXT.get() {
+        desktop_notifications::show_window(context);
+        return;
+    }
+
+    SHOW_WINDOW_REQUESTED.store(true, Ordering::Release);
+    if let Some(context) = SHUTDOWN_CONTEXT.get()
+        && SHOW_WINDOW_REQUESTED.swap(false, Ordering::AcqRel)
+    {
+        desktop_notifications::show_window(context);
+    }
+}
+
 pub fn request_repaint() {
     if let Some(context) = SHUTDOWN_CONTEXT.get() {
         context.request_repaint();
@@ -60,7 +77,11 @@ pub(crate) fn shutdown_requested() -> bool {
 }
 
 pub(crate) fn register_shutdown_context(context: eframe::egui::Context) {
-    let _ = SHUTDOWN_CONTEXT.set(context);
+    let _ = SHUTDOWN_CONTEXT.set(context.clone());
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    if SHOW_WINDOW_REQUESTED.swap(false, Ordering::AcqRel) {
+        desktop_notifications::show_window(&context);
+    }
 }
 
 #[derive(Debug, Error)]

@@ -22,6 +22,8 @@ use galileo::{
 };
 use std::{error::Error, path::PathBuf, sync::Arc};
 
+mod single_instance;
+
 fn load_icon() -> Result<IconData, Box<dyn Error>> {
     let icon_bytes = include_bytes!("../assets/felrax-logo.png");
     let image = image::load_from_memory(icon_bytes)?.to_rgba8();
@@ -110,6 +112,17 @@ fn felrax_data_dir() -> PathBuf {
     std::env::temp_dir().join("felrax")
 }
 
+fn felrax_instance_scope(data_dir: &std::path::Path) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    let user_home = std::env::var_os("USERPROFILE");
+    #[cfg(not(target_os = "windows"))]
+    let user_home = std::env::var_os("HOME");
+
+    user_home
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data_dir.to_path_buf())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(
         "info,felrax=debug,felrax_core=debug,felrax_egui=debug,felrax_desktop=debug,galileo=warn",
@@ -127,6 +140,12 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let profile_dir = felrax_data_dir();
     std::fs::create_dir_all(&profile_dir)?;
+    let Some(_single_instance) =
+        single_instance::SingleInstance::acquire(&felrax_instance_scope(&profile_dir))?
+    else {
+        log::info!("Another Felrax instance is running; requested its window to open");
+        return Ok(());
+    };
     let cache_path = profile_dir.join("tile_cache");
     let eframe_state_path = profile_dir.join("desktop-egui-state-v2.ron");
     log::info!("Using Felrax data directory {}", profile_dir.display());
@@ -161,26 +180,18 @@ fn main() -> Result<(), Box<dyn Error>> {
     // Use a clean state file so old zero-sized windows cannot override defaults.
     native_options.persistence_path = Some(eframe_state_path);
 
-    let window_size = [1200.0, 800.0];
-    let min_window_size = [800.0, 600.0];
     let window_title = "Felrax";
     let app_name = "Felrax";
 
     native_options.viewport = native_options
         .viewport
-        .with_inner_size(window_size)
-        .with_min_inner_size(min_window_size)
+        .with_fullscreen(true)
         .with_title(window_title)
         .with_icon(load_icon()?);
 
     #[cfg(target_os = "linux")]
     {
         native_options.viewport = native_options.viewport.with_app_id("felrax");
-    }
-
-    #[cfg(target_os = "windows")]
-    {
-        native_options.viewport = native_options.viewport.with_maximized(true);
     }
 
     if let WgpuSetup::CreateNew(create_new) = &mut native_options.wgpu_options.wgpu_setup {
