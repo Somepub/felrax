@@ -2201,7 +2201,7 @@ fn location_source_description(
             "Windows location services"
         }
         LocationMode::Gnss if platform == felrax_core::profile::NativeLocationPlatform::Android => {
-            "Satellite positioning"
+            "Prefers GNSS, with network fallback until a GNSS fix returns"
         }
         LocationMode::Gnss if platform == felrax_core::profile::NativeLocationPlatform::Linux => {
             "GPSD satellite feed"
@@ -2278,6 +2278,10 @@ fn location_status_matches(mode: LocationMode, provider: LocationProviderKind) -
     match mode {
         LocationMode::Auto => provider != LocationProviderKind::Unknown,
         LocationMode::Native => provider != LocationProviderKind::Browser,
+        LocationMode::Gnss if cfg!(target_os = "android") => matches!(
+            provider,
+            LocationProviderKind::AndroidGps | LocationProviderKind::AndroidNetwork
+        ),
         LocationMode::Gnss => matches!(
             provider,
             LocationProviderKind::AndroidGps

@@ -231,6 +231,7 @@ impl FelraxUi {
             crate::desktop_notifications::DesktopNotificationService::start(
                 platform.notifications.subscribe(),
                 egui_ctx.clone(),
+                platform.notifications.clone(),
             )
         });
         let saved_camera = profile_store

@@ -34,8 +34,8 @@ Source: "{#SourceDir}\felrax-desktop.exe"; DestDir: "{app}"; DestName: "felrax.e
 Source: "{#IconPath}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
-Name: "{group}\Felrax"; Filename: "{app}\felrax.exe"; IconFilename: "{app}\felrax.ico"; AppUserModelID: "Somepub.Felrax"
-Name: "{autodesktop}\Felrax"; Filename: "{app}\felrax.exe"; IconFilename: "{app}\felrax.ico"; AppUserModelID: "Somepub.Felrax"
+Name: "{group}\Felrax"; Filename: "{app}\felrax.exe"; WorkingDir: "{app}"; IconFilename: "{app}\felrax.ico"; AppUserModelID: "Somepub.Felrax"
+Name: "{autodesktop}\Felrax"; Filename: "{app}\felrax.exe"; WorkingDir: "{app}"; IconFilename: "{app}\felrax.ico"; AppUserModelID: "Somepub.Felrax"
 
 [Run]
-Filename: "{app}\felrax.exe"; Description: "Launch Felrax"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\felrax.exe"; WorkingDir: "{app}"; Description: "Launch Felrax"; Flags: nowait postinstall skipifsilent

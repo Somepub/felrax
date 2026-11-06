@@ -90,7 +90,7 @@ impl AndroidGpsManager {
         let transition = self.transition.clone();
         *self.stop_tx.lock() = Some(stop_tx);
         *self.thread_handle.lock() = Some(thread::spawn(move || {
-            while stop_rx.recv_timeout(Duration::from_secs(5)).is_err() {
+            while stop_rx.recv_timeout(Duration::from_secs(1)).is_err() {
                 let action = {
                     let _transition = transition.lock();
                     coordinator.lock().tick()
@@ -159,6 +159,7 @@ impl AndroidGpsManager {
             settings.interval_ms as i64,
             selected,
             settings.power_mode.native_code(),
+            settings.preference == ProviderPreference::Auto,
         ) {
             log::warn!("apply_settings failed: {e}");
         }
@@ -377,18 +378,20 @@ mod android_gps {
         interval_ms: i64,
         selected: Option<ProviderChannel>,
         power_mode: i32,
+        automatic: bool,
     ) -> Result<(), String> {
         platform::jni::with_env(|env| {
             let class = platform::jni::find_app_class(env, "ee.felrax.runtime.LocationProvider")?;
             env.call_static_method(
                 class,
                 "configure",
-                "(ZJII)V",
+                "(ZJIIZ)V",
                 &[
                     JValue::Bool(enabled as u8),
                     JValue::Long(interval_ms),
                     JValue::Int(provider_code(selected)),
                     JValue::Int(power_mode),
+                    JValue::Bool(automatic as u8),
                 ],
             )
             .map_err(|e| format!("LocationProvider.configure failed: {e:?}"))?;
@@ -533,13 +536,15 @@ mod android_gps {
                         provider_enabled != 0 && state == 2,
                     );
                 }
-                let action = if state == 3 {
-                    None
-                } else {
-                    manager
-                        .coordinator
-                        .lock()
-                        .observe_availability(provider_channel(provider), provider_enabled != 0)
+                let action = {
+                    let mut coordinator = manager.coordinator.lock();
+                    let availability_action = if state == 3 {
+                        None
+                    } else {
+                        coordinator
+                            .observe_availability(provider_channel(provider), provider_enabled != 0)
+                    };
+                    availability_action.or_else(|| coordinator.tick())
                 };
                 if let Some(action) = action {
                     manager.apply_provider_action(action);

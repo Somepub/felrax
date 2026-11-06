@@ -1,5 +1,5 @@
 use eframe::egui::{Context, ViewportCommand};
-use felrax_core::notifications::NotificationEvent;
+use felrax_core::notifications::{NotificationCenterHandle, NotificationEvent};
 use std::{
     sync::{
         Arc,
@@ -23,15 +23,19 @@ impl DesktopNotificationService {
     pub(crate) fn start(
         receiver: crossbeam_channel::Receiver<NotificationEvent>,
         egui_ctx: Context,
+        notifications: NotificationCenterHandle,
     ) -> Self {
         let stopping = Arc::new(AtomicBool::new(false));
         let worker_stopping = stopping.clone();
         let worker_ctx = egui_ctx;
+        let worker_notifications = notifications;
         let worker = thread::Builder::new()
             .name("felrax-desktop-notifications".to_owned())
             .spawn(move || {
                 log::info!("Desktop notification listener started");
                 while !worker_stopping.load(Ordering::Acquire) {
+                    worker_notifications
+                        .set_app_foreground(is_window_foreground(&worker_ctx));
                     let event = match receiver.recv_timeout(CHANNEL_POLL) {
                         Ok(event) => event,
                         Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
@@ -76,6 +80,7 @@ impl Drop for DesktopNotificationService {
 
 pub(crate) fn show_window(ctx: &Context) {
     WINDOW_HIDDEN.store(false, Ordering::Release);
+    set_notification_foreground(false);
     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
     #[cfg(target_os = "windows")]
@@ -86,9 +91,16 @@ pub(crate) fn show_window(ctx: &Context) {
 
 pub(crate) fn mark_window_hidden() {
     WINDOW_HIDDEN.store(true, Ordering::Release);
+    set_notification_foreground(false);
 }
 
-fn is_window_foreground(ctx: &Context) -> bool {
+fn set_notification_foreground(foreground: bool) {
+    if let Some(context) = felrax_core::platform::try_get_platform_context() {
+        context.notifications.set_app_foreground(foreground);
+    }
+}
+
+pub(crate) fn is_window_foreground(ctx: &Context) -> bool {
     if WINDOW_HIDDEN.load(Ordering::Acquire) {
         return false;
     }

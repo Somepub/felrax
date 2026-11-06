@@ -1,7 +1,13 @@
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use std::{collections::VecDeque, sync::Arc};
+use std::{
+    collections::VecDeque,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
 const NOTIFICATION_QUEUE_CAPACITY: usize = 128;
 const NOTIFICATION_HISTORY_CAPACITY: usize = 100;
@@ -40,6 +46,7 @@ pub struct NotificationEvent {
 pub struct NotificationCenter {
     subscribers: Mutex<Vec<Sender<NotificationEvent>>>,
     history: Mutex<NotificationHistory>,
+    app_foreground: AtomicBool,
 }
 
 #[derive(Debug, Default)]
@@ -88,6 +95,10 @@ impl NotificationCenter {
         }
     }
 
+    pub fn set_app_foreground(&self, foreground: bool) {
+        self.app_foreground.store(foreground, Ordering::Release);
+    }
+
     pub fn clear_inbox(&self) -> u64 {
         let mut history = self.history.lock();
         history.events.clear();
@@ -106,7 +117,9 @@ impl NotificationCenter {
                 history.events.pop_front();
             }
             history.events.push_back(event.clone());
-            history.unread = history.unread.saturating_add(1);
+            if !self.app_foreground.load(Ordering::Acquire) {
+                history.unread = history.unread.saturating_add(1);
+            }
             history.revision = history.revision.wrapping_add(1);
         }
         let mut queued = 0;

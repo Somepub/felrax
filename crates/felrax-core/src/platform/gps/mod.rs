@@ -443,6 +443,9 @@ impl Default for GpsSettings {
 impl ProviderPreference {
     pub fn from_location_mode(mode: LocationMode) -> Self {
         match mode {
+            #[cfg(target_os = "android")]
+            LocationMode::Gnss => Self::Auto,
+            #[cfg(not(target_os = "android"))]
             LocationMode::Gnss => Self::SatelliteOnly,
             LocationMode::Serial => Self::Serial,
             LocationMode::Radio => Self::Radio,
