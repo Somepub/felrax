@@ -107,13 +107,13 @@ open class FelraxActivity : NativeActivity() {
 
     override fun onStart() {
         super.onStart()
+        runtimeHost.setUiVisible(true)
         Log.d(TAG, "onStart")
     }
 
     override fun onResume() {
         super.onResume()
         activityResumed = true
-        runtimeHost.setUiVisible(true)
         setNativeRenderingActiveSafe(true)
         Log.d(TAG, "onResume")
         ensureLocationService()
@@ -126,7 +126,6 @@ open class FelraxActivity : NativeActivity() {
 
     override fun onPause() {
         activityResumed = false
-        runtimeHost.setUiVisible(false)
         setNativeRenderingActiveSafe(false)
         redrawHandler.removeCallbacks(redrawRunnable)
         redrawHandler.removeCallbacks(startupWatchdog)
@@ -135,6 +134,7 @@ open class FelraxActivity : NativeActivity() {
     }
 
     override fun onStop() {
+        runtimeHost.setUiVisible(false)
         Log.d(TAG, "onStop")
         super.onStop()
     }
