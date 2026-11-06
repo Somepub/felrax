@@ -29,6 +29,7 @@ pub enum ChatInput {
         message: ChatMessage,
     },
     ReceiveTakMessage {
+        server_id: String,
         sender_uid: String,
         sender_name: String,
         recipient_uid: Option<String>,

@@ -217,6 +217,27 @@ impl MapController {
         map: &mut Map,
         info: MapObjectInfo,
     ) -> Result<ControllerResult, MapError> {
+        if let MapObjectPayload::Pli(pli) = &info.payload {
+            let own_callsigns = {
+                let profile = self.profile.read();
+                std::iter::once(profile.identity.callsign.clone())
+                    .chain(
+                        profile
+                            .settings
+                            .tak_servers
+                            .iter()
+                            .filter_map(|server| server.tak_callsign.clone()),
+                    )
+                    .collect::<Vec<_>>()
+            };
+            if own_callsigns.iter().any(|callsign| {
+                !callsign.trim().is_empty()
+                    && callsign.trim().eq_ignore_ascii_case(pli.callsign.trim())
+            }) {
+                log::trace!("Ignoring TAK PLI echo for local callsign={}", pli.callsign);
+                return Ok(ControllerResult::unchanged());
+            }
+        }
         let uid = info.object_id.clone();
         let stale_transient = {
             let state = self.map_state.read();

@@ -96,6 +96,18 @@ pub(crate) fn encode_object(info: &MapObjectInfo) -> Option<LocalMapObject> {
         encoded_size: info.encoded_size as u64,
         owner_plugin_id: info.owner_plugin_id.clone().unwrap_or_default(),
         plugin_persistent: info.plugin_persistent,
+        tak_server_id: info.tak_server_ids.clone(),
+        sender_callsign: info.sender_callsign.clone().unwrap_or_default(),
+        tak_destination: info
+            .tak_destinations
+            .iter()
+            .map(
+                |destination| crate::felrax_message::TakDeliveryDestination {
+                    server_id: destination.server_id.clone(),
+                    group_name: destination.group_name.clone(),
+                },
+            )
+            .collect(),
         payload: Some(payload),
     })
 }
@@ -105,6 +117,18 @@ pub(crate) fn decode_object(object: LocalMapObject) -> Option<MapObjectInfo> {
         .group_id
         .iter()
         .filter_map(|id| decode_group_id(id))
+        .collect();
+    let tak_server_ids = object.tak_server_id;
+    let tak_destinations = object
+        .tak_destination
+        .into_iter()
+        .filter(|destination| {
+            !destination.server_id.trim().is_empty() && !destination.group_name.trim().is_empty()
+        })
+        .map(|destination| super::TakDeliveryDestination {
+            server_id: destination.server_id,
+            group_name: destination.group_name,
+        })
         .collect();
     let payload = match object.payload? {
         local_map_object::Payload::Feature(mut feature) => {
@@ -119,7 +143,10 @@ pub(crate) fn decode_object(object: LocalMapObject) -> Option<MapObjectInfo> {
         updated_at: object.updated_at,
         received_at: None,
         sender_uid: object.sender_uid,
+        sender_callsign: (!object.sender_callsign.is_empty()).then_some(object.sender_callsign),
         groups,
+        tak_server_ids,
+        tak_destinations,
         internal: object.internal,
         encoded_size: object.encoded_size as usize,
         owner_plugin_id: (!object.owner_plugin_id.is_empty()).then_some(object.owner_plugin_id),

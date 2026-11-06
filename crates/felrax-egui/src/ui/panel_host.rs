@@ -35,7 +35,7 @@ impl FelraxUi {
 
         if self.chat.is_open() {
             let map = self.map_state.map();
-            self.chat.show(ui, &map);
+            self.chat.show(ui, &map, &self.runtime);
         }
 
         #[cfg(not(target_arch = "wasm32"))]

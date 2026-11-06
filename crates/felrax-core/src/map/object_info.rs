@@ -11,6 +11,12 @@ pub enum MapObjectPayload {
     SelfMarker(Pli),
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TakDeliveryDestination {
+    pub server_id: String,
+    pub group_name: String,
+}
+
 #[derive(Debug, Clone)]
 pub struct MapObjectInfo {
     pub object_id: String,
@@ -18,7 +24,10 @@ pub struct MapObjectInfo {
     pub updated_at: u64,
     pub received_at: Option<u64>,
     pub sender_uid: String,
+    pub sender_callsign: Option<String>,
     pub groups: Vec<GroupId>,
+    pub tak_server_ids: Vec<String>,
+    pub tak_destinations: Vec<TakDeliveryDestination>,
     pub internal: bool,
     pub encoded_size: usize,
     pub owner_plugin_id: Option<String>,
@@ -180,7 +189,10 @@ impl MapObjectInfo {
             updated_at: timestamp,
             received_at: None,
             sender_uid,
+            sender_callsign: None,
             groups,
+            tak_server_ids: Vec::new(),
+            tak_destinations: Vec::new(),
             internal,
             encoded_size: envelope_size,
             owner_plugin_id: None,
@@ -247,7 +259,10 @@ impl MapObjectInfo {
             updated_at: pli.ts,
             received_at: Some(timestamp),
             sender_uid,
+            sender_callsign: None,
             groups,
+            tak_server_ids: Vec::new(),
+            tak_destinations: Vec::new(),
             internal,
             encoded_size: envelope_size,
             owner_plugin_id: None,
@@ -282,6 +297,48 @@ pub struct MapObjectInfoStore {
 }
 
 impl MapObjectInfoStore {
+    pub fn add_tak_servers(&mut self, uid: &str, server_ids: &[String]) -> bool {
+        let Some(info) = self.entries.get_mut(uid) else {
+            return false;
+        };
+        let mut changed = false;
+        for server_id in server_ids {
+            if !info.tak_server_ids.contains(server_id) {
+                info.tak_server_ids.push(server_id.clone());
+                changed = true;
+            }
+        }
+        info.tak_server_ids.sort_unstable();
+        changed
+    }
+
+    pub fn add_tak_destinations(
+        &mut self,
+        uid: &str,
+        destinations: &[TakDeliveryDestination],
+    ) -> bool {
+        let Some(info) = self.entries.get_mut(uid) else {
+            return false;
+        };
+        let mut changed = false;
+        for destination in destinations {
+            if !info.tak_destinations.contains(destination) {
+                info.tak_destinations.push(destination.clone());
+                changed = true;
+            }
+            if !info.tak_server_ids.contains(&destination.server_id) {
+                info.tak_server_ids.push(destination.server_id.clone());
+            }
+        }
+        info.tak_destinations.sort_by(|left, right| {
+            left.server_id
+                .cmp(&right.server_id)
+                .then_with(|| left.group_name.cmp(&right.group_name))
+        });
+        info.tak_server_ids.sort_unstable();
+        changed
+    }
+
     pub fn add_groups(&mut self, uid: &str, groups: &[GroupId], envelope_size: usize) {
         let Some(info) = self.entries.get_mut(uid) else {
             return;
@@ -349,10 +406,27 @@ impl MapObjectInfoStore {
                 }
             }
             existing.groups.sort_unstable();
+            for server_id in info.tak_server_ids.drain(..) {
+                if !existing.tak_server_ids.contains(&server_id) {
+                    existing.tak_server_ids.push(server_id);
+                }
+            }
+            existing.tak_server_ids.sort_unstable();
+            for destination in info.tak_destinations.drain(..) {
+                if !existing.tak_destinations.contains(&destination) {
+                    existing.tak_destinations.push(destination);
+                }
+            }
+            existing.tak_destinations.sort_by(|left, right| {
+                left.server_id
+                    .cmp(&right.server_id)
+                    .then_with(|| left.group_name.cmp(&right.group_name))
+            });
 
             existing.updated_at = info.updated_at;
             existing.received_at = info.received_at;
             existing.sender_uid = info.sender_uid;
+            existing.sender_callsign = info.sender_callsign.or(existing.sender_callsign.take());
             existing.internal = info.internal;
             existing.encoded_size = info.encoded_size;
             existing.payload = info.payload;
@@ -366,6 +440,14 @@ impl MapObjectInfoStore {
 
         info.groups.sort_unstable();
         info.groups.dedup();
+        info.tak_server_ids.sort_unstable();
+        info.tak_server_ids.dedup();
+        info.tak_destinations.sort_by(|left, right| {
+            left.server_id
+                .cmp(&right.server_id)
+                .then_with(|| left.group_name.cmp(&right.group_name))
+        });
+        info.tak_destinations.dedup();
         self.entries.insert(info.object_id.clone(), info);
         if is_point_overlay {
             self.point_overlay_ids.insert(object_id);

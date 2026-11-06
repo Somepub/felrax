@@ -325,6 +325,12 @@ pub(super) fn resolve_sender_callsign(
             }
             _ => None,
         })
+        .or_else(|| {
+            info.sender_callsign
+                .as_deref()
+                .filter(|callsign| !callsign.trim().is_empty())
+                .map(str::to_owned)
+        })
         .unwrap_or_else(|| "Unknown sender".to_owned())
 }
 

@@ -73,13 +73,29 @@ impl FelraxUi {
             self.radial_menu_uid = None;
             return;
         };
-        let (is_pli, is_self, object_info, chat_unread) = {
+        let (is_pli, is_self, object_info) = {
             let state = map_state.read();
             let is_pli = state.pli.read().get(&uid).is_some();
             let is_self = uid == self_uid;
             let object_info = state.object_info.read().get(&uid).cloned();
-            let chat_unread = is_pli && state.chat.read().is_unread(&uid);
-            (is_pli, is_self, object_info, chat_unread)
+            (is_pli, is_self, object_info)
+        };
+        let chat_uid = uid
+            .strip_prefix("tak:")
+            .and_then(|contact_uid| {
+                object_info
+                    .as_ref()?
+                    .tak_server_ids
+                    .first()
+                    .map(|server_id| {
+                        felrax_core::tak::tak_server_contact_chat_id(server_id, contact_uid)
+                    })
+            })
+            .unwrap_or_else(|| uid.clone());
+        let chat_unread = is_pli && {
+            let chat = map_state.read().chat.clone();
+            let chat = chat.read();
+            chat.is_unread(&uid) || chat.is_unread(&chat_uid)
         };
         let object_position = object_info.as_ref().and_then(MapObjectInfo::focus_position);
         let sendable_groups = {
@@ -210,7 +226,7 @@ impl FelraxUi {
                     let map_state = self.runtime.map_state();
                     let state = map_state.read();
                     let chat = state.chat.read();
-                    chat.active_uid.as_deref() == Some(uid.as_str())
+                    chat.active_uid.as_deref() == Some(chat_uid.as_str())
                 };
 
                 if chat_is_open {
@@ -218,7 +234,7 @@ impl FelraxUi {
                     dispatcher.dispatch_chat(ChatInput::Close);
                 } else {
                     log::trace!("Radial menu opening Chat for PLI uid={uid}");
-                    dispatcher.dispatch_chat(ChatInput::Open { uid });
+                    dispatcher.dispatch_chat(ChatInput::Open { uid: chat_uid });
                 }
                 true
             }

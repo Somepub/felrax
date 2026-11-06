@@ -310,6 +310,7 @@ impl FelraxUi {
             &self.profile_store,
             &self.menu_state,
             &dispatcher,
+            &self.runtime,
         );
 
         let map_redraw_count = self.map_state.map_redraw_count();

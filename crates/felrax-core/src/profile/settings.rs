@@ -50,6 +50,8 @@ pub struct TakServer {
     pub send_to_tak: bool,
     #[serde(default = "default_true")]
     pub receive_from_tak: bool,
+    #[serde(default = "default_true")]
+    pub tak_broadcast_chat_enabled: bool,
     #[serde(default)]
     pub certificate_package: Option<Vec<u8>>,
     #[serde(default)]
@@ -79,6 +81,10 @@ impl std::fmt::Debug for TakServer {
             .field("enabled", &self.enabled)
             .field("send_to_tak", &self.send_to_tak)
             .field("receive_from_tak", &self.receive_from_tak)
+            .field(
+                "tak_broadcast_chat_enabled",
+                &self.tak_broadcast_chat_enabled,
+            )
             .field("certificate_package_name", &self.certificate_package_name)
             .field(
                 "has_legacy_certificate_package",
@@ -116,6 +122,9 @@ pub struct TakServerGroup {
     pub group_type: Option<String>,
     pub bitpos: Option<i32>,
     pub description: Option<String>,
+    pub members: Vec<TakServerContact>,
+    pub members_checked: bool,
+    pub members_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -143,6 +152,7 @@ pub struct TakServerContact {
     pub platform: Option<String>,
     pub version: Option<String>,
     pub device_type: Option<String>,
+    pub groups: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

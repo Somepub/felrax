@@ -5,6 +5,7 @@ pub(super) fn show_object_info(
     info: &MapObjectInfo,
     sender_callsign: &str,
     group_names: &[(GroupId, String)],
+    tak_delivery: &[String],
     theme: UiTheme,
     coordinate_format: felrax_core::profile::CoordinateFormat,
 ) {
@@ -38,32 +39,71 @@ pub(super) fn show_object_info(
         detail_row(ui, theme, "Mine", |ui| {
             badge(ui, theme, yes_no(info.internal), info.internal);
         });
-        if info.internal
-            && info.groups.is_empty()
-            && matches!(info.payload, MapObjectPayload::Feature(_))
-        {
-            detail_row(ui, theme, "Delivery", |ui| {
-                ui.horizontal(|ui| {
-                    let (icon_rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                    ComponentIcons::paint(
-                        ui,
-                        icon_rect.center(),
-                        UiIcon::CloudOff,
-                        theme.danger,
-                        15.0,
-                    );
-                    ui.label(
-                        RichText::new("Mine · Not sent to any group")
-                            .size(12.0)
-                            .strong()
-                            .color(theme.danger),
-                    );
+        if info.internal && matches!(info.payload, MapObjectPayload::Feature(_)) {
+            if !tak_delivery.is_empty() {
+                detail_row(ui, theme, "Delivery", |ui| {
+                    ui.horizontal(|ui| {
+                        let (icon_rect, _) =
+                            ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                        ComponentIcons::paint(
+                            ui,
+                            icon_rect.center(),
+                            UiIcon::NetworkWeb,
+                            theme.accent_green,
+                            15.0,
+                        );
+                        ui.label(
+                            RichText::new(format!("Sent to {}", tak_delivery.join(", ")))
+                                .size(12.0)
+                                .strong()
+                                .color(theme.accent_green),
+                        );
+                    });
                 });
+            } else if info.groups.is_empty() && info.tak_server_ids.is_empty() {
+                detail_row(ui, theme, "Delivery", |ui| {
+                    ui.horizontal(|ui| {
+                        let (icon_rect, _) =
+                            ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                        ComponentIcons::paint(
+                            ui,
+                            icon_rect.center(),
+                            UiIcon::CloudOff,
+                            theme.danger,
+                            15.0,
+                        );
+                        ui.label(
+                            RichText::new("Mine · Not sent to any group or TAK server")
+                                .size(12.0)
+                                .strong()
+                                .color(theme.danger),
+                        );
+                    });
+                });
+            }
+        }
+        if !info.groups.is_empty() {
+            detail_row(ui, theme, "Felrax groups", |ui| {
+                group_chips(ui, theme, &info.object_id, &info.groups, group_names);
             });
         }
-        detail_row(ui, theme, "Groups", |ui| {
-            group_chips(ui, theme, &info.object_id, &info.groups, group_names);
-        });
+        if !tak_delivery.is_empty() {
+            detail_row(ui, theme, "TAK groups", |ui| {
+                ui.add(
+                    Label::new(
+                        RichText::new(tak_delivery.join(", "))
+                            .size(FS)
+                            .color(theme.text),
+                    )
+                    .wrap(),
+                );
+            });
+        }
+        if info.groups.is_empty() && tak_delivery.is_empty() {
+            detail_row(ui, theme, "Groups", |ui| {
+                ui.label(RichText::new("None").size(F13).color(theme.text));
+            });
+        }
         value_row(
             ui,
             theme,

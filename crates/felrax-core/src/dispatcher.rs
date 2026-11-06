@@ -10,7 +10,7 @@ use crate::{
     platform::gps::{GpsLocation, LocationStatus},
     plugin::PluginCommand,
     profile::ProfileHandle,
-    tak::{TakCotObject, TakCotParser},
+    tak::{TakCotObject, TakCotParser, TakOutboundMessage},
 };
 use crate::{group, map};
 use crossbeam_channel::{Receiver, Sender};
@@ -27,6 +27,8 @@ pub enum DispatcherEvent {
     ProfileChanged,
     OutboundCompleted(Vec<OutboundObjectUpdate>),
     PliCompleted { group_id: GroupId, success: bool },
+    TakConnected { server_id: String },
+    TakDisconnected { server_id: String },
     Gps(GpsLocation),
     Heading(f64),
     LocationStatus(LocationStatus),
@@ -75,7 +77,9 @@ impl DispatcherHandle {
             DispatcherEvent::GroupApplication(_)
             | DispatcherEvent::ProfileChanged
             | DispatcherEvent::OutboundCompleted(_)
-            | DispatcherEvent::PliCompleted { .. } => &self.network_tx,
+            | DispatcherEvent::PliCompleted { .. }
+            | DispatcherEvent::TakConnected { .. }
+            | DispatcherEvent::TakDisconnected { .. } => &self.network_tx,
             DispatcherEvent::Gps(_)
             | DispatcherEvent::Heading(_)
             | DispatcherEvent::LocationStatus(_)
@@ -104,19 +108,45 @@ impl DispatcherHandle {
     }
 
     pub fn dispatch_tak_cot(&self, xml: &str, received_at: u64) -> Result<usize, String> {
+        self.dispatch_tak_cot_with_contacts(xml, received_at, &[])
+    }
+
+    pub fn dispatch_tak_cot_with_contacts(
+        &self,
+        xml: &str,
+        received_at: u64,
+        contacts: &[crate::profile::TakServerContact],
+    ) -> Result<usize, String> {
+        self.dispatch_tak_cot_from_server("", xml, received_at, contacts)
+    }
+
+    pub fn dispatch_tak_cot_from_server(
+        &self,
+        server_id: &str,
+        xml: &str,
+        received_at: u64,
+        contacts: &[crate::profile::TakServerContact],
+    ) -> Result<usize, String> {
         let objects = TakCotParser::new()
-            .parse_events(xml, received_at)
+            .parse_events_with_contacts(xml, received_at, contacts)
             .map_err(|error| error.to_string())?;
         let mut accepted = 0;
         for object in objects {
             let was_accepted = match object {
-                TakCotObject::Upsert(info) => {
+                TakCotObject::Upsert(mut info) => {
+                    if !server_id.is_empty()
+                        && matches!(&info.payload, map::MapObjectPayload::Pli(_))
+                        && !info.tak_server_ids.iter().any(|id| id == server_id)
+                    {
+                        info.tak_server_ids.push(server_id.to_owned());
+                    }
                     self.dispatch_feature(FeatureInput::MirrorUpsert { info })
                 }
                 TakCotObject::Remove(uid) => {
                     self.dispatch_feature(FeatureInput::MirrorRemove { uid })
                 }
                 TakCotObject::Chat(chat) => self.dispatch_chat(ChatInput::ReceiveTakMessage {
+                    server_id: server_id.to_owned(),
                     sender_uid: chat.sender_uid.clone(),
                     sender_name: chat.sender_callsign.clone(),
                     recipient_uid: chat.recipient_uid,
@@ -224,7 +254,7 @@ impl Dispatcher {
         self.controller.set_feature_forwarder(forwarder);
     }
 
-    pub fn set_tak_forwarder(&mut self, forwarder: Sender<String>) {
+    pub fn set_tak_forwarder(&mut self, forwarder: Sender<TakOutboundMessage>) {
         self.controller.set_tak_forwarder(forwarder);
     }
 
@@ -418,6 +448,13 @@ impl Dispatcher {
             }
             DispatcherEvent::PliCompleted { group_id, success } => {
                 Ok(self.controller.observe_pli_completed(group_id, success))
+            }
+            DispatcherEvent::TakConnected { server_id } => {
+                Ok(self.controller.on_tak_server_connected(&server_id))
+            }
+            DispatcherEvent::TakDisconnected { server_id } => {
+                self.controller.on_tak_server_disconnected(&server_id);
+                Ok(ControllerResult::unchanged())
             }
             DispatcherEvent::Input(input) => self.controller.receive_input(map, input),
         }

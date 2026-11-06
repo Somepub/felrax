@@ -59,7 +59,7 @@ impl CodexPanel {
         bullet(
             ui,
             theme,
-            "Sending a map item to a Felrax group also sends it to any TAK server with Send to server turned on.",
+            "Choose Felrax groups and TAK servers separately each time you send a map object. The server card's Send to server switch controls automatic PLI and chat forwarding.",
         );
         bullet(
             ui,
