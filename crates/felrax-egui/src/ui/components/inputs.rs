@@ -266,9 +266,10 @@ impl ComponentInputs {
         }
 
         let edit = Self::text_edit(theme, spec, value).id(id);
-
-        ui.add_sized([width, Self::height(spec.kind)], edit)
-            .changed()
+        let response = ui.add_sized([width, Self::height(spec.kind)], edit);
+        #[cfg(target_os = "android")]
+        Self::keep_focused_input_visible(ui, &response);
+        response.changed()
     }
 
     #[cfg(target_os = "android")]
@@ -363,21 +364,26 @@ impl ComponentInputs {
             state.store(ui.ctx(), id);
         }
 
-        if response.has_focus() {
-            ui.ctx()
-                .request_repaint_after(web_time::Duration::from_millis(16));
-            #[cfg(target_os = "android")]
-            let should_scroll_to_focused_input =
-                crate::ui::platform::keyboard::keyboard_inset_bottom_px() > 0;
-            #[cfg(not(target_os = "android"))]
-            let should_scroll_to_focused_input = true;
-
-            if should_scroll_to_focused_input {
-                response.scroll_to_me(Some(eframe::egui::Align::Center));
-            }
-        }
+        Self::keep_focused_input_visible(ui, response);
 
         Some(changed)
+    }
+
+    #[cfg(target_os = "android")]
+    fn keep_focused_input_visible(ui: &Ui, response: &eframe::egui::Response) {
+        if !response.has_focus() {
+            return;
+        }
+
+        ui.ctx()
+            .request_repaint_after(web_time::Duration::from_millis(16));
+        let clip = ui.clip_rect();
+        if response.gained_focus()
+            || response.rect.top() < clip.top() + 8.0
+            || response.rect.bottom() > clip.bottom() - 8.0
+        {
+            response.scroll_to_me(Some(eframe::egui::Align::Center));
+        }
     }
 
     fn text_edit<'a>(theme: UiTheme, spec: TextInputSpec, value: &'a mut String) -> TextEdit<'a> {

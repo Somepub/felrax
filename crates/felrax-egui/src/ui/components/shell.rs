@@ -1,6 +1,5 @@
 use super::tokens::*;
 use super::{ComponentButtons, UiIcon, UiTheme, phosphor_icon};
-use crate::ui as ui_module;
 use crate::ui::platform::margin::panel_screen_geometry;
 use eframe::egui::{
     Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, ScrollArea,
@@ -509,10 +508,10 @@ impl PanelShell {
                             add_body(ui, theme);
                             #[cfg(target_os = "android")]
                             {
-                                if ui_module::platform::keyboard::keyboard_inset_bottom_px() > 0
-                                    && let Some(focused_id) = ui.memory(|memory| memory.focused())
+                                if let Some(focused_id) = ui.memory(|memory| memory.focused())
                                     && let Some(focused) = ui.ctx().read_response(focused_id)
-                                    && ui.min_rect().intersects(focused.rect)
+                                    && (focused.rect.top() < ui.clip_rect().top() + 16.0
+                                        || focused.rect.bottom() > ui.clip_rect().bottom() - 16.0)
                                 {
                                     ui.scroll_to_rect(
                                         focused.rect.expand2(vec2(0.0, 16.0)),
