@@ -415,6 +415,13 @@ jobs:
         run: |
           tag="${GITHUB_REF_NAME}"
           if gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            mapfile -t old_assets < <(
+              gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name'
+            )
+            for asset in "${old_assets[@]}"; do
+              gh release delete-asset "${tag}" "${asset}" \
+                --repo "${GITHUB_REPOSITORY}" --yes
+            done
             gh release upload "${tag}" release-assets/* \
               --repo "${GITHUB_REPOSITORY}" --clobber
           else

@@ -35,7 +35,7 @@ impl DesktopNotificationService {
                 log::info!("Desktop notification listener started");
                 while !worker_stopping.load(Ordering::Acquire) {
                     worker_notifications
-                        .set_app_foreground(is_window_foreground(&worker_ctx));
+                        .set_app_foreground(is_window_available(&worker_ctx));
                     let event = match receiver.recv_timeout(CHANNEL_POLL) {
                         Ok(event) => event,
                         Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
@@ -49,7 +49,7 @@ impl DesktopNotificationService {
                         event.kind.settings_label(),
                         event.title
                     );
-                    if is_window_foreground(&worker_ctx) {
+                    if is_window_available(&worker_ctx) {
                         log::debug!(
                             "Skipping system notification because Felrax is focused kind={} title={:?}",
                             event.kind.settings_label(),
@@ -100,15 +100,16 @@ fn set_notification_foreground(foreground: bool) {
     }
 }
 
-pub(crate) fn is_window_foreground(ctx: &Context) -> bool {
+pub(crate) fn is_window_available(ctx: &Context) -> bool {
     if WINDOW_HIDDEN.load(Ordering::Acquire) {
         return false;
     }
     ctx.input(|input| {
         let viewport = input.viewport();
-        viewport.focused == Some(true)
-            && viewport.minimized != Some(true)
-            && viewport.visible() != Some(false)
+        // egui/winit focus can be unknown or stale on Linux window managers.
+        // A visible, non-minimized Felrax window is already available to the user,
+        // so don't raise a system notification over it.
+        viewport.minimized != Some(true) && viewport.visible() != Some(false)
     })
 }
 

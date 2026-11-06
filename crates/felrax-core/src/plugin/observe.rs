@@ -260,9 +260,11 @@ impl PluginHost {
                 });
             }
             PluginEvent::ChatUpdated { chats } => {
+                let own_uid = self.profile_store.profile().read().identity.uid.clone();
                 for conversation in chats {
                     for message in &conversation.messages {
                         if message.from_self
+                            || (!own_uid.is_empty() && message.sender_uid == own_uid)
                             || !state.notified_chat_messages.insert(message.uid.clone())
                         {
                             continue;
