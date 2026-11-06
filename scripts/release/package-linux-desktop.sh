@@ -42,12 +42,14 @@ cat > "${install_root}/usr/share/applications/felrax.desktop" <<EOF
 [Desktop Entry]
 Name=Felrax
 Comment=Felrax field map and position sharing
-Exec=felrax
-Icon=felrax
+TryExec=/usr/bin/felrax
+Exec=/usr/bin/felrax
+Icon=/usr/share/icons/hicolor/256x256/apps/felrax.png
 Terminal=false
 Type=Application
-Categories=Network;Maps;Utility;
+Categories=Network;
 StartupNotify=true
+StartupWMClass=felrax
 EOF
 
 case "${arch}" in

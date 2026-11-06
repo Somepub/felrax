@@ -173,6 +173,11 @@ fn main() -> Result<(), Box<dyn Error>> {
         .with_title(window_title)
         .with_icon(load_icon()?);
 
+    #[cfg(target_os = "linux")]
+    {
+        native_options.viewport = native_options.viewport.with_app_id("felrax");
+    }
+
     #[cfg(target_os = "windows")]
     {
         native_options.viewport = native_options.viewport.with_maximized(true);
