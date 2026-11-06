@@ -46,7 +46,9 @@ behavior remains a separate issue to investigate.
 
 The helper reuses the local official TAK distribution and ICP taklab Compose
 file, but gives the test server a unique Compose project, volumes, network,
-container names, and host ports (`18089` CoT and `18443` Marti API). It does not
+container names, and host ports (`18089` CoT and `8443`/`18443` Marti API).
+Port `8443` matches Felrax's default API port; `18443` remains available for
+the integration harness. It does not
 change the normal taklab `.env` or use the separate `/home/mkingsepp/dev/tak-server`
 instance. Keep the generated certificates outside the repository.
 

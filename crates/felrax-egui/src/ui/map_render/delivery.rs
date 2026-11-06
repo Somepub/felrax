@@ -18,6 +18,7 @@ impl FelraxUi {
                 .filter(|info| {
                     info.internal
                         && info.groups.is_empty()
+                        && info.tak_server_ids.is_empty()
                         && matches!(info.payload, MapObjectPayload::Feature(_))
                 })
                 .cloned()

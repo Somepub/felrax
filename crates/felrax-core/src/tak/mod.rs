@@ -1,5 +1,13 @@
 mod cot;
 
+#[derive(Debug, Clone)]
+pub struct TakOutboundMessage {
+    pub cot: String,
+    pub server_ids: Option<Vec<String>>,
+    pub group_name: Option<String>,
+    pub all_active_groups: bool,
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 mod import;
 

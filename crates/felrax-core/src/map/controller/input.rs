@@ -10,7 +10,7 @@ use crate::{
     felrax_message::Feature,
     group::{GroupId, display_group_id},
     map::{
-        MapClickContext, MapError, MapObjectInfo,
+        MapClickContext, MapError, MapObjectInfo, TakDeliveryDestination,
         chat::ChatMessage,
         controller::{CameraInput, ChatInput, ControllerResult, MapController},
         renderer::{RenderEvent, RenderReceiver as _},
@@ -52,6 +52,10 @@ pub enum FeatureInput {
         uid: String,
         groups: Vec<GroupId>,
         publication: Option<PublishObserver>,
+    },
+    SendToTak {
+        uid: String,
+        destinations: Vec<TakDeliveryDestination>,
     },
     Remove {
         uid: String,
@@ -133,11 +137,17 @@ impl MapController {
         match event {
             ChatInput::Open { uid } => {
                 self.map_state.read().chat.write().active_uid = Some(uid.clone());
+                let marker_uid = crate::tak::parse_tak_server_contact_chat_id(&uid)
+                    .map(|(_, contact_uid)| format!("tak:{contact_uid}"))
+                    .unwrap_or_else(|| uid.clone());
 
                 let render = self.renderer.write().render(
                     map,
                     &self.map_state,
-                    RenderEvent::SetPliUnread { uid, unread: false },
+                    RenderEvent::SetPliUnread {
+                        uid: marker_uid,
+                        unread: false,
+                    },
                 )?;
 
                 Ok(ControllerResult {
@@ -248,6 +258,7 @@ impl MapController {
             }
 
             ChatInput::ReceiveTakMessage {
+                server_id,
                 sender_uid,
                 sender_name,
                 recipient_uid,
@@ -255,22 +266,56 @@ impl MapController {
                 group_uid,
                 mut message,
             } => {
-                let identity = self.profile.read().identity.clone();
-                let conversation_id = if recipient_uid.as_deref() == Some(identity.uid.as_str()) {
+                let profile = self.profile.read();
+                let identity = profile.identity.clone();
+                let recipient_is_local = recipient_uid.as_deref().is_some_and(|recipient| {
+                    recipient.eq_ignore_ascii_case(&identity.uid)
+                        || recipient.eq_ignore_ascii_case(&identity.callsign)
+                });
+                let broadcast_room = recipient_uid
+                    .as_deref()
+                    .into_iter()
+                    .chain(group_uid.as_deref())
+                    .any(crate::tak::is_tak_broadcast_chatroom)
+                    || (recipient_uid.is_none()
+                        && chatroom
+                            .as_deref()
+                            .is_some_and(crate::tak::is_tak_broadcast_chatroom));
+                let conversation_id = if !server_id.is_empty() {
+                    if broadcast_room {
+                        crate::tak::tak_server_group_chat_id(
+                            &server_id,
+                            crate::tak::TAK_BROADCAST_CHATROOM,
+                        )
+                    } else if let Some(group_uid) = group_uid {
+                        crate::tak::tak_server_group_chat_id(
+                            &server_id,
+                            &crate::tak::normalize_tak_chatroom(&group_uid),
+                        )
+                    } else {
+                        crate::tak::tak_server_contact_chat_id(&server_id, &sender_uid)
+                    }
+                } else if recipient_is_local {
                     sender_uid.clone()
+                } else if broadcast_room {
+                    format!("takgroup:{}", crate::tak::TAK_BROADCAST_CHATROOM)
                 } else if let Some(group_uid) = group_uid {
-                    format!("takgroup:{group_uid}")
-                } else if recipient_uid.as_deref().is_none_or(|recipient| {
-                    recipient.eq_ignore_ascii_case("all chat rooms")
-                        || recipient.eq_ignore_ascii_case("broadcast")
-                }) {
-                    format!(
-                        "takgroup:{}",
-                        chatroom.as_deref().unwrap_or("All Chat Rooms")
-                    )
+                    let local_group_id = profile
+                        .groups
+                        .entries
+                        .values()
+                        .find(|group| group.name.eq_ignore_ascii_case(&group_uid))
+                        .map(|group| display_group_id(group.id));
+                    local_group_id.unwrap_or_else(|| {
+                        format!(
+                            "takgroup:{}",
+                            crate::tak::normalize_tak_chatroom(&group_uid)
+                        )
+                    })
                 } else {
-                    return Ok(ControllerResult::unchanged());
+                    sender_uid.clone()
                 };
+                drop(profile);
                 message.sender_uid = sender_uid;
                 message.sender_name = sender_name;
                 message.from_self = false;
@@ -301,11 +346,17 @@ impl MapController {
             ChatInput::MarkRead { uid } => {
                 self.map_state.read().chat.write().mark_read(&uid);
                 self.persist_chat_history();
+                let marker_uid = crate::tak::parse_tak_server_contact_chat_id(&uid)
+                    .map(|(_, contact_uid)| format!("tak:{contact_uid}"))
+                    .unwrap_or_else(|| uid.clone());
 
                 let render = self.renderer.write().render(
                     map,
                     &self.map_state,
-                    RenderEvent::SetPliUnread { uid, unread: false },
+                    RenderEvent::SetPliUnread {
+                        uid: marker_uid,
+                        unread: false,
+                    },
                 )?;
 
                 Ok(ControllerResult {

@@ -35,6 +35,7 @@ services:
     ports: !override
       - "18089:8089"
       - "18443:8443"
+      - "8443:8443"
 networks:
   takserver-net:
     ipam:

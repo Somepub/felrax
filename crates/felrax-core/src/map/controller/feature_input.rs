@@ -191,22 +191,88 @@ impl MapController {
         })
     }
 
+    fn send_feature_to_tak_destinations(
+        &mut self,
+        uid: &str,
+        destinations: Vec<crate::map::TakDeliveryDestination>,
+    ) -> ControllerResult {
+        let feature =
+            self.map_state
+                .read()
+                .object_info
+                .read()
+                .get(uid)
+                .and_then(|info| match &info.payload {
+                    MapObjectPayload::Feature(feature) => Some(feature.clone()),
+                    _ => None,
+                });
+        let Some(feature) = feature else {
+            return ControllerResult::unchanged();
+        };
+        let enabled_servers = {
+            let profile = self.profile.read();
+            profile
+                .settings
+                .tak_servers
+                .iter()
+                .filter(|server| server.enabled)
+                .map(|server| server.id.clone())
+                .collect::<std::collections::HashSet<_>>()
+        };
+        let mut destinations = destinations
+            .into_iter()
+            .filter(|destination| {
+                enabled_servers.contains(&destination.server_id)
+                    && !destination.group_name.trim().is_empty()
+            })
+            .collect::<Vec<_>>();
+        destinations.sort_by(|left, right| {
+            left.server_id
+                .cmp(&right.server_id)
+                .then_with(|| left.group_name.cmp(&right.group_name))
+        });
+        destinations.dedup();
+        if destinations.is_empty()
+            || !self.send_tak_feature_to_destinations(&feature, &destinations)
+        {
+            return ControllerResult::unchanged();
+        }
+        self.map_state
+            .read()
+            .object_info
+            .write()
+            .add_tak_destinations(uid, &destinations);
+        self.persist_object(uid);
+        ControllerResult {
+            map_changed: false,
+            ui_changed: true,
+        }
+    }
+
     fn update_feature(
         &mut self,
         map: &mut Map,
         mut feature: Feature,
     ) -> Result<ControllerResult, MapError> {
         text::normalize_feature_text(&mut feature);
-        let groups = self
+        let (groups, tak_server_ids, tak_destinations) = self
             .map_state
             .read()
             .object_info
             .read()
             .get(&feature.uid)
-            .map(|info| info.groups.clone())
+            .map(|info| {
+                (
+                    info.groups.clone(),
+                    info.tak_server_ids.clone(),
+                    info.tak_destinations.clone(),
+                )
+            })
             .unwrap_or_default();
-        if !groups.is_empty() {
-            self.send_tak_feature(&feature);
+        if !tak_destinations.is_empty() {
+            self.send_tak_feature_to_destinations(&feature, &tak_destinations);
+        } else if !tak_server_ids.is_empty() {
+            self.send_tak_feature_to_servers(&feature, &tak_server_ids);
         }
         let identity = self.profile.read().identity.clone();
         let envelope_size = self.broadcast_to(&groups, |identity, group, sequence| {
@@ -260,8 +326,21 @@ impl MapController {
                         .as_ref()
                         .map(|info| info.groups.as_slice())
                         .unwrap_or_default();
-                    if !groups.is_empty() {
-                        self.send_tak(Some(tak::encode_remove(&uid)));
+                    if let Some(info) = info.as_ref() {
+                        if !info.tak_destinations.is_empty() {
+                            for destination in &info.tak_destinations {
+                                self.send_tak_to_server_group(
+                                    tak::encode_remove(&uid),
+                                    &destination.server_id,
+                                    &destination.group_name,
+                                );
+                            }
+                        } else if !info.tak_server_ids.is_empty() {
+                            self.send_tak_to_servers(
+                                Some(tak::encode_remove(&uid)),
+                                &info.tak_server_ids,
+                            );
+                        }
                     }
                     self.defer_feature_removed_to(uid.clone(), groups);
                 } else {
@@ -331,6 +410,9 @@ impl MapController {
                 groups,
                 publication,
             } => self.share_feature(&uid, groups, publication),
+            FeatureInput::SendToTak { uid, destinations } => {
+                Ok(self.send_feature_to_tak_destinations(&uid, destinations))
+            }
             FeatureInput::Remove { uid } => self.delete_object(map, uid),
             FeatureInput::MirrorUpsert { info } => self.mirror_object(map, info),
             FeatureInput::MirrorRemove { uid } => self.remove_mirrored_object(map, uid),

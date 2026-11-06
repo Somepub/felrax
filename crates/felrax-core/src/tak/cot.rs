@@ -1,8 +1,8 @@
 use crate::time;
 use crate::{
     felrax_message::{
-        Circle, Dot, Drawing, Feature, MilSymbol, Pli, PliSymbolKind, Point, Rectangle, drawing,
-        feature,
+        Circle, Dot, Drawing, Feature, MilGraphic, MilSymbol, Pli, PliSymbolKind, Point, Rectangle,
+        Rgba, Style, drawing, feature,
     },
     map::{MapObjectInfo, MapObjectPayload, VehicleModelIdentity},
 };
@@ -51,6 +51,15 @@ impl TakCotParser {
         xml: &str,
         received_at: u64,
     ) -> Result<Vec<TakCotObject>, TakCotError> {
+        self.parse_events_with_contacts(xml, received_at, &[])
+    }
+
+    pub fn parse_events_with_contacts(
+        &self,
+        xml: &str,
+        received_at: u64,
+        contacts: &[crate::profile::TakServerContact],
+    ) -> Result<Vec<TakCotObject>, TakCotError> {
         let mut events = Vec::new();
         let mut offset = 0;
         while let Some(relative) = xml[offset..].find("<event") {
@@ -59,7 +68,7 @@ impl TakCotParser {
                 .find("</event>")
                 .map(|end| start + end + "</event>".len())
                 .ok_or(TakCotError::InvalidXml)?;
-            events.push(self.parse_event(&xml[start..end], received_at)?);
+            events.push(self.parse_event_with_contacts(&xml[start..end], received_at, contacts)?);
             offset = end;
         }
         if events.is_empty() {
@@ -69,9 +78,31 @@ impl TakCotParser {
     }
 
     pub fn parse_event(&self, xml: &str, received_at: u64) -> Result<TakCotObject, TakCotError> {
+        self.parse_event_with_contacts(xml, received_at, &[])
+    }
+
+    fn parse_event_with_contacts(
+        &self,
+        xml: &str,
+        received_at: u64,
+        contacts: &[crate::profile::TakServerContact],
+    ) -> Result<TakCotObject, TakCotError> {
         let event_tag = Self::start_tag(xml, "event").ok_or(TakCotError::InvalidXml)?;
         let uid = Self::attribute(event_tag, "uid").ok_or(TakCotError::MissingUid)?;
         let object_id = format!("tak:{uid}");
+        let source_link = Self::source_link(xml);
+        let creator = Self::start_tag(xml, "creator");
+        let creator_uid = creator
+            .and_then(|tag| Self::attribute(tag, "uid"))
+            .filter(|sender_uid| !sender_uid.trim().is_empty());
+        let sender_uid = creator_uid
+            .clone()
+            .or_else(|| {
+                source_link
+                    .and_then(|tag| Self::attribute(tag, "uid"))
+                    .filter(|sender_uid| !sender_uid.trim().is_empty())
+            })
+            .unwrap_or_else(|| uid.clone());
         let event_type = Self::attribute(event_tag, "type").unwrap_or_default();
         if event_type.starts_with("t-x-takp-")
             || matches!(event_type.as_str(), "b-t-f-d" | "b-t-f-r")
@@ -80,7 +111,12 @@ impl TakCotParser {
             return Ok(TakCotObject::Ignore);
         }
         if event_type == "b-t-f" || Self::start_tag(xml, "__chat").is_some() {
-            return Self::parse_chat(xml, &uid, timestamp_from_event(event_tag, received_at));
+            return Self::parse_chat(
+                xml,
+                &uid,
+                timestamp_from_event(event_tag, received_at),
+                contacts,
+            );
         }
         if Self::is_delete_event(&event_type) {
             let target_uid = Self::start_tag(xml, "link")
@@ -97,30 +133,102 @@ impl TakCotParser {
         let point = Self::point_from_tag(xml, "point");
         let shape = Self::shape_from_xml(xml);
         let contact = Self::start_tag(xml, "contact");
-        let track = Self::start_tag(xml, "track");
         let explicit_sidc = Self::start_tag(xml, "__milsym")
             .or_else(|| Self::start_tag(xml, "milsym"))
-            .and_then(|tag| Self::attribute(tag, "sidc"));
-        let callsign = contact
+            .and_then(|tag| Self::attribute(tag, "sidc").or_else(|| Self::attribute(tag, "id")))
+            .or_else(|| {
+                Self::start_tag(xml, "__milicon").and_then(|tag| Self::attribute(tag, "id"))
+            });
+        let explicit_sender_callsign = Self::start_tag(xml, "__sender")
+            .and_then(|tag| Self::attribute(tag, "callsign"))
+            .filter(|callsign| !callsign.trim().is_empty());
+        let creator_callsign = creator
+            .and_then(|tag| Self::attribute(tag, "callsign"))
+            .filter(|callsign| !callsign.trim().is_empty());
+        let link_callsign = source_link
+            .and_then(|tag| {
+                Self::attribute(tag, "parent_callsign").or_else(|| Self::attribute(tag, "callsign"))
+            })
+            .filter(|callsign| !callsign.trim().is_empty());
+        let sender_roster_callsign = contacts
+            .iter()
+            .find(|contact| contact.uid.eq_ignore_ascii_case(&sender_uid))
+            .map(|contact| contact.callsign.clone())
+            .filter(|callsign| !callsign.trim().is_empty());
+        let event_roster_callsign = contacts
+            .iter()
+            .find(|contact| contact.uid.eq_ignore_ascii_case(&uid))
+            .map(|contact| contact.callsign.clone())
+            .filter(|callsign| !callsign.trim().is_empty());
+        let event_callsign = contact
             .and_then(|tag| Self::attribute(tag, "callsign"))
             .or_else(|| Self::attribute(event_tag, "callsign"))
+            .filter(|callsign| !callsign.trim().is_empty());
+        let is_pli = shape.is_none() && explicit_sidc.is_none() && Self::is_pli(&event_type, xml);
+        let sender_callsign = creator_callsign
+            .as_ref()
+            .filter(|callsign| !looks_like_tak_uid(callsign))
+            .cloned()
+            .or_else(|| {
+                explicit_sender_callsign
+                    .as_ref()
+                    .filter(|callsign| !looks_like_tak_uid(callsign))
+                    .cloned()
+            })
+            .or_else(|| {
+                link_callsign
+                    .as_ref()
+                    .filter(|callsign| !looks_like_tak_uid(callsign))
+                    .cloned()
+            })
+            .or(sender_roster_callsign)
+            .or(event_roster_callsign.clone())
+            .or(creator_callsign)
+            .or(explicit_sender_callsign)
+            .or(link_callsign)
+            .or_else(|| is_pli.then(|| event_roster_callsign.clone()).flatten())
+            .or_else(|| is_pli.then(|| event_callsign.clone()).flatten());
+        let classification = if is_pli {
+            "pli"
+        } else if explicit_sidc.is_some() || Self::is_milsymbol(&event_type) {
+            "milsymbol"
+        } else {
+            "feature"
+        };
+        log::trace!(
+            "TAK CoT classified uid={} type={} class={} sender_uid={} sender_callsign={}",
+            uid,
+            event_type,
+            classification,
+            sender_uid,
+            sender_callsign.as_deref().unwrap_or_default()
+        );
+        let object_callsign = event_roster_callsign
+            .clone()
+            .or_else(|| {
+                event_callsign
+                    .as_ref()
+                    .filter(|callsign| !looks_like_tak_uid(callsign))
+                    .cloned()
+            })
+            .or_else(|| sender_callsign.clone())
+            .or(event_callsign)
             .unwrap_or_else(|| uid.clone());
 
-        if let Some(model) = Self::vehicle_model_from_xml(&event_type, xml) {
+        if is_pli {
             let point = point.ok_or(TakCotError::MissingPoint)?;
-            let callsign = if callsign == uid && !model.name.is_empty() {
-                model.name.clone()
-            } else {
-                callsign
-            };
+            let vehicle_model = Self::vehicle_model_from_xml(&event_type, xml);
             let pli = Pli {
                 uid: object_id,
-                callsign,
+                callsign: object_callsign,
                 pos: Some(point),
                 ts: timestamp,
                 course_degrees,
-                symbol_style: PliSymbolKind::VehicleModel as i32,
-                symbol_icon: Some(model.icon_identifier()),
+                symbol_style: vehicle_model
+                    .as_ref()
+                    .map(|_| PliSymbolKind::VehicleModel as i32)
+                    .unwrap_or_default(),
+                symbol_icon: vehicle_model.map(|model| model.icon_identifier()),
                 ..Default::default()
             };
             return Ok(TakCotObject::Upsert(MapObjectInfo::pli(
@@ -133,30 +241,55 @@ impl TakCotParser {
             )));
         }
 
-        if shape.is_none() && Self::is_pli(&event_type, contact, track) {
+        if let Some(model) = Self::vehicle_model_from_xml(&event_type, xml) {
             let point = point.ok_or(TakCotError::MissingPoint)?;
-            let pli = Pli {
+            let feature = Feature {
                 uid: object_id,
-                callsign,
+                style: None,
                 pos: Some(point),
-                ts: timestamp,
-                course_degrees,
-                ..Default::default()
+                geom: Some(feature::Geom::PhosphorIcon(
+                    crate::felrax_message::PhosphorIcon {
+                        name: model.icon_identifier(),
+                        label: if object_callsign == uid {
+                            model.map_label().to_owned()
+                        } else {
+                            object_callsign
+                        },
+                        ..Default::default()
+                    },
+                )),
             };
-            return Ok(TakCotObject::Upsert(MapObjectInfo::pli(
-                pli,
-                received_at,
-                format!("tak:{uid}"),
+            let mut info = MapObjectInfo::feature(
+                feature,
+                timestamp,
+                format!("tak:{sender_uid}"),
                 Vec::new(),
                 false,
                 xml.len(),
-            )));
+            );
+            info.sender_callsign = sender_callsign;
+            return Ok(TakCotObject::Upsert(info));
         }
 
         let point = point.or_else(|| shape.as_ref().and_then(TakShape::center));
         let point = point.ok_or(TakCotError::MissingPoint)?;
         let geom = match shape {
+            Some(TakShape::Drawing(points)) if explicit_sidc.is_some() => {
+                feature::Geom::Milgraphic(MilGraphic {
+                    sidc: explicit_sidc.clone().unwrap_or_default(),
+                    control_points: points,
+                })
+            }
             Some(TakShape::Circle(radius)) => feature::Geom::Circle(Circle { radius_m: radius }),
+            Some(TakShape::Ellipse {
+                width,
+                height,
+                rotation_degrees: _,
+            }) if event_type.ends_with("-c-c") && (width - height).abs() < 0.01 => {
+                feature::Geom::Circle(Circle {
+                    radius_m: width * 0.5,
+                })
+            }
             Some(TakShape::Ellipse {
                 width,
                 height,
@@ -206,9 +339,11 @@ impl TakCotParser {
                     points,
                 })
             }
-            _ if explicit_sidc.is_some() || Self::is_milsymbol(&event_type, contact, track) => {
+            _ if explicit_sidc.is_some() || Self::is_milsymbol(&event_type) => {
                 feature::Geom::Milsymbol(MilSymbol {
-                    sidc: explicit_sidc.unwrap_or_else(|| event_type.clone()),
+                    sidc: explicit_sidc
+                        .or_else(|| sidc_for_cot_type(&event_type))
+                        .unwrap_or(event_type),
                     text_fields: std::collections::HashMap::new(),
                     standard: 0,
                 })
@@ -217,30 +352,79 @@ impl TakCotParser {
         };
         let feature = Feature {
             uid: object_id,
-            style: None,
+            style: Self::style_from_xml(xml),
             pos: Some(point),
             geom: Some(geom),
         };
-        Ok(TakCotObject::Upsert(MapObjectInfo::feature(
+        let mut info = MapObjectInfo::feature(
             feature,
             timestamp,
-            format!("tak:{uid}"),
+            format!("tak:{sender_uid}"),
             Vec::new(),
             false,
             xml.len(),
-        )))
+        );
+        info.sender_callsign = sender_callsign;
+        Ok(TakCotObject::Upsert(info))
     }
 
-    fn is_pli(event_type: &str, contact: Option<&str>, track: Option<&str>) -> bool {
-        contact
-            .and_then(|tag| Self::attribute(tag, "callsign"))
-            .is_some()
-            || track.is_some()
-            || event_type.eq_ignore_ascii_case("pli")
+    fn is_pli(event_type: &str, xml: &str) -> bool {
+        event_type.eq_ignore_ascii_case("pli")
+            || (event_type.starts_with("a-")
+                && Self::start_tag(xml, "uid")
+                    .and_then(|tag| Self::attribute(tag, "Droid"))
+                    .is_some()
+                && Self::start_tag(xml, "precisionlocation").is_some()
+                && Self::start_tag(xml, "takv").is_some()
+                && Self::start_tag(xml, "archive").is_none()
+                && Self::start_tag(xml, "usericon").is_none())
     }
 
-    fn is_milsymbol(event_type: &str, contact: Option<&str>, track: Option<&str>) -> bool {
-        event_type.starts_with("a-") && contact.is_none() && track.is_none()
+    fn is_milsymbol(event_type: &str) -> bool {
+        event_type.starts_with("a-")
+    }
+
+    fn source_link(xml: &str) -> Option<&str> {
+        let mut offset = 0;
+        while let Some(relative) = xml[offset..].find("<link") {
+            let start = offset + relative;
+            let end = xml[start..].find('>')? + start + 1;
+            let tag = &xml[start..end];
+            let relation = Self::attribute(tag, "relation");
+            if Self::attribute(tag, "uid").is_some()
+                && Self::attribute(tag, "point").is_none()
+                && relation.as_deref() != Some("p-c")
+            {
+                return Some(tag);
+            }
+            offset = end;
+        }
+        None
+    }
+
+    fn style_from_xml(xml: &str) -> Option<Style> {
+        let stroke = Self::start_tag(xml, "strokeWeight")
+            .and_then(|tag| Self::attribute(tag, "value"))
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|value| value.is_finite() && *value > 0.0);
+        let rgba = Self::start_tag(xml, "strokeColor")
+            .and_then(|tag| Self::attribute(tag, "value"))
+            .and_then(|value| parse_cot_color(&value))
+            .or_else(|| {
+                Self::start_tag(xml, "color")
+                    .and_then(|tag| Self::attribute(tag, "argb"))
+                    .and_then(|value| parse_cot_color(&value))
+            });
+        let fill_rgba = Self::start_tag(xml, "fillColor")
+            .and_then(|tag| Self::attribute(tag, "value"))
+            .and_then(|value| parse_cot_color(&value));
+        (stroke.is_some() || rgba.is_some() || fill_rgba.is_some()).then_some(Style {
+            rgba,
+            stroke: stroke.unwrap_or_default(),
+            fill: fill_rgba.is_some(),
+            fill_rgba,
+            ..Default::default()
+        })
     }
 
     fn is_delete_event(event_type: &str) -> bool {
@@ -251,13 +435,24 @@ impl TakCotParser {
         event_type.eq_ignore_ascii_case("u-d-r") || event_type.ends_with("-d-r")
     }
 
-    fn parse_chat(xml: &str, event_uid: &str, timestamp: u64) -> Result<TakCotObject, TakCotError> {
+    fn parse_chat(
+        xml: &str,
+        event_uid: &str,
+        timestamp: u64,
+        contacts: &[crate::profile::TakServerContact],
+    ) -> Result<TakCotObject, TakCotError> {
         let chat_tag = Self::start_tag(xml, "__chat").ok_or(TakCotError::InvalidXml)?;
         let remarks_tag = Self::start_tag(xml, "remarks");
         let remarks = Self::tag_contents(xml, "remarks").unwrap_or_default();
-        let sender_uid = Self::start_tag(xml, "link")
-            .and_then(|tag| Self::attribute(tag, "uid"))
+        let chat_group = Self::start_tag(xml, "chatgrp");
+        let sender_uid = chat_group
+            .and_then(|tag| Self::attribute(tag, "uid0"))
             .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                Self::start_tag(xml, "link")
+                    .and_then(|tag| Self::attribute(tag, "uid"))
+                    .filter(|value| !value.trim().is_empty())
+            })
             .or_else(|| {
                 remarks_tag
                     .and_then(|tag| Self::attribute(tag, "source"))
@@ -278,20 +473,78 @@ impl TakCotParser {
             })
             .ok_or(TakCotError::MissingUid)?;
         let message_uid = Self::attribute(chat_tag, "messageId")
-            .or_else(|| Self::attribute(chat_tag, "id"))
             .filter(|value| !value.trim().is_empty())
             .unwrap_or_else(|| event_uid.to_owned());
-        let sender_callsign = Self::attribute(chat_tag, "senderCallsign")
+        let sender_callsign = contacts
+            .iter()
+            .find(|contact| contact.uid.eq_ignore_ascii_case(&sender_uid))
+            .map(|contact| contact.callsign.clone())
             .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                Self::attribute(chat_tag, "senderCallsign").filter(|value| !value.trim().is_empty())
+            })
             .unwrap_or_else(|| sender_uid.clone());
-        let recipient_uid = remarks_tag
+        let remarks_recipient_uid = remarks_tag
             .and_then(|tag| Self::attribute(tag, "to"))
             .filter(|value| !value.trim().is_empty());
-        let chatroom =
-            Self::attribute(chat_tag, "chatroom").filter(|value| !value.trim().is_empty());
-        let group_uid = Self::start_tag(xml, "chatgrp")
+        let raw_chatroom = Self::attribute(chat_tag, "chatroom")
+            .filter(|value| !value.trim().is_empty())
+            .or_else(|| {
+                chat_group
+                    .and_then(|tag| Self::attribute(tag, "uid1"))
+                    .filter(|value| !value.trim().is_empty())
+            });
+        let chat_group_recipient_uid = chat_group
             .and_then(|tag| Self::attribute(tag, "uid1"))
             .filter(|value| !value.trim().is_empty());
+        let recipient_uid = remarks_recipient_uid.or_else(|| {
+            chat_group_recipient_uid.filter(|recipient| {
+                let is_contact = contacts.iter().any(|contact| {
+                    contact.uid.eq_ignore_ascii_case(recipient)
+                        || contact.callsign.eq_ignore_ascii_case(recipient)
+                });
+                (is_contact || looks_like_tak_uid(recipient))
+                    && raw_chatroom
+                        .as_deref()
+                        .is_some_and(|room| !room.eq_ignore_ascii_case(recipient))
+            })
+        });
+        let chatroom = raw_chatroom.as_deref().map(normalize_tak_chatroom);
+        let recipient_is_contact = recipient_uid.as_ref().is_some_and(|recipient| {
+            contacts.iter().any(|contact| {
+                contact.uid.eq_ignore_ascii_case(recipient)
+                    || contact.callsign.eq_ignore_ascii_case(recipient)
+            })
+        });
+        let recipient_is_direct = recipient_uid.as_ref().is_some_and(|recipient| {
+            !is_tak_broadcast_chatroom(recipient)
+                && !recipient_is_contact
+                && (looks_like_tak_uid(recipient)
+                    || raw_chatroom
+                        .as_deref()
+                        .is_some_and(|room| !room.eq_ignore_ascii_case(recipient)))
+        });
+        let group_uid = if recipient_is_contact || recipient_is_direct {
+            None
+        } else if recipient_uid
+            .as_deref()
+            .is_some_and(is_tak_broadcast_chatroom)
+            || raw_chatroom
+                .as_deref()
+                .is_some_and(is_tak_broadcast_chatroom)
+        {
+            Some(TAK_BROADCAST_CHATROOM.to_owned())
+        } else if recipient_uid.is_none()
+            || raw_chatroom.as_deref().is_some_and(|room| {
+                recipient_uid
+                    .as_deref()
+                    .is_none_or(|recipient| room.eq_ignore_ascii_case(recipient))
+            })
+        {
+            raw_chatroom.clone()
+        } else {
+            None
+        };
         Ok(TakCotObject::Chat(TakCotChat {
             sender_uid,
             sender_callsign,
@@ -329,18 +582,18 @@ pub fn encode_remove(uid: &str) -> String {
 }
 
 pub fn encode_pli(pli: &Pli) -> Option<String> {
+    encode_pli_with_stale(pli, 40)
+}
+
+pub fn encode_pli_with_stale(pli: &Pli, stale_after_secs: u64) -> Option<String> {
     let point = pli.pos.as_ref()?;
     let timestamp = cot_timestamp(pli.ts);
-    let stale = cot_timestamp(pli.ts.saturating_add(40));
+    let stale = cot_timestamp(pli.ts.saturating_add(stale_after_secs.max(1)));
     let vehicle_model = pli
         .symbol_icon
         .as_deref()
         .and_then(VehicleModelIdentity::from_icon_identifier);
-    let event_type = if vehicle_model.is_some() {
-        "u-d-v-m"
-    } else {
-        "a-f-G-U-C"
-    };
+    let event_type = "a-f-G-U-C";
     let course_degrees = pli
         .course_degrees
         .filter(|course| course.is_finite())
@@ -350,6 +603,11 @@ pub fn encode_pli(pli: &Pli) -> Option<String> {
         .accuracy_m
         .filter(|accuracy| accuracy.is_finite() && *accuracy > 0.0)
         .unwrap_or(9_999_999.0);
+    let geopoint_source = match pli.provider.as_str() {
+        "Android GNSS" | "Linux GPSD" | "Serial GPS" | "NMEA UDP" => "GPS",
+        "Manual" => "USER",
+        _ => "CALCULATED",
+    };
     let speed = pli
         .speed_mps
         .filter(|speed| speed.is_finite() && *speed >= 0.0)
@@ -366,15 +624,100 @@ pub fn encode_pli(pli: &Pli) -> Option<String> {
         },
     );
     Some(format!(
-        "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='{}' type='{event_type}' time='{timestamp}' start='{timestamp}' stale='{stale}' how='m-g'><point lat='{:.7}' lon='{:.7}' hae='0' ce='{accuracy:.1}' le='{accuracy:.1}'/><detail><contact callsign='{}' endpoint='*:-1:stcp'/>{model_detail}<precisionlocation altsrc='{}'/><takv device='Felrax' platform='Felrax' os='Unknown' version='{}'/><uid Droid='{}'/></detail></event>",
+        "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='{}' type='{event_type}' time='{timestamp}' start='{timestamp}' stale='{stale}' how='m-g'><point lat='{:.7}' lon='{:.7}' hae='0' ce='{accuracy:.1}' le='9999999.0'/><detail><contact callsign='{}' endpoint='*:-1:stcp'/>{model_detail}<precisionlocation geopointsrc='{geopoint_source}' altsrc='???'/><takv device='Felrax' platform='Felrax' os='Unknown' version='{}'/><uid Droid='{}'/></detail></event>",
         xml_escape(&pli.uid),
         point.lat,
         point.lon,
         xml_escape(&pli.callsign),
-        xml_escape(&pli.provider),
         env!("CARGO_PKG_VERSION"),
         xml_escape(&pli.callsign),
     ))
+}
+
+pub fn encode_feature_with_sender(
+    feature: &Feature,
+    updated_at: u64,
+    sender_uid: &str,
+    _sender_callsign: &str,
+) -> Option<String> {
+    let mut cot = encode_feature(feature, updated_at)?;
+    let detail = format!(
+        "<creator uid='{}'/><link uid='{}' type='a-f-G-U-C' relation='p-p'/>",
+        xml_escape(sender_uid),
+        xml_escape(sender_uid),
+    );
+    if let Some(index) = cot.find("<detail>") {
+        let insert_at = index + "<detail>".len();
+        cot.insert_str(insert_at, &detail);
+    }
+    Some(cot)
+}
+
+pub fn add_group(cot: &str, group_name: &str) -> String {
+    let group_name = group_name.trim();
+    if group_name.is_empty() || cot.contains("<__group") {
+        return cot.to_owned();
+    }
+    let Some(index) = cot.find("<detail>") else {
+        return cot.to_owned();
+    };
+    let insert_at = index + "<detail>".len();
+    let group = format!(
+        "<__group name='{}' role='Team Member'/>",
+        xml_escape(group_name)
+    );
+    let mut result = cot.to_owned();
+    result.insert_str(insert_at, &group);
+    result
+}
+
+pub fn set_pli_identity(cot: &str, uid: &str, callsign: &str) -> String {
+    let mut result = if uid.trim().is_empty() {
+        cot.to_owned()
+    } else {
+        replace_element_attribute(cot, "event", "uid", uid)
+    };
+    result = replace_element_attribute(&result, "contact", "callsign", callsign);
+    replace_element_attribute(&result, "uid", "Droid", callsign)
+}
+
+pub fn set_feature_sender_uid(cot: &str, uid: &str) -> String {
+    if uid.trim().is_empty() {
+        return cot.to_owned();
+    }
+    let cot = replace_element_attribute(cot, "link", "uid", uid);
+    replace_element_attribute(&cot, "creator", "uid", uid)
+}
+
+fn replace_element_attribute(xml: &str, element: &str, attribute: &str, value: &str) -> String {
+    let Some(start) = xml.find(&format!("<{element} ")) else {
+        return xml.to_owned();
+    };
+    let Some(relative_end) = xml[start..].find('>') else {
+        return xml.to_owned();
+    };
+    let end = start + relative_end + 1;
+    let tag = &xml[start..end];
+    let Some(attribute_start) = tag.find(&format!("{attribute}=")) else {
+        return xml.to_owned();
+    };
+    let value_start = attribute_start + attribute.len() + 1;
+    let Some(quote) = tag[value_start..].chars().next() else {
+        return xml.to_owned();
+    };
+    if quote != '\'' && quote != '"' {
+        return xml.to_owned();
+    }
+    let content_start = value_start + quote.len_utf8();
+    let Some(relative_value_end) = tag[content_start..].find(quote) else {
+        return xml.to_owned();
+    };
+    let value_end = content_start + relative_value_end;
+    let mut result = String::with_capacity(xml.len() + value.len());
+    result.push_str(&xml[..start + content_start]);
+    result.push_str(&xml_escape(value));
+    result.push_str(&xml[start + value_end..]);
+    result
 }
 
 pub fn encode_feature(feature: &Feature, updated_at: u64) -> Option<String> {
@@ -384,21 +727,33 @@ pub fn encode_feature(feature: &Feature, updated_at: u64) -> Option<String> {
     let uid = xml_escape(&feature.uid);
     let mut detail = String::new();
     let event_type = match feature.geom.as_ref()? {
-        feature::Geom::Dot(_) => "u-d-p",
-        feature::Geom::Rectangle(rectangle) => {
+        feature::Geom::Dot(_) => {
+            let color = feature
+                .style
+                .as_ref()
+                .and_then(|style| style.rgba.as_ref().or(style.fill_rgba.as_ref()))
+                .map(rgba_to_argb)
+                .unwrap_or(-1);
             detail.push_str(&format!(
-                "<shape><rectangle width='{:.2}' height='{:.2}'/></shape>",
-                rectangle.width_m.abs(),
-                rectangle.height_m.abs(),
+                "<status readiness='true'/><archive/><color argb='{color}'/><usericon iconsetpath='COT_MAPPING_SPOTMAP/b-m-p-s-m/{color}'/>"
             ));
-            "u-d-r"
+            "b-m-p-s-m".to_owned()
+        }
+        feature::Geom::Rectangle(rectangle) => {
+            push_drawing_links(
+                &mut detail,
+                &rectangle_points(position, rectangle.width_m, rectangle.height_m)?,
+                true,
+            );
+            "u-d-f".to_owned()
         }
         feature::Geom::Circle(circle) => {
             detail.push_str(&format!(
-                "<shape><circle radius='{:.2}'/></shape>",
+                "<shape><ellipse major='{:.2}' minor='{:.2}' angle='360'/></shape>",
+                circle.radius_m.abs(),
                 circle.radius_m.abs(),
             ));
-            "u-d-c"
+            "u-d-c-c".to_owned()
         }
         feature::Geom::Drawing(drawing) => match drawing::Kind::try_from(drawing.kind).ok()? {
             drawing::Kind::Ellipse => {
@@ -416,7 +771,7 @@ pub fn encode_feature(feature: &Feature, updated_at: u64) -> Option<String> {
                     "<shape><ellipse major='{major:.2}' minor='{minor:.2}' angle='{:.2}'/></shape>",
                     drawing.rotation_degrees,
                 ));
-                "u-d-e"
+                "u-d-c-c".to_owned()
             }
             drawing::Kind::Shape | drawing::Kind::Freehand | drawing::Kind::Line => {
                 if drawing.points.len() < 2 {
@@ -434,34 +789,41 @@ pub fn encode_feature(feature: &Feature, updated_at: u64) -> Option<String> {
                 {
                     points.push(points[0]);
                 }
-                let links = points
+                let points = points
                     .into_iter()
-                    .map(|point| format!("<link point='{:.7},{:.7}'/>", point.lat, point.lon))
-                    .collect::<String>();
-                detail.push_str(&format!("<shape>{links}</shape>"));
-                "u-d-f"
+                    .map(|point| (*point).clone())
+                    .collect::<Vec<_>>();
+                push_drawing_links(&mut detail, &points, false);
+                "u-d-f".to_owned()
             }
             drawing::Kind::Unspecified => return None,
         },
         feature::Geom::Text(text) => {
             detail.push_str(&format!("<remarks>{}</remarks>", xml_escape(&text.value)));
-            "u-d-p"
+            "u-d-p".to_owned()
         }
         feature::Geom::Milsymbol(symbol) => {
-            detail.push_str(&format!("<__milsym sidc='{}'/>", xml_escape(&symbol.sidc)));
-            "u-d-p"
+            let sidc = xml_escape(&symbol.sidc);
+            let callsign = symbol
+                .text_fields
+                .get("unique_designation")
+                .map(String::as_str)
+                .filter(|value| !value.trim().is_empty())
+                .map(str::to_owned)
+                .unwrap_or_else(|| atak_marker_callsign(&feature.uid));
+            detail.push_str(&format!(
+                "<contact callsign='{}'/><__milsym id='{sidc}'/><__milicon id='{sidc}'/>",
+                xml_escape(&callsign)
+            ));
+            cot_type_for_sidc(&symbol.sidc)
         }
         feature::Geom::Milgraphic(graphic) => {
-            let links = graphic
-                .control_points
-                .iter()
-                .map(|point| format!("<link point='{:.7},{:.7}'/>", point.lat, point.lon))
-                .collect::<String>();
+            push_drawing_links(&mut detail, &graphic.control_points, false);
+            let sidc = xml_escape(&graphic.sidc);
             detail.push_str(&format!(
-                "<shape>{links}</shape><__milsym sidc='{}'/>",
-                xml_escape(&graphic.sidc)
+                "<__milsym sidc='{sidc}'/><__milicon id='{sidc}'/>"
             ));
-            "u-d-f"
+            "u-d-f".to_owned()
         }
         feature::Geom::PhosphorIcon(icon) => {
             if let Some(model) = VehicleModelIdentity::from_icon_identifier(&icon.name) {
@@ -477,25 +839,198 @@ pub fn encode_feature(feature: &Feature, updated_at: u64) -> Option<String> {
                     model.category.cot_value(),
                     model.course_degrees.unwrap_or_default(),
                 ));
-                "u-d-v-m"
+                "u-d-v-m".to_owned()
             } else {
-                if !icon.label.is_empty() {
-                    detail.push_str(&format!("<remarks>{}</remarks>", xml_escape(&icon.label)));
+                if !icon.label.trim().is_empty() {
+                    detail.push_str(&format!(
+                        "<contact callsign='{}'/>",
+                        xml_escape(&icon.label)
+                    ));
                 }
-                "u-d-p"
+                "u-d-p".to_owned()
             }
         }
         feature::Geom::Image(image) => {
             if !image.title.is_empty() {
-                detail.push_str(&format!("<remarks>{}</remarks>", xml_escape(&image.title)));
+                detail.push_str(&format!(
+                    "<contact callsign='{}'/><remarks>{}</remarks>",
+                    xml_escape(&image.title),
+                    xml_escape(&image.title)
+                ));
             }
-            "u-d-p"
+            "u-d-p".to_owned()
         }
     };
+    if matches!(
+        feature.geom.as_ref()?,
+        feature::Geom::Rectangle(_)
+            | feature::Geom::Circle(_)
+            | feature::Geom::Drawing(_)
+            | feature::Geom::Milgraphic(_)
+    ) {
+        push_drawing_style(&mut detail, feature.style.as_ref());
+    }
     Some(format!(
         "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='{uid}' type='{event_type}' time='{timestamp}' start='{timestamp}' stale='{stale}' how='m-g'><point lat='{:.7}' lon='{:.7}' hae='0' ce='9999999' le='9999999'/><detail>{detail}</detail></event>",
         position.lat, position.lon,
     ))
+}
+
+fn push_drawing_links(detail: &mut String, points: &[Point], closed: bool) {
+    for point in points {
+        detail.push_str(&format!(
+            "<link point='{:.7},{:.7}'/>",
+            point.lat, point.lon
+        ));
+    }
+    if closed && let Some(first) = points.first() {
+        detail.push_str(&format!(
+            "<link point='{:.7},{:.7}'/>",
+            first.lat, first.lon
+        ));
+    }
+}
+
+fn rectangle_points(position: Point, width_m: f64, height_m: f64) -> Option<Vec<Point>> {
+    let width = width_m.abs();
+    let height = height_m.abs();
+    if !width.is_finite() || width <= 0.0 || !height.is_finite() || height <= 0.0 {
+        return None;
+    }
+    let lat_delta = height * 0.5 / 111_320.0;
+    let lon_delta = width * 0.5 / (111_320.0 * position.lat.to_radians().cos().abs().max(0.000001));
+    Some(vec![
+        Point {
+            lat: position.lat - lat_delta,
+            lon: position.lon - lon_delta,
+        },
+        Point {
+            lat: position.lat - lat_delta,
+            lon: position.lon + lon_delta,
+        },
+        Point {
+            lat: position.lat + lat_delta,
+            lon: position.lon + lon_delta,
+        },
+        Point {
+            lat: position.lat + lat_delta,
+            lon: position.lon - lon_delta,
+        },
+    ])
+}
+
+fn push_drawing_style(detail: &mut String, style: Option<&crate::felrax_message::Style>) {
+    let stroke_width = style
+        .map(|style| style.stroke)
+        .filter(|stroke| stroke.is_finite() && *stroke > 0.0)
+        .unwrap_or(3.0);
+    let stroke_color = style
+        .and_then(|style| style.rgba.as_ref())
+        .map(rgba_to_argb)
+        .unwrap_or(-1);
+    detail.push_str(&format!(
+        "<strokeColor value='{stroke_color}'/><strokeWeight value='{stroke_width:.2}'/>"
+    ));
+    if let Some(fill_color) = style
+        .filter(|style| style.fill)
+        .and_then(|style| style.fill_rgba.as_ref().or(style.rgba.as_ref()))
+        .map(rgba_to_argb)
+    {
+        detail.push_str(&format!("<fillColor value='{fill_color}'/>"));
+    }
+    detail.push_str("<archive/><labels_on value='false'/>");
+}
+
+fn rgba_to_argb(rgba: &crate::felrax_message::Rgba) -> i32 {
+    ((rgba.a.min(255) << 24) | (rgba.r.min(255) << 16) | (rgba.g.min(255) << 8) | rgba.b.min(255))
+        as i32
+}
+
+fn atak_marker_callsign(uid: &str) -> String {
+    let hash = uid.bytes().fold(2_166_136_261_u32, |hash, byte| {
+        (hash ^ u32::from(byte)).wrapping_mul(16_777_619)
+    });
+    format!("R.6.{:06}", hash % 1_000_000)
+}
+
+fn cot_type_for_sidc(sidc: &str) -> String {
+    let bytes = sidc.as_bytes();
+    let is_numeric = bytes.len() >= 2 && bytes[0].is_ascii_digit() && bytes[1].is_ascii_digit();
+    let affiliation_code = if is_numeric {
+        bytes.get(3).copied().unwrap_or(b'0') as char
+    } else {
+        bytes.get(1).copied().unwrap_or(b'U') as char
+    };
+    let affiliation = match affiliation_code.to_ascii_uppercase() {
+        'F' | 'A' | 'D' | 'M' | '2' | '3' => 'f',
+        'H' | 'S' | 'J' | 'K' | '5' | '6' => {
+            if is_numeric && bytes.get(2) == Some(&b'1') {
+                'f'
+            } else {
+                'h'
+            }
+        }
+        'N' | 'L' | '4' => 'n',
+        _ => 'u',
+    };
+    let dimension = if is_numeric {
+        let symbol_set = sidc.get(4..6).unwrap_or_default();
+        match symbol_set {
+            "01" | "02" | "05" | "06" | "50" | "51" => 'A',
+            "00" | "30" | "15" | "52" | "53" => 'S',
+            "35" | "36" | "39" | "54" => 'U',
+            _ => 'G',
+        }
+    } else {
+        match bytes.get(2).copied().unwrap_or(b'G') as char {
+            'A' | 'P' => 'A',
+            'S' => 'S',
+            'U' => 'U',
+            _ => 'G',
+        }
+    };
+    format!("a-{affiliation}-{dimension}")
+}
+
+fn sidc_for_cot_type(event_type: &str) -> Option<String> {
+    let mut segments = event_type.split('-');
+    if segments.next()? != "a" {
+        return None;
+    }
+    let affiliation = match segments.next()?.to_ascii_lowercase().as_str() {
+        "f" => 'F',
+        "h" => 'H',
+        "n" => 'N',
+        "u" => 'U',
+        _ => return None,
+    };
+    let dimension = match segments.next()?.to_ascii_uppercase().as_str() {
+        "A" => 'A',
+        "G" | "D" => 'G',
+        "S" => 'S',
+        "U" => 'U',
+        "P" => 'P',
+        _ => return None,
+    };
+    Some(format!("S{affiliation}{dimension}P------*****"))
+}
+
+fn parse_cot_color(value: &str) -> Option<Rgba> {
+    let value = value.trim();
+    let argb = if let Some(hex) = value
+        .strip_prefix("0x")
+        .or_else(|| value.strip_prefix("0X"))
+    {
+        u32::from_str_radix(hex, 16).ok()?
+    } else {
+        value.parse::<i64>().ok()? as u32
+    };
+    Some(Rgba {
+        r: (argb >> 16) & 0xff,
+        g: (argb >> 8) & 0xff,
+        b: argb & 0xff,
+        a: argb >> 24,
+    })
 }
 
 pub fn encode_chat(
@@ -505,19 +1040,183 @@ pub fn encode_chat(
     message_uid: &str,
     text: &str,
 ) -> String {
-    let timestamp = cot_timestamp(time::now_ts().seconds.max(0) as u64);
+    encode_chat_to_room(
+        sender_uid,
+        sender_callsign,
+        recipient_uid,
+        recipient_uid,
+        message_uid,
+        text,
+    )
+}
+
+pub fn encode_chat_to_room(
+    sender_uid: &str,
+    sender_callsign: &str,
+    recipient_uid: &str,
+    chatroom: &str,
+    message_uid: &str,
+    text: &str,
+) -> String {
+    let now = time::now_ts().seconds.max(0) as u64;
+    let timestamp = cot_timestamp(now);
+    let stale = cot_timestamp(now.saturating_add(86_400));
     format!(
-        "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='GeoChat.{}.{}' type='b-t-f' time='{timestamp}' start='{timestamp}' stale='{timestamp}' how='h-g-i-g-o'><point lat='0' lon='0' hae='0' ce='9999999' le='9999999'/><detail><__chat id='{}' chatroom='All Chat Rooms' senderCallsign='{}' messageId='{}'/><link uid='{}' relation='p-p'/><remarks source='{}' to='{}'>{}</remarks></detail></event>",
+        "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='GeoChat.{}.{}.{}' type='b-t-f' time='{timestamp}' start='{timestamp}' stale='{stale}' how='h-g-i-g-o'><point lat='0' lon='0' hae='9999999' ce='9999999' le='9999999'/><detail><__chat parent='RootContactGroup' groupOwner='false' id='{}' chatroom='{}' senderCallsign='{}' messageId='{}'><chatgrp id='{}' uid0='{}' uid1='{}'/></__chat><link uid='{}' type='a-f-G-U-C' relation='p-p'/><remarks source='BAO.F.ATAK.{}' to='{}'>{}</remarks></detail></event>",
         xml_escape(sender_uid),
+        xml_escape(chatroom),
         xml_escape(message_uid),
-        xml_escape(message_uid),
+        xml_escape(chatroom),
+        xml_escape(chatroom),
         xml_escape(sender_callsign),
         xml_escape(message_uid),
-        xml_escape(recipient_uid),
+        xml_escape(chatroom),
+        xml_escape(sender_uid),
+        xml_escape(chatroom),
+        xml_escape(sender_uid),
         xml_escape(sender_uid),
         xml_escape(recipient_uid),
         xml_escape(text),
     )
+}
+
+pub const TAK_BROADCAST_CHATROOM: &str = "All Chat Rooms";
+const TAK_SERVER_GROUP_CHAT_PREFIX: &str = "takgroup:";
+const TAK_SERVER_CONTACT_CHAT_PREFIX: &str = "takcontact:";
+
+pub fn tak_server_group_chat_id(server_id: &str, room: &str) -> String {
+    format!("{TAK_SERVER_GROUP_CHAT_PREFIX}{server_id}:{room}")
+}
+
+pub fn parse_tak_server_group_chat_id(value: &str) -> Option<(&str, &str)> {
+    value
+        .strip_prefix(TAK_SERVER_GROUP_CHAT_PREFIX)?
+        .split_once(':')
+}
+
+pub fn tak_server_contact_chat_id(server_id: &str, recipient_uid: &str) -> String {
+    format!("{TAK_SERVER_CONTACT_CHAT_PREFIX}{server_id}:{recipient_uid}")
+}
+
+pub fn parse_tak_server_contact_chat_id(value: &str) -> Option<(&str, &str)> {
+    value
+        .strip_prefix(TAK_SERVER_CONTACT_CHAT_PREFIX)?
+        .split_once(':')
+}
+
+pub fn is_tak_broadcast_chatroom(value: &str) -> bool {
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "__anon" | "__anon__" | "all chat rooms" | "atak broadcast" | "broadcast"
+    )
+}
+
+pub fn normalize_tak_chatroom(value: &str) -> String {
+    let value = value.trim();
+    if is_tak_broadcast_chatroom(value) {
+        TAK_BROADCAST_CHATROOM.to_owned()
+    } else {
+        value.to_owned()
+    }
+}
+
+pub fn set_chatroom(cot: &str, chatroom: &str) -> String {
+    let chatroom = normalize_tak_chatroom(chatroom);
+    let cot = replace_element_attribute(cot, "__chat", "id", &chatroom);
+    let cot = replace_element_attribute(&cot, "__chat", "chatroom", &chatroom);
+    let cot = replace_element_attribute(&cot, "chatgrp", "id", &chatroom);
+    let cot = replace_element_attribute(&cot, "chatgrp", "uid1", &chatroom);
+    let cot = replace_element_attribute(&cot, "remarks", "to", &chatroom);
+    replace_chat_event_room(&cot, &chatroom)
+}
+
+pub fn set_chat_sender_identity(cot: &str, uid: &str, callsign: &str) -> String {
+    let mut cot = replace_element_attribute(cot, "__chat", "senderCallsign", callsign);
+    if uid.trim().is_empty() {
+        return cot;
+    }
+    cot = replace_element_attribute(&cot, "chatgrp", "uid0", uid);
+    cot = replace_element_attribute(&cot, "link", "uid", uid);
+    cot = replace_element_attribute(&cot, "remarks", "source", &format!("BAO.F.ATAK.{uid}"));
+    replace_chat_event_sender(&cot, uid)
+}
+
+pub fn set_chat_recipient_callsign(cot: &str, recipient_uid: &str, callsign: &str) -> String {
+    let recipient =
+        TakCotParser::start_tag(cot, "remarks").and_then(|tag| TakCotParser::attribute(tag, "to"));
+    if !recipient
+        .as_deref()
+        .is_some_and(|recipient| recipient.eq_ignore_ascii_case(recipient_uid))
+    {
+        return cot.to_owned();
+    }
+    replace_element_attribute(cot, "__chat", "chatroom", callsign)
+}
+
+fn replace_chat_event_sender(xml: &str, sender_uid: &str) -> String {
+    let Some(event) = TakCotParser::start_tag(xml, "event") else {
+        return xml.to_owned();
+    };
+    let Some(event_uid) = TakCotParser::attribute(event, "uid") else {
+        return xml.to_owned();
+    };
+    let Some(remainder) = event_uid.strip_prefix("GeoChat.").and_then(|value| {
+        value
+            .split_once('.')
+            .map(|(_, room_and_message)| room_and_message)
+    }) else {
+        return xml.to_owned();
+    };
+    replace_element_attribute(
+        xml,
+        "event",
+        "uid",
+        &format!("GeoChat.{sender_uid}.{remainder}"),
+    )
+}
+
+fn replace_chat_event_room(xml: &str, chatroom: &str) -> String {
+    let Some(event) = TakCotParser::start_tag(xml, "event") else {
+        return xml.to_owned();
+    };
+    let Some(event_uid) = TakCotParser::attribute(event, "uid") else {
+        return xml.to_owned();
+    };
+    let Some((sender, room_and_message)) = event_uid
+        .strip_prefix("GeoChat.")
+        .and_then(|value| value.split_once('.'))
+    else {
+        return xml.to_owned();
+    };
+    let Some((_, message_uid)) = room_and_message.rsplit_once('.') else {
+        return xml.to_owned();
+    };
+    replace_element_attribute(
+        xml,
+        "event",
+        "uid",
+        &format!("GeoChat.{sender}.{chatroom}.{message_uid}"),
+    )
+}
+
+fn looks_like_tak_uid(value: &str) -> bool {
+    let value = value.strip_prefix("tak:").unwrap_or(value);
+    if ["ANDROID-", "ATAK-", "WinTAK-", "iTAK-"]
+        .iter()
+        .any(|prefix| value.starts_with(prefix))
+    {
+        return true;
+    }
+    let mut parts = value.split('.');
+    parts.next().is_some_and(|first| first.len() <= 4)
+        && parts.next().is_some()
+        && parts.next().is_some()
+        && parts.all(|part| {
+            !part.is_empty()
+                && part
+                    .chars()
+                    .all(|character| character.is_ascii_alphanumeric() || character == '-')
+        })
 }
 
 fn feature_position(feature: &Feature) -> Option<Point> {

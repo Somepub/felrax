@@ -6,7 +6,7 @@ use felrax_core::{
     network::{bus::NetworkBus, protocol_worker::GroupMessageWorker},
     platform::gps::LastKnownLocationStore,
     profile::{TakServer, TakServerConnectionState, TakServerProtocol, load_profile_store},
-    tak::TakServerManager,
+    tak::{TakOutboundMessage, TakServerManager},
 };
 use galileo::MapBuilder;
 use reqwest::{Certificate, Client, Identity};
@@ -349,6 +349,7 @@ fn create_device(
         enabled: true,
         send_to_tak: true,
         receive_from_tak: true,
+        tak_broadcast_chat_enabled: true,
         certificate_package: None,
         certificate_package_name: None,
         verify_name: Some(config.server.tls_server_name.clone()),
@@ -515,7 +516,12 @@ async fn announce_felrax_devices(
         device
             .manager
             .outbound_sender()
-            .send(cot)
+            .send(TakOutboundMessage {
+                cot,
+                server_ids: Some(vec![device.server_id.clone()]),
+                group_name: Some(group.to_owned()),
+                all_active_groups: false,
+            })
             .with_context(|| format!("send presence marker for {}", device.name))?;
     }
     let deadline = Instant::now() + timeout;
@@ -684,7 +690,12 @@ async fn run_felrax_egress_case(
     devices[sender_index]
         .manager
         .outbound_sender()
-        .send(cot)
+        .send(TakOutboundMessage {
+            cot,
+            server_ids: Some(vec![devices[sender_index].server_id.clone()]),
+            group_name: Some(group.to_owned()),
+            all_active_groups: false,
+        })
         .context("queue CoT from Felrax for TAK Server")?;
     let required = BTreeSet::from([devices[receiver_index].name.clone()]);
     let allowed = BTreeSet::from([

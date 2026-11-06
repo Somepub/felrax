@@ -131,8 +131,9 @@ pub struct MapController {
     local_restore_watermarks: Vec<(GroupId, String, u64)>,
     pending_feature_removals: BTreeMap<GroupId, BTreeSet<String>>,
     feature_forwarder: Option<crossbeam_channel::Sender<FeatureInput>>,
-    tak_forwarder: Option<crossbeam_channel::Sender<String>>,
-    last_tak_pli_broadcast_at: Option<u64>,
+    tak_forwarder: Option<crossbeam_channel::Sender<crate::tak::TakOutboundMessage>>,
+    connected_tak_servers: BTreeSet<String>,
+    last_tak_pli_broadcast_at: BTreeMap<String, u64>,
 }
 
 impl MapController {
@@ -217,7 +218,8 @@ impl MapController {
             pending_feature_removals: BTreeMap::new(),
             feature_forwarder: None,
             tak_forwarder: None,
-            last_tak_pli_broadcast_at: None,
+            connected_tak_servers: BTreeSet::new(),
+            last_tak_pli_broadcast_at: BTreeMap::new(),
         }
     }
 
@@ -233,7 +235,10 @@ impl MapController {
         self.feature_forwarder = Some(forwarder);
     }
 
-    pub fn set_tak_forwarder(&mut self, forwarder: crossbeam_channel::Sender<String>) {
+    pub fn set_tak_forwarder(
+        &mut self,
+        forwarder: crossbeam_channel::Sender<crate::tak::TakOutboundMessage>,
+    ) {
         self.tak_forwarder = Some(forwarder);
     }
 

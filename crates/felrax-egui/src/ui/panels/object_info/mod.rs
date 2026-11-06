@@ -77,7 +77,7 @@ impl ObjectInfoPanel {
             return;
         };
 
-        let (group_names, own_uid, own_callsign, coordinate_format) = {
+        let (group_names, own_uid, own_callsign, coordinate_format, tak_servers) = {
             let profile = runtime.profile();
             let profile = profile.read();
             (
@@ -90,6 +90,7 @@ impl ObjectInfoPanel {
                 profile.identity.uid.clone(),
                 profile.identity.callsign.clone(),
                 profile.settings.coordinate_format,
+                profile.settings.tak_servers.clone(),
             )
         };
         let (info, sender_callsign) = {
@@ -102,6 +103,49 @@ impl ObjectInfoPanel {
                 .map(|info| resolve_sender_callsign(info, &objects, &own_uid, &own_callsign));
             (info, sender_callsign)
         };
+        let tak_delivery = info
+            .as_ref()
+            .map(|info| match &info.payload {
+                MapObjectPayload::SelfMarker(_) => tak_servers
+                    .iter()
+                    .filter(|server| server.enabled && server.send_to_tak)
+                    .flat_map(|server| {
+                        runtime
+                            .tak_server_group_status(&server.id)
+                            .into_iter()
+                            .flat_map(|status| status.groups.into_iter())
+                            .filter(|group| group.outbound && group.active_outbound)
+                            .map(|group| format!("{} · {}", server.name, group.name))
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>(),
+                MapObjectPayload::Feature(_) => {
+                    let mut destinations = info
+                        .tak_destinations
+                        .iter()
+                        .map(|destination| {
+                            let server_name = tak_servers
+                                .iter()
+                                .find(|server| server.id == destination.server_id)
+                                .map(|server| server.name.as_str())
+                                .unwrap_or(&destination.server_id);
+                            format!("{server_name} · {}", destination.group_name)
+                        })
+                        .collect::<Vec<_>>();
+                    if destinations.is_empty() {
+                        destinations.extend(info.tak_server_ids.iter().map(|server_id| {
+                            tak_servers
+                                .iter()
+                                .find(|server| &server.id == server_id)
+                                .map(|server| server.name.clone())
+                                .unwrap_or_else(|| server_id.clone())
+                        }));
+                    }
+                    destinations
+                }
+                MapObjectPayload::Pli(_) => Vec::new(),
+            })
+            .unwrap_or_default();
 
         let subtitle = info
             .as_ref()
@@ -140,6 +184,7 @@ impl ObjectInfoPanel {
                         info,
                         sender_callsign.as_deref().unwrap_or("Unknown sender"),
                         &group_names,
+                        &tak_delivery,
                         theme,
                         coordinate_format,
                     );

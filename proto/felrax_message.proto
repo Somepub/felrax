@@ -120,11 +120,19 @@ message LocalMapObject {
   uint64 encoded_size = 7;
   string owner_plugin_id = 8;
   bool plugin_persistent = 9;
+  repeated string tak_server_id = 12;
+  string sender_callsign = 13;
+  repeated TakDeliveryDestination tak_destination = 14;
 
   oneof payload {
     Feature feature = 10;
     Pli pli = 11;
   }
+}
+
+message TakDeliveryDestination {
+  string server_id = 1;
+  string group_name = 2;
 }
 
 message LocalMapBatch {

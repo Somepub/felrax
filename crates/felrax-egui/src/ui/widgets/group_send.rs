@@ -5,30 +5,33 @@ use crate::ui::{
     },
     state::UiStateHandle,
 };
+use crate::ui_runtime::UiRuntime;
 use eframe::egui::{
-    Align, Align2, Area, Color32, Frame, Id, Layout, Margin, Order, RichText, Sense, Stroke,
-    StrokeKind, Ui, vec2,
+    Align, Align2, Area, Color32, Frame, Id, Layout, Order, RichText, Sense, Stroke, StrokeKind,
+    Ui, vec2,
 };
 use felrax_core::ui_profile;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::{Feature, feature::Geom},
     group::{Group, GroupId},
-    map::{FeatureInput, MapStateHandle},
+    map::{FeatureInput, MapStateHandle, TakDeliveryDestination},
     profile::ProfileStoreHandle,
 };
 use std::collections::HashSet;
 
 pub struct GroupSendWidget {
     current: Option<Feature>,
-    selected: HashSet<GroupId>,
+    selected_groups: HashSet<GroupId>,
+    selected_tak_destinations: HashSet<TakDeliveryDestination>,
 }
 
 impl Default for GroupSendWidget {
     fn default() -> Self {
         Self {
             current: None,
-            selected: HashSet::new(),
+            selected_groups: HashSet::new(),
+            selected_tak_destinations: HashSet::new(),
         }
     }
 }
@@ -41,20 +44,12 @@ impl GroupSendWidget {
         profile_store: &ProfileStoreHandle,
         menu_state: &UiStateHandle,
         dispatcher: &DispatcherHandle,
+        runtime: &UiRuntime,
     ) {
         if self.current.is_none() {
             self.current = map_state.read().pending_feature_shares.write().pop_front();
-            self.selected.clear();
-            if self.current.is_some()
-                && let Some(group_id) = profile_store
-                    .profile()
-                    .read()
-                    .groups
-                    .auto_send_group()
-                    .map(|group| group.id)
-            {
-                self.selected.insert(group_id);
-            }
+            self.selected_groups.clear();
+            self.selected_tak_destinations.clear();
         }
         let Some(feature) = self.current.as_ref() else {
             return;
@@ -69,19 +64,45 @@ impl GroupSendWidget {
             return;
         }
 
-        let (groups, tak_server_count) = {
+        let (groups, tak_servers) = {
             let profile = profile_store.profile();
             let profile = profile.read();
             let mut groups = profile.groups.entries.values().cloned().collect::<Vec<_>>();
             groups.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
-            let tak_server_count = profile
+            let mut tak_servers = profile
                 .settings
                 .tak_servers
                 .iter()
-                .filter(|server| server.enabled && server.send_to_tak)
-                .count();
-            (groups, tak_server_count)
+                .filter(|server| server.enabled)
+                .cloned()
+                .collect::<Vec<_>>();
+            tak_servers.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            (groups, tak_servers)
         };
+        let tak_destinations = tak_servers
+            .iter()
+            .flat_map(|server| {
+                runtime
+                    .tak_server_group_status(&server.id)
+                    .into_iter()
+                    .flat_map(|status| status.groups.into_iter())
+                    .filter(|group| {
+                        group.outbound
+                            && group.active_outbound
+                            && !felrax_core::tak::is_tak_broadcast_chatroom(&group.name)
+                    })
+                    .map(|group| {
+                        (
+                            TakDeliveryDestination {
+                                server_id: server.id.clone(),
+                                group_name: group.name,
+                            },
+                            server.name.clone(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
         let sent_groups = {
             let state = map_state.read();
             state
@@ -94,14 +115,14 @@ impl GroupSendWidget {
         let object_label = feature_label(feature);
         let uid = feature.uid.clone();
         let mut close = false;
-        let mut send = None;
+        let mut send: Option<(Vec<GroupId>, Vec<TakDeliveryDestination>)> = None;
         let mut open_groups = false;
 
         Area::new(Id::new("group_send_popup"))
             .order(Order::Tooltip)
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ui.ctx(), |ui| {
-                ui.set_width(320.0_f32.min(screen.width() - 24.0));
+                ui.set_width(360.0_f32.min((screen.width() - 24.0).max(240.0)));
                 Frame::new()
                     .fill(theme.card)
                     .stroke(Stroke::new(SW, theme.border))
@@ -113,24 +134,24 @@ impl GroupSendWidget {
                             ui.separator();
                             ui.add_space(S6);
 
-                            if groups.is_empty() {
+                            if groups.is_empty() && tak_destinations.is_empty() {
                                 ui.vertical_centered(|ui| {
                                     ui.add_space(S16);
                                     ComponentIcons::paint(
                                         ui,
                                         ui.cursor().min + vec2(ui.available_width() * 0.5, 16.0),
-                                        UiIcon::Users,
+                                        UiIcon::Send,
                                         theme.text_muted,
                                         28.0,
                                     );
                                     ui.add_space(38.0);
                                     ui.label(
-                                        RichText::new("No secure groups yet")
+                                        RichText::new("No active send destinations")
                                             .size(FM)
                                             .color(theme.text),
                                     );
                                     ui.label(
-                                        RichText::new("Create a group before sending this object.")
+                                        RichText::new("Add a Felrax group or enable an outbound TAK channel.")
                                             .size(FS)
                                             .color(theme.text_muted),
                                     );
@@ -165,33 +186,6 @@ impl GroupSendWidget {
                                     ui.add_space(S12);
                                 });
                             } else {
-                                if tak_server_count > 0 {
-                                    Frame::new()
-                                        .fill(theme.primary_soft)
-                                        .stroke(Stroke::new(SW, theme.border_active))
-                                        .corner_radius(R8)
-                                        .inner_margin(Margin::same(9))
-                                        .show(ui, |ui| {
-                                            let server_word = if tak_server_count == 1 {
-                                                "server"
-                                            } else {
-                                                "servers"
-                                            };
-                                            ui.label(
-                                                RichText::new(format!(
-                                                    "Sending to a Felrax group also forwards this object to {tak_server_count} TAK {server_word} with Send to server enabled."
-                                                ))
-                                                .size(FS)
-                                                .color(theme.text),
-                                            );
-                                            ui.label(
-                                                RichText::new("Turn off Send to server on the TAK server card to prevent that.")
-                                                    .size(F9)
-                                                    .color(theme.text_muted),
-                                            );
-                                        });
-                                    ui.add_space(S8);
-                                }
                                 let group_list_max_h = if ui_profile::compact_ui() {
                                     (screen.height() * 0.34).clamp(132.0, 280.0)
                                 } else {
@@ -199,28 +193,59 @@ impl GroupSendWidget {
                                 };
 
                                 eframe::egui::ScrollArea::vertical()
-                                    .id_salt("group_send_groups")
+                                    .id_salt("group_send_destinations")
                                     .max_height(group_list_max_h)
                                     .auto_shrink([false, true])
                                     .show(ui, |ui| {
-                                        for group in &groups {
-                                            let disabled_reason = group_disabled_reason(
-                                                group,
-                                                sent_groups.contains(&group.id),
-                                            );
-                                            let can_send = disabled_reason.is_none();
-                                            let active = self.selected.contains(&group.id);
-                                            let response = group_row(
-                                                ui,
-                                                theme,
-                                                group,
-                                                active,
-                                                disabled_reason,
-                                            );
-                                            if can_send && response.clicked() {
-                                                if !self.selected.insert(group.id) {
-                                                    self.selected.remove(&group.id);
+                                        if !groups.is_empty() {
+                                            destination_heading(ui, theme, "Felrax groups");
+                                            for group in &groups {
+                                                let disabled_reason = group_disabled_reason(
+                                                    group,
+                                                    sent_groups.contains(&group.id),
+                                                );
+                                                let can_send = disabled_reason.is_none();
+                                                let active = self.selected_groups.contains(&group.id);
+                                                let response = group_row(
+                                                    ui,
+                                                    theme,
+                                                    group,
+                                                    active,
+                                                    disabled_reason,
+                                                );
+                                                if can_send && response.clicked() {
+                                                    if !self.selected_groups.insert(group.id) {
+                                                        self.selected_groups.remove(&group.id);
+                                                    }
                                                 }
+                                            }
+                                        }
+                                        if !tak_servers.is_empty() {
+                                            if !groups.is_empty() {
+                                                ui.add_space(S8);
+                                            }
+                                            destination_heading(ui, theme, "TAK server channels");
+                                            for (destination, server_name) in &tak_destinations {
+                                                let active = self.selected_tak_destinations.contains(destination);
+                                                let response = tak_destination_row(
+                                                    ui,
+                                                    theme,
+                                                    destination,
+                                                    server_name,
+                                                    active,
+                                                );
+                                                if response.clicked() {
+                                                    if !self.selected_tak_destinations.insert(destination.clone()) {
+                                                        self.selected_tak_destinations.remove(destination);
+                                                    }
+                                                }
+                                            }
+                                            if tak_destinations.is_empty() {
+                                                ui.label(
+                                                    RichText::new("No active outbound channels. Enable OUT on a TAK server card.")
+                                                        .size(F9)
+                                                        .color(theme.text_muted),
+                                                );
                                             }
                                         }
                                     });
@@ -228,12 +253,69 @@ impl GroupSendWidget {
                                 ui.add_space(S8);
                                 ui.separator();
                                 ui.add_space(S10);
-                                let selected_count = self.selected.len();
+                                let selected_groups = self
+                                    .selected_groups
+                                    .iter()
+                                    .filter(|id| {
+                                        groups.iter().any(|group| {
+                                            group.id == **id
+                                                && group_disabled_reason(
+                                                    group,
+                                                    sent_groups.contains(id),
+                                                )
+                                                .is_none()
+                                        })
+                                    })
+                                    .copied()
+                                    .collect::<Vec<_>>();
+                                let selected_destinations = self
+                                    .selected_tak_destinations
+                                    .iter()
+                                    .filter(|destination| tak_destinations.iter().any(|(candidate, _)| candidate == *destination))
+                                    .cloned()
+                                    .collect::<Vec<_>>();
+                                let selected_count = selected_groups.len() + selected_destinations.len();
+                                let can_send_all = !tak_destinations.is_empty()
+                                    || groups.iter().any(|group| {
+                                        group_disabled_reason(
+                                            group,
+                                            sent_groups.contains(&group.id),
+                                        )
+                                        .is_none()
+                                    });
+                                if action_button(
+                                    ui,
+                                    theme,
+                                    "Send to all groups",
+                                    UiIcon::Users,
+                                    can_send_all,
+                                    false,
+                                )
+                                .clicked()
+                                {
+                                    let all_groups = groups
+                                        .iter()
+                                        .filter(|group| {
+                                            group_disabled_reason(
+                                                group,
+                                                sent_groups.contains(&group.id),
+                                            )
+                                            .is_none()
+                                        })
+                                        .map(|group| group.id)
+                                        .collect();
+                                    let all_destinations = tak_destinations
+                                        .iter()
+                                        .map(|(destination, _)| destination.clone())
+                                        .collect();
+                                    send = Some((all_groups, all_destinations));
+                                }
+                                ui.add_space(S8);
                                 let selected_label = if selected_count == 0 {
-                                    "Select a group".to_owned()
+                                    "Choose destinations".to_owned()
                                 } else {
                                     format!(
-                                        "Send to {selected_count} group{}",
+                                        "Send to {selected_count} destination{}",
                                         if selected_count == 1 { "" } else { "s" }
                                     )
                                 };
@@ -247,31 +329,7 @@ impl GroupSendWidget {
                                 )
                                 .clicked()
                                 {
-                                    send = Some(self.selected.iter().copied().collect::<Vec<_>>());
-                                }
-                                let all = groups
-                                    .iter()
-                                    .filter(|group| {
-                                        group_disabled_reason(
-                                            group,
-                                            sent_groups.contains(&group.id),
-                                        )
-                                        .is_none()
-                                    })
-                                    .map(|group| group.id)
-                                    .collect::<Vec<_>>();
-                                ui.add_space(S8);
-                                if action_button(
-                                    ui,
-                                    theme,
-                                    "Send to all groups",
-                                    UiIcon::Send,
-                                    !all.is_empty(),
-                                    false,
-                                )
-                                .clicked()
-                                {
-                                    send = Some(all);
+                                    send = Some((selected_groups, selected_destinations));
                                 }
                                 ui.add_space(S8);
                                 if action_button(
@@ -296,12 +354,20 @@ impl GroupSendWidget {
         if open_groups {
             menu_state.write().show_groups = true;
         }
-        if let Some(groups) = send {
-            dispatcher.dispatch_feature(FeatureInput::Share {
-                uid,
-                groups,
-                publication: None,
-            });
+        if let Some((groups, tak_destinations)) = send {
+            if !groups.is_empty() {
+                dispatcher.dispatch_feature(FeatureInput::Share {
+                    uid: uid.clone(),
+                    groups,
+                    publication: None,
+                });
+            }
+            if !tak_destinations.is_empty() {
+                dispatcher.dispatch_feature(FeatureInput::SendToTak {
+                    uid,
+                    destinations: tak_destinations,
+                });
+            }
             close = true;
         }
         if close {
@@ -311,7 +377,8 @@ impl GroupSendWidget {
 
     fn close(&mut self) {
         self.current = None;
-        self.selected.clear();
+        self.selected_groups.clear();
+        self.selected_tak_destinations.clear();
     }
 }
 
@@ -319,6 +386,40 @@ fn group_row(
     ui: &mut Ui,
     theme: UiTheme,
     group: &Group,
+    active: bool,
+    disabled_reason: Option<&'static str>,
+) -> eframe::egui::Response {
+    let id = ui.id().with(("group_send_name", group.id));
+    destination_row(ui, theme, id, &group.name, active, disabled_reason)
+}
+
+fn tak_destination_row(
+    ui: &mut Ui,
+    theme: UiTheme,
+    destination: &TakDeliveryDestination,
+    server_name: &str,
+    active: bool,
+) -> eframe::egui::Response {
+    let id = ui.id().with((
+        "group_send_destination",
+        &destination.server_id,
+        &destination.group_name,
+    ));
+    destination_row(
+        ui,
+        theme,
+        id,
+        &format!("{server_name} · {}", destination.group_name),
+        active,
+        None,
+    )
+}
+
+fn destination_row(
+    ui: &mut Ui,
+    theme: UiTheme,
+    id: Id,
+    name: &str,
     active: bool,
     disabled_reason: Option<&'static str>,
 ) -> eframe::egui::Response {
@@ -357,7 +458,7 @@ fn group_row(
         check_rect,
         R4,
         Stroke::new(
-            1.5,
+            1.5_f32,
             if active {
                 theme.primary
             } else if !can_send {
@@ -387,10 +488,8 @@ fn group_row(
         rect.left_top() + vec2(40.0, 0.0),
         rect.right_bottom() - vec2(12.0, 0.0),
     );
-    let display_name = felrax_core::text::ellipsize(
-        &group.name,
-        ((name_rect.width() / 7.5).floor() as usize).max(2),
-    );
+    let display_name =
+        felrax_core::text::ellipsize(name, ((name_rect.width() / 7.5).floor() as usize).max(2));
     ui.painter().with_clip_rect(name_rect).text(
         rect.left_center() + vec2(40.0, 0.0),
         Align2::LEFT_CENTER,
@@ -398,18 +497,24 @@ fn group_row(
         eframe::egui::FontId::proportional(FM),
         content_color,
     );
-    ComponentDisplay::hover_or_tap_tooltip(
-        ui,
-        &response,
-        ui.id().with(("group_send_name", group.id)),
-        &group.name,
-    );
+    ComponentDisplay::hover_or_tap_tooltip(ui, &response, id, name);
 
     if can_send {
         response
     } else {
         response.on_hover_text(disabled_reason.unwrap_or("This group is unavailable"))
     }
+}
+
+fn destination_heading(ui: &mut Ui, theme: UiTheme, label: &str) {
+    ui.add_space(S6);
+    ui.label(
+        RichText::new(label)
+            .size(FS)
+            .strong()
+            .color(theme.text_muted),
+    );
+    ui.add_space(S4);
 }
 
 fn group_disabled_reason(group: &Group, already_sent: bool) -> Option<&'static str> {
@@ -465,7 +570,7 @@ fn header(ui: &mut Ui, theme: UiTheme, object_label: &str, close: &mut bool) {
                 |ui| {
                     ui.add_space(1.0);
                     ui.label(
-                        RichText::new("Send to group")
+                        RichText::new("Send map object")
                             .size(FM)
                             .strong()
                             .color(theme.text),

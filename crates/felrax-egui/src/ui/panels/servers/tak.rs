@@ -11,7 +11,6 @@ use eframe::egui::{
     Align, Frame, Id, Layout, Margin, RichText, Sense, Stroke, StrokeKind, Ui, vec2,
 };
 use felrax_core::{
-    map::ChatInput,
     platform::try_get_platform_context,
     profile::{ProfileStoreHandle, TakServer, TakServerProtocol, TakServerStatus},
 };
@@ -324,6 +323,7 @@ impl PluginsPanel {
                         enabled: true,
                         send_to_tak: true,
                         receive_from_tak: true,
+                        tak_broadcast_chat_enabled: true,
                         certificate_package: None,
                         certificate_package_name: self.tak_server_certificate_package_name.clone(),
                         verify_name: (!self.tak_server_verify_name.trim().is_empty())
@@ -923,95 +923,6 @@ fn show_tak_server_details(
             RichText::new(format!("CoT activity: {received} · {sent}"))
                 .size(F8)
                 .color(theme.text_muted),
-        );
-    }
-
-    if !status.groups.checked {
-        ui.label(
-            RichText::new("Server channels: loading…")
-                .size(F9)
-                .color(theme.text_muted),
-        );
-    } else if let Some(error) = &status.groups.error {
-        ui.label(
-            RichText::new(format!("Server channels unavailable: {error}"))
-                .size(F8)
-                .color(theme.danger),
-        );
-    }
-    if !status.groups.groups.is_empty() {
-        let mut groups = status.groups.groups.clone();
-        let mut changed = false;
-        ui.collapsing(
-            RichText::new(format!("Server channels ({})", groups.len()))
-                .size(F8)
-                .color(theme.text_muted),
-            |ui| {
-                for group in &mut groups {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(&group.name).size(F8));
-                        if group.inbound {
-                            let mut active = group.active_inbound;
-                            if ui.checkbox(&mut active, "IN").changed() {
-                                group.active_inbound = active;
-                                changed = true;
-                            }
-                        }
-                        if group.outbound {
-                            let mut active = group.active_outbound;
-                            if ui.checkbox(&mut active, "OUT").changed() {
-                                group.active_outbound = active;
-                                changed = true;
-                            }
-                        }
-                    });
-                    group.active = group.active_inbound || group.active_outbound;
-                }
-            },
-        );
-        if changed {
-            if runtime.set_tak_server_groups(&server.id, groups) {
-                log::info!(
-                    "TAK channel subscription update queued server={}",
-                    server.id
-                );
-            }
-        }
-    }
-
-    if status.contacts_checked {
-        ui.collapsing(
-            RichText::new(format!("TAK contacts ({})", status.contacts.len()))
-                .size(F8)
-                .color(theme.text_muted),
-            |ui| {
-                for contact in &status.contacts {
-                    ui.horizontal(|ui| {
-                        ui.label(RichText::new(&contact.callsign).size(F8));
-                        if let Some(platform) = &contact.platform {
-                            ui.label(RichText::new(platform).size(F8).color(theme.text_muted));
-                        }
-                        if ui.small_button("Chat").clicked() {
-                            let _ = runtime.dispatcher().dispatch_chat(ChatInput::Open {
-                                uid: contact.uid.clone(),
-                            });
-                        }
-                    });
-                }
-            },
-        );
-    } else {
-        ui.label(
-            RichText::new("TAK contacts: loading…")
-                .size(F9)
-                .color(theme.text_muted),
-        );
-    }
-    if let Some(error) = &status.contacts_error {
-        ui.label(
-            RichText::new(format!("Contacts refresh failed: {error}"))
-                .size(F8)
-                .color(theme.danger),
         );
     }
 

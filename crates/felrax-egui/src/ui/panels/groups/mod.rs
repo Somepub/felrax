@@ -7,7 +7,7 @@ mod members;
 
 use crate::ui::{
     components::{
-        BulkAction, ButtonContent, ButtonVariant, ComponentButtons, ComponentDisplay,
+        BulkAction, ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentDisplay,
         ComponentIcons, ComponentInputs, ComponentLayout, ComponentPanelControls,
         EmptyStateContent, PanelControlItem, PanelShell, TextInputSpec, UiIcon, UiTheme,
     },
@@ -18,8 +18,8 @@ use crate::ui::{
 use chat::*;
 use controls::*;
 use eframe::egui::{
-    Align2, Color32, FontId, Frame, Id, Key, Margin, Modifiers, Rect, RichText, Sense, Stroke,
-    StrokeKind, Ui, pos2, vec2,
+    Align, Align2, Color32, FontId, Frame, Id, Key, Layout, Margin, Modifiers, Rect, RichText,
+    Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use felrax_core::felrax_discovery::{GroupEvent, GroupEventType};
 use felrax_core::group::{
@@ -29,7 +29,7 @@ use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{Groups, LocalProfile, ProfileStoreHandle, TakServer};
 use felrax_core::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
-    map::MapStateHandle,
+    map::{ChatInput, MapStateHandle},
 };
 use members::*;
 use std::{cell::Cell, collections::BTreeSet};
@@ -142,9 +142,14 @@ impl GroupsPanel {
         let mut tak_virtual_group_count = 0;
         let mut tak_group_lookups_pending = 0;
         for server in tak_servers.iter().filter(|server| server.enabled) {
+            tak_virtual_group_count += 1;
             if let Some(status) = runtime.tak_server_group_status(&server.id) {
                 if status.checked {
-                    tak_virtual_group_count += status.groups.len();
+                    tak_virtual_group_count += status
+                        .groups
+                        .iter()
+                        .filter(|group| !felrax_core::tak::is_tak_broadcast_chatroom(&group.name))
+                        .count();
                 } else {
                     tak_group_lookups_pending += 1;
                 }
@@ -160,11 +165,11 @@ impl GroupsPanel {
             secure_groups
         } else if tak_group_lookups_pending > 0 {
             format!(
-                "{secure_groups} · {tak_virtual_group_count} TAK virtual · checking {}",
+                "{secure_groups} · {tak_virtual_group_count} ATAK groups · checking {}",
                 tak_group_lookups_pending
             )
         } else {
-            format!("{secure_groups} · {tak_virtual_group_count} TAK virtual")
+            format!("{secure_groups} · {tak_virtual_group_count} ATAK groups")
         };
 
         let tab = Cell::new(self.tab);
@@ -217,7 +222,14 @@ impl GroupsPanel {
                         self.delete_mode = false;
                         self.selected_for_delete.clear();
                     }
-                    self.show_body(ui, theme, toasts, runtime);
+                    self.show_body(
+                        ui,
+                        theme,
+                        toasts,
+                        runtime,
+                        tak_virtual_group_count,
+                        tak_group_lookups_pending,
+                    );
                 },
             );
 
@@ -226,17 +238,26 @@ impl GroupsPanel {
         }
     }
 
-    fn show_body(&mut self, ui: &mut Ui, theme: UiTheme, toasts: &mut Toasts, runtime: &UiRuntime) {
+    fn show_body(
+        &mut self,
+        ui: &mut Ui,
+        theme: UiTheme,
+        toasts: &mut Toasts,
+        runtime: &UiRuntime,
+        tak_virtual_group_count: usize,
+        tak_group_lookups_pending: usize,
+    ) {
         let mut changed = false;
 
         let profile_handle = self.profile_store.profile();
         let mut profile = profile_handle.write();
-        let tak_servers = profile.settings.tak_servers.clone();
         let LocalProfile {
             identity: stored_identity,
             groups,
+            settings,
             ..
         } = &mut *profile;
+        let tak_servers = &mut settings.tak_servers;
         let identity = stored_identity.clone();
         let hosted_groups_before = self.profile_store.is_hosted_view().then(|| groups.clone());
 
@@ -696,7 +717,7 @@ impl GroupsPanel {
 
         names.sort_by_key(|name| name.to_lowercase());
 
-        if names.is_empty() {
+        if names.is_empty() && tak_virtual_group_count == 0 && tak_group_lookups_pending == 0 {
             ComponentDisplay::empty_state(
                 ui,
                 theme,
@@ -919,16 +940,20 @@ impl GroupsPanel {
             }
         }
 
-        show_tak_virtual_groups(ui, theme, runtime, &tak_servers);
+        let tak_servers_changed = show_tak_virtual_groups(ui, theme, runtime, tak_servers);
 
-        if changed {
+        if changed || tak_servers_changed {
             drop(profile);
             for event in group_events {
                 if let Err(error) = event.publish() {
                     log::warn!("Unable to publish group deletion event: {error}");
                 }
             }
-            finish_group_changes(&self.profile_store, hosted_groups_before);
+            if changed {
+                finish_group_changes(&self.profile_store, hosted_groups_before);
+            } else {
+                self.profile_store.save();
+            }
         }
     }
 }
@@ -937,113 +962,304 @@ fn show_tak_virtual_groups(
     ui: &mut Ui,
     theme: UiTheme,
     runtime: &UiRuntime,
-    servers: &[TakServer],
-) {
-    if servers.is_empty() {
-        return;
+    servers: &mut [TakServer],
+) -> bool {
+    if !servers.iter().any(|server| server.enabled) {
+        return false;
     }
 
     ui.add_space(S12);
-    ComponentLayout::section_title(ui, theme, "TAK SERVER VIRTUAL GROUPS");
-    ui.label(
-        RichText::new("Read-only groups assigned to each TAK client certificate.")
-            .size(F10)
-            .color(theme.text_muted),
-    );
+    ComponentLayout::section_title(ui, theme, "ATAK GROUPS");
     ui.add_space(S8);
 
-    for server in servers {
-        Frame::new()
-            .fill(theme.card)
-            .stroke(Stroke::new(SW, theme.border))
-            .corner_radius(R8)
-            .inner_margin(Margin::same(10))
-            .show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.label(
-                        RichText::new(&server.name)
-                            .size(FM)
-                            .strong()
-                            .color(theme.text),
-                    );
-                    Frame::new()
-                        .fill(theme.primary_soft)
-                        .corner_radius(R4)
-                        .inner_margin(Margin::symmetric(6, 2))
-                        .show(ui, |ui| {
-                            ui.label(RichText::new("VIRTUAL").size(F8).color(theme.primary_text));
-                        });
-                });
-                ui.add_space(S4);
-
-                if !server.enabled {
-                    ui.label(
-                        RichText::new("Enable this TAK server to load its groups.")
-                            .size(F9)
-                            .color(theme.text_muted),
-                    );
-                    return;
-                }
-
-                let Some(status) = runtime.tak_server_group_status(&server.id) else {
-                    ui.label(
-                        RichText::new("Checking TAK Server groups…")
-                            .size(F9)
-                            .color(theme.text_muted),
-                    );
-                    return;
-                };
-                if !status.checked {
-                    ui.label(
-                        RichText::new("Checking TAK Server groups…")
-                            .size(F9)
-                            .color(theme.text_muted),
-                    );
-                    return;
-                }
-                if status.groups.is_empty() {
-                    ui.label(
-                        RichText::new(if status.error.is_some() {
-                            "Unable to load this certificate’s server groups."
-                        } else {
-                            "No server groups are assigned to this certificate."
-                        })
+    let mut profile_changed = false;
+    for server in servers.iter_mut().filter(|server| server.enabled) {
+        let status = runtime.tak_server_status(&server.id);
+        if let Some(status) = status.as_ref() {
+            if !status.groups.checked {
+                ui.label(
+                    RichText::new(format!("{} · Loading groups…", server.name))
                         .size(F9)
-                        .color(if status.error.is_some() {
-                            theme.danger
-                        } else {
-                            theme.text_muted
-                        }),
+                        .color(theme.text_muted),
+                );
+                ui.add_space(S6);
+            } else if status.groups.groups.is_empty() && status.groups.error.is_none() {
+                ui.label(
+                    RichText::new(format!("{} · No assigned TAK groups", server.name))
+                        .size(F9)
+                        .color(theme.text_muted),
+                );
+                ui.add_space(S6);
+            } else if let Some(error) = &status.groups.error {
+                ui.label(
+                    RichText::new(format!("{} · {error}", server.name))
+                        .size(F8)
+                        .color(theme.danger),
+                );
+                ui.add_space(S6);
+            }
+
+            let mut groups = status.groups.groups.clone();
+            let mut groups_changed = false;
+            for group in &mut groups {
+                if felrax_core::tak::is_tak_broadcast_chatroom(&group.name) {
+                    continue;
+                }
+                let members = &group.members;
+                let members_checked = group.members_checked;
+                let members_error = group.members_error.as_deref();
+                let outbound = group.outbound;
+                if show_tak_group_card(
+                    ui,
+                    theme,
+                    &server.id,
+                    &server.name,
+                    &group.name,
+                    &mut group.active_outbound,
+                    outbound,
+                    "Members",
+                    members,
+                    members_checked,
+                    members_error,
+                    runtime,
+                ) {
+                    group.active = group.active_inbound || group.active_outbound;
+                    groups_changed = true;
+                }
+                ui.add_space(S8);
+            }
+            if groups_changed {
+                if runtime.set_tak_server_groups(&server.id, groups) {
+                    log::info!(
+                        "TAK channel subscription update queued server={}",
+                        server.id
                     );
                 }
-                for group in &status.groups {
-                    let direction = match (group.inbound, group.outbound) {
-                        (true, true) => "in + out",
-                        (true, false) => "inbound",
-                        (false, true) => "outbound",
-                        (false, false) => "no direction",
-                    };
-                    let availability = if group.active { "active" } else { "inactive" };
-                    ui.label(
-                        RichText::new(format!("{} · {direction} · {availability}", group.name))
-                            .size(F9)
-                            .color(if group.active {
-                                theme.accent_green
-                            } else {
-                                theme.text_muted
-                            }),
-                    );
-                }
-                if let Some(error) = &status.error {
-                    ui.label(
-                        RichText::new(format!("Last refresh failed: {error}"))
-                            .size(F8)
-                            .color(theme.danger),
-                    );
-                }
-            });
+            }
+        } else {
+            ui.label(
+                RichText::new(format!("{} · Connecting…", server.name))
+                    .size(F9)
+                    .color(theme.text_muted),
+            );
+            ui.add_space(S6);
+        }
+
+        let broadcast_members = status.as_ref().map(|status| {
+            status
+                .groups
+                .groups
+                .iter()
+                .find(|group| felrax_core::tak::is_tak_broadcast_chatroom(&group.name))
+                .map(|group| {
+                    (
+                        group.members.as_slice(),
+                        group.members_checked,
+                        group.members_error.as_deref(),
+                        "Members",
+                    )
+                })
+                .unwrap_or((
+                    status.contacts.as_slice(),
+                    status.contacts_checked,
+                    status.contacts_error.as_deref(),
+                    "TAK contacts",
+                ))
+        });
+        let (members, members_checked, members_error, members_label) =
+            broadcast_members.unwrap_or((&[], false, None, "TAK contacts"));
+        if show_tak_group_card(
+            ui,
+            theme,
+            &server.id,
+            &server.name,
+            felrax_core::tak::TAK_BROADCAST_CHATROOM,
+            &mut server.tak_broadcast_chat_enabled,
+            true,
+            members_label,
+            members,
+            members_checked,
+            members_error,
+            runtime,
+        ) {
+            profile_changed = true;
+        }
         ui.add_space(S8);
     }
+    profile_changed
+}
+
+fn show_tak_group_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    server_id: &str,
+    server_name: &str,
+    group_name: &str,
+    enabled: &mut bool,
+    toggle_available: bool,
+    members_label: &str,
+    members: &[felrax_core::profile::TakServerContact],
+    members_checked: bool,
+    members_error: Option<&str>,
+    runtime: &UiRuntime,
+) -> bool {
+    let mut changed = false;
+    let fill = if *enabled {
+        theme.group_row_active
+    } else {
+        theme.card
+    };
+    let stroke = if *enabled {
+        theme.group_row_active_border
+    } else {
+        theme.border
+    };
+    let expanded_id = Id::new(("tak_group_members", server_id, group_name));
+    let mut expanded = ui
+        .ctx()
+        .data(|data| data.get_temp::<bool>(expanded_id).unwrap_or(false));
+
+    Frame::new()
+        .fill(fill)
+        .stroke(Stroke::new(SW, stroke))
+        .corner_radius(R10)
+        .inner_margin(Margin::same(10))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.vertical(|ui| {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(group_name)
+                                .size(FM)
+                                .strong()
+                                .color(theme.text),
+                        );
+                        Frame::new()
+                            .fill(theme.primary_soft)
+                            .corner_radius(R4)
+                            .inner_margin(Margin::symmetric(6, 2))
+                            .show(ui, |ui| {
+                                ui.label(RichText::new("ATAK").size(F8).color(theme.primary_text));
+                            });
+                    });
+                    ui.label(
+                        RichText::new(if members_checked {
+                            format!("{server_name} · {} {}", members.len(), members_label)
+                        } else {
+                            server_name.to_owned()
+                        })
+                        .size(FS)
+                        .color(theme.text_muted),
+                    );
+                });
+
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let (_, members_rect) = ui.allocate_space(vec2(36.0, 36.0));
+                    if ComponentButtons::button_response(
+                        ui,
+                        members_rect,
+                        theme,
+                        "",
+                        expanded_id.with("toggle"),
+                        if expanded {
+                            ButtonVariant::Selected
+                        } else {
+                            ButtonVariant::Secondary
+                        },
+                        ButtonContent::IconOnly(UiIcon::Users),
+                        true,
+                    )
+                    .on_hover_text("TAK server contacts")
+                    .clicked()
+                    {
+                        expanded = !expanded;
+                        ui.ctx()
+                            .data_mut(|data| data.insert_temp(expanded_id, expanded));
+                    }
+                    ui.add_space(S4);
+
+                    let (_, chat_rect) = ui.allocate_space(vec2(36.0, 36.0));
+                    if ComponentButtons::button_response(
+                        ui,
+                        chat_rect,
+                        theme,
+                        "",
+                        expanded_id.with("chat"),
+                        ButtonVariant::Secondary,
+                        ButtonContent::IconOnly(UiIcon::Chat),
+                        true,
+                    )
+                    .on_hover_text("Group chat")
+                    .clicked()
+                    {
+                        let _ = runtime.dispatcher().dispatch_chat(ChatInput::Open {
+                            uid: felrax_core::tak::tak_server_group_chat_id(server_id, group_name),
+                        });
+                    }
+                    ui.add_space(S4);
+
+                    let (_, toggle_rect) = ui.allocate_space(vec2(44.0, 24.0));
+                    if ComponentButtons::toggle(
+                        ui,
+                        toggle_rect,
+                        theme,
+                        *enabled,
+                        expanded_id.with("enabled"),
+                        toggle_available,
+                    ) {
+                        *enabled = !*enabled;
+                        changed = true;
+                    }
+                });
+            });
+
+            if expanded {
+                ui.add_space(S8);
+                ui.separator();
+                ui.add_space(S6);
+                if members_checked {
+                    ui.label(
+                        RichText::new(format!("{members_label} ({})", members.len()))
+                            .size(F8)
+                            .color(theme.text_muted),
+                    );
+                    for contact in members {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(&contact.callsign).size(F9).color(theme.text));
+                            if let Some(platform) = &contact.platform {
+                                ui.label(RichText::new(platform).size(F8).color(theme.text_muted));
+                            }
+                            if ComponentButtons::action_button(
+                                ui,
+                                theme,
+                                "Chat",
+                                Id::new(("tak_contact_chat", server_id, &contact.uid)),
+                                ButtonVariant::Secondary,
+                                ButtonContent::IconLeading(UiIcon::Chat),
+                                ButtonSize::Compact,
+                                true,
+                            ) {
+                                let _ = runtime.dispatcher().dispatch_chat(ChatInput::Open {
+                                    uid: felrax_core::tak::tak_server_contact_chat_id(
+                                        server_id,
+                                        &contact.uid,
+                                    ),
+                                });
+                            }
+                        });
+                    }
+                } else if let Some(error) = members_error {
+                    ui.label(RichText::new(error).size(F8).color(theme.danger));
+                } else {
+                    ui.label(
+                        RichText::new("Loading members…")
+                            .size(F8)
+                            .color(theme.text_muted),
+                    );
+                }
+            }
+        });
+    changed
 }
 
 fn finish_group_changes(profile_store: &ProfileStoreHandle, before: Option<Groups>) {

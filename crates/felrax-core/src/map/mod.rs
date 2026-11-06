@@ -32,7 +32,9 @@ pub use handler::{
     SelectionHandler, create_draw_handler, create_graphic_handler, create_marker_handler,
     create_selection_handler, finish_graphic_placement,
 };
-pub use object_info::{MapObjectInfo, MapObjectInfoStore, MapObjectPayload};
+pub use object_info::{
+    MapObjectInfo, MapObjectInfoStore, MapObjectPayload, TakDeliveryDestination,
+};
 pub(crate) use persistence::{LocalMapCheckpointStore, LocalMapStore};
 pub use persistence_metrics::LocalPersistenceSnapshot;
 pub use pli::{

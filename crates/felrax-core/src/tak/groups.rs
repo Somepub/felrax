@@ -8,6 +8,7 @@ use std::{collections::BTreeMap, io::Read, net::ToSocketAddrs, time::Duration};
 const GROUPS_PATH: &str = "/Marti/api/groups/all";
 const ACTIVE_GROUPS_PATH: &str = "/Marti/api/groups/active";
 const CONTACTS_PATH: &str = "/Marti/api/contacts/all?sortBy=CALLSIGN&direction=ASCENDING";
+const CLIENT_ENDPOINTS_PATH: &str = "/Marti/api/clientEndPoints";
 const MISSIONS_PATH: &str = "/Marti/api/missions?passwordProtected=false&defaultRole=false";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RESPONSE_BYTES: usize = 8 * 1024 * 1024;
@@ -49,6 +50,27 @@ pub(crate) fn set_server_groups(
 pub(crate) fn query_server_contacts(server: &TakServer) -> Result<Vec<TakServerContact>, String> {
     let (client, base_url) = api_client(server)?;
     let body = get_body(&client, &format!("{base_url}{CONTACTS_PATH}"), "contacts")?;
+    parse_contacts(&body)
+}
+
+pub(crate) fn query_server_group_contacts(
+    server: &TakServer,
+    groups: &[TakServerGroup],
+) -> Result<Vec<TakServerContact>, String> {
+    if groups.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (client, base_url) = api_client(server)?;
+    let group_query = groups
+        .iter()
+        .map(|group| format!("group={}", encode_path_segment(&group.name)))
+        .collect::<Vec<_>>()
+        .join("&");
+    let body = get_body(
+        &client,
+        &format!("{base_url}{CLIENT_ENDPOINTS_PATH}?{group_query}"),
+        "group contacts",
+    )?;
     parse_contacts(&body)
 }
 
@@ -312,6 +334,9 @@ fn parse_groups(body: &str) -> Result<Vec<TakServerGroup>, String> {
                 group_type: None,
                 bitpos: None,
                 description: None,
+                members: Vec::new(),
+                members_checked: false,
+                members_error: None,
             });
         match direction.as_str() {
             "IN" => {
@@ -406,6 +431,17 @@ fn parse_contacts(body: &str) -> Result<Vec<TakServerContact>, String> {
                     .get("deviceType")
                     .and_then(Value::as_str)
                     .map(str::to_owned),
+                groups: entry
+                    .get("groups")
+                    .and_then(Value::as_array)
+                    .map(|groups| {
+                        groups
+                            .iter()
+                            .filter_map(Value::as_str)
+                            .map(str::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default(),
             })
         })
         .collect::<Vec<_>>();

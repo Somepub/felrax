@@ -1,6 +1,7 @@
+use super::TakOutboundMessage;
 use super::groups::{
     download_mission_file, query_mission_contents, query_mission_cot, query_server_contacts,
-    query_server_groups, query_server_missions, set_server_groups,
+    query_server_group_contacts, query_server_groups, query_server_missions, set_server_groups,
 };
 use crate::{
     dispatcher::DispatcherHandle,
@@ -60,11 +61,12 @@ struct QueuedCot {
     id: u64,
     cot: String,
     queued_at: Instant,
+    requires_send_enabled: bool,
 }
 
 pub struct TakServerManager {
     stop: Arc<AtomicBool>,
-    outbound_tx: Sender<String>,
+    outbound_tx: Sender<TakOutboundMessage>,
     api_tx: Sender<TakServerApiCommand>,
     status: Arc<RwLock<HashMap<String, TakServerStatus>>>,
     thread: Mutex<Option<JoinHandle<()>>>,
@@ -109,7 +111,7 @@ impl TakServerManager {
         }
     }
 
-    pub fn outbound_sender(&self) -> Sender<String> {
+    pub fn outbound_sender(&self) -> Sender<TakOutboundMessage> {
         self.outbound_tx.clone()
     }
 
@@ -177,7 +179,7 @@ fn run_manager(
     profile: ProfileHandle,
     dispatcher: DispatcherHandle,
     stop: Arc<AtomicBool>,
-    outbound_rx: Receiver<String>,
+    outbound_rx: Receiver<TakOutboundMessage>,
     api_rx: Receiver<TakServerApiCommand>,
     status: Arc<RwLock<HashMap<String, TakServerStatus>>>,
     data_dir: Option<PathBuf>,
@@ -377,35 +379,124 @@ fn run_manager(
             }
         }
 
-        while let Ok(cot) = outbound_rx.try_recv() {
-            for server in configured
-                .iter()
-                .filter(|server| server.enabled && server.send_to_tak)
-            {
-                let queue = pending.entry(server.id.clone()).or_default();
-                let is_chat = cot.contains("type='b-t-f'") || cot.contains("type=\"b-t-f\"");
-                if !is_chat && cot_is_expired(&cot, now_ts().seconds.max(0) as u64) {
-                    if let Some(current) = status.write().get_mut(&server.id) {
-                        current.dropped_outbound = current.dropped_outbound.saturating_add(1);
-                    }
+        while let Ok(message) = outbound_rx.try_recv() {
+            for server in configured.iter().filter(|server| {
+                server.enabled
+                    && message
+                        .server_ids
+                        .as_ref()
+                        .map_or(server.send_to_tak, |ids| {
+                            ids.iter().any(|id| id == &server.id)
+                        })
+            }) {
+                let (group_names, groups_checked) = {
+                    let statuses = status.read();
+                    let group_status = statuses.get(&server.id).map(|entry| &entry.groups);
+                    let names = if message.all_active_groups {
+                        group_status
+                            .into_iter()
+                            .flat_map(|groups| groups.groups.iter())
+                            .filter(|group| {
+                                group.outbound
+                                    && group.active_outbound
+                                    && message
+                                        .group_name
+                                        .as_deref()
+                                        .is_none_or(|name| group.name.eq_ignore_ascii_case(name))
+                            })
+                            .map(|group| group.name.clone())
+                            .collect::<std::collections::BTreeSet<_>>()
+                            .into_iter()
+                            .map(Some)
+                            .collect::<Vec<_>>()
+                    } else {
+                        vec![message.group_name.clone()]
+                    };
+                    (names, group_status.is_some_and(|groups| groups.checked))
+                };
+                if message.all_active_groups && group_names.is_empty() && groups_checked {
                     continue;
                 }
-                if queue.len() >= MAX_PENDING_COT_PER_SERVER {
-                    queue.pop_front();
-                    let mut statuses = status.write();
-                    if let Some(current) = statuses.get_mut(&server.id) {
-                        current.dropped_outbound = current.dropped_outbound.saturating_add(1);
-                        current.last_error = Some(
-                            "TAK outbound backlog full; oldest unsent CoT was dropped".to_owned(),
-                        );
+                let group_names = if group_names.is_empty() {
+                    vec![message.group_name.clone()]
+                } else {
+                    group_names
+                };
+                for group_name in group_names {
+                    let mut cot = message.cot.clone();
+                    let is_chat = cot.contains("type='b-t-f'") || cot.contains("type=\"b-t-f\"");
+                    if message.all_active_groups
+                        || cot.contains("<creator uid=")
+                        || cot.contains("<__sender")
+                        || is_chat
+                    {
+                        let callsign = server
+                            .tak_callsign
+                            .clone()
+                            .filter(|callsign| !callsign.trim().is_empty())
+                            .unwrap_or_else(|| profile.read().identity.callsign.clone());
+                        let own_uid = status
+                            .read()
+                            .get(&server.id)
+                            .and_then(|entry| {
+                                entry.contacts.iter().find(|contact| {
+                                    contact.callsign.eq_ignore_ascii_case(&callsign)
+                                })
+                            })
+                            .map(|contact| contact.uid.clone())
+                            .unwrap_or_default();
+                        if is_chat {
+                            cot = super::set_chat_sender_identity(&cot, &own_uid, &callsign);
+                            let contacts = status
+                                .read()
+                                .get(&server.id)
+                                .map(|entry| entry.contacts.clone())
+                                .unwrap_or_default();
+                            for contact in contacts {
+                                cot = super::set_chat_recipient_callsign(
+                                    &cot,
+                                    &contact.uid,
+                                    &contact.callsign,
+                                );
+                            }
+                        } else if message.all_active_groups {
+                            cot = super::set_pli_identity(&cot, &own_uid, &callsign);
+                        } else {
+                            cot = super::set_feature_sender_uid(&cot, &own_uid);
+                        }
                     }
+                    if let Some(group_name) = group_name {
+                        if is_chat {
+                            cot = super::set_chatroom(&cot, &group_name);
+                        }
+                        cot = super::add_group(&cot, &group_name);
+                    }
+                    if !is_chat && cot_is_expired(&cot, now_ts().seconds.max(0) as u64) {
+                        if let Some(current) = status.write().get_mut(&server.id) {
+                            current.dropped_outbound = current.dropped_outbound.saturating_add(1);
+                        }
+                        continue;
+                    }
+                    let queue = pending.entry(server.id.clone()).or_default();
+                    if queue.len() >= MAX_PENDING_COT_PER_SERVER {
+                        queue.pop_front();
+                        let mut statuses = status.write();
+                        if let Some(current) = statuses.get_mut(&server.id) {
+                            current.dropped_outbound = current.dropped_outbound.saturating_add(1);
+                            current.last_error = Some(
+                                "TAK outbound backlog full; oldest unsent CoT was dropped"
+                                    .to_owned(),
+                            );
+                        }
+                    }
+                    queue.push_back(QueuedCot {
+                        id: next_delivery_id,
+                        cot,
+                        queued_at: Instant::now(),
+                        requires_send_enabled: message.server_ids.is_none(),
+                    });
+                    next_delivery_id = next_delivery_id.wrapping_add(1).max(1);
                 }
-                queue.push_back(QueuedCot {
-                    id: next_delivery_id,
-                    cot: cot.clone(),
-                    queued_at: Instant::now(),
-                });
-                next_delivery_id = next_delivery_id.wrapping_add(1).max(1);
             }
         }
         while let Ok((server_id, acknowledged_id, delivered)) = delivery_ack_rx.try_recv() {
@@ -476,12 +567,16 @@ fn run_manager(
             }
             in_flight.remove(&id);
         }
-        let send_enabled_ids: std::collections::HashSet<&str> = configured
-            .iter()
-            .filter(|server| server.enabled && server.send_to_tak)
-            .map(|server| server.id.as_str())
-            .collect();
-        pending.retain(|id, _| send_enabled_ids.contains(id.as_str()));
+        pending.retain(|id, queue| {
+            let Some(server) = configured
+                .iter()
+                .find(|server| server.enabled && server.id == *id)
+            else {
+                return false;
+            };
+            queue.retain(|item| !item.requires_send_enabled || server.send_to_tak);
+            !queue.is_empty() || in_flight.contains_key(id)
+        });
         let configured_group_ids: std::collections::HashSet<&str> = configured
             .iter()
             .filter(|server| server.enabled)
@@ -687,7 +782,31 @@ fn refresh_server_api(
     changed: &Arc<AtomicBool>,
 ) {
     match query_server_groups(server) {
-        Ok(groups) => {
+        Ok(mut groups) => {
+            match query_server_group_contacts(server, &groups) {
+                Ok(contacts) => {
+                    for group in &mut groups {
+                        group.members = contacts
+                            .iter()
+                            .filter(|contact| {
+                                contact
+                                    .groups
+                                    .iter()
+                                    .any(|name| name.eq_ignore_ascii_case(&group.name))
+                            })
+                            .cloned()
+                            .collect();
+                        group.members_checked = true;
+                        group.members_error = None;
+                    }
+                }
+                Err(error) => {
+                    for group in &mut groups {
+                        group.members_checked = true;
+                        group.members_error = Some(error.clone());
+                    }
+                }
+            }
             let next_fingerprint = group_fingerprint(&groups);
             if fingerprint
                 .as_ref()
@@ -939,6 +1058,9 @@ fn run_server(
                     send_event_subscription(&mut stream, &server)?;
                     note_connection_up(&status, &server.id);
                     connected.store(true, Ordering::SeqCst);
+                    dispatcher.dispatch(crate::dispatcher::DispatcherEvent::TakConnected {
+                        server_id: server.id.clone(),
+                    });
                     read_cot_stream(
                         stream,
                         &server,
@@ -950,7 +1072,6 @@ fn run_server(
                         server.receive_from_tak,
                     )
                 })();
-                connected.store(false, Ordering::SeqCst);
                 result
             }),
             TakServerProtocol::Ssl => connect_tls(&server).and_then(|mut stream| {
@@ -958,6 +1079,9 @@ fn run_server(
                     send_event_subscription(&mut stream, &server)?;
                     note_connection_up(&status, &server.id);
                     connected.store(true, Ordering::SeqCst);
+                    dispatcher.dispatch(crate::dispatcher::DispatcherEvent::TakConnected {
+                        server_id: server.id.clone(),
+                    });
                     read_cot_stream(
                         stream,
                         &server,
@@ -969,7 +1093,6 @@ fn run_server(
                         server.receive_from_tak,
                     )
                 })();
-                connected.store(false, Ordering::SeqCst);
                 result
             }),
             TakServerProtocol::Quic => run_quic(
@@ -982,7 +1105,11 @@ fn run_server(
                 &outbound_rx,
             ),
         };
-        connected.store(false, Ordering::SeqCst);
+        if connected.swap(false, Ordering::SeqCst) {
+            dispatcher.dispatch(crate::dispatcher::DispatcherEvent::TakDisconnected {
+                server_id: server.id.clone(),
+            });
+        }
         while let Ok(delivery) = outbound_rx.try_recv() {
             let _ = delivery_ack_tx.send((server.id.clone(), delivery.id, false));
         }
@@ -1155,7 +1282,7 @@ fn read_cot_stream<S: Into<TakStream>>(
                     if buffer.len() > MAX_COT_BUFFER {
                         return Err("CoT receive buffer exceeded 8 MiB".to_owned());
                     }
-                    dispatch_complete_events(&mut buffer, server, dispatcher)?;
+                    dispatch_complete_events(&mut buffer, server, dispatcher, status)?;
                 }
             }
             Err(error)
@@ -1210,6 +1337,7 @@ fn dispatch_complete_events(
     buffer: &mut Vec<u8>,
     server: &TakServer,
     dispatcher: &DispatcherHandle,
+    status: &Arc<RwLock<HashMap<String, TakServerStatus>>>,
 ) -> Result<(), String> {
     while let Some(relative_end) = buffer
         .windows(b"</event>".len())
@@ -1219,7 +1347,17 @@ fn dispatch_complete_events(
         let event = String::from_utf8(buffer[..end].to_vec())
             .map_err(|error| format!("TAK server {} sent non-UTF-8 CoT: {error}", server.id))?;
         buffer.drain(..end);
-        match dispatcher.dispatch_tak_cot(&event, now_ts().seconds.max(0) as u64) {
+        let contacts = status
+            .read()
+            .get(&server.id)
+            .map(|current| current.contacts.clone())
+            .unwrap_or_default();
+        match dispatcher.dispatch_tak_cot_from_server(
+            &server.id,
+            &event,
+            now_ts().seconds.max(0) as u64,
+            &contacts,
+        ) {
             Ok(count) => {
                 log::debug!("TAK server CoT dispatched id={} objects={count}", server.id);
             }
@@ -1242,10 +1380,11 @@ fn cot_for_server<'a>(server: &TakServer, cot: &'a str) -> std::borrow::Cow<'a, 
     else {
         return std::borrow::Cow::Borrowed(cot);
     };
-    if !cot.contains("<contact callsign='")
-        && !cot.contains("<uid Droid='")
-        && !cot.contains("senderCallsign='")
-    {
+    let has_pli_uid = cot.contains("<uid Droid='") || cot.contains("<uid Droid=\"");
+    let has_sender_callsign = cot.contains("senderCallsign='") || cot.contains("senderCallsign=\"");
+    let has_creator_callsign =
+        cot.contains("<creator callsign='") || cot.contains("<creator callsign=\"");
+    if !has_pli_uid && !has_sender_callsign && !has_creator_callsign {
         return std::borrow::Cow::Borrowed(cot);
     }
     let escaped = callsign
@@ -1254,9 +1393,14 @@ fn cot_for_server<'a>(server: &TakServer, cot: &'a str) -> std::borrow::Cow<'a, 
         .replace('>', "&gt;")
         .replace('"', "&quot;")
         .replace('\'', "&apos;");
-    let cot = replace_xml_attribute(cot, "<contact callsign='", &escaped);
+    let cot = if has_pli_uid {
+        replace_xml_attribute(cot, "<contact callsign='", &escaped)
+    } else {
+        cot.to_owned()
+    };
     let cot = replace_xml_attribute(&cot, "<uid Droid='", &escaped);
     let cot = replace_xml_attribute(&cot, "senderCallsign='", &escaped);
+    let cot = replace_xml_attribute(&cot, "<creator callsign='", &escaped);
     std::borrow::Cow::Owned(cot)
 }
 
@@ -1409,7 +1553,6 @@ fn run_quic(
         delivery_ack_tx,
         outbound_rx,
     ));
-    connected.store(false, Ordering::SeqCst);
     result
 }
 
@@ -1466,6 +1609,9 @@ async fn run_quic_async(
         .map_err(|error| format!("QUIC event subscription flush failed: {error}"))?;
     note_connection_up(status, &server.id);
     connected.store(true, Ordering::SeqCst);
+    dispatcher.dispatch(crate::dispatcher::DispatcherEvent::TakConnected {
+        server_id: server.id.clone(),
+    });
     log::debug!(
         "TAK server event subscription sent id={} mode=event",
         server.id
@@ -1519,7 +1665,7 @@ async fn run_quic_async(
         if buffer.len() > MAX_COT_BUFFER {
             return Err("CoT receive buffer exceeded 8 MiB".to_owned());
         }
-        dispatch_complete_events(&mut buffer, server, dispatcher)?;
+        dispatch_complete_events(&mut buffer, server, dispatcher, status)?;
     }
 }
 
