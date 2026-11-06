@@ -131,8 +131,12 @@ class FelraxWebViewActivity : AppCompatActivity() {
         return root
     }
 
+    override fun onStart() {
+        super.onStart()
+        runtimeHost.setUiVisible(true)
+    }
+
     override fun onPause() {
-        runtimeHost.setUiVisible(false)
         felraxView.pause()
         super.onPause()
     }
@@ -141,6 +145,11 @@ class FelraxWebViewActivity : AppCompatActivity() {
         super.onResume()
         runtimeHost.setUiVisible(true)
         if (::felraxView.isInitialized) felraxView.resume()
+    }
+
+    override fun onStop() {
+        runtimeHost.setUiVisible(false)
+        super.onStop()
     }
 
     override fun onDestroy() {

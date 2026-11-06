@@ -579,6 +579,13 @@ class FelraxRuntimeService : Service() {
     }
 
     private fun postEventNotification(event: JSONObject) {
+        if (visibleUiLeases.isNotEmpty()) {
+            Log.d(
+                TAG,
+                "Suppressing Android event notification while Felrax is visible kind=${event.optString("kind")}",
+            )
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) !=
             PackageManager.PERMISSION_GRANTED
