@@ -185,7 +185,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     native_options.viewport = native_options
         .viewport
-        .with_fullscreen(true)
+        .with_maximized(true)
         .with_title(window_title)
         .with_icon(load_icon()?);
 
