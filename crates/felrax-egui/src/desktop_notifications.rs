@@ -83,6 +83,8 @@ pub(crate) fn show_window(ctx: &Context) {
     set_notification_foreground(false);
     ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
     ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+    #[cfg(target_os = "windows")]
+    ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
     ctx.send_viewport_cmd(ViewportCommand::Focus);
     ctx.request_repaint();
 }
