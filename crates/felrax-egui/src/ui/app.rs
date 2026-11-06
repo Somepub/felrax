@@ -152,7 +152,7 @@ impl FelraxUi {
         self.runtime
             .context()
             .notifications
-            .set_app_foreground(crate::desktop_notifications::is_window_foreground(ui.ctx()));
+            .set_app_foreground(crate::desktop_notifications::is_window_available(ui.ctx()));
         #[cfg(target_os = "android")]
         self.runtime
             .context()
