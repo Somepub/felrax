@@ -8,7 +8,7 @@ pub(super) fn create_group_button(ui: &mut Ui, theme: UiTheme, enabled: bool) ->
         rect,
         theme,
         "Create group",
-        Id::new("create_group"),
+        Id::unique("create_group"),
         ButtonVariant::Primary,
         ButtonContent::IconLeading(UiIcon::Plus),
         enabled,
@@ -64,7 +64,7 @@ pub(super) fn group_row(
     );
     let name_response = ui.interact(
         name_rect,
-        ui.id().with(("group_name", group_id)),
+        ui.scope_id().with(("group_name", group_id)),
         Sense::hover(),
     );
     let display_name =
@@ -103,7 +103,7 @@ pub(super) fn group_row(
         power_rect,
         theme,
         enabled,
-        ui.id().with(("group_enabled", group_id)),
+        ui.scope_id().with(("group_enabled", group_id)),
         true,
     ) {
         action = Some(GroupRowAction::SetEnabled(!enabled));
@@ -113,7 +113,7 @@ pub(super) fn group_row(
         chat_rect,
         theme,
         "",
-        ui.id().with(("group_chat", group_id)),
+        ui.scope_id().with(("group_chat", group_id)),
         ButtonVariant::Secondary,
         ButtonContent::IconOnly(UiIcon::Chat),
         true,
@@ -133,7 +133,7 @@ pub(super) fn group_row(
     if rect_icon_button(
         ui,
         theme,
-        ui.id().with(("group_members", group_id)),
+        ui.scope_id().with(("group_members", group_id)),
         members_rect,
         UiIcon::Users,
         false,
@@ -144,7 +144,7 @@ pub(super) fn group_row(
     if rect_icon_button(
         ui,
         theme,
-        ui.id().with(("group_delete", group_id)),
+        ui.scope_id().with(("group_delete", group_id)),
         delete_rect,
         if selected_for_delete {
             UiIcon::Check
@@ -178,7 +178,7 @@ pub(super) fn group_row(
     if rect_wide_toggle(
         ui,
         theme,
-        ui.id().with(("group_auto", group_id)),
+        ui.scope_id().with(("group_auto", group_id)),
         auto_rect,
         UiIcon::Refresh,
         "Default group",
@@ -191,7 +191,7 @@ pub(super) fn group_row(
     if rect_wide_toggle(
         ui,
         theme,
-        ui.id().with(("group_location", group_id)),
+        ui.scope_id().with(("group_location", group_id)),
         location_rect,
         UiIcon::MapPin,
         "Location",
@@ -296,7 +296,7 @@ pub(super) fn invitation_card(
     );
     let name_response = ui.interact(
         text_clip,
-        ui.id().with(("invite_name", request_id)),
+        ui.scope_id().with(("invite_name", request_id)),
         Sense::hover(),
     );
     let display_group_name = felrax_core::text::ellipsize(
@@ -336,7 +336,7 @@ pub(super) fn invitation_card(
         decline_rect,
         theme,
         "Decline",
-        ui.id().with(("invite_decline", request_id)),
+        ui.scope_id().with(("invite_decline", request_id)),
         ButtonVariant::Secondary,
         ButtonContent::Text,
         true,
@@ -350,7 +350,7 @@ pub(super) fn invitation_card(
         join_rect,
         theme,
         "Join",
-        ui.id().with(("invite_join", request_id)),
+        ui.scope_id().with(("invite_join", request_id)),
         ButtonVariant::Primary,
         ButtonContent::Text,
         true,

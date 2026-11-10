@@ -152,7 +152,7 @@ impl ComponentInputs {
     ) -> bool {
         let mut changed = false;
         let width = spec.width.resolve(ui);
-        let id = Id::new("component_text_input").with(spec.ime_key);
+        let id = Id::unique("component_text_input").with(spec.ime_key);
 
         ui.scope(|ui| {
             Self::apply_input_style(ui, theme);
@@ -165,7 +165,7 @@ impl ComponentInputs {
 
     pub fn combo(
         ui: &mut Ui,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         selected_text: &str,
         width: InputWidth,
         theme: UiTheme,
@@ -298,8 +298,8 @@ impl ComponentInputs {
                 .cursor
                 .char_range()
                 .map(|range| {
-                    let primary = char_to_byte_index(value, range.primary.index);
-                    let secondary = char_to_byte_index(value, range.secondary.index);
+                    let primary = char_to_byte_index(value, range.primary.index.into());
+                    let secondary = char_to_byte_index(value, range.secondary.index.into());
                     primary.min(secondary)..primary.max(secondary)
                 })
                 .unwrap_or_else(|| value.len()..value.len());
@@ -317,8 +317,8 @@ impl ComponentInputs {
             }
 
             if let Some(range) = output.state.cursor.char_range() {
-                let primary = char_to_byte_index(value, range.primary.index);
-                let secondary = char_to_byte_index(value, range.secondary.index);
+                let primary = char_to_byte_index(value, range.primary.index.into());
+                let secondary = char_to_byte_index(value, range.secondary.index.into());
                 let mut state = host.state(spec.ime_key).unwrap_or_else(|| KeyboardState {
                     text: value.clone(),
                     selection: value.len()..value.len(),

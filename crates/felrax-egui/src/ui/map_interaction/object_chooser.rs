@@ -51,25 +51,24 @@ impl FelraxUi {
             uids.iter()
                 .map(|uid| {
                     let entry = info.get(uid);
-                    let (name, kind, icon, accent, report_ts) = match entry
-                        .map(|entry| &entry.payload)
-                    {
-                        Some(MapObjectPayload::SelfMarker(pli)) => (
-                            pli.callsign.clone(),
-                            "Self marker".to_owned(),
-                            UiIcon::Crosshair,
-                            theme.map.self_marker,
-                            entry.map_or(pli.ts, MapObjectInfo::last_report_at),
-                        ),
-                        Some(MapObjectPayload::Pli(pli)) => (
-                            pli.callsign.clone(),
-                            "PLI".to_owned(),
-                            UiIcon::Compass,
-                            theme.map.pli,
-                            entry.map_or(pli.ts, MapObjectInfo::last_report_at),
-                        ),
-                        Some(MapObjectPayload::Feature(feature)) => {
-                            let (kind, icon, accent) = match feature.geom.as_ref() {
+                    let (name, kind, icon, accent, report_ts) =
+                        match entry.map(|entry| &entry.payload) {
+                            Some(MapObjectPayload::SelfMarker(pli)) => (
+                                pli.callsign.clone(),
+                                "Self marker".to_owned(),
+                                UiIcon::Crosshair,
+                                theme.map.self_marker,
+                                entry.map_or(pli.ts, MapObjectInfo::last_report_at),
+                            ),
+                            Some(MapObjectPayload::Pli(pli)) => (
+                                pli.callsign.clone(),
+                                "PLI".to_owned(),
+                                UiIcon::Compass,
+                                theme.map.pli,
+                                entry.map_or(pli.ts, MapObjectInfo::last_report_at),
+                            ),
+                            Some(MapObjectPayload::Feature(feature)) => {
+                                let (kind, icon, accent) = match feature.geom.as_ref() {
                                 Some(felrax_core::felrax_message::feature::Geom::Milsymbol(_)) => {
                                     ("Military symbol", UiIcon::MapPin, theme.map.marker)
                                 }
@@ -119,29 +118,29 @@ impl FelraxUi {
                                 }
                                 None => ("Feature", UiIcon::Cube, theme.map.marker),
                             };
-                            (
-                                kind.to_owned(),
-                                kind.to_owned(),
-                                icon,
-                                accent,
-                                entry.map_or(0, |entry| entry.updated_at),
-                            )
-                        }
-                        None if uid == self_uid => (
-                            "My location".to_owned(),
-                            "Self marker".to_owned(),
-                            UiIcon::Crosshair,
-                            theme.map.self_marker,
-                            0,
-                        ),
-                        None => (
-                            short_object_id(uid),
-                            "Map object".to_owned(),
-                            UiIcon::MapPin,
-                            theme.map.marker,
-                            0,
-                        ),
-                    };
+                                (
+                                    kind.to_owned(),
+                                    kind.to_owned(),
+                                    icon,
+                                    accent,
+                                    entry.map_or(0, |entry| entry.updated_at),
+                                )
+                            }
+                            None if uid == self_uid => (
+                                "My location".to_owned(),
+                                "Self marker".to_owned(),
+                                UiIcon::Crosshair,
+                                theme.map.self_marker,
+                                0,
+                            ),
+                            None => (
+                                short_object_id(uid),
+                                "Map object".to_owned(),
+                                UiIcon::MapPin,
+                                theme.map.marker,
+                                0,
+                            ),
+                        };
                     let group = entry
                         .and_then(|entry| entry.groups.first())
                         .and_then(|id| {
@@ -196,7 +195,7 @@ impl FelraxUi {
             false
         };
 
-        Area::new(Id::new("map_object_chooser"))
+        Area::new(Id::unique("map_object_chooser"))
             .order(Order::Foreground)
             .fixed_pos(self.map_rect.min)
             .show(ui.ctx(), |ui| {
@@ -205,7 +204,7 @@ impl FelraxUi {
                 ui.painter().rect_filled(full_rect, 0.0, theme.map.scrim);
                 let scrim = ui.interact(
                     full_rect,
-                    ui.id().with("object_chooser_scrim"),
+                    ui.scope_id().with("object_chooser_scrim"),
                     Sense::click(),
                 );
 
@@ -285,7 +284,7 @@ impl FelraxUi {
                                 close_rect,
                                 theme,
                                 UiIcon::Close,
-                                ui.id().with("close_map_object_chooser"),
+                                ui.scope_id().with("close_map_object_chooser"),
                             );
 
                             EguiFrame::new()

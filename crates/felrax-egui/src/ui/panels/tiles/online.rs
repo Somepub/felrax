@@ -113,7 +113,7 @@ pub(super) fn active_tile_info(
 ) -> (String, UiIcon) {
     let local = local_id.and_then(|id| {
         ui.ctx().data_mut(|data| {
-            data.get_temp::<Vec<LocalTileSource>>(Id::new("tiles_panel_local_tiles"))
+            data.get_temp::<Vec<LocalTileSource>>(Id::unique("tiles_panel_local_tiles"))
                 .unwrap_or_else(default_local_tiles)
                 .into_iter()
                 .find(|tile| tile.id == id)

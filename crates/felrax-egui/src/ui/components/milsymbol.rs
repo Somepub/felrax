@@ -116,7 +116,7 @@ impl MilSymbolBuilder {
         show_text_amplifiers: bool,
     ) -> bool {
         ui.ctx().data_mut(|data| {
-            data.insert_temp(Id::new("ms_thumb_budget"), 0usize);
+            data.insert_temp(Id::unique("ms_thumb_budget"), 0usize);
         });
 
         let colors = BuilderColors::v0();
@@ -374,7 +374,7 @@ impl MilSymbolBuilder {
         colors: BuilderColors,
     ) -> bool {
         let mut changed = false;
-        let open_id = Id::new("ms_text_amplifiers_open");
+        let open_id = Id::unique("ms_text_amplifiers_open");
         let mut open = ui
             .ctx()
             .data(|data| data.get_temp(open_id).unwrap_or(false));
@@ -710,7 +710,7 @@ fn field_row(ui: &mut Ui, label: &str, colors: BuilderColors, add_field: impl Fn
 
 fn styled_combo(
     ui: &mut Ui,
-    id: impl std::hash::Hash,
+    id: impl std::hash::Hash + std::fmt::Debug,
     selected_text: &str,
     colors: BuilderColors,
     add_contents: impl FnOnce(&mut Ui),
@@ -763,7 +763,7 @@ fn symbol_option_row(
 }
 
 fn symbol_thumbnail(ui: &mut Ui, sidc: &str, standard: DStandard) -> Option<TextureHandle> {
-    let cache_id = Id::new(("ms_symbol_thumb", standard, sidc));
+    let cache_id = Id::unique(("ms_symbol_thumb", standard, sidc));
 
     if let Some(texture) = ui
         .ctx()
@@ -772,7 +772,7 @@ fn symbol_thumbnail(ui: &mut Ui, sidc: &str, standard: DStandard) -> Option<Text
         return Some(texture);
     }
 
-    let budget_id = Id::new("ms_thumb_budget");
+    let budget_id = Id::unique("ms_thumb_budget");
     let used = ui
         .ctx()
         .data(|data| data.get_temp::<usize>(budget_id).unwrap_or_default());
@@ -817,7 +817,7 @@ fn main_icon_texture(
     row: &MainIconRow,
 ) -> Option<TextureHandle> {
     let key = MainIconThumbKey::from_state_and_row(state, row.code6)?;
-    let texture_id = Id::new(key.texture_name());
+    let texture_id = Id::unique(key.texture_name());
 
     if let Some(texture) = ui
         .ctx()
@@ -826,7 +826,7 @@ fn main_icon_texture(
         return Some(texture);
     }
 
-    let budget_id = Id::new("ms_thumb_budget");
+    let budget_id = Id::unique("ms_thumb_budget");
     let used = ui
         .ctx()
         .data(|data| data.get_temp::<usize>(budget_id).unwrap_or_default());

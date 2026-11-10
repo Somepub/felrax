@@ -188,7 +188,7 @@ impl MenuToolbar {
 
         let mut clicked_panel = None;
 
-        Area::new(Id::new("menu_toolbar"))
+        Area::new(Id::unique("menu_toolbar"))
             .order(egui::Order::Foreground)
             .anchor(
                 Align2::LEFT_TOP,
@@ -299,7 +299,7 @@ impl MenuToolbar {
                                 more_rect,
                                 theme,
                                 "",
-                                Id::new("menu_toolbar_more"),
+                                Id::unique("menu_toolbar_more"),
                                 if more_active {
                                     ButtonVariant::Selected
                                 } else {
@@ -338,7 +338,7 @@ impl MenuToolbar {
                                 }
                             }
 
-                            let popup_id = Id::new("menu_toolbar_more_popup");
+                            let popup_id = Id::unique("menu_toolbar_more_popup");
                             Popup::menu(&more_response)
                                 .id(popup_id)
                                 .align(RectAlign::BOTTOM_END)

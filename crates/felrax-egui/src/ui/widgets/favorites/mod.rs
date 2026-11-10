@@ -206,12 +206,12 @@ impl FavoritesWidget {
         }
 
         self.items = ui.ctx().data_mut(|data| {
-            data.get_temp(Id::new("smart_sidebar_items"))
+            data.get_temp(Id::unique("smart_sidebar_items"))
                 .unwrap_or_default()
         });
         self.items.truncate(MAX_FAVORITES);
         self.settings = ui.ctx().data_mut(|data| {
-            data.get_temp(Id::new("smart_sidebar_settings"))
+            data.get_temp(Id::unique("smart_sidebar_settings"))
                 .unwrap_or_default()
         });
         self.loaded = true;
@@ -256,7 +256,7 @@ impl FavoritesWidget {
                 if let Some(action) = item.action() {
                     if selection_mode {
                         ui.ctx().data_mut(|data| {
-                            data.insert_temp(Id::new("smart_sidebar_main").with("open"), false)
+                            data.insert_temp(Id::unique("smart_sidebar_main").with("open"), false)
                         });
                         result = Some(FavoritesWidgetResult::Selected(action));
                     } else {
@@ -325,7 +325,7 @@ impl FavoritesWidget {
 
         if selection.item_added || selection.item_removed {
             ui.ctx().data_mut(|data| {
-                data.insert_temp(Id::new("smart_sidebar_items"), self.items.clone());
+                data.insert_temp(Id::unique("smart_sidebar_items"), self.items.clone());
             });
         }
 
@@ -334,7 +334,7 @@ impl FavoritesWidget {
 
     pub fn hide(&mut self, ui: &Ui) {
         ui.ctx().data_mut(|data| {
-            data.insert_temp(Id::new("smart_sidebar_main").with("open"), false);
+            data.insert_temp(Id::unique("smart_sidebar_main").with("open"), false);
         });
     }
 
@@ -342,7 +342,7 @@ impl FavoritesWidget {
         let map_rect = ui.max_rect();
         let response = ui.interact(
             map_rect,
-            ui.id().with("smart_sidebar_map_drop"),
+            ui.scope_id().with("smart_sidebar_map_drop"),
             Sense::hover(),
         );
 

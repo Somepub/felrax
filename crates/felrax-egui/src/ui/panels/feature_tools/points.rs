@@ -153,7 +153,7 @@ impl FeatureToolsPanel {
                 let mut category = selected.category;
                 let mut category_changed = false;
                 ComponentSelect::field_row(ui, "Class", theme, 76.0, 38.0, |ui| {
-                    let combo_id = ui.id().with("vehicle_class_selector");
+                    let combo_id = ui.scope_id().with("vehicle_class_selector");
                     ComponentSelect::combo(
                         ui,
                         theme,
@@ -222,7 +222,7 @@ impl FeatureToolsPanel {
                     };
                     paint_vehicle_model_preview(ui, preview_rect, &selected_model, theme.text);
                     ui.add_space(6.0);
-                    let combo_id = ui.id().with(("vehicle_model_selector", category));
+                    let combo_id = ui.scope_id().with(("vehicle_model_selector", category));
                     let selected_model_label = model_name.clone();
                     ComponentSelect::combo(
                         ui,
@@ -231,7 +231,8 @@ impl FeatureToolsPanel {
                         &selected_model_label,
                         320.0,
                         |ui| {
-                            let options_id = ui.id().with(("vehicle_model_options", category));
+                            let options_id =
+                                ui.scope_id().with(("vehicle_model_options", category));
                             ScrollArea::vertical()
                                 .id_salt(options_id)
                                 .max_height(320.0)
@@ -301,7 +302,7 @@ impl FeatureToolsPanel {
                             ui,
                             theme,
                             "Take photo",
-                            eframe::egui::Id::new("feature_tools_capture_image"),
+                            eframe::egui::Id::unique("feature_tools_capture_image"),
                             ButtonVariant::Secondary,
                             ButtonContent::IconLeading(UiIcon::CameraPhoto),
                             ButtonSize::Regular,
@@ -321,7 +322,7 @@ impl FeatureToolsPanel {
                             ui,
                             theme,
                             "Choose image",
-                            eframe::egui::Id::new("feature_tools_choose_image"),
+                            eframe::egui::Id::unique("feature_tools_choose_image"),
                             ButtonVariant::Secondary,
                             ButtonContent::IconLeading(UiIcon::Image),
                             ButtonSize::Regular,
@@ -698,7 +699,7 @@ fn paint_vehicle_model_preview(
         Stroke::new(1.0, theme.border),
         eframe::egui::StrokeKind::Inside,
     );
-    let cache_id = eframe::egui::Id::new((
+    let cache_id = eframe::egui::Id::unique((
         "vehicle_selector_preview",
         preview_model.category,
         &preview_model.name,

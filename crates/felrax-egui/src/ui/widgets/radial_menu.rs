@@ -68,7 +68,7 @@ pub struct MapRadialMenu<'a> {
 
 impl<'a> MapRadialMenu<'a> {
     pub fn new(
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         mode: MapRadialMode,
         map_rect: Rect,
         center: Pos2,
@@ -77,7 +77,7 @@ impl<'a> MapRadialMenu<'a> {
         coordinate_format: CoordinateFormat,
     ) -> Self {
         Self {
-            id: Id::new(id),
+            id: Id::unique(id),
             mode,
             map_rect,
             center,
@@ -165,7 +165,7 @@ pub struct SelectObjectRadialMenu<'a>(MapRadialMenu<'a>);
 
 impl<'a> SelectObjectRadialMenu<'a> {
     pub fn new(
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         map_rect: Rect,
         center: Pos2,
         items: &'a [RadialItem],
@@ -306,9 +306,13 @@ pub struct RadialMenu<'a> {
 }
 
 impl<'a> RadialMenu<'a> {
-    pub fn new(id: impl std::hash::Hash, center: Pos2, items: &'a [RadialItem]) -> Self {
+    pub fn new(
+        id: impl std::hash::Hash + std::fmt::Debug,
+        center: Pos2,
+        items: &'a [RadialItem],
+    ) -> Self {
         Self {
-            id: Id::new(id),
+            id: Id::unique(id),
             center,
             items,
             style: RadialMenuStyle::default(),

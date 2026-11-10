@@ -547,7 +547,7 @@ impl CameraPanel {
                     ui,
                     theme,
                     "Capture",
-                    Id::new("feature_image_capture_shutter"),
+                    Id::unique("feature_image_capture_shutter"),
                     ButtonVariant::Primary,
                     ButtonContent::IconLeading(UiIcon::CameraPhoto),
                     ButtonSize::Regular,
@@ -559,7 +559,7 @@ impl CameraPanel {
                     ui,
                     theme,
                     "Cancel",
-                    Id::new("feature_image_capture_cancel"),
+                    Id::unique("feature_image_capture_cancel"),
                     ButtonVariant::Secondary,
                     ButtonContent::Text,
                     ButtonSize::Regular,
@@ -1068,7 +1068,7 @@ fn stream_button(ui: &mut Ui, theme: UiTheme, label: &str, _color: Color32, enab
         rect,
         theme,
         label,
-        Id::new(("camera_stream", label)),
+        Id::unique(("camera_stream", label)),
         if label.contains("Stop") {
             ButtonVariant::Danger
         } else {

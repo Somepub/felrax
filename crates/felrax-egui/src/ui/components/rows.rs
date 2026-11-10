@@ -94,7 +94,7 @@ impl ComponentRows {
     pub fn action_row(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         row: ActionRow<'_>,
         add_action: impl FnOnce(&mut Ui),
     ) -> bool {
@@ -186,7 +186,7 @@ impl ComponentRows {
         let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
         let response = ui.interact(
             rect,
-            ui.id().with(Id::new(("toggle_card", label))),
+            ui.scope_id().with(Id::unique(("toggle_card", label))),
             Sense::click(),
         );
         let enabled = *value;

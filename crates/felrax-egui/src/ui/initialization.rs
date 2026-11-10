@@ -108,7 +108,7 @@ impl FelraxUi {
             .local_tile_sources
             .clone();
         egui_ctx.data_mut(|data| {
-            data.insert_temp(Id::new(LOCAL_TILES_ID), local_tile_sources);
+            data.insert_temp(Id::unique(LOCAL_TILES_ID), local_tile_sources);
         });
         let saved_tile_preference = profile_store
             .profile()
@@ -128,7 +128,7 @@ impl FelraxUi {
 
         let mut base_tile = saved_online_tile.unwrap_or(BaseTile::Osm);
         let persisted_active_local = egui_ctx.data_mut(|data| {
-            data.get_temp::<Option<String>>(Id::new(ACTIVE_LOCAL_TILE_ID))
+            data.get_temp::<Option<String>>(Id::unique(ACTIVE_LOCAL_TILE_ID))
                 .flatten()
         });
         let mut active_local_tile = if has_profile_tile {
@@ -138,7 +138,7 @@ impl FelraxUi {
         };
         let restored_local = active_local_tile.as_deref().and_then(|active_id| {
             egui_ctx.data_mut(|data| {
-                data.get_temp::<Vec<LocalTileSource>>(Id::new(LOCAL_TILES_ID))
+                data.get_temp::<Vec<LocalTileSource>>(Id::unique(LOCAL_TILES_ID))
                     .unwrap_or_default()
                     .into_iter()
                     .find(|source| source.id == active_id)

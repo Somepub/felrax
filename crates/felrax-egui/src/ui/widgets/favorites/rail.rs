@@ -1,9 +1,9 @@
 use super::*;
 
 impl SmartSidebar {
-    pub fn new(id: impl std::hash::Hash) -> Self {
+    pub fn new(id: impl std::hash::Hash + std::fmt::Debug) -> Self {
         Self {
-            id: Id::new(id),
+            id: Id::unique(id),
             right_occlusion: 0.0,
         }
     }
@@ -22,7 +22,7 @@ impl SmartSidebar {
         selection_mode: bool,
     ) -> SmartSidebarSelection {
         ui.ctx().data_mut(|data| {
-            data.insert_temp(Id::new("smart_sidebar_thumb_budget"), 0usize);
+            data.insert_temp(Id::unique("smart_sidebar_thumb_budget"), 0usize);
         });
 
         let open_id = self.id.with("open");

@@ -1,5 +1,5 @@
 use crate::map::renderer::shape::LayerType;
-use egui::ahash::{HashMap, HashMapExt as _};
+use ahash::{HashMap, HashMapExt as _};
 use galileo::layer::FeatureId;
 
 #[derive(Debug, Clone)]

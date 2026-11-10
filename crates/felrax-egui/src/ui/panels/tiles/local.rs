@@ -114,7 +114,7 @@ pub(super) fn local_tile_row(
 
     let remove_response = ui.interact(
         rect,
-        ui.id().with(("tiles_remove_local", &tile.id)),
+        ui.scope_id().with(("tiles_remove_local", &tile.id)),
         Sense::click(),
     );
 
@@ -154,7 +154,7 @@ pub(super) fn add_local_button(ui: &mut Ui, theme: UiTheme) -> bool {
         rect,
         theme,
         "Add local tile source",
-        Id::new("add_local_tile_source"),
+        Id::unique("add_local_tile_source"),
         ButtonVariant::Secondary,
         ButtonContent::IconLeading(UiIcon::Plus),
         true,

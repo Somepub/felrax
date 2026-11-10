@@ -27,13 +27,12 @@ parking_lot = { workspace = true }
 web-time = { workspace = true }
 prost-types = { workspace = true }
 thiserror = { workspace = true }
-egui_extras = { version = "0.34", features = ["svg"] }
+egui_extras = { version = "0.37", features = ["svg"] }
 egui_phosphor_icons = "0.3"
 image = { version = "0.25", default-features = false, features = ["avif", "jpeg", "png", "webp"] }
 avif-rust = "0.1.2"
 crossbeam-channel = "0.5"
 short-uuid = "0.2.1"
-egui-toast = "0.20.0"
 resvg = "0.47.0"
 tiny-skia = "0.12.0"
 tokio = "1"

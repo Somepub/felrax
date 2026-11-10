@@ -14,7 +14,7 @@ pub(super) fn collapsible_card(
         let (_, header) = ui.allocate_space(vec2(ui.available_width(), 32.0));
         let response = ui.interact(
             header,
-            ui.id().with(("settings_section", section)),
+            ui.scope_id().with(("settings_section", section)),
             Sense::click(),
         );
 
@@ -68,7 +68,7 @@ pub(super) fn collapsible_subsection(
         let (_, header) = ui.allocate_space(vec2(ui.available_width(), 32.0));
         let response = ui.interact(
             header,
-            ui.id().with(("settings_subsection", title)),
+            ui.scope_id().with(("settings_subsection", title)),
             Sense::click(),
         );
         if response.clicked() {

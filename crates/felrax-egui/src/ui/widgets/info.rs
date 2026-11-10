@@ -110,7 +110,7 @@ impl Info {
             .as_ref()
             .is_none_or(|gps| gps.origin == GpsOrigin::Manual);
 
-        Area::new(Id::new("info_panel"))
+        Area::new(Id::unique("info_panel"))
             .anchor(
                 Align2::RIGHT_BOTTOM,
                 [
@@ -179,7 +179,7 @@ impl Info {
     }
 
     fn gps_fix(&self, ui: &Ui, has_fix: bool, cached: bool, manual_active: bool) -> GpsFix {
-        let id = Id::new("gps_acquiring_started_at");
+        let id = Id::unique("gps_acquiring_started_at");
         if manual_active {
             return GpsFix::Manual;
         }

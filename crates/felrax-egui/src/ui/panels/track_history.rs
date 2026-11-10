@@ -303,7 +303,7 @@ impl TrackHistoryPanel {
             let response = hit_cells.insert(point_id).then(|| {
                 ui.interact(
                     hit_rect,
-                    Id::new(("track_history_route_point", point_id)),
+                    Id::unique(("track_history_route_point", point_id)),
                     Sense::click(),
                 )
             });
@@ -503,7 +503,7 @@ impl TrackHistoryPanel {
                         rect,
                         theme,
                         &text,
-                        ui.id().with(("route_track", track.uid.as_str())),
+                        ui.scope_id().with(("route_track", track.uid.as_str())),
                         if selected {
                             ButtonVariant::Selected
                         } else {
@@ -545,7 +545,7 @@ impl TrackHistoryPanel {
                             now_rect,
                             theme,
                             "Now",
-                            ui.id().with("routes_now"),
+                            ui.scope_id().with("routes_now"),
                             ButtonVariant::Secondary,
                             ButtonContent::Text,
                             true,
@@ -611,7 +611,7 @@ impl TrackHistoryPanel {
                     rect,
                     theme,
                     filter.label(),
-                    ui.id().with(("route_time_filter", filter.label())),
+                    ui.scope_id().with(("route_time_filter", filter.label())),
                     variant,
                     ButtonContent::Text,
                     true,
@@ -1047,7 +1047,7 @@ fn paint_map_time_legend(
     let height = 67.0;
     let x = (map_rect.right() - width - 12.0).max(map_rect.left() + 8.0);
     let y = (map_rect.top() + 70.0).min(map_rect.bottom() - height - 8.0);
-    Area::new(Id::new("route_map_time_legend"))
+    Area::new(Id::unique("route_map_time_legend"))
         .order(Order::Foreground)
         .fixed_pos(pos2(x, y))
         .interactable(false)

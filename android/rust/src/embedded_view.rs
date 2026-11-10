@@ -1,16 +1,16 @@
 use super::{android_state, create_handlers};
 use crate::init_ime_for_embedded_activity;
 use eframe::egui;
-use egui_wgpu::{RenderState, RendererOptions, ScreenDescriptor, wgpu};
+use egui_wgpu::{wgpu, RenderState, RendererOptions, ScreenDescriptor};
 use felrax_core::runtime::RuntimeHandle;
 use felrax_core::ui_profile;
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::SharedMap;
 use galileo_egui::{EguiMapOptions, EguiMapState};
 use jni::{
-    JNIEnv,
     objects::{GlobalRef, JObject, JString},
     sys::jint,
+    JNIEnv,
 };
 use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle};
 use std::{
@@ -19,9 +19,8 @@ use std::{
     path::PathBuf,
     ptr::NonNull,
     sync::{
-        Arc,
         atomic::{AtomicU8, Ordering},
-        mpsc,
+        mpsc, Arc,
     },
     thread,
     time::{Duration, Instant},
@@ -216,6 +215,7 @@ impl SurfaceRenderer {
             power_preference: wgpu::PowerPreference::default(),
             compatible_surface: Some(&surface),
             force_fallback_adapter: false,
+            apply_limit_buckets: true,
         }))
         .map_err(|error| format!("failed to find Android map GPU: {error}"))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -267,6 +267,7 @@ impl SurfaceRenderer {
             present_mode,
             alpha_mode,
             view_formats: vec![],
+            color_space: wgpu::SurfaceColorSpace::Auto,
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&device, &config);
@@ -287,6 +288,7 @@ impl SurfaceRenderer {
             RendererOptions::default(),
         )));
         let render_state = RenderState {
+            instance: instance.clone(),
             adapter: adapter.clone(),
             available_adapters: vec![adapter],
             device: device.clone(),
@@ -394,6 +396,7 @@ impl SurfaceRenderer {
             present_mode,
             alpha_mode,
             view_formats: vec![],
+            color_space: wgpu::SurfaceColorSpace::Auto,
             desired_maximum_frame_latency: 2,
         };
         surface.configure(&self.device, &self.config);
@@ -425,13 +428,15 @@ impl SurfaceRenderer {
             return false;
         };
         let paint_jobs = context.tessellate(output.shapes.clone(), output.pixels_per_point);
-        for (id, delta) in &output.textures_delta.set {
-            self.render_state.renderer.write().update_texture(
-                &self.device,
-                &self.queue,
-                *id,
-                delta,
-            );
+        for (id, deltas) in &output.textures_delta.set {
+            for delta in deltas {
+                self.render_state.renderer.write().update_texture(
+                    &self.device,
+                    &self.queue,
+                    *id,
+                    delta,
+                );
+            }
         }
         let mut encoder = self
             .device
@@ -499,7 +504,7 @@ impl SurfaceRenderer {
             );
         }
         self.queue.submit(std::iter::once(encoder.finish()));
-        texture.present();
+        self.queue.present(texture);
         if self.presented_frames == 0 {
             log::info!(
                 "Embedded Felrax map presented first frame: size={}x{} paint_jobs={} textures={}",
@@ -510,9 +515,6 @@ impl SurfaceRenderer {
             );
         }
         self.presented_frames += 1;
-        for id in &output.textures_delta.free {
-            self.render_state.renderer.write().free_texture(id);
-        }
         true
     }
 
@@ -762,10 +764,14 @@ fn run_view(
                     retry_render = true;
                 } else {
                     let ui_started = Instant::now();
-                    let output = ui.frame(size[0], size[1], std::mem::take(&mut events));
+                    let mut output = ui.frame(size[0], size[1], std::mem::take(&mut events));
                     let ui_time = ui_started.elapsed();
                     let render_started = Instant::now();
                     let rendered = renderer.render(&ui.context, &output);
+                    for id in &output.textures_delta.free {
+                        renderer.render_state.renderer.write().free_texture(id);
+                    }
+                    output.textures_delta.clear();
                     if rendered {
                         status.store(MAP_STATUS_FIRST_FRAME, Ordering::Release);
                     } else {

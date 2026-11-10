@@ -543,7 +543,7 @@ impl GroupsPanel {
         }
 
         if self.tab == GroupTab::Add {
-            let new_name_id = Id::new("groups_panel_new_name");
+            let new_name_id = Id::unique("groups_panel_new_name");
 
             let mut new_name: String = ui
                 .ctx()
@@ -748,7 +748,7 @@ impl GroupsPanel {
                         theme,
                         all_selected,
                         group_count,
-                        Id::new("groups_select_all"),
+                        Id::unique("groups_select_all"),
                     ) {
                         if all_selected {
                             self.selected_for_delete.clear();
@@ -762,7 +762,7 @@ impl GroupsPanel {
                     ui,
                     theme,
                     self.selected_for_delete.len(),
-                    Id::new("groups_bulk"),
+                    Id::unique("groups_bulk"),
                 ) {
                     BulkAction::Cancel => {
                         self.delete_mode = false;
@@ -1114,7 +1114,7 @@ fn show_tak_group_card(
     } else {
         theme.border
     };
-    let expanded_id = Id::new(("tak_group_members", server_id, group_name));
+    let expanded_id = Id::unique(("tak_group_members", server_id, group_name));
     let mut expanded = ui
         .ctx()
         .data(|data| data.get_temp::<bool>(expanded_id).unwrap_or(false));
@@ -1233,7 +1233,7 @@ fn show_tak_group_card(
                                 ui,
                                 theme,
                                 "Chat",
-                                Id::new(("tak_contact_chat", server_id, &contact.uid)),
+                                Id::unique(("tak_contact_chat", server_id, &contact.uid)),
                                 ButtonVariant::Secondary,
                                 ButtonContent::IconLeading(UiIcon::Chat),
                                 ButtonSize::Compact,

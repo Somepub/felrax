@@ -57,7 +57,11 @@ impl GroupSendWidget {
 
         let theme = UiTheme::tactical_dark();
         let screen = ui.ctx().content_rect();
-        let backdrop = ui.interact(screen, ui.id().with("group_send_backdrop"), Sense::click());
+        let backdrop = ui.interact(
+            screen,
+            ui.scope_id().with("group_send_backdrop"),
+            Sense::click(),
+        );
         ui.painter().rect_filled(screen, 0.0, theme.modal_scrim);
         if backdrop.clicked() {
             self.close();
@@ -118,7 +122,7 @@ impl GroupSendWidget {
         let mut send: Option<(Vec<GroupId>, Vec<TakDeliveryDestination>)> = None;
         let mut open_groups = false;
 
-        Area::new(Id::new("group_send_popup"))
+        Area::new(Id::unique("group_send_popup"))
             .order(Order::Tooltip)
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ui.ctx(), |ui| {
@@ -160,7 +164,7 @@ impl GroupSendWidget {
                                         ui,
                                         theme,
                                         "Open Groups",
-                                        Id::new("group_send_open_groups"),
+                                        Id::unique("group_send_open_groups"),
                                         ButtonVariant::Secondary,
                                         ButtonContent::IconLeading(UiIcon::Users),
                                         ButtonSize::Regular,
@@ -389,7 +393,7 @@ fn group_row(
     active: bool,
     disabled_reason: Option<&'static str>,
 ) -> eframe::egui::Response {
-    let id = ui.id().with(("group_send_name", group.id));
+    let id = ui.scope_id().with(("group_send_name", group.id));
     destination_row(ui, theme, id, &group.name, active, disabled_reason)
 }
 
@@ -400,7 +404,7 @@ fn tak_destination_row(
     server_name: &str,
     active: bool,
 ) -> eframe::egui::Response {
-    let id = ui.id().with((
+    let id = ui.scope_id().with((
         "group_send_destination",
         &destination.server_id,
         &destination.group_name,
@@ -542,7 +546,7 @@ fn action_button(
         rect,
         theme,
         label,
-        ui.id().with(("group_send_action", label)),
+        ui.scope_id().with(("group_send_action", label)),
         if primary {
             ButtonVariant::Primary
         } else {
@@ -586,7 +590,7 @@ fn header(ui: &mut Ui, theme: UiTheme, object_label: &str, close: &mut bool) {
                     rect,
                     theme,
                     "",
-                    ui.id().with("group_send_close"),
+                    ui.scope_id().with("group_send_close"),
                     ButtonVariant::Ghost,
                     ButtonContent::IconOnly(UiIcon::Close),
                     true,

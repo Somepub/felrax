@@ -89,7 +89,7 @@ pub struct AddObjectRadialMenu {
 
 impl AddObjectRadialMenu {
     pub fn new(
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         map_rect: Rect,
         center: Pos2,
         latitude: f64,
@@ -98,7 +98,7 @@ impl AddObjectRadialMenu {
         coordinate_format: CoordinateFormat,
     ) -> Self {
         Self {
-            id: Id::new(id),
+            id: Id::unique(id),
             map_rect,
             center,
             latitude,

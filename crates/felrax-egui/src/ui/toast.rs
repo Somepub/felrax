@@ -144,7 +144,7 @@ impl Toasts {
             let palette = toast_palette(active.toast.kind);
             let action = active.toast.action.clone();
             let mut action_clicked = None;
-            let slot_id = ui.id().with(("felrax_toast", index));
+            let slot_id = ui.scope_id().with(("felrax_toast", index));
             let response = Area::new(slot_id)
                 .anchor(self.anchor, offset.to_vec2())
                 .order(Order::Tooltip)
@@ -174,7 +174,7 @@ impl Toasts {
                                         ui,
                                         UiTheme::tactical_dark(),
                                         &action.label,
-                                        ui.id().with(("felrax_toast_action", index)),
+                                        ui.scope_id().with(("felrax_toast_action", index)),
                                         ButtonVariant::Secondary,
                                         ButtonContent::IconLeading(UiIcon::CaretRight),
                                         ButtonSize::Tiny,

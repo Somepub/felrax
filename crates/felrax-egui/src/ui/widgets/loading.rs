@@ -63,7 +63,7 @@ impl LoadingIndicator {
         let (safe_top, _, safe_left, _) = safe_insets();
         ui.ctx().request_repaint();
 
-        Area::new(Id::new("map_loading_indicator"))
+        Area::new(Id::unique("map_loading_indicator"))
             .order(Order::Foreground)
             .anchor(
                 Align2::LEFT_TOP,

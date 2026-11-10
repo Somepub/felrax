@@ -95,7 +95,7 @@ impl MapControls {
         let can_zoom_out = snapshot.zoom > MIN_MAP_ZOOM + 0.01;
         let mut action = None;
 
-        Area::new(Id::new("map_controls"))
+        Area::new(Id::unique("map_controls"))
             .fade_in(false)
             .anchor(
                 Align2::LEFT_TOP,
