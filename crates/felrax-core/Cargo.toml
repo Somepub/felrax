@@ -15,6 +15,7 @@ milgraphics = []
 stress-visual = []
 
 [dependencies]
+ahash = "0.8"
 galileo = { workspace = true }
 galileo-types = { workspace = true }
 galileo-egui = { workspace = true }

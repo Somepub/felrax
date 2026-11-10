@@ -164,7 +164,8 @@ impl FelraxUi {
             .set_favorites_enabled(settings.show_favorites);
         let current_gps_cached = self.runtime.map_state().read().is_current_gps_cached();
         let shared_map = self.map_state.shared_map();
-        let widgets_cache_id = Id::new((MAP_WIDGETS_CACHE_ID, Arc::as_ptr(&shared_map) as usize));
+        let widgets_cache_id =
+            Id::unique((MAP_WIDGETS_CACHE_ID, Arc::as_ptr(&shared_map) as usize));
         let mut widgets_cache = ui
             .ctx()
             .data(|data| data.get_temp::<MapWidgetsCache>(widgets_cache_id))

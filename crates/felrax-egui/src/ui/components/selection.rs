@@ -36,12 +36,12 @@ impl ComponentSelection {
     pub fn segmented_control<T>(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         value: &mut T,
         segments: &[Segment<T>],
     ) -> bool
     where
-        T: Copy + PartialEq + std::hash::Hash,
+        T: Copy + PartialEq + std::hash::Hash + std::fmt::Debug,
     {
         Self::segmented_control_with_style(ui, theme, id, value, segments, SegmentStyle::Filled)
     }
@@ -49,19 +49,19 @@ impl ComponentSelection {
     pub fn segmented_control_with_style<T>(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         value: &mut T,
         segments: &[Segment<T>],
         style: SegmentStyle,
     ) -> bool
     where
-        T: Copy + PartialEq + std::hash::Hash,
+        T: Copy + PartialEq + std::hash::Hash + std::fmt::Debug,
     {
         if segments.is_empty() {
             return false;
         }
 
-        let base_id = Id::new(id);
+        let base_id = Id::unique(id);
         let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
 
         if style == SegmentStyle::Filled {
@@ -106,7 +106,7 @@ impl ComponentSelection {
     pub fn choice_chip(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         chip: ChoiceChip,
         label: &str,
         icon: UiIcon,
@@ -118,7 +118,7 @@ impl ComponentSelection {
             rect,
             theme,
             label,
-            Id::new(id),
+            Id::unique(id),
             if active {
                 ButtonVariant::Selected
             } else {

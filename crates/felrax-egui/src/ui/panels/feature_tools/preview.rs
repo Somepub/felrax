@@ -117,7 +117,11 @@ pub(super) fn feature_preview_chip(
 ) -> bool {
     let favorites_enabled = favorites_enabled && !matches!(action, AddMapAction::ImagePreset);
     let (rect, _) = ui.allocate_exact_size(vec2(width, TOOL_CHIP_H), Sense::hover());
-    let response = ui.interact(rect, ui.id().with(chip_id.with("chip")), Sense::click());
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(chip_id.with("chip")),
+        Sense::click(),
+    );
     let fill = if active {
         theme.primary
     } else if response.hovered() {
@@ -321,7 +325,7 @@ pub(super) fn paint_feature_preview(
                 name,
             )
             .and_then(|model| {
-                let cache_id = Id::new(("vehicle_action_preview", name, color.to_array()));
+                let cache_id = Id::unique(("vehicle_action_preview", name, color.to_array()));
                 if let Some(texture) = ui
                     .ctx()
                     .data(|data| data.get_temp::<egui::TextureHandle>(cache_id))
@@ -488,7 +492,7 @@ pub(super) fn paint_milgraphic_tool_preview(
         return;
     }
 
-    let cache_id = Id::new(("feature_tools_milgraphic_vector_preview", sidc));
+    let cache_id = Id::unique(("feature_tools_milgraphic_vector_preview", sidc));
     let preview = ui
         .ctx()
         .data(|data| data.get_temp::<std::sync::Arc<ToolGraphicPreview>>(cache_id))

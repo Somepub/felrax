@@ -63,7 +63,7 @@ impl ComponentButtons {
         id: Id,
         enabled: bool,
     ) -> bool {
-        let id = ui.id().with(id);
+        let id = ui.scope_id().with(id);
         let response = ui.interact(rect, id, Sense::click());
         let track = if checked {
             theme.accent_green
@@ -299,7 +299,7 @@ impl ComponentButtons {
         content: ButtonContent,
         enabled: bool,
     ) -> Response {
-        let id = ui.id().with(id);
+        let id = ui.scope_id().with(id);
         let response = ui.interact(rect, id, Sense::click());
 
         let fill = match variant {
@@ -413,7 +413,7 @@ impl ComponentButtons {
     }
 
     pub fn checkbox_tile(ui: &mut Ui, rect: Rect, theme: UiTheme, checked: bool, id: Id) -> bool {
-        let id = ui.id().with(id);
+        let id = ui.scope_id().with(id);
         let response = ui.interact(rect, id, Sense::click());
 
         let fill = if checked {

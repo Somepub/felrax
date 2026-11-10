@@ -122,7 +122,11 @@ pub(super) fn layer_row(
     }
     let eye_rect =
         Rect::from_center_size(pos2(rect.left() + 20.0, rect.center().y), vec2(32.0, 32.0));
-    let eye = ui.interact(eye_rect, ui.id().with((id, "visibility")), Sense::click());
+    let eye = ui.interact(
+        eye_rect,
+        ui.scope_id().with((id, "visibility")),
+        Sense::click(),
+    );
     if eye.clicked() {
         *visible = !*visible;
     }
@@ -201,7 +205,7 @@ pub(super) fn sub_layer(
         Rect::from_center_size(pos2(rect.left() + 18.0, rect.center().y), vec2(28.0, 28.0));
     let eye = ui.interact(
         eye_rect,
-        ui.id().with((id, "sub_visibility")),
+        ui.scope_id().with((id, "sub_visibility")),
         Sense::click(),
     );
     if eye.clicked() {

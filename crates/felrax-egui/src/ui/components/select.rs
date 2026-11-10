@@ -58,7 +58,7 @@ impl ComponentSelect {
     pub fn combo(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         selected_text: &str,
         popup_height: f32,
         add_contents: impl FnOnce(&mut Ui),
@@ -78,13 +78,13 @@ impl ComponentSelect {
     pub fn combo_with_width(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl Hash,
+        id: impl Hash + std::fmt::Debug,
         selected_text: &str,
         field_width: f32,
         popup_height: f32,
         add_contents: impl FnOnce(&mut Ui),
     ) {
-        let id = Id::new(id);
+        let id = Id::unique(id);
         let button_id = ui.make_persistent_id(id);
 
         ui.scope(|ui| {
@@ -121,17 +121,17 @@ impl ComponentSelect {
 
     pub fn option_row(
         ui: &mut Ui,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         selected: bool,
         label: &str,
         paint_preview: impl FnOnce(&mut Ui, Rect),
     ) -> bool {
-        let id = Id::new(id);
+        let id = Id::unique(id);
         ui.horizontal(|ui| {
             let (preview_rect, _) = ui.allocate_exact_size(vec2(44.0, 32.0), Sense::hover());
             let preview_response = ui.interact(
                 preview_rect,
-                ui.id().with(("component_select_preview", id)),
+                ui.scope_id().with(("component_select_preview", id)),
                 Sense::click(),
             );
             paint_preview(ui, preview_rect);
@@ -150,18 +150,18 @@ impl ComponentSelect {
     pub fn choice_tile(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         label: &str,
         selected: bool,
         size: f32,
         paint_preview: impl FnOnce(&mut Ui, Rect),
     ) -> eframe::egui::Response {
-        let id = Id::new(id);
+        let id = Id::unique(id);
         let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
         let response = ui
             .interact(
                 rect,
-                ui.id().with(("component_select_tile", id)),
+                ui.scope_id().with(("component_select_tile", id)),
                 Sense::click(),
             )
             .on_hover_text(label);

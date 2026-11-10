@@ -21,12 +21,12 @@ impl ComponentPanelControls {
     pub fn selection<T>(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         selected: &mut T,
         items: &[PanelControlItem<T>],
     ) -> bool
     where
-        T: Copy + PartialEq + std::hash::Hash,
+        T: Copy + PartialEq + std::hash::Hash + std::fmt::Debug,
     {
         if items.is_empty() {
             return false;
@@ -42,7 +42,7 @@ impl ComponentPanelControls {
         );
         controls_ui.spacing_mut().item_spacing.x = PANEL_CONTROL_GAP;
 
-        let base_id = Id::new(id);
+        let base_id = Id::unique(id);
         let mut changed = false;
         for item in items {
             if Self::button(
@@ -63,13 +63,13 @@ impl ComponentPanelControls {
     pub fn button(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         icon: UiIcon,
         active: bool,
         tooltip: &str,
     ) -> bool {
         let (_, rect) = ui.allocate_space(vec2(PANEL_CONTROL_SIZE, PANEL_CONTROL_SIZE));
-        let control_id = Id::new(id);
+        let control_id = Id::unique(id);
         let response = ComponentButtons::button_response(
             ui,
             rect,
@@ -90,7 +90,7 @@ impl ComponentPanelControls {
     pub fn button_without_tooltip(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         icon: UiIcon,
         active: bool,
     ) -> bool {
@@ -100,7 +100,7 @@ impl ComponentPanelControls {
             rect,
             theme,
             "",
-            Id::new(id),
+            Id::unique(id),
             if active {
                 ButtonVariant::Selected
             } else {

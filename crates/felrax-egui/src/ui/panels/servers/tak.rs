@@ -255,7 +255,7 @@ impl PluginsPanel {
                     ui,
                     theme,
                     "Import TAK ZIP package or certificate",
-                    Id::new("tak_server_import_package"),
+                    Id::unique("tak_server_import_package"),
                     ButtonVariant::Secondary,
                     ButtonContent::IconLeading(UiIcon::Upload),
                     true,
@@ -308,7 +308,7 @@ impl PluginsPanel {
                     ui,
                     theme,
                     "Add server",
-                    Id::new("tak_server_add"),
+                    Id::unique("tak_server_add"),
                     ButtonVariant::Accent,
                     ButtonContent::IconLeading(UiIcon::Plus),
                     valid,
@@ -495,7 +495,7 @@ impl PluginsPanel {
                         ui,
                         theme,
                         "Save",
-                        Id::new(("tak_server_save", &server.id)),
+                        Id::unique(("tak_server_save", &server.id)),
                         ButtonVariant::Accent,
                         ButtonContent::IconLeading(UiIcon::Check),
                         ButtonSize::Compact,
@@ -526,7 +526,7 @@ impl PluginsPanel {
                         ui,
                         theme,
                         "Cancel",
-                        Id::new(("tak_server_cancel", &server.id)),
+                        Id::unique(("tak_server_cancel", &server.id)),
                         ButtonVariant::Secondary,
                         ButtonContent::Text,
                         ButtonSize::Compact,
@@ -631,7 +631,7 @@ pub(crate) fn servers_tabs(
                     felrax_rect,
                     theme,
                     &format!("Servers  {felrax_server_count}"),
-                    Id::new("plugins_servers_tab_felrax"),
+                    Id::unique("plugins_servers_tab_felrax"),
                     if selected.get() == PluginsPanelTab::FelraxServers {
                         ButtonVariant::Accent
                     } else {
@@ -648,7 +648,7 @@ pub(crate) fn servers_tabs(
                     servers_rect,
                     theme,
                     &format!("TAK Servers  {server_count}"),
-                    Id::new("plugins_servers_tab_servers"),
+                    Id::unique("plugins_servers_tab_servers"),
                     if selected.get() == PluginsPanelTab::TakServers {
                         ButtonVariant::Accent
                     } else {
@@ -666,7 +666,7 @@ pub(crate) fn servers_tabs(
                         plugins_rect,
                         theme,
                         &format!("Plugins  {plugin_count}"),
-                        Id::new("plugins_servers_tab_plugins"),
+                        Id::unique("plugins_servers_tab_plugins"),
                         if selected.get() == PluginsPanelTab::Plugins {
                             ButtonVariant::Accent
                         } else {
@@ -788,7 +788,7 @@ fn tak_server_card(
                         toggle_rect,
                         theme,
                         server.enabled,
-                        Id::new(("tak_server_enabled", &server.id)),
+                        Id::unique(("tak_server_enabled", &server.id)),
                         true,
                     ) {
                         action = TakServerCardAction::ToggleEnabled;
@@ -803,7 +803,7 @@ fn tak_server_card(
                 theme,
                 "Send to server",
                 server.send_to_tak,
-                Id::new(("tak_server_send", &server.id)),
+                Id::unique(("tak_server_send", &server.id)),
                 &mut action,
                 TakServerCardAction::ToggleSend,
             );
@@ -813,7 +813,7 @@ fn tak_server_card(
                 theme,
                 "Receive from server",
                 server.receive_from_tak,
-                Id::new(("tak_server_receive", &server.id)),
+                Id::unique(("tak_server_receive", &server.id)),
                 &mut action,
                 TakServerCardAction::ToggleReceive,
             );
@@ -823,7 +823,7 @@ fn tak_server_card(
                     ui,
                     theme,
                     "Edit",
-                    Id::new(("tak_server_edit", &server.id)),
+                    Id::unique(("tak_server_edit", &server.id)),
                     ButtonVariant::Secondary,
                     ButtonContent::IconLeading(UiIcon::Pencil),
                     ButtonSize::Compact,
@@ -835,7 +835,7 @@ fn tak_server_card(
                     ui,
                     theme,
                     "Remove",
-                    Id::new(("tak_server_remove", &server.id)),
+                    Id::unique(("tak_server_remove", &server.id)),
                     ButtonVariant::Danger,
                     ButtonContent::IconLeading(UiIcon::Trash),
                     ButtonSize::Compact,

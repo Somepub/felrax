@@ -21,11 +21,11 @@ galileo-egui = { path = "../../galileo/galileo-egui" }
 
 parking_lot = "0.12"
 anyhow = { workspace = true }
-eframe = { version = "=0.34.1", default-features = false, features = ["wgpu", "android-native-activity"]}
-wgpu = { version = "=29.0.4" }
+eframe = { version = "=0.37.0", default-features = false, features = ["wgpu", "android-native-activity"]}
+wgpu = { version = "=30.0.0" }
 log = "0.4"
 web-time = "1.1.0"
-egui-wgpu = { version = "=0.34.1" }
+egui-wgpu = { version = "=0.37.0" }
 pollster = "0.4"
 ndk-sys = "0.6"
 raw-window-handle = "0.6"

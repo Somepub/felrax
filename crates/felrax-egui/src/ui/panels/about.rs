@@ -42,14 +42,14 @@ impl AboutPanel {
                     detail(ui, theme, "Platform", std::env::consts::OS);
                     detail(ui, theme, "Architecture", std::env::consts::ARCH);
                     ui.add_space(10.0);
-                    let copied_id = Id::new("about_details_copied_until");
+                    let copied_id = Id::unique("about_details_copied_until");
                     let now = ui.input(|input| input.time);
                     let copied = ui.ctx().data(|data| {
                         data.get_temp::<f64>(copied_id).is_some_and(|until| now < until)
                     });
                     if ComponentButtons::action_button(
                         ui, theme, if copied { "Copied" } else { "Copy app details" },
-                        Id::new("about_copy_details"), ButtonVariant::Secondary,
+                        Id::unique("about_copy_details"), ButtonVariant::Secondary,
                         ButtonContent::IconLeading(if copied { UiIcon::Check } else { UiIcon::Copy }),
                         ButtonSize::Regular, true,
                     ) {
@@ -69,7 +69,7 @@ impl AboutPanel {
                     body(ui, theme, "The Codex guide explains maps, groups, location sharing, and server connections.");
                     ui.add_space(10.0);
                     open_guide = ComponentButtons::action_button(
-                        ui, theme, "Open Codex guide", Id::new("about_open_guide"),
+                        ui, theme, "Open Codex guide", Id::unique("about_open_guide"),
                         ButtonVariant::Secondary, ButtonContent::IconLeading(UiIcon::Info),
                         ButtonSize::Regular, true,
                     );

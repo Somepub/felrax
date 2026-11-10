@@ -17,7 +17,7 @@ impl MovingObjectIndicator {
         let indicator_width = (toolbar_rect.width() - margins.left - margins.right).max(1.0);
         let mut cancelled = false;
 
-        Area::new(Id::new("moving_object_indicator"))
+        Area::new(Id::unique("moving_object_indicator"))
             .order(Order::Foreground)
             .fixed_pos(pos2(
                 toolbar_rect.left() + margins.left,
@@ -65,7 +65,7 @@ impl MovingObjectIndicator {
                                     ui,
                                     theme,
                                     "Cancel",
-                                    Id::new("moving_object_cancel"),
+                                    Id::unique("moving_object_cancel"),
                                     ButtonVariant::Secondary,
                                     ButtonContent::Text,
                                     ButtonSize::Compact,

@@ -30,7 +30,7 @@ impl MilGraphicPlacementIndicator {
         let width = (toolbar_rect.width() - margins.left - margins.right).max(1.0);
         let mut action = MilGraphicPlacementAction::None;
 
-        Area::new(Id::new("milgraphic_placement_indicator"))
+        Area::new(Id::unique("milgraphic_placement_indicator"))
             .order(Order::Foreground)
             .fixed_pos(pos2(
                 toolbar_rect.left() + margins.left,
@@ -69,7 +69,7 @@ impl MilGraphicPlacementIndicator {
                                         ui,
                                         theme,
                                         "Cancel",
-                                        Id::new("milgraphic_cancel"),
+                                        Id::unique("milgraphic_cancel"),
                                         ButtonVariant::Secondary,
                                         ButtonContent::Text,
                                         ButtonSize::Compact,
@@ -81,7 +81,7 @@ impl MilGraphicPlacementIndicator {
                                         ui,
                                         theme,
                                         "Finish",
-                                        Id::new("milgraphic_finish"),
+                                        Id::unique("milgraphic_finish"),
                                         ButtonVariant::Primary,
                                         ButtonContent::IconLeading(UiIcon::Check),
                                         ButtonSize::Compact,
@@ -93,7 +93,7 @@ impl MilGraphicPlacementIndicator {
                                         ui,
                                         theme,
                                         "Undo",
-                                        Id::new("milgraphic_undo"),
+                                        Id::unique("milgraphic_undo"),
                                         ButtonVariant::Secondary,
                                         ButtonContent::Text,
                                         ButtonSize::Compact,

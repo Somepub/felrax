@@ -151,7 +151,7 @@ impl Chat {
         };
 
         let mut window_spec = FloatingWindowSpec::new(
-            Id::new(("chat_window", uid.as_str())),
+            Id::unique(("chat_window", uid.as_str())),
             header_text,
             window_pos,
         )
@@ -251,7 +251,7 @@ impl Chat {
                 send_rect,
                 theme,
                 "",
-                Id::new("chat_send"),
+                Id::unique("chat_send"),
                 ButtonVariant::Primary,
                 ButtonContent::IconOnly(UiIcon::Send),
                 send_enabled,

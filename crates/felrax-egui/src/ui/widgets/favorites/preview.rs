@@ -124,8 +124,8 @@ pub(super) fn paint_sidebar_action_preview(
 }
 
 pub(super) fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
-    let cache_id = Id::new(("smart_sidebar_thumb", sidc));
-    let budget_id = Id::new("smart_sidebar_thumb_budget");
+    let cache_id = Id::unique(("smart_sidebar_thumb", sidc));
+    let budget_id = Id::unique("smart_sidebar_thumb_budget");
 
     if let Some(texture) = ui
         .ctx()

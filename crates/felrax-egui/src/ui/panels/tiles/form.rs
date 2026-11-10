@@ -7,11 +7,11 @@ pub(super) fn add_local_form(
     local_tiles_id: Id,
     active_local_id: Id,
 ) -> bool {
-    let name_id = Id::new("tiles_add_local_name");
-    let path_id = Id::new("tiles_add_local_path");
-    let format_id = Id::new("tiles_add_local_format");
-    let pending_format_id = Id::new("tiles_add_local_pending_format");
-    let picker_error_id = Id::new("tiles_add_local_picker_error");
+    let name_id = Id::unique("tiles_add_local_name");
+    let path_id = Id::unique("tiles_add_local_path");
+    let format_id = Id::unique("tiles_add_local_format");
+    let pending_format_id = Id::unique("tiles_add_local_pending_format");
+    let picker_error_id = Id::unique("tiles_add_local_picker_error");
 
     let mut name: String = ui
         .ctx()
@@ -197,7 +197,7 @@ pub(super) fn form_primary_button(
         rect,
         theme,
         label,
-        Id::new(("tile_form_primary", label)),
+        Id::unique(("tile_form_primary", label)),
         ButtonVariant::Primary,
         ButtonContent::Text,
         enabled,
@@ -211,7 +211,7 @@ pub(super) fn form_secondary_button(ui: &mut Ui, theme: UiTheme, label: &str) ->
         rect,
         theme,
         label,
-        Id::new(("tile_form_secondary", label)),
+        Id::unique(("tile_form_secondary", label)),
         ButtonVariant::Secondary,
         ButtonContent::Text,
         true,
@@ -225,7 +225,7 @@ pub(super) fn source_picker_button(ui: &mut Ui, theme: UiTheme, label: &str) -> 
         rect,
         theme,
         label,
-        Id::new(("tile_source_picker", label)),
+        Id::unique(("tile_source_picker", label)),
         ButtonVariant::Secondary,
         ButtonContent::IconLeading(UiIcon::Local),
         true,

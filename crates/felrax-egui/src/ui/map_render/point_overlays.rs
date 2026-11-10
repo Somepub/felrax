@@ -102,7 +102,7 @@ impl FelraxUi {
         let map = self.map_state.map();
         let priority_marker_positions = self.priority_marker_positions(&map);
         let previous_self_hidden = ui.ctx().data(|data| {
-            data.get_temp::<HashSet<String>>(Id::new(SELF_LABEL_HIDE_STATE))
+            data.get_temp::<HashSet<String>>(Id::unique(SELF_LABEL_HIDE_STATE))
                 .unwrap_or_default()
         });
         let mut current_self_hidden = HashSet::new();
@@ -182,7 +182,7 @@ impl FelraxUi {
             }
         }
         ui.ctx().data_mut(|data| {
-            data.insert_temp(Id::new(SELF_LABEL_HIDE_STATE), current_self_hidden);
+            data.insert_temp(Id::unique(SELF_LABEL_HIDE_STATE), current_self_hidden);
         });
     }
 

@@ -87,6 +87,7 @@ impl Renderer {
 
     pub fn render_state(&self) -> egui_wgpu::RenderState {
         egui_wgpu::RenderState {
+            instance: self.gpu.instance.clone(),
             adapter: self.gpu.adapter.clone(),
             #[cfg(not(target_arch = "wasm32"))]
             available_adapters: vec![self.gpu.adapter.clone()],
@@ -112,7 +113,7 @@ impl Renderer {
             .spawn(move || {
                 let mut renderer = self;
                 let mut failed_present_count = 0_u32;
-                let mut deferred_textures = Vec::new();
+                let mut deferred_textures = TextureUpdates::default();
                 let mut first_present_logged = false;
                 log::info!("Felrax render worker started label={label}");
                 while let Some(mut job) = worker_mailbox.receive() {
@@ -121,7 +122,7 @@ impl Renderer {
                         deferred_textures.append(&mut job.textures_delta);
                         job.textures_delta = std::mem::take(&mut deferred_textures);
                     }
-                    let textures_delta = job.textures_delta;
+                    let mut textures_delta = job.textures_delta;
                     let presented = {
                         let Ok(_gpu_guard) = worker_gpu_access.lock() else {
                             log::error!("Felrax GPU access lock is poisoned label={label}");
@@ -135,6 +136,7 @@ impl Renderer {
                         )
                     };
                     if presented {
+                        for delta in textures_delta.iter_mut() { delta.clear(); }
                         if !first_present_logged {
                             log::info!(
                                 "Felrax render worker presented first frame label={} queue_wait_ms={}",
@@ -220,7 +222,7 @@ impl Renderer {
 
         let texture_size = (texture.texture.width(), texture.texture.height());
         if texture_size != (width, height) {
-            texture.present();
+            self.gpu.queue.present(texture);
             if self
                 .last_surface_recovery_log_at
                 .is_none_or(|last| last.elapsed() >= Duration::from_secs(5))
@@ -260,7 +262,7 @@ impl Renderer {
             surface_texture.texture.height(),
         );
         if texture_size != (expected_size[0], expected_size[1]) {
-            surface_texture.present();
+            self.gpu.queue.present(surface_texture);
             if self
                 .last_surface_recovery_log_at
                 .is_none_or(|last| last.elapsed() >= Duration::from_secs(5))
@@ -280,14 +282,16 @@ impl Renderer {
         let textures_started_at = Instant::now();
         let mut pending_free = Vec::new();
         for textures_delta in textures_deltas {
-            for (id, image_delta) in &textures_delta.set {
+            for (id, image_deltas) in &textures_delta.set {
                 pending_free.retain(|free_id| free_id != id);
-                self.egui_renderer.write().update_texture(
-                    &self.gpu.device,
-                    &self.gpu.queue,
-                    *id,
-                    image_delta,
-                );
+                for image_delta in image_deltas {
+                    self.egui_renderer.write().update_texture(
+                        &self.gpu.device,
+                        &self.gpu.queue,
+                        *id,
+                        image_delta,
+                    );
+                }
             }
             for id in &textures_delta.free {
                 if !pending_free.contains(id) {
@@ -363,7 +367,7 @@ impl Renderer {
         self.gpu.queue.submit(std::iter::once(encoder.finish()));
         let submit_elapsed = submit_started_at.elapsed();
         let present_started_at = Instant::now();
-        surface_texture.present();
+        self.gpu.queue.present(surface_texture);
         let present_elapsed = present_started_at.elapsed();
         for id in &pending_free {
             self.egui_renderer.write().free_texture(id);
@@ -414,7 +418,7 @@ impl RenderWorker {
         self.mailbox.submit(RenderJob {
             screen_descriptor,
             paint_jobs,
-            textures_delta,
+            textures_delta: TextureUpdates(textures_delta),
             submitted_at: Instant::now(),
         });
     }
@@ -441,10 +445,34 @@ struct RenderMailboxState {
     closed: bool,
 }
 
+#[derive(Default)]
+struct TextureUpdates(Vec<egui::TexturesDelta>);
+
+impl std::ops::Deref for TextureUpdates {
+    type Target = Vec<egui::TexturesDelta>;
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for TextureUpdates {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Drop for TextureUpdates {
+    fn drop(&mut self) {
+        for delta in &mut self.0 {
+            delta.clear();
+        }
+    }
+}
+
 struct RenderJob {
     screen_descriptor: egui_wgpu::ScreenDescriptor,
     paint_jobs: Vec<egui::epaint::ClippedPrimitive>,
-    textures_delta: Vec<egui::TexturesDelta>,
+    textures_delta: TextureUpdates,
     submitted_at: Instant,
 }
 
@@ -487,6 +515,7 @@ impl RenderMailbox {
 }
 
 pub struct Gpu {
+    pub instance: wgpu::Instance,
     pub surface: wgpu::Surface<'static>,
     pub adapter: wgpu::Adapter,
     pub device: wgpu::Device,
@@ -529,7 +558,7 @@ impl Gpu {
             max_frame_latency,
         )
         .await?;
-        Ok(Self::from_parts(surface, parts, started_at))
+        Ok(Self::from_parts(instance, surface, parts, started_at))
     }
 
     #[cfg(target_os = "linux")]
@@ -559,7 +588,7 @@ impl Gpu {
             1,
         )
         .await?;
-        Ok(Self::from_parts(surface, parts, started_at))
+        Ok(Self::from_parts(instance, surface, parts, started_at))
     }
 
     async fn configure_surface(
@@ -576,6 +605,7 @@ impl Gpu {
             power_preference,
             compatible_surface: Some(surface),
             force_fallback_adapter: false,
+            apply_limit_buckets: true,
         };
         let adapter = match instance
             .request_adapter(&adapter_options(power_preference))
@@ -671,6 +701,7 @@ impl Gpu {
             present_mode,
             alpha_mode,
             view_formats: vec![],
+            color_space: wgpu::SurfaceColorSpace::Auto,
             desired_maximum_frame_latency: max_frame_latency.max(1),
         };
         surface.configure(&device, &surface_config);
@@ -686,7 +717,12 @@ impl Gpu {
         })
     }
 
-    fn from_parts(surface: wgpu::Surface<'static>, parts: GpuParts, started_at: Instant) -> Self {
+    fn from_parts(
+        instance: wgpu::Instance,
+        surface: wgpu::Surface<'static>,
+        parts: GpuParts,
+        started_at: Instant,
+    ) -> Self {
         log::info!(
             "Felrax WGPU initialized surface_ms={} adapter_ms={} device_ms={} total_ms={}",
             parts.surface_duration.as_millis(),
@@ -695,6 +731,7 @@ impl Gpu {
             started_at.elapsed().as_millis()
         );
         Self {
+            instance,
             surface,
             adapter: parts.adapter,
             device: parts.device,
@@ -714,4 +751,51 @@ struct GpuParts {
     surface_duration: std::time::Duration,
     adapter_duration: std::time::Duration,
     device_duration: std::time::Duration,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn job_with_texture_free(id: u64) -> RenderJob {
+        let mut delta = egui::TexturesDelta::default();
+        delta.free(egui::TextureId::Managed(id));
+        RenderJob {
+            screen_descriptor: egui_wgpu::ScreenDescriptor {
+                size_in_pixels: [100, 100],
+                pixels_per_point: 1.0,
+            },
+            paint_jobs: Vec::new(),
+            textures_delta: TextureUpdates(vec![delta]),
+            submitted_at: Instant::now(),
+        }
+    }
+
+    #[test]
+    fn closing_mailbox_releases_queued_texture_updates() {
+        let mailbox = RenderMailbox::default();
+        mailbox.submit(job_with_texture_free(1));
+        mailbox.close();
+        assert!(mailbox.receive().is_none());
+        mailbox.submit(job_with_texture_free(2));
+    }
+
+    #[test]
+    fn superseded_frames_keep_texture_updates_in_order() {
+        let mailbox = RenderMailbox::default();
+        mailbox.submit(job_with_texture_free(1));
+        mailbox.submit(job_with_texture_free(2));
+        let job = mailbox.receive().unwrap();
+        assert_eq!(job.textures_delta.len(), 2);
+        assert!(
+            job.textures_delta[0]
+                .free
+                .contains(&egui::TextureId::Managed(1))
+        );
+        assert!(
+            job.textures_delta[1]
+                .free
+                .contains(&egui::TextureId::Managed(2))
+        );
+    }
 }

@@ -100,7 +100,7 @@ impl NotificationsPanel {
                             ui,
                             theme,
                             "Clear",
-                            Id::new("notifications_clear"),
+                            Id::unique("notifications_clear"),
                             ButtonVariant::Ghost,
                             ButtonContent::IconLeading(UiIcon::Trash),
                             ButtonSize::Compact,

@@ -185,7 +185,7 @@ impl FeatureToolsPanel {
         feature_preview_chip(
             ui,
             theme,
-            eframe::egui::Id::new(("feature_tool_choice", label)),
+            eframe::egui::Id::unique(("feature_tool_choice", label)),
             label,
             icon,
             active,

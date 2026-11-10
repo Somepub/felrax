@@ -692,7 +692,7 @@ fn managed_plugin_row(
             trash_rect,
             theme,
             UiIcon::Trash,
-            Id::new(("managed_plugin_uninstall", &plugin.plugin_id)),
+            Id::unique(("managed_plugin_uninstall", &plugin.plugin_id)),
         );
     let toggle_rect = Rect::from_min_size(
         pos2(
@@ -710,7 +710,7 @@ fn managed_plugin_row(
         toggle_rect,
         theme,
         enabled,
-        Id::new(("managed_plugin_power", &plugin.plugin_id)),
+        Id::unique(("managed_plugin_power", &plugin.plugin_id)),
         true,
     );
     let text_left = icon_rect.right() + S10;
@@ -861,7 +861,7 @@ fn web_plugin_row(ui: &mut Ui, plugin: &RegisteredPlugin, theme: UiTheme) -> boo
         status_rect,
         theme,
         enabled,
-        Id::new(("web_plugin_power", plugin.plugin_id.clone())),
+        Id::unique(("web_plugin_power", plugin.plugin_id.clone())),
         true,
     )
 }
@@ -899,7 +899,7 @@ fn plugin_row(
         trash_rect,
         theme,
         UiIcon::Trash,
-        Id::new(("plugin_uninstall", plugin.id.clone())),
+        Id::unique(("plugin_uninstall", plugin.id.clone())),
     );
     let status_rect = Rect::from_min_size(
         pos2(trash_rect.left() - 50.0, rect.top() + 17.0),
@@ -913,7 +913,7 @@ fn plugin_row(
 
     let title_response = ui.interact(
         title_clip,
-        ui.id().with(("plugin_name", plugin.id.clone())),
+        ui.scope_id().with(("plugin_name", plugin.id.clone())),
         Sense::hover(),
     );
     let display_name = felrax_core::text::ellipsize(
@@ -930,7 +930,8 @@ fn plugin_row(
     ComponentDisplay::hover_or_tap_tooltip(
         ui,
         &title_response,
-        ui.id().with(("plugin_name_tooltip", plugin.id.clone())),
+        ui.scope_id()
+            .with(("plugin_name_tooltip", plugin.id.clone())),
         &plugin.name,
     );
 
@@ -971,7 +972,7 @@ fn plugin_row(
         status_rect,
         theme,
         enabled,
-        Id::new(("plugin_power", plugin.id.clone())),
+        Id::unique(("plugin_power", plugin.id.clone())),
         true,
     );
 

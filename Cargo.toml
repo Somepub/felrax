@@ -37,15 +37,15 @@ galileo = { path = "galileo/galileo", version = "0.2.1" }
 galileo-types = { path = "galileo/galileo-types", version = "0.2.1" }
 galileo-egui = { path = "galileo/galileo-egui", version = "0.2.1" }
 
-eframe     = { version = "=0.34.1", default-features = false }
-egui       = { version = "=0.34.1", default-features = false }
-ecolor     = { version = "=0.34.1", default-features = false }
-emath      = { version = "=0.34.1", default-features = false }
-epaint     = { version = "=0.34.1", default-features = false }
+eframe     = { version = "=0.37.0", default-features = false }
+egui       = { version = "=0.37.0", default-features = false }
+ecolor     = { version = "=0.37.0", default-features = false }
+emath      = { version = "=0.37.0", default-features = false }
+epaint     = { version = "=0.37.0", default-features = false }
 egui_phosphor_icons = "0.3"
-egui-wgpu  = { version = "=0.34.1", default-features = false }
-egui-winit = { version = "=0.34.1", default-features = false }
-wgpu       = { version = "=29.0.4", default-features = false, features = ["metal", "wgsl", "webgl", "vulkan", "gles", "dx12"] }
+egui-wgpu  = { version = "=0.37.0", default-features = false }
+egui-winit = { version = "=0.37.0", default-features = false }
+wgpu       = { version = "=30.0.0", default-features = false, features = ["metal", "wgsl", "webgl", "vulkan", "gles", "dx12"] }
 winit      = { version = "=0.30.13", default-features = false }
 
 log         = "0.4"

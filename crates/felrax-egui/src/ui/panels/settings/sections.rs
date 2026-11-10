@@ -67,7 +67,7 @@ impl SettingsPanel {
                             save_rect,
                             theme,
                             "Save",
-                            Id::new("settings_callsign_save"),
+                            Id::unique("settings_callsign_save"),
                         )
                     {
                         profile.identity.callsign = trimmed.clone();
@@ -85,7 +85,7 @@ impl SettingsPanel {
                         revert_rect,
                         theme,
                         "Revert",
-                        Id::new("settings_callsign_revert"),
+                        Id::unique("settings_callsign_revert"),
                     ) {
                         draft.clone_from(&profile.identity.callsign);
                     }
@@ -807,7 +807,7 @@ impl SettingsPanel {
                     button_rect,
                     theme,
                     "Clear stored map objects",
-                    Id::new("settings_clear_local_map_objects"),
+                    Id::unique("settings_clear_local_map_objects"),
                 ) {
                     *clear_local_objects_clicked = true;
                 }
@@ -818,7 +818,7 @@ impl SettingsPanel {
                     button_rect,
                     theme,
                     "Delete chat history",
-                    Id::new("settings_clear_chat"),
+                    Id::unique("settings_clear_chat"),
                 ) {
                     self.confirm_clear_chat_history = true;
                 }
@@ -829,7 +829,7 @@ impl SettingsPanel {
                     button_rect,
                     theme,
                     "Delete downloaded tiles",
-                    Id::new("settings_clear_tiles"),
+                    Id::unique("settings_clear_tiles"),
                 ) {
                     self.confirm_clear_tile_cache = true;
                 }
@@ -840,7 +840,7 @@ impl SettingsPanel {
                     button_rect,
                     theme,
                     "Delete local profile",
-                    Id::new("settings_reset_profile"),
+                    Id::unique("settings_reset_profile"),
                 ) {
                     self.confirm_reset_profile = true;
                 }
@@ -851,7 +851,7 @@ impl SettingsPanel {
                     button_rect,
                     theme,
                     "Delete all local data",
-                    Id::new("settings_delete_all_local_data"),
+                    Id::unique("settings_delete_all_local_data"),
                 ) {
                     self.confirm_delete_all_local_data = true;
                 }
@@ -1082,7 +1082,7 @@ fn pli_symbol_settings(
                                         ui.allocate_exact_size(vec2(48.0, 48.0), Sense::hover());
                                     let response = ui.interact(
                                         rect,
-                                        ui.id().with(("settings_pli_phosphor_option", name)),
+                                        ui.scope_id().with(("settings_pli_phosphor_option", name)),
                                         Sense::click(),
                                     );
                                     let selected = settings.phosphor_icon == name;
@@ -1155,7 +1155,7 @@ fn pli_vehicle_model_settings(
         ComponentSelect::combo(
             ui,
             theme,
-            ui.id().with("settings_pli_vehicle_class"),
+            ui.scope_id().with("settings_pli_vehicle_class"),
             category.display_name(),
             260.0,
             |ui| {
@@ -1219,11 +1219,13 @@ fn pli_vehicle_model_settings(
         ComponentSelect::combo(
             ui,
             theme,
-            ui.id().with(("settings_pli_vehicle_model", category)),
+            ui.scope_id().with(("settings_pli_vehicle_model", category)),
             &selected_model_label,
             320.0,
             |ui| {
-                let options_id = ui.id().with(("settings_pli_vehicle_options", category));
+                let options_id = ui
+                    .scope_id()
+                    .with(("settings_pli_vehicle_options", category));
                 ScrollArea::vertical()
                     .id_salt(options_id)
                     .max_height(320.0)
@@ -1508,7 +1510,7 @@ fn manual_location_card(
     let override_rect = Rect::from_min_max(pos2(rect.left(), rect.top() + 48.0), rect.max);
     let select = ui.interact(
         select_rect,
-        ui.id().with("settings_manual_location_select"),
+        ui.scope_id().with("settings_manual_location_select"),
         if enabled {
             Sense::click()
         } else {
@@ -1517,7 +1519,7 @@ fn manual_location_card(
     );
     let override_response = ui.interact(
         override_rect,
-        ui.id().with("settings_manual_location_override"),
+        ui.scope_id().with("settings_manual_location_override"),
         if enabled {
             Sense::click()
         } else {
@@ -2013,7 +2015,7 @@ fn radio_location_card(
     }
 
     let port_before = *port;
-    let input_id = Id::new("component_text_input").with("settings.radio_gnss_port");
+    let input_id = Id::unique("component_text_input").with("settings.radio_gnss_port");
     let is_focused = ui.memory(|memory| memory.focused() == Some(input_id));
     let draft = port_draft.get_or_insert_with(|| port.to_string());
     if !is_focused && draft.parse::<u16>().ok() != Some(*port) {

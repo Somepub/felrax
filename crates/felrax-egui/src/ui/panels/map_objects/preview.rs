@@ -42,7 +42,7 @@ pub(crate) fn paint_pli_symbol_preview(
                 },
             );
             let svg = symbol.as_svg();
-            let cache_id = Id::new(("pli_symbol_preview", &svg));
+            let cache_id = Id::unique(("pli_symbol_preview", &svg));
             let texture = ui
                 .ctx()
                 .data(|data| data.get_temp::<TextureHandle>(cache_id));
@@ -94,7 +94,7 @@ pub(crate) fn paint_pli_symbol_preview(
                     })
                 });
             if let Some(model) = model {
-                let cache_id = Id::new(("vehicle_model_preview", phosphor_icon));
+                let cache_id = Id::unique(("vehicle_model_preview", phosphor_icon));
                 let texture = ui
                     .ctx()
                     .data(|data| data.get_temp::<TextureHandle>(cache_id));
@@ -406,7 +406,7 @@ pub(crate) fn milsymbol_texture(ui: &Ui, symbol: &FeatureMilSymbol) -> Option<Te
     };
     let preview_symbol = MilSymbol::with_options(&symbol.sidc, options);
     let svg = preview_symbol.as_svg();
-    let cache_id = Id::new(("overlay_milsymbol_preview", &svg));
+    let cache_id = Id::unique(("overlay_milsymbol_preview", &svg));
     if let Some(texture) = ui
         .ctx()
         .data(|data| data.get_temp::<TextureHandle>(cache_id))
@@ -507,7 +507,7 @@ pub(super) fn milgraphic_texture(
     let raster_width = (width * scale).round().clamp(8.0, max_side) as u32;
     let raster_height = (height * scale).round().clamp(8.0, max_side) as u32;
     let svg = rendered_graphic.as_svg();
-    let cache_id = Id::new(("overlay_milgraphic_preview", svg));
+    let cache_id = Id::unique(("overlay_milgraphic_preview", svg));
     if let Some(texture) = ui
         .ctx()
         .data(|data| data.get_temp::<TextureHandle>(cache_id))

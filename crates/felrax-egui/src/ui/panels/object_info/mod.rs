@@ -230,7 +230,7 @@ impl ObjectInfoPanel {
             vec2(48.0, 48.0),
         );
         let mut close = false;
-        let response = Modal::new(Id::new("object_info_fullscreen_image"))
+        let response = Modal::new(Id::unique("object_info_fullscreen_image"))
             .frame(Frame::NONE)
             .backdrop_color(Color32::BLACK)
             .show(&ctx, |ui| {
@@ -287,7 +287,7 @@ fn show_image_card(
                     ui,
                     theme,
                     "Fullscreen",
-                    Id::new("object_info_image_fullscreen"),
+                    Id::unique("object_info_image_fullscreen"),
                     ButtonVariant::Secondary,
                     ButtonContent::IconLeading(UiIcon::Image),
                     ButtonSize::Compact,

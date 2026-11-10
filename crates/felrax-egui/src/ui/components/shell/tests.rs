@@ -25,7 +25,7 @@ fn scroll_content_reaches_the_panel_edge() {
             let mut content_clip = Rect::NOTHING;
 
             for _ in 0..3 {
-                let _ = ctx.run_ui(input(viewport, density), |ui| {
+                let mut output = ctx.run_ui(input(viewport, density), |ui| {
                     let shell = PanelShell::new("scroll_panel").footer_height(footer_height);
                     let body = |ui: &mut Ui, _: UiTheme| {
                         content_clip = ui.clip_rect();
@@ -41,6 +41,7 @@ fn scroll_content_reaches_the_panel_edge() {
                         shell.show(ui, body);
                     }
                 });
+                output.textures_delta.clear();
             }
 
             assert!(
@@ -59,11 +60,12 @@ fn fixed_body_reaches_the_panel_edge() {
     let mut content = Rect::NOTHING;
 
     for _ in 0..3 {
-        let _ = ctx.run_ui(input(viewport, 1.0), |ui| {
+        let mut output = ctx.run_ui(input(viewport, 1.0), |ui| {
             PanelShell::new("fixed_panel")
                 .body_scroll(false)
                 .show(ui, |ui, _| content = ui.max_rect());
         });
+        output.textures_delta.clear();
     }
 
     assert!(
@@ -86,9 +88,10 @@ fn panel_keeps_its_bottom_edge_during_viewport_resizes() {
     ] {
         let viewport = Rect::from_min_size(pos2(0.0, 0.0), size);
         let mut panel = Rect::NOTHING;
-        let _ = ctx.run_ui(input(viewport, 2.75), |ui| {
+        let mut output = ctx.run_ui(input(viewport, 2.75), |ui| {
             ResponsivePanel::new("resizing_panel").show(ui, |_, geometry| panel = geometry.rect);
         });
+        output.textures_delta.clear();
 
         assert!(
             (panel.bottom() - viewport.bottom()).abs() < 0.5,

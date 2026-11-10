@@ -598,7 +598,11 @@ impl NetworkMonitorPanel {
             });
         let duration = format!(" · {duration_ms} ms");
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
-        let response = ui.interact(rect, ui.id().with(("cache_burst", id)), Sense::click());
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with(("cache_burst", id)),
+            Sense::click(),
+        );
         paint_card(ui, rect, theme, false, open);
         paint_icon_box(ui, rect, UiIcon::Local, theme.section);
         let text_left = rect.left() + 48.0;
@@ -673,7 +677,11 @@ impl NetworkMonitorPanel {
             .map(|event| event.envelope_bytes as u64)
             .sum::<u64>();
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 58.0), Sense::click());
-        let response = ui.interact(rect, ui.id().with(("history_burst", id)), Sense::click());
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with(("history_burst", id)),
+            Sense::click(),
+        );
         paint_card(ui, rect, theme, false, open);
         paint_icon_box(
             ui,
@@ -766,7 +774,7 @@ fn filter_button(ui: &mut Ui, theme: UiTheme, label: &str, selected: bool, selec
         ui,
         theme,
         label,
-        ui.id().with(("network_direction", label)),
+        ui.scope_id().with(("network_direction", label)),
         if selected {
             ButtonVariant::Selected
         } else {
@@ -785,7 +793,7 @@ fn kind_button(ui: &mut Ui, theme: UiTheme, label: &str, selected: bool, select:
         ui,
         theme,
         label,
-        ui.id().with(("network_kind", label)),
+        ui.scope_id().with(("network_kind", label)),
         if selected {
             ButtonVariant::Selected
         } else {
@@ -805,7 +813,7 @@ fn source_button(ui: &mut Ui, theme: UiTheme, label: &str, selected: bool, selec
         ui,
         theme,
         label,
-        ui.id().with(("network_source", label)),
+        ui.scope_id().with(("network_source", label)),
         if selected {
             ButtonVariant::Selected
         } else {
@@ -824,7 +832,7 @@ fn tiny_text_button(ui: &mut Ui, theme: UiTheme, label: &str, variant: ButtonVar
         ui,
         theme,
         label,
-        ui.id().with(("network_page", label)),
+        ui.scope_id().with(("network_page", label)),
         variant,
         ButtonContent::Text,
         ButtonSize::Tiny,
@@ -837,7 +845,7 @@ fn tiny_icon_button(ui: &mut Ui, theme: UiTheme, icon: UiIcon, label: &str) -> b
         ui,
         theme,
         label,
-        ui.id().with(("network_scroll", label)),
+        ui.scope_id().with(("network_scroll", label)),
         ButtonVariant::Secondary,
         ButtonContent::IconOnly(icon),
         ButtonSize::Tiny,
@@ -856,7 +864,7 @@ fn show_event_row(
         ui.allocate_exact_size(vec2(ui.available_width(), EVENT_ROW_HEIGHT), Sense::click());
     let response = ui.interact(
         rect,
-        ui.id().with(("network_event", event.sequence)),
+        ui.scope_id().with(("network_event", event.sequence)),
         Sense::click(),
     );
     paint_card(ui, rect, theme, false, selected);

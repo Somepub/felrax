@@ -1,4 +1,4 @@
-use eframe::egui::ahash::{AHashMap, HashSet};
+use ahash::{AHashMap, HashSet};
 use parking_lot::RwLock;
 use std::{
     collections::{BTreeMap, BTreeSet},

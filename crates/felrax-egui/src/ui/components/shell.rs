@@ -254,9 +254,9 @@ where
 }
 
 impl PanelShell {
-    pub fn new(id: impl std::hash::Hash) -> Self {
+    pub fn new(id: impl std::hash::Hash + std::fmt::Debug) -> Self {
         Self {
-            id: Id::new(id),
+            id: Id::unique(id),
             title: String::new(),
             title_badge: String::new(),
             subtitle: String::new(),
@@ -587,9 +587,9 @@ pub struct ResponsivePanel {
 }
 
 impl ResponsivePanel {
-    pub fn new(id: impl std::hash::Hash) -> Self {
+    pub fn new(id: impl std::hash::Hash + std::fmt::Debug) -> Self {
         Self {
-            id: Id::new(id),
+            id: Id::unique(id),
             width: DEFAULT_PANEL_W,
             portrait_height_fraction: default_portrait_height_fraction(),
         }

@@ -135,7 +135,7 @@ impl CodexPanel {
             return;
         }
 
-        Area::new(Id::new("codex_panel_document"))
+        Area::new(Id::unique("codex_panel_document"))
             .order(Order::Tooltip)
             .constrain_to(screen)
             .constrain(false)
@@ -192,7 +192,7 @@ impl CodexPanel {
                         close_rect,
                         theme,
                         UiIcon::Close,
-                        Id::new("codex_close"),
+                        Id::unique("codex_close"),
                     ) {
                         menu_state.write().close_panel(Panel::Codex);
                     }
@@ -211,7 +211,7 @@ impl CodexPanel {
                         ui,
                         theme,
                         "All topics",
-                        Id::new("codex_mobile_back"),
+                        Id::unique("codex_mobile_back"),
                         ButtonVariant::Ghost,
                         ButtonContent::IconLeading(UiIcon::ArrowLeft),
                         ButtonSize::Compact,
@@ -291,7 +291,7 @@ impl CodexPanel {
                         rect,
                         theme,
                         topic.title(),
-                        Id::new(("codex_mobile_topic", topic)),
+                        Id::unique(("codex_mobile_topic", topic)),
                         ButtonVariant::Secondary,
                         ButtonContent::IconLeading(topic.icon()),
                         true,
@@ -351,7 +351,7 @@ impl CodexPanel {
                             rect,
                             theme,
                             topic.title(),
-                            Id::new(("codex_topic", topic)),
+                            Id::unique(("codex_topic", topic)),
                             if active {
                                 ButtonVariant::Selected
                             } else {
@@ -409,7 +409,7 @@ pub(crate) fn show_first_launch_prompt(
     let screen = ctx.content_rect();
     let mut decision = false;
 
-    Area::new(Id::new("codex_first_launch_backdrop"))
+    Area::new(Id::unique("codex_first_launch_backdrop"))
         .order(Order::Foreground)
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
@@ -417,7 +417,7 @@ pub(crate) fn show_first_launch_prompt(
             ui.painter().rect_filled(rect, 0.0, theme.modal_scrim);
         });
 
-    Area::new(Id::new("codex_first_launch_dialog"))
+    Area::new(Id::unique("codex_first_launch_dialog"))
         .order(Order::Tooltip)
         .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
         .show(ctx, |ui| {
@@ -447,11 +447,11 @@ pub(crate) fn show_first_launch_prompt(
                     let (row, _) = ui.allocate_exact_size(vec2(width, BUTTON_H_LARGE), Sense::hover());
                     let later = Rect::from_min_size(row.min, vec2(button_width, BUTTON_H_LARGE));
                     let start = Rect::from_min_size(pos2(later.right() + gap, row.top()), vec2(button_width, BUTTON_H_LARGE));
-                    if ComponentButtons::button(ui, later, theme, "Not now", Id::new("codex_first_launch_later"), ButtonVariant::Secondary, ButtonContent::Text, true) {
+                    if ComponentButtons::button(ui, later, theme, "Not now", Id::unique("codex_first_launch_later"), ButtonVariant::Secondary, ButtonContent::Text, true) {
                         profile_store.edit(|profile| profile.settings.guide_tour_seen = true);
                         decision = true;
                     }
-                    if ComponentButtons::button(ui, start, theme, "Open Guide", Id::new("codex_first_launch_start"), ButtonVariant::Primary, ButtonContent::IconLeading(UiIcon::Guide), true) {
+                    if ComponentButtons::button(ui, start, theme, "Open Guide", Id::unique("codex_first_launch_start"), ButtonVariant::Primary, ButtonContent::IconLeading(UiIcon::Guide), true) {
                         profile_store.edit(|profile| profile.settings.guide_tour_seen = true);
                         menu_state.write().open_panel(Panel::Codex);
                         decision = true;
@@ -625,7 +625,7 @@ fn codex_link(
         rect,
         theme,
         label,
-        Id::new(("codex_link", panel, label)),
+        Id::unique(("codex_link", panel, label)),
         ButtonVariant::Secondary,
         ButtonContent::IconLeading(icon),
         true,

@@ -23,7 +23,7 @@ impl Confirmation<'_> {
         let screen = ctx.content_rect();
         let mut result = None;
 
-        Area::new(Id::new((self.id, "backdrop")))
+        Area::new(Id::unique((self.id, "backdrop")))
             .order(Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -34,7 +34,7 @@ impl Confirmation<'_> {
                 }
             });
 
-        Area::new(Id::new((self.id, "dialog")))
+        Area::new(Id::unique((self.id, "dialog")))
             .order(Order::Tooltip)
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
@@ -101,7 +101,7 @@ impl Confirmation<'_> {
                             cancel_rect,
                             theme,
                             "Cancel",
-                            Id::new((self.id, "cancel")),
+                            Id::unique((self.id, "cancel")),
                         ) {
                             result = Some(ConfirmationResult::Cancelled);
                         }
@@ -111,7 +111,7 @@ impl Confirmation<'_> {
                                 confirm_rect,
                                 theme,
                                 self.confirm_label,
-                                Id::new((self.id, "confirm")),
+                                Id::unique((self.id, "confirm")),
                             )
                         } else {
                             ComponentButtons::primary_button(
@@ -119,7 +119,7 @@ impl Confirmation<'_> {
                                 confirm_rect,
                                 theme,
                                 self.confirm_label,
-                                Id::new((self.id, "confirm")),
+                                Id::unique((self.id, "confirm")),
                             )
                         };
                         if confirmed {

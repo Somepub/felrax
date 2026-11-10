@@ -150,7 +150,7 @@ where
         let mut selected_online_tile = None;
         let current = self.current;
         let current_local = self.current_local.map(str::to_owned);
-        let source_id = Id::new("tiles_panel_source");
+        let source_id = Id::unique("tiles_panel_source");
         let source = std::cell::Cell::new(
             ui.ctx()
                 .data(|data| data.get_temp(source_id).unwrap_or(TileSource::Online)),
@@ -211,11 +211,13 @@ where
                 }
                 TileSelection::Local(source) => {
                     if let Err(error) = (self.on_local_change)(&source) {
-                        ui.ctx()
-                            .data_mut(|data| data.insert_temp(Id::new("tiles_local_error"), error));
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(Id::unique("tiles_local_error"), error)
+                        });
                     } else {
-                        ui.ctx()
-                            .data_mut(|data| data.remove::<String>(Id::new("tiles_local_error")));
+                        ui.ctx().data_mut(|data| {
+                            data.remove::<String>(Id::unique("tiles_local_error"))
+                        });
                     }
                 }
             }
@@ -228,7 +230,7 @@ where
         theme: UiTheme,
         source: TileSource,
     ) -> Option<TileSelection> {
-        let selected_tile_id = Id::new("tiles_panel_selected_tile");
+        let selected_tile_id = Id::unique("tiles_panel_selected_tile");
         let selected_tile: BaseTile = ui
             .ctx()
             .data(|data| data.get_temp(selected_tile_id).unwrap_or(self.current));
@@ -259,8 +261,8 @@ where
     fn cache_usage_label(&self, ui: &mut Ui, tile: Option<BaseTile>) -> Option<String> {
         let path = self.tile_cache_dir.as_ref()?;
         let now = ui.input(|input| input.time);
-        let stats_id = Id::new(("tiles_panel_cache_stats", tile));
-        let pending_id = Id::new(("tiles_panel_cache_stats_pending", tile));
+        let stats_id = Id::unique(("tiles_panel_cache_stats", tile));
+        let pending_id = Id::unique(("tiles_panel_cache_stats_pending", tile));
         let cached = ui
             .ctx()
             .data(|data| data.get_temp::<(f64, map::TileCacheStats)>(stats_id));
@@ -326,9 +328,9 @@ where
     }
 
     fn show_local(&self, ui: &mut Ui, theme: UiTheme) -> Option<LocalTileSource> {
-        let local_tiles_id = Id::new(LOCAL_TILES_ID);
-        let active_local_id = Id::new(ACTIVE_LOCAL_TILE_ID);
-        let adding_id = Id::new("tiles_panel_adding");
+        let local_tiles_id = Id::unique(LOCAL_TILES_ID);
+        let active_local_id = Id::unique(ACTIVE_LOCAL_TILE_ID);
+        let adding_id = Id::unique("tiles_panel_adding");
 
         let saved_local_tiles = self
             .profile_store
@@ -403,7 +405,7 @@ where
 
         if let Some(error) = ui
             .ctx()
-            .data(|data| data.get_temp::<String>(Id::new("tiles_local_error")))
+            .data(|data| data.get_temp::<String>(Id::unique("tiles_local_error")))
         {
             ui.add_space(S8);
             ui.colored_label(theme.danger, error);
@@ -437,7 +439,7 @@ fn tile_source_tabs(ui: &mut Ui, theme: UiTheme, selected: &mut TileSource) {
                         public_rect,
                         theme,
                         "Public tiles",
-                        Id::new("tiles_panel_source_public"),
+                        Id::unique("tiles_panel_source_public"),
                         if *selected == TileSource::Online {
                             ButtonVariant::Accent
                         } else {
@@ -454,7 +456,7 @@ fn tile_source_tabs(ui: &mut Ui, theme: UiTheme, selected: &mut TileSource) {
                         local_rect,
                         theme,
                         "Local tiles",
-                        Id::new("tiles_panel_source_local"),
+                        Id::unique("tiles_panel_source_local"),
                         if *selected == TileSource::Local {
                             ButtonVariant::Accent
                         } else {

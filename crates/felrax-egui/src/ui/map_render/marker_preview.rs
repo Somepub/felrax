@@ -140,7 +140,7 @@ impl FelraxUi {
                     name,
                 )
                 .and_then(|model| {
-                    let cache_id = Id::new(("vehicle_marker_cursor", name, color.to_array()));
+                    let cache_id = Id::unique(("vehicle_marker_cursor", name, color.to_array()));
                     if let Some(texture) = ui
                         .ctx()
                         .data(|data| data.get_temp::<TextureHandle>(cache_id))
@@ -311,7 +311,7 @@ pub(crate) fn marker_cursor_texture(
         anchor_y as f32 / height as f32,
     );
     let svg = preview_symbol.as_svg();
-    let cache_id = Id::new(("marker_cursor_preview", &svg));
+    let cache_id = Id::unique(("marker_cursor_preview", &svg));
     if let Some(texture) = ui
         .ctx()
         .data(|data| data.get_temp::<TextureHandle>(cache_id))

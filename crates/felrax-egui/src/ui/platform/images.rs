@@ -120,7 +120,7 @@ pub fn feature_image_preview(ui: &Ui, image: &ImageFeature) -> FeatureImagePrevi
         image.image_data.hash(&mut hasher);
         image.width.hash(&mut hasher);
         image.height.hash(&mut hasher);
-        let cache_id = Id::new(("feature_image_preview", hasher.finish()));
+        let cache_id = Id::unique(("feature_image_preview", hasher.finish()));
         let mut cache = ui
             .ctx()
             .data(|data| data.get_temp::<FeatureImageTextureCache>(cache_id));

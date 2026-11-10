@@ -42,7 +42,7 @@ impl ScaleBar {
             .and_then(|schema| schema.lod_resolution(0))
             .map(f64::to_bits)
             .unwrap_or_default();
-        let cache_id = Id::new("scale_bar_zoom_cache");
+        let cache_id = Id::unique("scale_bar_zoom_cache");
         let cached = ui.ctx().data(|data| data.get_temp::<ZoomCache>(cache_id));
         let resolution_bits = res_m_per_point.to_bits();
 
@@ -108,7 +108,7 @@ impl ScaleBar {
             format!("{:.0} m · z{}", snapshot.meters, snapshot.zoom)
         };
 
-        Area::new(Id::new("scale_bar"))
+        Area::new(Id::unique("scale_bar"))
             .order(Order::Foreground)
             .fade_in(false)
             .anchor(

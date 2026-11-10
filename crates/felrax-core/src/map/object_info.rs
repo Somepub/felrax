@@ -1,7 +1,7 @@
 use crate::felrax_message::{Feature, Pli, drawing, feature::Geom};
 use crate::group::GroupId;
 use crate::map::{image_world_corners, lat_lon_to_web_mercator, web_mercator_to_lat_lon};
-use egui::ahash::{HashMap, HashSet};
+use ahash::{HashMap, HashSet};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 
 #[derive(Debug, Clone)]

@@ -6,14 +6,12 @@ use crate::map::{
     renderer::{
         distance_to_screen_polygon,
         layers::{LayerRegistry, PliLayer},
-        symbols::pli_point::{
-            PLI_COURSE_ARROW_LENGTH_PX, PliArrowSymbol, course_arrow_shape,
-        },
+        symbols::pli_point::{PLI_COURSE_ARROW_LENGTH_PX, PliArrowSymbol, course_arrow_shape},
     },
 };
 use crate::milsymbol::{MilSymbol, MilSymbolOptions};
 use crate::profile::PliSymbolStyle;
-use egui::ahash::{HashMap, HashMapExt as _};
+use ahash::{HashMap, HashMapExt as _};
 use galileo::{
     Map as GalileoMap,
     layer::{FeatureId, feature_layer::Feature},
@@ -420,16 +418,15 @@ impl PliRenderer {
                 })
                 .unwrap_or(f64::INFINITY);
 
-            if marker_distance <= 3.0
-                || heading_arrow_distance <= 3.0
-                || label_distance <= 0.0
-            {
+            if marker_distance <= 3.0 || heading_arrow_distance <= 3.0 || label_distance <= 0.0 {
                 log::trace!(
                     "PLI hit-test matched uid={uid}, click={screen_pos:?}, anchor={screen_anchor:?}, marker_distance={marker_distance}, arrow_distance={heading_arrow_distance}, label_distance={label_distance}"
                 );
                 hits.push((
                     uid.clone(),
-                    marker_distance.min(heading_arrow_distance).min(label_distance),
+                    marker_distance
+                        .min(heading_arrow_distance)
+                        .min(label_distance),
                 ));
             }
 

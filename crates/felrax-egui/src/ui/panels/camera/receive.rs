@@ -384,7 +384,7 @@ impl StreamPanel {
         let screen = ui.ctx().content_rect();
         let theme = UiTheme::tactical_dark();
 
-        Area::new("fullscreen_stream".into())
+        Area::new(eframe::egui::Id::unique("fullscreen_stream"))
             .fixed_pos(screen.min)
             .order(Order::Foreground)
             .show(ui.ctx(), |ui| {
@@ -401,7 +401,7 @@ impl StreamPanel {
                                 ui,
                                 theme,
                                 "Close",
-                                eframe::egui::Id::new("camera_fullscreen_close"),
+                                eframe::egui::Id::unique("camera_fullscreen_close"),
                                 ButtonVariant::Secondary,
                                 ButtonContent::IconLeading(UiIcon::Close),
                                 ButtonSize::Regular,
@@ -453,7 +453,7 @@ impl StreamPanel {
                         ui,
                         theme,
                         "Fullscreen",
-                        eframe::egui::Id::new(("camera_fullscreen", &stream.stream_uid)),
+                        eframe::egui::Id::unique(("camera_fullscreen", &stream.stream_uid)),
                         ButtonVariant::Secondary,
                         ButtonContent::Text,
                         ButtonSize::Compact,
@@ -498,7 +498,7 @@ impl StreamPanel {
                 ui,
                 theme,
                 "Retry",
-                eframe::egui::Id::new(("camera_retry", &stream.stream_uid)),
+                eframe::egui::Id::unique(("camera_retry", &stream.stream_uid)),
                 ButtonVariant::Secondary,
                 ButtonContent::IconLeading(UiIcon::Refresh),
                 ButtonSize::Regular,
@@ -521,7 +521,7 @@ impl StreamPanel {
             ui,
             theme,
             "Watch",
-            eframe::egui::Id::new(("camera_watch", &stream.stream_uid)),
+            eframe::egui::Id::unique(("camera_watch", &stream.stream_uid)),
             ButtonVariant::Primary,
             ButtonContent::IconLeading(UiIcon::Eye),
             ButtonSize::Regular,

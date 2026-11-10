@@ -14,7 +14,7 @@ use crate::{
         GpsStateHandle, LocationReportState, LocationReportStateHandle, LocationStatusHandle,
     },
 };
-use egui::ahash::HashSet;
+use ahash::HashSet;
 use galileo_types::cartesian::Point2;
 use parking_lot::RwLock;
 use std::collections::VecDeque;

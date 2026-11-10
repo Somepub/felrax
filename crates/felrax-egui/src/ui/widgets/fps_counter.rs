@@ -112,7 +112,7 @@ impl FpsCounter {
             .unwrap_or(std::time::Duration::from_secs(1));
         ui.ctx().request_repaint_after(status_refresh);
 
-        Area::new(Id::new("fps_counter"))
+        Area::new(Id::unique("fps_counter"))
             .order(Order::Foreground)
             .anchor(
                 Align2::RIGHT_TOP,

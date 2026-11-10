@@ -265,7 +265,7 @@ impl MapObjectsPanel {
                                 theme,
                                 all_selected,
                                 deletable_uids.len(),
-                                Id::new("map_objects_select_all"),
+                                Id::unique("map_objects_select_all"),
                             ) {
                                 if !all_selected {
                                     selected.extend(deletable_uids.iter().cloned());
@@ -279,7 +279,7 @@ impl MapObjectsPanel {
                             ui,
                             theme,
                             selected.len(),
-                            Id::new("map_objects_bulk"),
+                            Id::unique("map_objects_bulk"),
                         ) {
                             BulkAction::Cancel => {
                                 deleting.set(false);

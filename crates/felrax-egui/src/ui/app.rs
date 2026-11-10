@@ -243,7 +243,7 @@ impl FelraxUi {
         let mut overlays_ms = 0_u128;
         CentralPanel::default()
             .frame(get_main_frame())
-            .show_inside(ui, |ui| {
+            .show(ui, |ui| {
                 let map_started_at = Instant::now();
                 self.show_map(ui);
                 map_widget_duration = map_started_at.elapsed();

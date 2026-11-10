@@ -197,7 +197,7 @@ impl FelraxUi {
             editable_feature.is_some(),
             is_self || owned_movable_feature.is_some(),
         );
-        let radial_id = Id::new(("map_radial_menu", uid.as_str()));
+        let radial_id = Id::unique(("map_radial_menu", uid.as_str()));
         let coordinate_format = self
             .profile_store
             .profile()

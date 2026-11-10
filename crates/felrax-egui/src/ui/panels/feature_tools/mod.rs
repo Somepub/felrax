@@ -217,7 +217,7 @@ impl FeatureToolsPanel {
             return;
         }
 
-        let tab_id = Id::new("feature_tools_selected_tab");
+        let tab_id = Id::unique("feature_tools_selected_tab");
         let default_tab = self.default_tab();
 
         let mut tab = ui
@@ -226,7 +226,7 @@ impl FeatureToolsPanel {
 
         if self.is_picker() {
             let screen = ui.ctx().content_rect();
-            egui::Area::new(Id::new("feature_tools_picker_backdrop"))
+            egui::Area::new(Id::unique("feature_tools_picker_backdrop"))
                 .order(egui::Order::Middle)
                 .fixed_pos(screen.min)
                 .show(ui.ctx(), |ui| {
@@ -234,7 +234,7 @@ impl FeatureToolsPanel {
                     let rect = Rect::from_min_size(ui.min_rect().min, screen.size());
                     ui.interact(
                         rect,
-                        ui.id().with("feature_tools_picker_block_map"),
+                        ui.scope_id().with("feature_tools_picker_block_map"),
                         Sense::click(),
                     );
                 });
@@ -446,7 +446,7 @@ impl FeatureToolsPanel {
             cancel_rect,
             theme,
             "Cancel",
-            Id::new("feature_tools_picker_cancel"),
+            Id::unique("feature_tools_picker_cancel"),
             ButtonVariant::Secondary,
             ButtonContent::Text,
             true,
@@ -466,7 +466,7 @@ impl FeatureToolsPanel {
             save_rect,
             theme,
             commit_label,
-            Id::new("feature_tools_picker_save"),
+            Id::unique("feature_tools_picker_save"),
             ButtonVariant::Primary,
             ButtonContent::Text,
             selected.is_some(),
@@ -510,7 +510,7 @@ impl FeatureToolsPanel {
             cancel_rect,
             theme,
             "Cancel",
-            Id::new("feature_tools_cancel_placement"),
+            Id::unique("feature_tools_cancel_placement"),
             ButtonVariant::Secondary,
             ButtonContent::Text,
             true,
@@ -541,7 +541,7 @@ impl FeatureToolsPanel {
             self.subtitle(*tab)
         };
         let spec = PanelHeaderSpec {
-            id: Id::new("feature_tools"),
+            id: Id::unique("feature_tools"),
             title,
             title_badge: "",
             subtitle: &subtitle,
@@ -766,7 +766,7 @@ fn feature_tabs(ui: &mut Ui, theme: UiTheme, selected: &mut FeatureType) -> bool
                     points_rect,
                     theme,
                     "Points",
-                    Id::new("feature_tools_tab_points"),
+                    Id::unique("feature_tools_tab_points"),
                     if *selected == FeatureType::Symbols {
                         ButtonVariant::Accent
                     } else {
@@ -784,7 +784,7 @@ fn feature_tabs(ui: &mut Ui, theme: UiTheme, selected: &mut FeatureType) -> bool
                     drawing_rect,
                     theme,
                     "Drawing",
-                    Id::new("feature_tools_tab_drawing"),
+                    Id::unique("feature_tools_tab_drawing"),
                     if *selected == FeatureType::Drawing {
                         ButtonVariant::Accent
                     } else {

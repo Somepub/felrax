@@ -63,7 +63,7 @@ pub(super) fn copy_row_display(
 ) {
     detail_row(ui, theme, label, |ui| {
         ui.horizontal(|ui| {
-            let copy_id = Id::new(("copy_info_value", label, copy_value));
+            let copy_id = Id::unique(("copy_info_value", label, copy_value));
             let copied = copy_feedback_active(ui, copy_id);
             let feedback_width = if copied { 48.0 } else { 0.0 };
             let value_width = (ui.available_width() - feedback_width - 34.0).max(40.0);
@@ -111,7 +111,7 @@ pub(super) fn group_chips(
         return;
     }
 
-    let expanded_id = eframe::egui::Id::new(("object_groups_expanded", object_id));
+    let expanded_id = eframe::egui::Id::unique(("object_groups_expanded", object_id));
     let expanded = ui
         .ctx()
         .data(|data| data.get_temp::<bool>(expanded_id).unwrap_or(false));
@@ -148,7 +148,7 @@ pub(super) fn group_chips(
             ComponentDisplay::hover_or_tap_tooltip(
                 ui,
                 &response,
-                Id::new(("object_group", object_id, id)),
+                Id::unique(("object_group", object_id, id)),
                 &name,
             );
         }
@@ -211,7 +211,7 @@ pub(super) fn coordinate_actions(
     format: felrax_core::profile::CoordinateFormat,
 ) {
     let available_width = ui.available_width();
-    let copy_id = Id::new(("copy_coordinates", uid));
+    let copy_id = Id::unique(("copy_coordinates", uid));
     let copied = copy_feedback_active(ui, copy_id);
     let (_, copy_rect) = ui.allocate_space(vec2(available_width, 38.0));
     if ComponentButtons::button(

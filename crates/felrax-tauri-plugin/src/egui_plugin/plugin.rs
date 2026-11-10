@@ -557,7 +557,9 @@ impl EguiWindow {
                     #[cfg(not(target_os = "macos"))]
                     command: modifiers.control_key(),
                 };
-                self.egui_input.modifiers = self.modifiers;
+                self.egui_input
+                    .events
+                    .push(egui::Event::ModifiersChanged(self.modifiers));
                 true
             }
             TaoWindowEvent::MouseInput { state, button, .. } => {
@@ -612,6 +614,7 @@ impl EguiWindow {
                     _ => (egui::MouseWheelUnit::Point, egui::Vec2::ZERO),
                 };
                 self.egui_input.events.push(egui::Event::MouseWheel {
+                    source: egui::MouseWheelSource::Unknown,
                     unit,
                     delta,
                     phase: egui::TouchPhase::Move,
@@ -630,7 +633,9 @@ impl EguiWindow {
 
         if matches!(event.logical_key, Key::Shift) {
             self.modifiers.shift = pressed;
-            self.egui_input.modifiers = self.modifiers;
+            self.egui_input
+                .events
+                .push(egui::Event::ModifiersChanged(self.modifiers));
         }
 
         log::debug!(
@@ -725,6 +730,7 @@ impl EguiWindow {
                         }
                     }
                 }
+                egui::output::OutputCommand::TextSelectionSettled(_) => {}
                 egui::output::OutputCommand::CopyImage(image) => {
                     log::debug!(
                         "Felrax egui clipboard image copy ignored: {}x{}",
@@ -808,7 +814,10 @@ fn gtk_pointer_button(
     with_gtk_egui_window(windows, label, |window| {
         window.pointer_pos = Some(pos);
         window.modifiers = modifiers;
-        window.egui_input.modifiers = modifiers;
+        window
+            .egui_input
+            .events
+            .push(egui::Event::ModifiersChanged(modifiers));
         window.push_pointer_moved(pos);
         window.egui_input.events.push(egui::Event::PointerButton {
             pos,
@@ -844,7 +853,10 @@ fn gtk_touch_event(windows: &EguiWindowMap, label: &str, event: &gtk::gdk::Event
 
     with_gtk_egui_window(windows, label, |window| {
         window.modifiers = modifiers;
-        window.egui_input.modifiers = modifiers;
+        window
+            .egui_input
+            .events
+            .push(egui::Event::ModifiersChanged(modifiers));
         window.egui_input.events.push(egui::Event::Touch {
             device_id: egui::TouchDeviceId(0),
             id: egui::TouchId(touch_id),
@@ -1430,7 +1442,10 @@ impl AppHandleExt for AppHandle {
             with_gtk_egui_window(&windows_for_input, &label_for_input, |window| {
                 window.pointer_pos = Some(pos);
                 window.modifiers = modifiers;
-                window.egui_input.modifiers = modifiers;
+                window
+                    .egui_input
+                    .events
+                    .push(egui::Event::ModifiersChanged(modifiers));
                 window.push_pointer_moved(pos);
             });
             gtk::glib::Propagation::Stop
@@ -1485,8 +1500,12 @@ impl AppHandleExt for AppHandle {
             };
             with_gtk_egui_window(&windows_for_input, &label_for_input, |window| {
                 window.modifiers = modifiers;
-                window.egui_input.modifiers = modifiers;
+                window
+                    .egui_input
+                    .events
+                    .push(egui::Event::ModifiersChanged(modifiers));
                 window.egui_input.events.push(egui::Event::MouseWheel {
+                    source: egui::MouseWheelSource::Unknown,
                     unit,
                     delta: egui::vec2(dx, dy),
                     phase,
