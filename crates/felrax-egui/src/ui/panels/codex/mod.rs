@@ -8,6 +8,7 @@ mod plugins;
 mod settings;
 mod tak_server;
 mod track_history;
+mod troubleshooting;
 mod video;
 
 use crate::ui::components::tokens::*;
@@ -38,10 +39,11 @@ enum CodexTopic {
     Plugins,
     Settings,
     Video,
+    Troubleshooting,
 }
 
 impl CodexTopic {
-    const ALL: [Self; 11] = [
+    const ALL: [Self; 12] = [
         Self::Overview,
         Self::FelraxServer,
         Self::TakServer,
@@ -53,6 +55,7 @@ impl CodexTopic {
         Self::TrackHistory,
         Self::Settings,
         Self::Video,
+        Self::Troubleshooting,
     ];
 
     fn title(self) -> &'static str {
@@ -63,11 +66,12 @@ impl CodexTopic {
             Self::Groups => "Groups",
             Self::Location => "Location and PLI",
             Self::Markers => "Markers, drawings and images",
-            Self::OfflineMaps => "Tiles",
+            Self::OfflineMaps => "Maps and tiles",
             Self::TrackHistory => "Track history",
             Self::Plugins => "Plugins",
             Self::Settings => "Settings and diagnostics",
             Self::Video => "Video stream",
+            Self::Troubleshooting => "Troubleshooting",
         }
     }
 
@@ -81,11 +85,14 @@ impl CodexTopic {
             Self::Markers => {
                 "Add points, photos, or drawings to the map and choose who receives them."
             }
-            Self::OfflineMaps => "Choose a public map or add a local map file.",
+            Self::OfflineMaps => "Import ATAK maps, connect tile servers, or open offline maps.",
             Self::TrackHistory => "Review server history of reported positions.",
             Self::Plugins => "Enable an add-on, check whether it is connected, or remove it.",
             Self::Settings => "Change profile, map, storage, and network options.",
             Self::Video => "Start or watch a camera stream.",
+            Self::Troubleshooting => {
+                "Fix blank maps, missing positions, connection issues, or clipboard problems."
+            }
         }
     }
 
@@ -101,6 +108,7 @@ impl CodexTopic {
             Self::Plugins => UiIcon::Puzzle,
             Self::Settings => UiIcon::Settings,
             Self::Video => UiIcon::Camera,
+            Self::Troubleshooting => UiIcon::Info,
         }
     }
 }
@@ -396,6 +404,7 @@ impl CodexPanel {
             CodexTopic::Plugins => self.show_plugins(ui, theme),
             CodexTopic::Settings => self.show_settings(ui, theme),
             CodexTopic::Video => self.show_video(ui, theme),
+            CodexTopic::Troubleshooting => self.show_troubleshooting(ui, theme),
         }
     }
 }

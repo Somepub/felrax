@@ -7,9 +7,11 @@ edition.workspace = true
 crate-type = ["cdylib"]
 
 [dependencies]
-felrax-network-engine = { path = "../../../crates/felrax-network-engine" }
-felrax-network-plugin = { path = "../../../crates/felrax-network-plugin" }
-jni = "0.22.4"
+felrax-network-engine = { workspace = true }
+felrax-network-plugin = { workspace = true }
+
 parking_lot = { workspace = true }
 prost = { workspace = true }
-tokio = { version = "1.54.1", features = ["rt", "sync", "time"] }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+
+jni = "0.22.4"

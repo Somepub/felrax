@@ -1,8 +1,8 @@
 use super::connection::AndroidImeConnectionRegistry;
 use super::editable::{AndroidImeEditable, AndroidImeEditableHandler};
 use super::jni_view::JImeView;
-use jni::JNIEnv;
 use jni::objects::JObject;
+use jni::Env;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -38,7 +38,7 @@ pub struct AndroidImeContext {
 }
 
 impl AndroidImeContext {
-    pub fn new<'a>(env: &mut JNIEnv<'a>, activity: &JObject<'a>) -> anyhow::Result<Self> {
+    pub fn new<'a>(env: &mut Env<'a>, activity: &JObject<'a>) -> anyhow::Result<Self> {
         Ok(Self {
             view: JImeView::from(env, activity)?,
         })

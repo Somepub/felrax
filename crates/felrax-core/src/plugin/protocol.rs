@@ -653,8 +653,6 @@ pub enum PluginGeometry {
         sidc: String,
         #[serde(default)]
         text_fields: BTreeMap<String, String>,
-        #[serde(default)]
-        standard: u32,
     },
     MilGraphic {
         sidc: String,

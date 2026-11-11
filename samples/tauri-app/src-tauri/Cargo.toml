@@ -4,10 +4,12 @@ version = "1.0.0"
 edition = "2024"
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.0.0", features = [] }
 
 [dependencies]
-felrax-tauri-plugin = { path = "../../../crates/felrax-tauri-plugin" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-tauri = { version = "2.12", features = [] }
+felrax-tauri-plugin = { workspace = true }
+
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+
+tauri = { version = "2.12.0", features = [] }

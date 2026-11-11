@@ -17,7 +17,7 @@ use eframe::egui::{
 };
 use felrax_core::{
     map::{MarkerLabelSize, MarkerMode, MarkerStateHandle, rasterize_symbol_rgba_contained},
-    milsymbol::{DStandard, MilSymbol, MilSymbolOptions, MilSymbolTextState},
+    milsymbol::{MilSymbol, MilSymbolOptions, MilSymbolTextState},
 };
 use preview::*;
 use serde::{Deserialize, Serialize};
@@ -105,8 +105,6 @@ pub struct SmartSidebarItem {
     #[serde(default)]
     pub text_fields: std::collections::HashMap<String, String>,
     #[serde(default)]
-    pub standard: u32,
-    #[serde(default)]
     pub action: Option<AddMapAction>,
 }
 
@@ -121,37 +119,28 @@ impl SmartSidebarItem {
                 Some(payload.sidc.clone())
             },
             text_fields: payload.text_fields.clone(),
-            standard: payload.standard,
             action: Some(AddMapAction::MilSymbolPreset {
                 sidc: payload.sidc.clone(),
                 label: payload.label.clone(),
                 text_fields: payload.text_fields.clone(),
-                standard: payload.standard,
             }),
         }
     }
 
     fn from_action(index: usize, action: &AddMapAction) -> Self {
-        let (label, sidc, text_fields, standard) = match action {
+        let (label, sidc, text_fields) = match action {
             AddMapAction::MilSymbolPreset {
                 sidc,
                 label,
                 text_fields,
-                standard,
-            } => (
-                label.clone(),
-                Some(sidc.clone()),
-                text_fields.clone(),
-                *standard,
-            ),
-            _ => (action_label(action).to_owned(), None, Default::default(), 0),
+            } => (label.clone(), Some(sidc.clone()), text_fields.clone()),
+            _ => (action_label(action).to_owned(), None, Default::default()),
         };
         Self {
             id: format!("feature_{index}"),
             label,
             sidc,
             text_fields,
-            standard,
             action: Some(action.clone()),
         }
     }
@@ -162,7 +151,6 @@ impl SmartSidebarItem {
                 sidc,
                 label: self.label.clone(),
                 text_fields: self.text_fields.clone(),
-                standard: self.standard,
             })
         })
     }
@@ -262,10 +250,7 @@ impl FavoritesWidget {
                     } else {
                         match action {
                             AddMapAction::MilSymbolPreset {
-                                sidc,
-                                text_fields,
-                                standard,
-                                ..
+                                sidc, text_fields, ..
                             } => {
                                 let mut meta = marker_meta.write();
                                 let mut builder =
@@ -273,7 +258,6 @@ impl FavoritesWidget {
 
                                 meta.mode = MarkerMode::MilSymbol;
                                 meta.sidc = Some(sidc);
-                                builder.standard = DStandard::from_wire_value(standard);
                                 builder.text = MilSymbolTextState::from_map(&text_fields);
                                 meta.milsymbol_builder = Some(builder);
                             }
@@ -353,7 +337,6 @@ impl FavoritesWidget {
                 sidc: payload.sidc.clone(),
                 label: payload.label.clone(),
                 text_fields: payload.text_fields.clone(),
-                standard: payload.standard,
             }
         } else {
             return None;

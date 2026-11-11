@@ -1141,6 +1141,11 @@ fn group_filtered_request<T>(value: T, config: &TransportConfig) -> Result<Reque
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn https_endpoint_has_an_explicit_tls_provider() {
+        assert!(super::configured_endpoint("https://example.org:443".into()).is_ok());
+    }
+
     use super::*;
     use crate::proto::{
         discovery::{DeviceAnnouncement, GroupPresence},

@@ -152,17 +152,7 @@ impl Info {
                         }
                         ui.scope(|ui| {
                             ui.spacing_mut().item_spacing.y = if compact { 3.0 } else { 4.0 };
-                            self.data_row(
-                                ui,
-                                theme,
-                                "CAL",
-                                if location.is_some() {
-                                    &self.callsign
-                                } else {
-                                    "—"
-                                },
-                                compact,
-                            );
+                            self.data_row(ui, theme, "CAL", &self.callsign, compact);
                             self.data_row(ui, theme, coordinate_labels.0, &values.0, compact);
                             self.data_row(ui, theme, coordinate_labels.1, &values.1, compact);
                             self.data_row(ui, theme, "SPD", &values.2, compact);

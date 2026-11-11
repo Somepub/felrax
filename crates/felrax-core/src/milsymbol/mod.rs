@@ -1,17 +1,17 @@
-// Ported from https://github.com/spatialillusions/milsymbol (JS Rust).
+// Ported from https://github.com/spatialillusions/milsymbol.
+// There are new libraries that weren't available when I started the project. I guess I was just too lazy to publish my own milsymbol crate lol.
+// https://github.com/luofang34/milsymbol
+// https://codeberg.org/bcow/milsymbol-rs
 mod colors;
 mod geo;
-mod icon_data;
 mod meta;
 mod modifiers;
 mod render;
-mod sets;
 mod tables;
 mod text;
 
 pub use colors::ColorMode;
 pub use meta::SymbolMetadata;
-pub use sets::*;
 pub use tables::*;
 
 use std::fmt::Write as _;
@@ -20,7 +20,7 @@ use colors::*;
 use geo::*;
 use meta::*;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize)]
 pub enum Affiliation {
     Friend,
     Hostile,
@@ -28,7 +28,7 @@ pub enum Affiliation {
     Unknown,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize)]
 pub enum Dimension {
     Air,
     Ground,
@@ -68,6 +68,11 @@ pub enum Echelon {
     ArmyGroupFront,
     RegionTheater,
     Command,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Leadership {
+    Leader,
 }
 
 impl Echelon {
@@ -110,32 +115,10 @@ pub enum Mobility {
 
 pub(crate) fn lookup_icon(
     number_sidc: bool,
-    standard: DStandard,
     symbol_set: &str,
     code6: &str,
 ) -> Option<&'static str> {
-    if !number_sidc || symbol_set.is_empty() || code6.len() < 6 {
-        return None;
-    }
-    let prefix = match standard {
-        DStandard::App6D => "A",
-        DStandard::MilStd2525D => "M",
-    };
-    // Build composite key: prefix + symbol_set  (e.g. "A10", "M15")
-    let mut key = [0u8; 4];
-    let pk = prefix.as_bytes();
-    let sk = symbol_set.as_bytes();
-    if pk.len() + sk.len() > 4 {
-        return None;
-    }
-    key[..pk.len()].copy_from_slice(pk);
-    key[pk.len()..pk.len() + sk.len()].copy_from_slice(sk);
-    let key_str = std::str::from_utf8(&key[..pk.len() + sk.len()]).ok()?;
-
-    icon_data::ICON_DATA
-        .binary_search_by(|&(ss, c6, _)| ss.cmp(key_str).then(c6.cmp(code6)))
-        .ok()
-        .map(|i| icon_data::ICON_DATA[i].2)
+    tables::lookup_icon(number_sidc, symbol_set, code6)
 }
 use render::*;
 
@@ -149,20 +132,25 @@ pub struct TextFields {
     pub combat_effectiveness: Option<String>,
     pub signature_equipment: Option<String>,
     pub higher_formation: Option<String>,
-    pub hostile: Option<String>,
     pub iff_sif: Option<String>,
-    pub sigint: Option<String>,
+    pub sigint_mobility: Option<String>,
     pub unique_designation: Option<String>,
     pub type_: Option<String>,
     pub dtg: Option<String>,
+    pub dtg_period: Option<String>,
     pub altitude_depth: Option<String>,
     pub location: Option<String>,
     pub speed: Option<String>,
     pub special_headquarters: Option<String>,
+    pub engagement_bar_text: Option<String>,
+    pub unlisted_point_information: Option<String>,
+    pub boundary_unique_identifier: Option<String>,
+    pub controlling_headquarters: Option<String>,
     pub platform_type: Option<String>,
     pub equipment_teardown_time: Option<String>,
     pub common_identifier: Option<String>,
-    pub auxiliary_equipment_indicator: Option<String>,
+    pub installation_capacity: Option<String>,
+    pub network_identifier: Option<String>,
     pub headquarters_element: Option<String>,
     pub installation_composition: Option<String>,
     pub guarded_unit: Option<String>,
@@ -180,20 +168,25 @@ impl Default for TextFields {
             combat_effectiveness: None,
             signature_equipment: None,
             higher_formation: None,
-            hostile: None,
             iff_sif: None,
-            sigint: None,
+            sigint_mobility: None,
             unique_designation: None,
             type_: None,
             dtg: None,
+            dtg_period: None,
             altitude_depth: None,
             location: None,
             speed: None,
             special_headquarters: None,
+            engagement_bar_text: None,
+            unlisted_point_information: None,
+            boundary_unique_identifier: None,
+            controlling_headquarters: None,
             platform_type: None,
             equipment_teardown_time: None,
             common_identifier: None,
-            auxiliary_equipment_indicator: None,
+            installation_capacity: None,
+            network_identifier: None,
             headquarters_element: None,
             installation_composition: None,
             guarded_unit: None,
@@ -208,7 +201,6 @@ pub struct MilSymbolOptions {
     pub fill: bool,
     pub frame: bool,
     pub icon: bool,
-    pub standard: DStandard,
     pub color_mode: ColorMode,
     pub stroke_width: f64,
     pub outline_width: f64,
@@ -217,6 +209,7 @@ pub struct MilSymbolOptions {
     pub mono_color: bool,
     pub civilian_color: bool,
     pub hq_staff_length: f64,
+    pub outside_frame_color: Option<&'static str>,
     pub text_fields: TextFields,
     pub font_color: String,
     pub text_font_size: f64,
@@ -231,7 +224,6 @@ impl Default for MilSymbolOptions {
             fill: true,
             frame: true,
             icon: true,
-            standard: DStandard::App6D,
             color_mode: ColorMode::Light,
             stroke_width: 4.0,
             outline_width: 0.0,
@@ -240,6 +232,7 @@ impl Default for MilSymbolOptions {
             mono_color: false,
             civilian_color: true,
             hq_staff_length: 100.0,
+            outside_frame_color: None,
             text_fields: TextFields::default(),
             font_color: "black".to_string(),
             text_font_size: 28.0,
@@ -251,7 +244,6 @@ impl Default for MilSymbolOptions {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct MainIconThumbKey {
-    standard: DStandard,
     symbol_set: [u8; 2],
     em: [u8; 2],
     code6: [u8; 6],
@@ -276,7 +268,6 @@ impl MainIconThumbKey {
         }
 
         Some(Self {
-            standard: state.standard,
             symbol_set: [ssb[0], ssb[1]],
             em: [emb[0], emb[1]],
             code6: [c6b[0], c6b[1], c6b[2], c6b[3], c6b[4], c6b[5]],
@@ -289,8 +280,7 @@ impl MainIconThumbKey {
 
     pub fn texture_name(self) -> String {
         format!(
-            "ms_icon:{:?}:{}{}:{}{}{}{}:{}{}:{}{}{}{}{}{}",
-            self.standard,
+            "ms_icon:{}{}:{}{}{}{}:{}{}:{}{}{}{}{}{}",
             self.symbol_set[0] as char,
             self.symbol_set[1] as char,
             self.context,
@@ -309,8 +299,8 @@ impl MainIconThumbKey {
     }
 
     pub fn sidc(self) -> String {
-        let mut s = String::with_capacity(20);
-        s.push_str("10");
+        let mut s = String::with_capacity(30);
+        s.push_str("14");
         s.push(self.context);
         s.push(self.sid);
         s.push(self.symbol_set[0] as char);
@@ -326,11 +316,8 @@ impl MainIconThumbKey {
         s.push(self.code6[4] as char);
         s.push(self.code6[5] as char);
         s.push_str("0000");
+        s.push_str("0000000000");
         s
-    }
-
-    pub fn get_standard(self) -> DStandard {
-        self.standard
     }
 }
 
@@ -344,20 +331,25 @@ pub struct MilSymbolTextState {
     pub combat_effectiveness: String,
     pub signature_equipment: String,
     pub higher_formation: String,
-    pub hostile: String,
     pub iff_sif: String,
-    pub sigint: String,
+    pub sigint_mobility: String,
     pub unique_designation: String,
     pub type_: String,
     pub dtg: String,
+    pub dtg_period: String,
     pub altitude_depth: String,
     pub location: String,
     pub speed: String,
     pub special_headquarters: String,
+    pub engagement_bar_text: String,
+    pub unlisted_point_information: String,
+    pub boundary_unique_identifier: String,
+    pub controlling_headquarters: String,
     pub platform_type: String,
     pub equipment_teardown_time: String,
     pub common_identifier: String,
-    pub auxiliary_equipment_indicator: String,
+    pub installation_capacity: String,
+    pub network_identifier: String,
     pub headquarters_element: String,
     pub installation_composition: String,
     pub guarded_unit: String,
@@ -375,20 +367,25 @@ impl Default for MilSymbolTextState {
             combat_effectiveness: String::new(),
             signature_equipment: String::new(),
             higher_formation: String::new(),
-            hostile: String::new(),
             iff_sif: String::new(),
-            sigint: String::new(),
+            sigint_mobility: String::new(),
             unique_designation: String::new(),
             type_: String::new(),
             dtg: String::new(),
+            dtg_period: String::new(),
             altitude_depth: String::new(),
             location: String::new(),
             speed: String::new(),
             special_headquarters: String::new(),
+            engagement_bar_text: String::new(),
+            unlisted_point_information: String::new(),
+            boundary_unique_identifier: String::new(),
+            controlling_headquarters: String::new(),
             platform_type: String::new(),
             equipment_teardown_time: String::new(),
             common_identifier: String::new(),
-            auxiliary_equipment_indicator: String::new(),
+            installation_capacity: String::new(),
+            network_identifier: String::new(),
             headquarters_element: String::new(),
             installation_composition: String::new(),
             guarded_unit: String::new(),
@@ -416,20 +413,25 @@ impl From<&MilSymbolTextState> for TextFields {
             combat_effectiveness: non_empty(&text_state.combat_effectiveness),
             signature_equipment: non_empty(&text_state.signature_equipment),
             higher_formation: non_empty(&text_state.higher_formation),
-            hostile: non_empty(&text_state.hostile),
             iff_sif: non_empty(&text_state.iff_sif),
-            sigint: non_empty(&text_state.sigint),
+            sigint_mobility: non_empty(&text_state.sigint_mobility),
             unique_designation: non_empty(&text_state.unique_designation),
             type_: non_empty(&text_state.type_),
             dtg: non_empty(&text_state.dtg),
+            dtg_period: non_empty(&text_state.dtg_period),
             altitude_depth: non_empty(&text_state.altitude_depth),
             location: non_empty(&text_state.location),
             speed: non_empty(&text_state.speed),
             special_headquarters: non_empty(&text_state.special_headquarters),
+            engagement_bar_text: non_empty(&text_state.engagement_bar_text),
+            unlisted_point_information: non_empty(&text_state.unlisted_point_information),
+            boundary_unique_identifier: non_empty(&text_state.boundary_unique_identifier),
+            controlling_headquarters: non_empty(&text_state.controlling_headquarters),
             platform_type: non_empty(&text_state.platform_type),
             equipment_teardown_time: non_empty(&text_state.equipment_teardown_time),
             common_identifier: non_empty(&text_state.common_identifier),
-            auxiliary_equipment_indicator: non_empty(&text_state.auxiliary_equipment_indicator),
+            installation_capacity: non_empty(&text_state.installation_capacity),
+            network_identifier: non_empty(&text_state.network_identifier),
             headquarters_element: non_empty(&text_state.headquarters_element),
             installation_composition: non_empty(&text_state.installation_composition),
             guarded_unit: non_empty(&text_state.guarded_unit),
@@ -459,20 +461,25 @@ impl MilSymbolTextState {
             combat_effectiveness,
             signature_equipment,
             higher_formation,
-            hostile,
             iff_sif,
-            sigint,
+            sigint_mobility,
             unique_designation,
             type_,
             dtg,
+            dtg_period,
             altitude_depth,
             location,
             speed,
             special_headquarters,
+            engagement_bar_text,
+            unlisted_point_information,
+            boundary_unique_identifier,
+            controlling_headquarters,
             platform_type,
             equipment_teardown_time,
             common_identifier,
-            auxiliary_equipment_indicator,
+            installation_capacity,
+            network_identifier,
             headquarters_element,
             installation_composition,
             guarded_unit,
@@ -502,20 +509,25 @@ impl MilSymbolTextState {
             combat_effectiveness,
             signature_equipment,
             higher_formation,
-            hostile,
             iff_sif,
-            sigint,
+            sigint_mobility,
             unique_designation,
             type_,
             dtg,
+            dtg_period,
             altitude_depth,
             location,
             speed,
             special_headquarters,
+            engagement_bar_text,
+            unlisted_point_information,
+            boundary_unique_identifier,
+            controlling_headquarters,
             platform_type,
             equipment_teardown_time,
             common_identifier,
-            auxiliary_equipment_indicator,
+            installation_capacity,
+            network_identifier,
             headquarters_element,
             installation_composition,
             guarded_unit,
@@ -523,6 +535,43 @@ impl MilSymbolTextState {
         );
 
         state
+    }
+
+    pub fn value_mut(&mut self, key: &str) -> Option<&mut String> {
+        match key {
+            "quantity" => Some(&mut self.quantity),
+            "reinforced_reduced" => Some(&mut self.reinforced_reduced),
+            "staff_comments" => Some(&mut self.staff_comments),
+            "additional_information" => Some(&mut self.additional_information),
+            "evaluation_rating" => Some(&mut self.evaluation_rating),
+            "combat_effectiveness" => Some(&mut self.combat_effectiveness),
+            "signature_equipment" => Some(&mut self.signature_equipment),
+            "higher_formation" => Some(&mut self.higher_formation),
+            "iff_sif" => Some(&mut self.iff_sif),
+            "sigint_mobility" => Some(&mut self.sigint_mobility),
+            "unique_designation" => Some(&mut self.unique_designation),
+            "type_" => Some(&mut self.type_),
+            "dtg" => Some(&mut self.dtg),
+            "dtg_period" => Some(&mut self.dtg_period),
+            "altitude_depth" => Some(&mut self.altitude_depth),
+            "location" => Some(&mut self.location),
+            "speed" => Some(&mut self.speed),
+            "special_headquarters" => Some(&mut self.special_headquarters),
+            "engagement_bar_text" => Some(&mut self.engagement_bar_text),
+            "unlisted_point_information" => Some(&mut self.unlisted_point_information),
+            "boundary_unique_identifier" => Some(&mut self.boundary_unique_identifier),
+            "controlling_headquarters" => Some(&mut self.controlling_headquarters),
+            "platform_type" => Some(&mut self.platform_type),
+            "equipment_teardown_time" => Some(&mut self.equipment_teardown_time),
+            "common_identifier" => Some(&mut self.common_identifier),
+            "installation_capacity" => Some(&mut self.installation_capacity),
+            "network_identifier" => Some(&mut self.network_identifier),
+            "headquarters_element" => Some(&mut self.headquarters_element),
+            "installation_composition" => Some(&mut self.installation_composition),
+            "guarded_unit" => Some(&mut self.guarded_unit),
+            "special_designator" => Some(&mut self.special_designator),
+            _ => None,
+        }
     }
 }
 
@@ -539,20 +588,25 @@ impl TextFields {
             combat_effectiveness: get("combat_effectiveness"),
             signature_equipment: get("signature_equipment"),
             higher_formation: get("higher_formation"),
-            hostile: get("hostile"),
             iff_sif: get("iff_sif"),
-            sigint: get("sigint"),
+            sigint_mobility: get("sigint_mobility"),
             unique_designation: get("unique_designation"),
             type_: get("type_"),
             dtg: get("dtg"),
+            dtg_period: get("dtg_period"),
             altitude_depth: get("altitude_depth"),
             location: get("location"),
             speed: get("speed"),
             special_headquarters: get("special_headquarters"),
+            engagement_bar_text: get("engagement_bar_text"),
+            unlisted_point_information: get("unlisted_point_information"),
+            boundary_unique_identifier: get("boundary_unique_identifier"),
+            controlling_headquarters: get("controlling_headquarters"),
             platform_type: get("platform_type"),
             equipment_teardown_time: get("equipment_teardown_time"),
             common_identifier: get("common_identifier"),
-            auxiliary_equipment_indicator: get("auxiliary_equipment_indicator"),
+            installation_capacity: get("installation_capacity"),
+            network_identifier: get("network_identifier"),
             headquarters_element: get("headquarters_element"),
             installation_composition: get("installation_composition"),
             guarded_unit: get("guarded_unit"),
@@ -561,25 +615,8 @@ impl TextFields {
     }
 }
 
-impl DStandard {
-    pub const fn wire_value(self) -> u32 {
-        match self {
-            Self::App6D => 0,
-            Self::MilStd2525D => 1,
-        }
-    }
-
-    pub const fn from_wire_value(value: u32) -> Self {
-        match value {
-            1 => Self::MilStd2525D,
-            _ => Self::App6D,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct MilSymbolBuilderState {
-    pub standard: DStandard,
     pub context: char,
     pub sid: char,
     pub symbol_set: String,
@@ -596,8 +633,6 @@ pub struct MilSymbolBuilderState {
 impl Default for MilSymbolBuilderState {
     fn default() -> Self {
         Self {
-            standard: DStandard::App6D,
-
             context: '0',
             sid: '3',
             symbol_set: "10".to_string(),
@@ -606,7 +641,9 @@ impl Default for MilSymbolBuilderState {
             echelon_mobility: "00".to_string(),
 
             main_icon_search: String::new(),
-            main_icon_code6: "000000".to_string(),
+            main_icon_code6: tables::first_selectable_main_icon("10")
+                .map(|row| row.code6.clone())
+                .unwrap_or_default(),
 
             text: MilSymbolTextState::default(),
         }
@@ -615,16 +652,7 @@ impl Default for MilSymbolBuilderState {
 
 impl MilSymbolBuilderState {
     pub fn to_sidc(&self) -> String {
-        // 20-digit numeric SIDC (APP-6D / MIL-STD-2525D):
-        // [0..2]   version          "10"
-        // [2]      context          '0'=Reality, '1'=Exercise, '2'=Simulation
-        // [3]      standard id      '0'..'6'
-        // [4..6]   symbol set       "01","10","35", etc.
-        // [6]      status           '0'..'5'
-        // [7]      HQ/TF/Dummy      '0'..'7'
-        // [8..10]  echelon/mobility "00","11","31", etc.
-        // [10..20] function ID      (entity 6 digits + modifier1 2 digits + modifier2 2 digits)
-        let version = "10";
+        let version = "14";
 
         let symbol_set = normalize_digits(&self.symbol_set, 2);
         let em = normalize_digits(&self.echelon_mobility, 2);
@@ -632,7 +660,7 @@ impl MilSymbolBuilderState {
         let func10 = format!("{code6}0000");
 
         format!(
-            "{version}{ctx}{sid}{ss}{status}{hq}{em}{func10}",
+            "{version}{ctx}{sid}{ss}{status}{hq}{em}{func10}0000000000",
             ctx = self.context,
             sid = self.sid,
             ss = symbol_set,
@@ -735,7 +763,7 @@ impl MilSymbol {
             if self.metadata.fill && !self.options.mono_color {
                 "black"
             } else {
-                FRAME_COLOR.get_civilian(aff, civ)
+                frame_palette().get_civilian(aff, civ)
             }
         } else if !self.options.icon {
             "black"
@@ -766,6 +794,7 @@ impl MilSymbol {
             .dimension_unknown()
             .context_letter()
             .hq_staff()
+            .leadership()
             .task_force()
             .installation()
             .feint_dummy()

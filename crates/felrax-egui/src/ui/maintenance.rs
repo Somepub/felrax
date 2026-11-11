@@ -4,7 +4,7 @@ use eframe::egui;
 use web_time::{Duration, Instant};
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::util::polling;
+use super::camera_polling;
 #[cfg(not(target_arch = "wasm32"))]
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
@@ -72,7 +72,7 @@ impl FelraxUi {
         }
 
         #[cfg(not(target_arch = "wasm32"))]
-        polling::poll_and_schedule(ctx, &mut self.camera_feed);
+        camera_polling::poll_and_schedule(ctx, &mut self.camera_feed);
 
         if self.last_invite_poll_at.elapsed() >= INVITE_POLL_INTERVAL {
             self.last_invite_poll_at = Instant::now();

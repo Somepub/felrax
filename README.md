@@ -151,3 +151,8 @@ python -m http.server
 - WebView and native SDKs
 - Plugin support
 - Public/private Felrax server support
+
+## Third-party notices
+
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+

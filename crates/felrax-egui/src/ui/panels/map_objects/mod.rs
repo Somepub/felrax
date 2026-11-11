@@ -25,7 +25,7 @@ use felrax_core::{
         MapFocusViewport, MapObjectInfo, MapObjectLayer, MapObjectPayload, focus_map_object,
         rasterize_symbol_rgba, rasterize_symbol_rgba_with_outline,
     },
-    milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
+    milsymbol::{MilSymbol, MilSymbolOptions, TextFields},
     time::format_device_last_report,
 };
 use galileo_egui::EguiMapState;

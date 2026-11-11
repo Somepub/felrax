@@ -1,17 +1,22 @@
 use crate::platform::jni as android_jni;
 use jni::{
-    JNIEnv,
+    Env,
     objects::{JObject, JString, JValue},
+    signature::RuntimeMethodSignature,
+    strings::JNIString,
 };
 
 pub fn camera_available() -> bool {
     android_jni::with_activity(|env, activity| {
-        env.call_method(activity, "hasQrCamera", "()Z", &[])
-            .map_err(|error| format!("FelraxActivity.hasQrCamera failed: {error:?}"))?
-            .z()
-            .map_err(|error| {
-                format!("FelraxActivity.hasQrCamera returned invalid value: {error:?}")
-            })
+        env.call_method(
+            activity,
+            jni::jni_str!("hasQrCamera"),
+            jni::jni_sig!("()Z"),
+            &[],
+        )
+        .map_err(|error| format!("FelraxActivity.hasQrCamera failed: {error:?}"))?
+        .z()
+        .map_err(|error| format!("FelraxActivity.hasQrCamera returned invalid value: {error:?}"))
     })
     .unwrap_or(false)
 }
@@ -40,8 +45,8 @@ pub fn save_encfx_file(name: &str, contents: &str) -> Result<(), String> {
         let contents = JObject::from(contents);
         env.call_method(
             activity,
-            "saveEncfxFile",
-            "(Ljava/lang/String;Ljava/lang/String;)V",
+            jni::jni_str!("saveEncfxFile"),
+            jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
             &[JValue::Object(&name), JValue::Object(&contents)],
         )
         .map_err(|error| format!("FelraxActivity.saveEncfxFile failed: {error:?}"))?;
@@ -65,6 +70,51 @@ pub fn poll_file_export() -> Option<Result<String, String>> {
     poll_result("pollEncfxExportResult")
 }
 
+pub fn open_map_source_file() -> Result<(), String> {
+    android_jni::with_context(|env, context| {
+        let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxLocalTilePicker")?;
+        env.call_static_method(
+            class,
+            jni::jni_str!("openMaps"),
+            jni::jni_sig!("(Landroid/content/Context;)V"),
+            &[JValue::Object(&context)],
+        )
+        .map_err(|error| format!("Unable to open map source picker: {error:?}"))?;
+        Ok(())
+    })
+}
+
+pub fn poll_map_source_selection() -> Option<Result<Option<String>, String>> {
+    let result = android_jni::with_env(|env| {
+        let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxLocalTilePicker")?;
+        let value = env
+            .call_static_method(
+                class,
+                jni::jni_str!("pollMapSourceResult"),
+                jni::jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )
+            .map_err(|error| format!("Unable to poll map source picker: {error:?}"))?
+            .l()
+            .map_err(|error| error.to_string())?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        let value = env
+            .cast_local::<JString>(value)
+            .map_err(|error| error.to_string())?
+            .try_to_string(env)
+            .map_err(|error| error.to_string())?;
+        Ok(Some(value))
+    });
+    match result {
+        Ok(None) => None,
+        Ok(Some(value)) if value == "cancelled" => Some(Ok(None)),
+        Ok(Some(value)) => Some(parse_picker_result(value).map(Some)),
+        Err(error) => Some(Err(error)),
+    }
+}
+
 pub fn open_local_tile_file(extensions: &str) -> Result<(), String> {
     android_jni::with_context(|env, context| {
         let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxLocalTilePicker")?;
@@ -75,8 +125,8 @@ pub fn open_local_tile_file(extensions: &str) -> Result<(), String> {
         let args = [JValue::Object(&context), JValue::Object(&extensions)];
         if let Err(error) = env.call_static_method(
             class,
-            "openFile",
-            "(Landroid/content/Context;Ljava/lang/String;)V",
+            jni::jni_str!("openFile"),
+            jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;)V"),
             &args,
         ) {
             let detail = take_java_exception_message(env)
@@ -105,7 +155,12 @@ pub fn poll_image_file_selection() -> Option<Result<String, String>> {
     let value = android_jni::with_env(|env| {
         let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxImageCapture")?;
         let object = env
-            .call_static_method(class, "pollResult", "()Ljava/lang/String;", &[])
+            .call_static_method(
+                class,
+                jni::jni_str!("pollResult"),
+                jni::jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )
             .map_err(|error| format!("FelraxImageCapture.pollResult failed: {error:?}"))?
             .l()
             .map_err(|error| {
@@ -115,9 +170,12 @@ pub fn poll_image_file_selection() -> Option<Result<String, String>> {
             return Ok(None);
         }
         let value: String = env
-            .get_string(&JString::from(object))
-            .map_err(|error| format!("FelraxImageCapture.pollResult string failed: {error:?}"))?
-            .into();
+            .cast_local::<JString>(object)
+            .map_err(|error| {
+                format!("FelraxImageCapture.pollResult returned a non-string: {error:?}")
+            })?
+            .try_to_string(env)
+            .map_err(|error| format!("FelraxImageCapture.pollResult string failed: {error:?}"))?;
         Ok(Some(value))
     });
 
@@ -139,8 +197,8 @@ pub fn open_xyz_tile_directory() -> Result<(), String> {
         let args = [JValue::Object(&context)];
         if let Err(error) = env.call_static_method(
             class,
-            "openDirectory",
-            "(Landroid/content/Context;)V",
+            jni::jni_str!("openDirectory"),
+            jni::jni_sig!("(Landroid/content/Context;)V"),
             &args,
         ) {
             let detail = take_java_exception_message(env)
@@ -158,7 +216,12 @@ pub fn poll_local_tile_selection() -> Option<Result<String, String>> {
     let value = android_jni::with_env(|env| {
         let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxLocalTilePicker")?;
         let object = env
-            .call_static_method(class, "pollResult", "()Ljava/lang/String;", &[])
+            .call_static_method(
+                class,
+                jni::jni_str!("pollResult"),
+                jni::jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )
             .map_err(|error| format!("FelraxLocalTilePicker.pollResult failed: {error:?}"))?
             .l()
             .map_err(|error| {
@@ -168,9 +231,14 @@ pub fn poll_local_tile_selection() -> Option<Result<String, String>> {
             return Ok(None);
         }
         let value: String = env
-            .get_string(&JString::from(object))
-            .map_err(|error| format!("FelraxLocalTilePicker.pollResult string failed: {error:?}"))?
-            .into();
+            .cast_local::<JString>(object)
+            .map_err(|error| {
+                format!("FelraxLocalTilePicker.pollResult returned a non-string: {error:?}")
+            })?
+            .try_to_string(env)
+            .map_err(|error| {
+                format!("FelraxLocalTilePicker.pollResult string failed: {error:?}")
+            })?;
         Ok(Some(value))
     });
     match value {
@@ -201,8 +269,8 @@ pub fn read_xyz_tile(tree_uri: &str, z: u32, x: u32, y: u32) -> Result<Option<Ve
         let bytes = env
             .call_static_method(
                 class,
-                "readXyzTile",
-                "(Landroid/content/Context;Ljava/lang/String;III)[B",
+                jni::jni_str!("readXyzTile"),
+                jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;III)[B"),
                 &args,
             )
             .map_err(|error| format!("FelraxLocalTilePicker.readXyzTile failed: {error:?}"))?
@@ -211,19 +279,29 @@ pub fn read_xyz_tile(tree_uri: &str, z: u32, x: u32, y: u32) -> Result<Option<Ve
         if bytes.is_null() {
             return Ok(None);
         }
-        env.convert_byte_array(&::jni::objects::JByteArray::from(bytes))
+        let bytes = env
+            .cast_local::<::jni::objects::JByteArray>(bytes)
+            .map_err(|error| format!("readXyzTile returned a non-byte-array: {error:?}"))?;
+        env.convert_byte_array(&bytes)
             .map(Some)
             .map_err(|error| format!("readXyzTile byte conversion failed: {error:?}"))
     })
 }
 
-fn call_void(name: &str, signature: &str, args: &[JValue<'_, '_>]) -> Result<(), String> {
+fn call_void(name: &str, signature: &str, args: &[JValue<'_>]) -> Result<(), String> {
     android_jni::with_activity(|env, activity| {
-        if let Err(error) = env.call_method(activity, name, signature, args) {
+        let display_name = name.to_owned();
+        let name = JNIString::from(name);
+        let signature = RuntimeMethodSignature::from_str(signature).map_err(|error| {
+            format!("FelraxActivity.{display_name} signature invalid: {error:?}")
+        })?;
+        if let Err(error) = env.call_method(activity, &name, signature.method_signature(), args) {
             let detail = take_java_exception_message(env)
                 .map(|message| format!(": {message}"))
                 .unwrap_or_default();
-            return Err(format!("FelraxActivity.{name} failed: {error:?}{detail}"));
+            return Err(format!(
+                "FelraxActivity.{display_name} failed: {error:?}{detail}"
+            ));
         }
         Ok(())
     })
@@ -233,9 +311,17 @@ fn call_image_helper(method: &str) -> Result<(), String> {
     android_jni::with_context(|env, context| {
         let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxImageCapture")?;
         let args = [JValue::Object(&context)];
-        if let Err(error) =
-            env.call_static_method(class, method, "(Landroid/content/Context;)V", &args)
-        {
+        let method_name = match method {
+            "open" => jni::jni_str!("open"),
+            "capture" => jni::jni_str!("capture"),
+            _ => return Err(format!("Unknown FelraxImageCapture method: {method}")),
+        };
+        if let Err(error) = env.call_static_method(
+            class,
+            method_name,
+            jni::jni_sig!("(Landroid/content/Context;)V"),
+            &args,
+        ) {
             let detail = take_java_exception_message(env)
                 .map(|message| format!(": {message}"))
                 .unwrap_or_default();
@@ -247,28 +333,47 @@ fn call_image_helper(method: &str) -> Result<(), String> {
     })
 }
 
-fn take_java_exception_message(env: &mut JNIEnv<'_>) -> Option<String> {
-    if !env.exception_check().ok()? {
+fn take_java_exception_message(env: &mut Env<'_>) -> Option<String> {
+    if !env.exception_check() {
         return None;
     }
-    let exception = env.exception_occurred().ok()?;
-    env.exception_clear().ok()?;
-    let exception = JObject::from(exception);
+    let exception = env.exception_occurred()?;
+    env.exception_clear();
     let message = env
-        .call_method(&exception, "toString", "()Ljava/lang/String;", &[])
+        .call_method(
+            &exception,
+            jni::jni_str!("toString"),
+            jni::jni_sig!("()Ljava/lang/String;"),
+            &[],
+        )
         .ok()?
         .l()
         .ok()?;
     if message.is_null() {
         return None;
     }
-    env.get_string(&JString::from(message)).ok().map(Into::into)
+    env.cast_local::<JString>(message)
+        .ok()?
+        .try_to_string(env)
+        .ok()
 }
 
 fn poll_result(method: &str) -> Option<Result<String, String>> {
     let value = android_jni::with_activity(|env, activity| {
+        let method_name = match method {
+            "pollQrScanResult" => jni::jni_str!("pollQrScanResult"),
+            "pollEncfxImportResult" => jni::jni_str!("pollEncfxImportResult"),
+            "pollTakFileSelectionResult" => jni::jni_str!("pollTakFileSelectionResult"),
+            "pollEncfxExportResult" => jni::jni_str!("pollEncfxExportResult"),
+            _ => return Err(format!("Unknown FelraxActivity result method: {method}")),
+        };
         let object = env
-            .call_method(activity, method, "()Ljava/lang/String;", &[])
+            .call_method(
+                activity,
+                method_name,
+                jni::jni_sig!("()Ljava/lang/String;"),
+                &[],
+            )
             .map_err(|error| format!("FelraxActivity.{method} failed: {error:?}"))?
             .l()
             .map_err(|error| {
@@ -278,9 +383,10 @@ fn poll_result(method: &str) -> Option<Result<String, String>> {
             return Ok(None);
         }
         let value: String = env
-            .get_string(&JString::from(object))
-            .map_err(|error| format!("FelraxActivity.{method} string failed: {error:?}"))?
-            .into();
+            .cast_local::<JString>(object)
+            .map_err(|error| format!("FelraxActivity.{method} returned a non-string: {error:?}"))?
+            .try_to_string(env)
+            .map_err(|error| format!("FelraxActivity.{method} string failed: {error:?}"))?;
         Ok(Some(value))
     })
     .ok()

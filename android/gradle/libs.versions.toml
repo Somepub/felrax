@@ -1,12 +1,16 @@
 [versions]
-androidx-core = "1.19.0"
-androidx-annotation = "1.10.0"
+androidx-core = "1.19.1"
+androidx-annotation = "1.11.0"
 androidx-documentfile = "1.1.0"
 androidx-appcompat = "1.8.0"
-androidx-webkit = "1.17.0"
+androidx-webkit = "1.18.0"
 play-services-code-scanner = "16.1.0"
+play-services-base = "18.11.1"
+play-services-basement = "18.12.0"
+play-services-tasks = "18.4.1"
 protobuf = "4.36.2"
-grpc = "1.84.0"
+grpc = "1.85.1"
+kotlinx-coroutines = "1.11.0"
 
 [libraries]
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "androidx-core" }
@@ -15,7 +19,11 @@ androidx-documentfile = { group = "androidx.documentfile", name = "documentfile"
 androidx-appcompat = { group = "androidx.appcompat", name = "appcompat", version.ref = "androidx-appcompat" }
 androidx-webkit = { group = "androidx.webkit", name = "webkit", version.ref = "androidx-webkit" }
 play-services-code-scanner = { group = "com.google.android.gms", name = "play-services-code-scanner", version.ref = "play-services-code-scanner" }
+play-services-base = { group = "com.google.android.gms", name = "play-services-base", version.ref = "play-services-base" }
+play-services-basement = { group = "com.google.android.gms", name = "play-services-basement", version.ref = "play-services-basement" }
+play-services-tasks = { group = "com.google.android.gms", name = "play-services-tasks", version.ref = "play-services-tasks" }
 protobuf-javalite = { group = "com.google.protobuf", name = "protobuf-javalite", version.ref = "protobuf" }
 grpc-okhttp = { group = "io.grpc", name = "grpc-okhttp", version.ref = "grpc" }
 grpc-protobuf-lite = { group = "io.grpc", name = "grpc-protobuf-lite", version.ref = "grpc" }
 grpc-stub = { group = "io.grpc", name = "grpc-stub", version.ref = "grpc" }
+kotlinx-coroutines-bom = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-bom", version.ref = "kotlinx-coroutines" }

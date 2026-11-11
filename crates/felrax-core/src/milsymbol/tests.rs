@@ -32,7 +32,7 @@ fn unknown_subsurface() {
 
 #[test]
 fn number_sidc_friend() {
-    let s = MilSymbol::new("10031000000000000000");
+    let s = MilSymbol::new("140310000000000000000000000000");
     assert_eq!(s.metadata().affiliation, Affiliation::Friend);
     assert!(s.metadata().number_sidc);
 }
@@ -74,17 +74,11 @@ fn sea_friend_circle() {
 }
 
 #[test]
-fn information_operations_icon_is_rendered_for_both_standards() {
-    for standard in [DStandard::App6D, DStandard::MilStd2525D] {
-        let options = MilSymbolOptions {
-            standard,
-            ..Default::default()
-        };
-        let symbol = MilSymbol::with_options("10061000001104000000", options);
+fn information_operations_icon_is_rendered() {
+    let symbol = MilSymbol::new("140610000011040000000000000000");
 
-        assert!(symbol.as_svg().contains(">IO</text>"));
-        assert!(symbol.as_svg().contains("font-family=\"Noto Sans\""));
-    }
+    assert!(symbol.as_svg().contains(">IO</text>"));
+    assert!(symbol.as_svg().contains("font-family=\"Noto Sans\""));
 }
 
 #[test]

@@ -33,36 +33,40 @@ version = "0.1.0-rc1"
 repository = "https://github.com/Somepub/felrax"
 
 [workspace.dependencies]
+felrax-core = { path = "crates/felrax-core", version = "0.1.0-rc1" }
+felrax-egui = { path = "crates/felrax-egui", version = "0.1.0-rc1" }
+felrax-network-engine = { path = "crates/felrax-network-engine", version = "0.1.0-rc1" }
+felrax-network-plugin = { path = "crates/felrax-network-plugin", version = "0.1.0-rc1" }
+felrax-tauri-plugin = { path = "crates/felrax-tauri-plugin", version = "0.1.0-rc1" }
+
 galileo = { path = "galileo/galileo", version = "0.2.1" }
 galileo-types = { path = "galileo/galileo-types", version = "0.2.1" }
 galileo-egui = { path = "galileo/galileo-egui", version = "0.2.1" }
 
-eframe     = { version = "=0.37.0", default-features = false }
+eframe     = { version = "=0.37.0", default-features = false, features = ["links", "clipboard"] }
 egui       = { version = "=0.37.0", default-features = false }
 ecolor     = { version = "=0.37.0", default-features = false }
 emath      = { version = "=0.37.0", default-features = false }
 epaint     = { version = "=0.37.0", default-features = false }
-egui_phosphor_icons = "0.5"
 egui-wgpu  = { version = "=0.37.0", default-features = false }
-egui-winit = { version = "=0.37.0", default-features = false }
-wgpu       = { version = "=30.0.1", default-features = false, features = ["metal", "wgsl", "webgl", "vulkan", "gles", "dx12"] }
+egui-winit = { version = "=0.37.0", default-features = false, features = ["links", "clipboard"] }
+wgpu       = { version = "=30.0.1", default-features = false, features = ["wgsl", "webgl", "vulkan", "gles"] }
 winit      = { version = "=0.30.13", default-features = false }
 
-log         = "0.4"
-env_logger  = "0.11"
-serde       = "1.0"
-serde_json  = "1.0"
+egui_phosphor_icons = "0.5.0"
+anyhow = "1.0.104"
+env_logger = "0.11.0"
+flate2 = "1.1.11"
+log = "0.4.0"
 parking_lot = { version = "0.13.0" }
 web-time = "1.1.0"
-prost = "0.14.4"
-prost-types = "0.14.4"
+prost = "0.14.5"
+prost-types = "0.14.5"
+serde = "1.0.0"
+serde_json = "1.0.0"
 thiserror = "2.0.21"
 uuid = { version = "1.29.2", features = ["v4"] }
 tokio = { version = "1.54.1" }
-anyhow = "1.0.104"
-
-felrax-egui = { path = "crates/felrax-egui", version = "0.1.0-rc1" }
-felrax-core = { path = "crates/felrax-core", version = "0.1.0-rc1" }
 
 [profile.release]
 opt-level = "z"
