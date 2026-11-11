@@ -6,8 +6,8 @@ pluginManagement {
         gradlePluginPortal()
     }
     plugins {
-        id("com.android.application") version "9.2.1"
-        id("com.android.library") version "9.2.1"
+        id("com.android.application") version "9.5.1"
+        id("com.android.library") version "9.5.1"
         id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
     }
 }

@@ -16,8 +16,18 @@ fn call_helper(method: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
             .byte_array_from_slice(bytes)
             .map_err(|error| format!("{method}: unable to allocate input: {error:?}"))?;
         let input = JObject::from(input);
+        let method_name = match method {
+            "protect" => jni::jni_str!("protect"),
+            "unprotect" => jni::jni_str!("unprotect"),
+            _ => return Err(format!("Unknown ProfileProtection method: {method}")),
+        };
         let output = env
-            .call_static_method(class, method, "([B)[B", &[JValue::Object(&input)])
+            .call_static_method(
+                class,
+                method_name,
+                jni::jni_sig!("([B)[B"),
+                &[JValue::Object(&input)],
+            )
             .map_err(|error| format!("{method} failed: {error:?}"))?
             .l()
             .map_err(|error| format!("{method} returned invalid data: {error:?}"))?;
@@ -26,7 +36,10 @@ fn call_helper(method: &str, bytes: &[u8]) -> Result<Vec<u8>, String> {
             return Err(format!("{method} returned null"));
         }
 
-        env.convert_byte_array(JByteArray::from(output))
+        let output = env
+            .cast_local::<JByteArray>(output)
+            .map_err(|error| format!("{method} returned a non-byte-array: {error:?}"))?;
+        env.convert_byte_array(output)
             .map_err(|error| format!("{method}: unable to read output: {error:?}"))
     })
 }

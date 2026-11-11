@@ -2,7 +2,7 @@
 name = "felrax-core"
 version.workspace = true
 edition.workspace = true
-license-file.workspace = true
+license.workspace = true
 repository.workspace = true
 description = "Core runtime for the Felrax SDK"
 
@@ -15,53 +15,57 @@ stress-visual = []
 
 [dependencies]
 galileo = { workspace = true }
-galileo-types = { workspace = true }
 galileo-egui = { workspace = true }
-wgpu = { workspace = true }
+galileo-types = { workspace = true }
+
+eframe = { workspace = true }
 egui = { workspace = true }
 egui_phosphor_icons = { workspace = true }
-eframe = { workspace = true }
-uuid = { workspace = true, features = ["rng-getrandom"] }
-serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
+wgpu = { workspace = true }
+
+anyhow = { workspace = true }
+flate2 = { workspace = true }
 log = { workspace = true }
-thiserror = { workspace = true }
 parking_lot = { workspace = true }
 prost = { workspace = true }
 prost-types = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+uuid = { workspace = true, features = ["rng-getrandom"] }
 web-time = { workspace = true }
-anyhow = { workspace = true }
 
-ahash = "0.8"
-avif-rust = "0.3.0"
-rand = "0.10.3"
-euclid = "0.22.14"
-chrono = { version = "0.4.45", features = ["serde"] }
-geoconvert = "1.0.2"
-lazy_static = "1.5.1"
-crossbeam-channel = "0.5.17"
-resvg = "0.49.0"
-tiny-skia = "0.12.0"
-short-uuid = "0.2.1"
 aes-gcm = "0.11.1"
-sha2 = "0.11.1"
+ahash = "0.8.0"
+avif-rust = "0.3.0"
+base64 = "0.23.0"
+chrono = { version = "0.4.45", features = ["serde"] }
+crossbeam-channel = "0.5.17"
+ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
+euclid = "0.22.14"
+geoconvert = "1.0.2"
 hmac = "0.13.0"
-base64 = "0.23"
-ed25519-dalek = { version = "3.0", features = ["rand_core"] }
-x25519-dalek = { version = "3.0", features = ["static_secrets"] }
-zeroize = { version = "1.9", features = ["derive", "serde"] }
+lazy_static = "1.5.1"
+rand = "0.10.3"
+resvg = "0.49.0"
+sha2 = "0.11.1"
+short-uuid = "0.2.1"
+tiny-skia = "0.12.0"
+url = "2.5.8"
+x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
+zeroize = { version = "1.9.0", features = ["derive", "serde"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21.1"
+android-activity = { version = "0.6.0", features = ["native-activity"] }
+jni = "0.22.4"
 ndk = "0.9.0"
-ndk-sys = "0.6.0"
 ndk-context = "0.1.1"
-android-activity = { version = "0.6", features = ["native-activity"] }
+ndk-sys = "0.6.0"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 irox-winlocation-api = "0.6.0"
-serialport = "4.10.1"
 named_pipe = "0.4.1"
+serialport = "4.10.1"
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -81,45 +85,47 @@ keyring = "4.2.0"
 serialport = "4.10.1"
 
 [target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
-openh264 = "0.9.9"
+openh264 = "0.9.10"
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
-ffmpeg-sidecar = "2.7"
+ffmpeg-sidecar = "2.7.0"
 nokhwa = { version = "0.10.11", features = ["input-native"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-felrax-network-engine = { path = "../felrax-network-engine", version = "0.1.0-rc1" }
-felrax-network-plugin = { path = "../felrax-network-plugin", version = "0.1.0-rc1" }
-socket2 = "0.6"
-rust_h264 = "0.6"
-iroh = "1.4.1"
+felrax-network-engine = { workspace = true }
+felrax-network-plugin = { workspace = true }
+
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+
+cbc = { version = "0.2.0", features = ["alloc", "block-padding"] }
+cms = "0.2.0"
+der = { version = "0.7.0", features = ["std"] }
+der08 = { package = "der", version = "0.8.0", features = ["std"] }
+des = "0.9.0"
+hmac_legacy = { package = "hmac", version = "0.12.0" }
+iroh = "1.4.1"
+pem = "4.0.0"
+pkcs12 = { version = "0.1.0", features = ["kdf"] }
+pkcs5 = { version = "0.8.0", features = ["alloc", "pbes2", "3des"] }
 quinn = { version = "0.11.12", default-features = true }
+rc2 = "0.9.0"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls"] }
+roxmltree = "0.21.0"
+rust_h264 = "0.6.0"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
-zip = { version = "9", default-features = false, features = ["deflate"] }
-cbc = { version = "0.2", features = ["alloc", "block-padding"] }
-cms = "0.2"
-der = { version = "0.7", features = ["std"] }
-der08 = { package = "der", version = "0.8", features = ["std"] }
-des = "0.9"
-pem = "4.0.0"
-hmac_legacy = { package = "hmac", version = "0.12" }
-sha1_legacy = { package = "sha1", version = "0.10" }
-sha2_legacy = { package = "sha2", version = "0.10" }
-pkcs12 = { version = "0.1", features = ["kdf"] }
-pkcs5 = { version = "0.8", features = ["alloc", "pbes2", "3des"] }
-rc2 = "0.9"
-roxmltree = "0.21"
-sha1 = "0.11"
-x509-cert = { version = "0.2", default-features = false }
-reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls"] }
-
+sha1 = "0.11.0"
+sha1_legacy = { package = "sha1", version = "0.10.0" }
+sha2_legacy = { package = "sha2", version = "0.10.0" }
+socket2 = "0.6.0"
+x509-cert = { version = "0.2.0", default-features = false }
+zip = { version = "9.0.0", default-features = false, features = ["deflate"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "=0.4.3", features = ["wasm_js"] }
+js-sys = "0.3.0"
 wasm-bindgen = "0.2.130"
-wasm-bindgen-futures = "0.4"
-js-sys = "0.3"
-web-sys = { version = "0.3", features = [
+wasm-bindgen-futures = "0.4.0"
+web-sys = { version = "0.3.0", features = [
     "Window",
     "Location",
     "UrlSearchParams",
@@ -132,8 +138,6 @@ web-sys = { version = "0.3", features = [
     "Storage",
     "EventTarget",
 ] }
-getrandom = { version = "=0.4.3", features = ["wasm_js"] }
 
 [build-dependencies]
-prost-build = "0.14.4"
-anyhow = { workspace = true }
+prost-build = "0.14.5"

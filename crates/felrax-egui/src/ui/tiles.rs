@@ -49,6 +49,12 @@ impl FelraxUi {
             ctx.data(|data| data.get_temp::<BaseTile>(Id::unique(PENDING_ONLINE_TILE_ID)));
         ctx.data_mut(|data| data.remove::<BaseTile>(Id::unique(PENDING_ONLINE_TILE_ID)));
         if let Some(tile) = pending_online {
+            let custom = self.profile_store.profile().read().settings.online_map_sources.iter().find(|source| matches!(tile, BaseTile::Custom(id) | BaseTile::CustomOverlay(id) if id == source.id)).cloned();
+            let previous_layer_count = if self.active_local_tile.is_some() {
+                1
+            } else {
+                self.base_tile.layer_count()
+            };
             let cache_limit = self
                 .profile_store
                 .profile()
@@ -58,21 +64,34 @@ impl FelraxUi {
             match switch_base_layer(
                 &mut self.map_state,
                 tile,
+                previous_layer_count,
                 Some(self.tile_cache_dir.as_path()),
                 cache_limit,
+                custom.as_ref(),
             ) {
                 Ok(tile) => {
+                    ctx.data_mut(|data| data.remove::<String>(Id::unique("server_map_error")));
                     self.base_tile = tile;
                     self.active_local_tile = None;
                     ctx.data_mut(|data| {
                         data.insert_temp(Id::unique(ACTIVE_LOCAL_TILE_ID), None::<String>);
+                        data.insert_temp(
+                            Id::unique("online_tile_refresh"),
+                            (tile, web_time::Instant::now()),
+                        );
                     });
                     self.profile_store.edit(|profile| {
                         profile.settings.active_map_tile =
                             Some(MapTilePreference::Online(encode_base_tile(tile)));
                     });
                 }
-                Err(error) => log::error!("Failed to switch base layer: {error}"),
+                Err(error) => {
+                    log::error!("Failed to switch base layer: {error}");
+                    ctx.data_mut(|data| {
+                        data.insert_temp(Id::unique("server_map_error"), error.to_string());
+                        data.insert_temp(Id::unique("tiles_panel_selected_tile"), self.base_tile);
+                    });
+                }
             }
         }
 
@@ -80,7 +99,12 @@ impl FelraxUi {
             ctx.data(|data| data.get_temp::<LocalTileSource>(Id::unique(PENDING_LOCAL_TILE_ID)));
         ctx.data_mut(|data| data.remove::<LocalTileSource>(Id::unique(PENDING_LOCAL_TILE_ID)));
         if let Some(source) = pending_local {
-            match switch_local_base_layer(&mut self.map_state, &source) {
+            let previous_layer_count = if self.active_local_tile.is_some() {
+                1
+            } else {
+                self.base_tile.layer_count()
+            };
+            match switch_local_base_layer(&mut self.map_state, &source, previous_layer_count) {
                 Ok(()) => {
                     self.active_local_tile = Some(source.id.clone());
                     ctx.data_mut(|data| {
@@ -94,17 +118,44 @@ impl FelraxUi {
                 Err(error) => log::error!("Failed to switch local base layer: {error}"),
             }
         }
+        if self.active_local_tile.is_none() {
+            let interval = self.profile_store.profile().read().settings.online_map_sources.iter().find(|source| matches!(self.base_tile, BaseTile::Custom(id) | BaseTile::CustomOverlay(id) if id == source.id)).map(|source| std::time::Duration::from_secs(source.effective_cache_seconds())).unwrap_or_else(|| self.base_tile.refresh_interval());
+            let refresh = ctx.data_mut(|data| {
+                let id = Id::unique("online_tile_refresh");
+                let previous = data.get_temp::<(BaseTile, web_time::Instant)>(id);
+                if previous.is_some_and(|(tile, since)| {
+                    tile == self.base_tile && since.elapsed() < interval
+                }) {
+                    return false;
+                }
+                data.insert_temp(id, (self.base_tile, web_time::Instant::now()));
+                previous.is_some_and(|(tile, _)| tile == self.base_tile)
+            });
+            if refresh {
+                let limit = self
+                    .profile_store
+                    .profile()
+                    .read()
+                    .settings
+                    .tile_cache_limit;
+                self.apply_tile_cache_limit(limit);
+            }
+        }
     }
 
     pub(crate) fn apply_tile_cache_limit(&mut self, limit: felrax_core::profile::TileCacheLimit) {
         if self.active_local_tile.is_some() {
             return;
         }
+        let custom = self.profile_store.profile().read().settings.online_map_sources.iter().find(|source| matches!(self.base_tile, BaseTile::Custom(id) | BaseTile::CustomOverlay(id) if id == source.id)).cloned();
+        let previous_layer_count = self.base_tile.layer_count();
         if let Err(error) = switch_base_layer(
             &mut self.map_state,
             self.base_tile,
+            previous_layer_count,
             Some(self.tile_cache_dir.as_path()),
             limit,
+            custom.as_ref(),
         ) {
             log::error!("Failed to apply tile cache limit: {error}");
         }
@@ -112,6 +163,11 @@ impl FelraxUi {
 }
 
 pub(crate) fn encode_base_tile(tile: BaseTile) -> String {
+    match tile {
+        BaseTile::Custom(id) => return format!("custom:{id}"),
+        BaseTile::CustomOverlay(id) => return format!("overlay:{id}"),
+        _ => {}
+    }
     serde_json::to_value(tile)
         .ok()
         .and_then(|value| value.as_str().map(str::to_owned))
@@ -119,5 +175,11 @@ pub(crate) fn encode_base_tile(tile: BaseTile) -> String {
 }
 
 pub(crate) fn decode_base_tile(tile: &str) -> Option<BaseTile> {
+    if let Some(id) = tile.strip_prefix("custom:") {
+        return id.parse().ok().map(BaseTile::Custom);
+    }
+    if let Some(id) = tile.strip_prefix("overlay:") {
+        return id.parse().ok().map(BaseTile::CustomOverlay);
+    }
     serde_json::from_value(serde_json::Value::String(tile.to_owned())).ok()
 }

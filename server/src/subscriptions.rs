@@ -6,19 +6,10 @@ use felrax_network_engine::proto::{
 use prost::Message as _;
 use std::collections::HashSet;
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct SubscriptionAccess {
     pub groups: HashSet<Vec<u8>>,
     pub device_signing_public_key: Vec<u8>,
-}
-
-impl Default for SubscriptionAccess {
-    fn default() -> Self {
-        Self {
-            groups: HashSet::new(),
-            device_signing_public_key: Vec::new(),
-        }
-    }
 }
 
 impl SubscriptionAccess {

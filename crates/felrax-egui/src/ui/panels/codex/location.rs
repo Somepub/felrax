@@ -45,12 +45,12 @@ impl CodexPanel {
         bullet(
             ui,
             theme,
-            "To change it, open Settings > General > PLI Symbol. Choose Hexagon, Milsymbol, Dot, or Phosphor icon. The preview shows what other devices will see.",
+            "To change it, open Settings > General > PLI Symbol. Choose Hexagon, Milsymbol, Dot, Icons, or Vehicles. The preview shows what other devices will see.",
         );
         bullet(
             ui,
             theme,
-            "Choose Milsymbol to build a military map symbol, or Phosphor icon to search for a different icon. The selected symbol is sent with your position reports.",
+            "Choose Milsymbol to build a military symbol, Icons for an icon, or Vehicles for a vehicle model. The selected symbol is sent with your position reports.",
         );
         codex_link(
             ui,
@@ -60,11 +60,16 @@ impl CodexPanel {
             Panel::Settings,
             &self.menu_state,
         );
+        bullet(
+            ui,
+            theme,
+            "When a heading or course is available, vehicles rotate to show it. Other PLI symbols can show a direction arrow. A course describes movement; it can differ from the direction the phone is facing.",
+        );
         heading(ui, theme, "Set your position");
         bullet(
             ui,
             theme,
-            "Leave Location source on Automatic to let the app choose. Check the map to see whether your position appears.",
+            "Leave Location source on Automatic to let Felrax select an available position source. On Android, network location can provide a fix while GNSS is unavailable; Felrax returns to GNSS when a usable fix arrives. Check the source and fix age in the map status.",
         );
         #[cfg(target_os = "android")]
         bullet(

@@ -4,7 +4,9 @@ mod ffi;
 mod gtk_view;
 mod transport;
 
-use crate::egui_plugin::{AppHandleExt as EguiAppHandleExt, Builder as EguiBuilder};
+use crate::egui_plugin::{
+    AppHandleExt as EguiAppHandleExt, Builder as EguiBuilder, EguiInitializeFn, EguiUiFn,
+};
 use anyhow::{Result, anyhow, bail};
 use std::{
     cell::RefCell,
@@ -206,14 +208,16 @@ impl Builder {
         };
         let surface = FelraxSurface::start(
             app.handle(),
-            &self.window_label,
-            runtime.clone(),
-            self.top_inset,
-            ui_top_inset,
-            self.overlay_host_label.as_deref(),
-            #[cfg(target_os = "linux")]
-            self.embedded_in_host,
-            self.visible,
+            FelraxSurfaceConfig {
+                label: &self.window_label,
+                runtime: runtime.clone(),
+                overlay_inset: self.top_inset,
+                ui_top_inset,
+                overlay_host_label: self.overlay_host_label.as_deref(),
+                #[cfg(target_os = "linux")]
+                embedded_in_host: self.embedded_in_host,
+                visible: self.visible,
+            },
         )?;
         runtime.attach(self.transport)?;
         let handle = FelraxHandle { runtime, surface };
@@ -392,17 +396,29 @@ struct FelraxSurface {
     window_label: String,
 }
 
+struct FelraxSurfaceConfig<'a> {
+    label: &'a str,
+    runtime: Arc<FelraxRuntime>,
+    overlay_inset: f32,
+    ui_top_inset: f32,
+    overlay_host_label: Option<&'a str>,
+    #[cfg(target_os = "linux")]
+    embedded_in_host: bool,
+    visible: bool,
+}
+
 impl FelraxSurface {
-    fn start(
-        app: &AppHandle<Wry>,
-        label: &str,
-        runtime: Arc<FelraxRuntime>,
-        overlay_inset: f32,
-        ui_top_inset: f32,
-        overlay_host_label: Option<&str>,
-        #[cfg(target_os = "linux")] embedded_in_host: bool,
-        visible: bool,
-    ) -> Result<Self> {
+    fn start(app: &AppHandle<Wry>, config: FelraxSurfaceConfig<'_>) -> Result<Self> {
+        let FelraxSurfaceConfig {
+            label,
+            runtime,
+            overlay_inset,
+            ui_top_inset,
+            overlay_host_label,
+            #[cfg(target_os = "linux")]
+            embedded_in_host,
+            visible,
+        } = config;
         let visibility = Arc::new(AtomicBool::new(visible));
         let renderer_active = Arc::new(AtomicBool::new(true));
         let warmup_pending = Arc::new(AtomicBool::new(!visible));
@@ -520,15 +536,14 @@ impl FelraxSurface {
         let renderer_active_for_render = renderer_active.clone();
         let warmup_pending_for_render = warmup_pending.clone();
         let visibility_for_render = visibility.clone();
-        let initialize: Option<Box<dyn FnOnce(&egui::Context, &egui_wgpu::RenderState)>> =
-            Some(Box::new(
-                move |egui_context: &egui::Context, render_state: &egui_wgpu::RenderState| {
-                    session_for_init
-                        .borrow_mut()
-                        .initialize(egui_context, render_state);
-                },
-            ));
-        let ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)> = Box::new(
+        let initialize: Option<EguiInitializeFn> = Some(Box::new(
+            move |egui_context: &egui::Context, render_state: &egui_wgpu::RenderState| {
+                session_for_init
+                    .borrow_mut()
+                    .initialize(egui_context, render_state);
+            },
+        ));
+        let ui_fn: EguiUiFn = Box::new(
             move |egui_ui: &mut egui::Ui, render_state: &egui_wgpu::RenderState| {
                 if visibility_for_render.load(Ordering::Acquire) {
                     warmup_pending_for_render.store(false, Ordering::Release);

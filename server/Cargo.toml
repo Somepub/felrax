@@ -2,30 +2,32 @@
 name = "felrax-server"
 version.workspace = true
 edition.workspace = true
-license-file.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "felrax-server"
 path = "src/main.rs"
 
 [dependencies]
-env_logger = "0.11"
-tokio = { version = "1.54", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
-tokio-stream = "0.1"
-tonic = { version = "0.14", features = ["transport"] }
-tonic-prost = "0.14.9"
+felrax-network-engine = { workspace = true }
+
+anyhow = { workspace = true }
+env_logger = { workspace = true }
+log = { workspace = true }
 prost = { workspace = true }
 prost-types = { workspace = true }
-anyhow = { workspace = true }
-log = { workspace = true }
-uuid = { workspace = true }
-futures = "0.3"
-bytes = "1.12"
-axum = "0.8"
-base64 = "0.23"
-ed25519-dalek = "3.0"
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-tower-http = { version = "0.7", features = ["cors"] }
-rusqlite = { version = "0.41.1", features = ["bundled"] }
-felrax-network-engine = { path = "../crates/felrax-network-engine" }
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+uuid = { workspace = true }
+
+axum = "0.8.0"
+base64 = "0.23.0"
+bytes = "1.12.0"
+ed25519-dalek = "3.0.0"
+futures = "0.3.0"
+rusqlite = { version = "0.42.0", features = ["bundled"] }
+tokio-stream = "0.1.0"
+tonic = { version = "0.14.0", features = ["transport"] }
+tonic-prost = "0.14.9"
+tower-http = { version = "0.7.0", features = ["cors"] }

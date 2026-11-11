@@ -299,7 +299,6 @@ impl UserEventHandler for MarkerHandler {
                     Geom::Milsymbol(MilSymbol {
                         sidc: sidc.unwrap_or_default(),
                         text_fields: builder.text.to_map(),
-                        standard: builder.standard.wire_value(),
                     }),
                     None,
                 )

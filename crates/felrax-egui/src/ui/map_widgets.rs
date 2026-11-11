@@ -7,7 +7,7 @@ use crate::ui::{
         MenuToolbar, MovingObjectIndicator, ScaleBar, ScaleBarSnapshot,
     },
 };
-use eframe::egui::{Id, Ui};
+use eframe::egui::{Align, Color32, Id, Layout, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 use felrax_core::{
     dispatcher::DispatcherHandle,
     map::{MapClickContext, MarkerStateHandle, web_mercator_to_lat_lon},
@@ -225,6 +225,8 @@ impl FelraxUi {
                     runtime_snapshot.local_restore_total as u64,
                 )),
             )
+        } else if crate::map::map_tiles_loading() {
+            (Some("Loading map…".to_owned()), None)
         } else {
             (None, None)
         };
@@ -340,9 +342,87 @@ impl FelraxUi {
             map_interaction,
             map_redraw_count,
         );
+        self.show_map_source_credit(ui);
 
         #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
         self.apply_desktop_keyboard_pan(ui);
+    }
+
+    fn show_map_source_credit(&self, ui: &mut Ui) {
+        if self.active_local_tile.is_some() {
+            return;
+        }
+        let (_, bottom_inset, _, right_inset) = crate::ui::platform::margin::safe_insets();
+        let bounds = Rect::from_min_max(
+            pos2(
+                self.map_rect.left() + 6.0,
+                self.map_rect.bottom() - bottom_inset - 21.0,
+            ),
+            self.map_rect.right_bottom() - vec2(right_inset + 6.0, bottom_inset + 3.0),
+        );
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(bounds)
+                .layout(Layout::right_to_left(Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                let text = |label: &str| {
+                    RichText::new(label)
+                        .size(10.0)
+                        .color(Color32::WHITE)
+                        .background_color(Color32::from_black_alpha(155))
+                };
+                match self.base_tile {
+                    crate::map::BaseTile::Osm => {
+                        ui.hyperlink_to(
+                            text("© OpenStreetMap contributors"),
+                            "https://www.openstreetmap.org/copyright",
+                        );
+                    }
+                    crate::map::BaseTile::OpenFreeMap | crate::map::BaseTile::NasaGibsHybrid => {
+                        ui.hyperlink_to(
+                            text("Data from OpenStreetMap"),
+                            "https://www.openstreetmap.org/copyright",
+                        );
+                        ui.hyperlink_to(text("© OpenMapTiles"), "https://openmaptiles.org/");
+                    }
+                    crate::map::BaseTile::Custom(id) | crate::map::BaseTile::CustomOverlay(id) => {
+                        if let Some(source) = self
+                            .profile_store
+                            .profile()
+                            .read()
+                            .settings
+                            .online_map_sources
+                            .iter()
+                            .find(|s| s.id == id)
+                        {
+                            let label = if source.attribution.is_empty() {
+                                &source.name
+                            } else {
+                                &source.attribution
+                            };
+                            if source.attribution_url.is_empty() {
+                                ui.label(text(label));
+                            } else {
+                                ui.hyperlink_to(text(label), &source.attribution_url);
+                            }
+                            if source.overlay {
+                                ui.hyperlink_to(
+                                    text("© OpenMapTiles · OpenStreetMap"),
+                                    "https://www.openstreetmap.org/copyright",
+                                );
+                            }
+                        }
+                    }
+                    crate::map::BaseTile::NasaGibsTrueColor => {
+                        ui.hyperlink_to(
+                            text("NASA GIBS"),
+                            "https://nasa-gibs.github.io/gibs-api-docs/",
+                        );
+                    }
+                }
+            },
+        );
     }
 
     #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]

@@ -345,7 +345,6 @@ impl TakCotParser {
                         .or_else(|| sidc_for_cot_type(&event_type))
                         .unwrap_or(event_type),
                     text_fields: std::collections::HashMap::new(),
-                    standard: 0,
                 })
             }
             _ => feature::Geom::Dot(Dot {}),

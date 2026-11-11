@@ -15,6 +15,7 @@ private const val REQUEST_OPEN_TILE_FILE = 1
 private const val REQUEST_OPEN_TILE_DIRECTORY = 2
 private const val EXTRA_MODE = "ee.felrax.android.local_tiles.MODE"
 private const val EXTRA_EXTENSIONS = "ee.felrax.android.local_tiles.EXTENSIONS"
+private const val EXTRA_MAP_SOURCE_IMPORT = "ee.felrax.android.local_tiles.MAP_SOURCE_IMPORT"
 private const val MODE_FILE = "file"
 private const val MODE_DIRECTORY = "directory"
 
@@ -23,6 +24,23 @@ object FelraxLocalTilePicker {
 
     @Volatile
     private var selectionResult: String? = null
+
+    @Volatile
+    private var mapSourceResult: String? = null
+
+    @JvmStatic
+    fun openMaps(context: Context) {
+        launch(context, MODE_FILE, "xml,zip,json", true)
+    }
+
+    @JvmStatic
+    fun pollMapSourceResult(): String? = synchronized(this) {
+        mapSourceResult.also { mapSourceResult = null }
+    }
+
+    internal fun completeMapSource(result: String) = synchronized(this) {
+        mapSourceResult = result
+    }
 
     @JvmStatic
     fun openFile(context: Context, extensionsCsv: String) {
@@ -56,18 +74,20 @@ object FelraxLocalTilePicker {
         }
     }
 
-    private fun launch(context: Context, mode: String, extensionsCsv: String) {
-        synchronized(this) { selectionResult = null }
+    private fun launch(context: Context, mode: String, extensionsCsv: String, mapImport: Boolean = false) {
+        synchronized(this) { if (mapImport) mapSourceResult = null else selectionResult = null }
         try {
             context.startActivity(
                 Intent(context, FelraxLocalTilePickerActivity::class.java)
+                    .putExtra(EXTRA_MAP_SOURCE_IMPORT, mapImport)
                     .putExtra(EXTRA_MODE, mode)
                     .putExtra(EXTRA_EXTENSIONS, extensionsCsv)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
         } catch (error: Throwable) {
             Log.e(TAG, "Unable to open local tile selection", error)
-            complete("error:${error.message ?: "Unable to open local tile selection."}")
+            val result = "error:${error.message ?: "Unable to open local tile selection."}"
+            if (mapImport) completeMapSource(result) else complete(result)
         }
     }
 
@@ -77,11 +97,13 @@ object FelraxLocalTilePicker {
 }
 
 class FelraxLocalTilePickerActivity : Activity() {
+    private var mapSourceImport = false
     private var mode: String = MODE_FILE
     private var extensions: Set<String> = emptySet()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        mapSourceImport = intent.getBooleanExtra(EXTRA_MAP_SOURCE_IMPORT, false)
         mode = intent.getStringExtra(EXTRA_MODE) ?: MODE_FILE
         extensions = intent.getStringExtra(EXTRA_EXTENSIONS)
             .orEmpty()
@@ -98,14 +120,11 @@ class FelraxLocalTilePickerActivity : Activity() {
             } else {
                 Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
-                    type = "application/octet-stream"
+                    type = if (mapSourceImport) "*/*" else "application/octet-stream"
                     putExtra(
                         Intent.EXTRA_MIME_TYPES,
-                        arrayOf(
-                            "application/octet-stream",
-                            "application/vnd.sqlite3",
-                            "application/vnd.pmtiles",
-                        ),
+                        if (mapSourceImport) arrayOf("application/xml", "text/xml", "application/json", "application/zip", "application/x-zip-compressed", "application/octet-stream")
+                        else arrayOf("application/octet-stream", "application/vnd.sqlite3", "application/vnd.pmtiles"),
                     )
                 }
             }
@@ -130,7 +149,7 @@ class FelraxLocalTilePickerActivity : Activity() {
 
     private fun finishDirectory(resultCode: Int, uri: Uri?) {
         if (resultCode != RESULT_OK || uri == null) {
-            FelraxLocalTilePicker.complete("cancelled")
+            completeResult("cancelled")
             finish()
             return
         }
@@ -139,7 +158,7 @@ class FelraxLocalTilePickerActivity : Activity() {
                 uri,
                 Intent.FLAG_GRANT_READ_URI_PERMISSION,
             )
-            FelraxLocalTilePicker.complete(uri.toString())
+            completeResult(uri.toString())
             finish()
         } catch (error: Throwable) {
             fail("Unable to retain access to the tile directory.", error)
@@ -148,7 +167,7 @@ class FelraxLocalTilePickerActivity : Activity() {
 
     private fun finishFile(resultCode: Int, uri: Uri?) {
         if (resultCode != RESULT_OK || uri == null) {
-            FelraxLocalTilePicker.complete("cancelled")
+            completeResult("cancelled")
             finish()
             return
         }
@@ -167,16 +186,49 @@ class FelraxLocalTilePickerActivity : Activity() {
                 error("Select a ${extensions.joinToString(" or .", prefix = ".")} file.")
             }
             val safeName = displayName.replace(Regex("[^A-Za-z0-9._-]"), "_")
+            if (mapSourceImport) {
+                Thread {
+                    var destination: File? = null
+                    try {
+                        val directory = File(cacheDir, "map_source_imports").apply { mkdirs() }
+                        val importedFile = File(directory, "${System.currentTimeMillis()}-$safeName")
+                        destination = importedFile
+                        contentResolver.openInputStream(uri)?.use { input ->
+                            importedFile.outputStream().use { output ->
+                                val buffer = ByteArray(65536)
+                                var total = 0L
+                                while (true) {
+                                    val count = input.read(buffer)
+                                    if (count < 0) break
+                                    total += count
+                                    if (total > 16L * 1024L * 1024L) error("Map source import exceeds 16 MB.")
+                                    output.write(buffer, 0, count)
+                                }
+                            }
+                        } ?: error("Unable to read the selected map source.")
+                        runOnUiThread { completeResult(importedFile.absolutePath); finish() }
+                    } catch (error: Throwable) {
+                        destination?.delete()
+                        runOnUiThread { fail(error.message ?: "Unable to import the selected map source.", error) }
+                    }
+                }.start()
+                return
+            }
             val directory = File(filesDir, "local_tiles").apply { mkdirs() }
             val destination = File(directory, "${System.currentTimeMillis()}-$safeName")
             contentResolver.openInputStream(uri)?.use { input ->
                 destination.outputStream().use { output -> input.copyTo(output) }
             } ?: error("Unable to read the selected tile archive.")
-            FelraxLocalTilePicker.complete(destination.absolutePath)
+            completeResult(destination.absolutePath)
             finish()
         } catch (error: Throwable) {
             fail(error.message ?: "Unable to import the selected tile archive.", error)
         }
+    }
+
+    private fun completeResult(result: String) {
+        if (mapSourceImport) FelraxLocalTilePicker.completeMapSource(result)
+        else FelraxLocalTilePicker.complete(result)
     }
 
     private fun fail(message: String, error: Throwable? = null) {
@@ -185,7 +237,7 @@ class FelraxLocalTilePickerActivity : Activity() {
         } else {
             Log.e(TAG, message, error)
         }
-        FelraxLocalTilePicker.complete("error:$message")
+        completeResult("error:$message")
         finish()
     }
 

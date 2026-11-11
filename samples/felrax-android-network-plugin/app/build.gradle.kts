@@ -3,17 +3,16 @@ import org.gradle.api.tasks.TaskProvider
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
     namespace = "com.felrax.networkplugin"
     compileSdk = 37
-    ndkVersion = "30.0.14904198"
+    ndkVersion = "30.0.16248370"
 
     sourceSets {
         getByName("main") {
-            jniLibs.srcDir("src/main/jniLibs")
+            jniLibs.directories.add("src/main/jniLibs")
         }
     }
 

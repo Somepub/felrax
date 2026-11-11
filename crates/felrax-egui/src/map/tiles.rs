@@ -3,16 +3,25 @@ use crate::UiError;
 use bytes::Bytes;
 use felrax_core::profile::TileCacheLimit;
 pub use felrax_core::profile::{LocalTileFormat, LocalTileSource};
+use galileo::Color;
 use galileo::Messenger;
 use galileo::layer::RasterTileLayer;
 #[cfg(not(target_arch = "wasm32"))]
-use galileo::layer::data_provider::{FileCachePathModifier, PersistentCacheController};
+use galileo::layer::data_provider::PersistentCacheController;
 use galileo::layer::raster_tile_layer::RasterTileLayerBuilder;
 #[cfg(not(target_arch = "wasm32"))]
 use galileo::layer::raster_tile_layer::RasterTileLoader;
+use galileo::layer::vector_tile_layer::VectorTileLayer;
+use galileo::layer::vector_tile_layer::VectorTileLayerBuilder;
+use galileo::layer::vector_tile_layer::style::{
+    StyleRule, VectorTileLabelSymbol, VectorTileLineSymbol, VectorTilePolygonSymbol,
+    VectorTileStyle, VectorTileSymbol, VtTextStyle,
+};
 #[cfg(not(target_arch = "wasm32"))]
 use galileo::platform::PlatformService;
+use galileo::render::text::{FontStyle, FontWeight, HorizontalAlignment, VerticalAlignment};
 use galileo::tile_schema::TileIndex;
+use galileo::tile_schema::TileSchemaBuilder;
 use serde::{Deserialize, Serialize};
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
@@ -28,267 +37,63 @@ use std::{
 };
 use std::{fmt, path::Path};
 
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_TILE_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, Serialize, Deserialize)]
 pub enum BaseTile {
+    #[default]
     Osm,
-
-    GoogleRoadmapStandard,
-    GoogleRoadmapAlt,
-    GoogleRoadmapNoPoi,
-    GoogleSatelliteOnly,
-    GoogleHybrid,
-    GoogleTerrain,
-
-    BingMaps,
-    BingSatellite,
-    BingHybrid,
-
-    EsriClarity,
-    EsriNatGeoWorld,
-    EsriUsaTopoMaps,
-    EsriWorldTopo,
-
-    UsgsBasemap,
-    UsgsImageryOnly,
-    UsgsImageryTopo,
-    UsgsShadedRelief,
-
-    NaipUsdaConusPrime,
-
-    OpenTopoMap,
-    MtbMapCzEurope,
-    MichelinOsm,
-    CycleOsm,
-
-    OpenSeaMapBaseChart,
-    OpenSeaMapSeamarks,
-
-    PolandOrtofotoStd,
-
-    BasemapDeRasterFarbe,
-    BasemapDeRasterGrau,
-
-    CanadaTransportation,
-    CanadaToporama,
-
-    GrgGoogleRoadOnlyOverlay,
-    GrgGoogleTerrainShadingOverlay,
-    GrgWaymarkedTrailsCycleRoutesOverlay,
-
-    FemaNfhlFloodHazardZones,
-}
-
-#[derive(Clone, Copy, Debug)]
-enum TileEndpoint {
-    Xyz {
-        template: &'static str,
-        server_parts: &'static [&'static str],
-    },
-    QuadKey {
-        template: &'static str,
-    },
-    Wms {
-        base_url: &'static str,
-        version: &'static str,
-        layers: &'static str,
-        crs: &'static str,
-        format: &'static str,
-        transparent: bool,
-        extra_params: &'static str,
-    },
+    NasaGibsTrueColor,
+    NasaGibsHybrid,
+    OpenFreeMap,
+    Custom(uuid::Uuid),
+    CustomOverlay(uuid::Uuid),
 }
 
 impl BaseTile {
-    fn endpoint(self) -> Option<TileEndpoint> {
-        match self {
-            BaseTile::Osm => None,
-
-            BaseTile::GoogleRoadmapStandard => {
-                Some(xyz("https://mt1.google.com/vt/lyrs=m&x={$x}&y={$y}&z={$z}"))
-            }
-            BaseTile::GoogleRoadmapAlt => {
-                Some(xyz("https://mt1.google.com/vt/lyrs=r&x={$x}&y={$y}&z={$z}"))
-            }
-            BaseTile::GoogleRoadmapNoPoi => Some(xyz(
-                "https://mt1.google.com/vt/lyrs=m&x={$x}&y={$y}&z={$z}&s=Gal&apistyle=s.t%3A2%7Cs.e%3Al%7Cp.v%3Aoff",
-            )),
-            BaseTile::GoogleSatelliteOnly => {
-                Some(xyz("https://mt1.google.com/vt/lyrs=s&x={$x}&y={$y}&z={$z}"))
-            }
-            BaseTile::GoogleHybrid => {
-                Some(xyz("https://mt1.google.com/vt/lyrs=y&x={$x}&y={$y}&z={$z}"))
-            }
-            BaseTile::GoogleTerrain => {
-                Some(xyz("https://mt1.google.com/vt/lyrs=p&x={$x}&y={$y}&z={$z}"))
-            }
-
-            BaseTile::BingMaps => Some(quad(
-                "https://r0.ortho.tiles.virtualearth.net/tiles/r{$q}.png?g=45",
-            )),
-            BaseTile::BingSatellite => Some(quad(
-                "https://ecn.t2.tiles.virtualearth.net/tiles/a{$q}?g=761&mkt=en-us",
-            )),
-            BaseTile::BingHybrid => Some(quad(
-                "https://ecn.t2.tiles.virtualearth.net/tiles/h{$q}?g=761&mkt=en-us",
-            )),
-
-            BaseTile::EsriClarity => Some(xyz(
-                "https://clarity.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{$z}/{$y}/{$x}",
-            )),
-            BaseTile::EsriNatGeoWorld => Some(xyz(
-                "https://server.arcgisonline.com/ArcGIS/rest/services/NatGeo_World_Map/MapServer/tile/{$z}/{$y}/{$x}",
-            )),
-            BaseTile::EsriUsaTopoMaps => Some(xyz(
-                "https://server.arcgisonline.com/ArcGIS/rest/services/USA_Topo_Maps/MapServer/tile/{$z}/{$y}/{$x}",
-            )),
-            BaseTile::EsriWorldTopo => Some(xyz(
-                "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{$z}/{$y}/{$x}",
-            )),
-
-            BaseTile::UsgsBasemap => Some(xyz(
-                "https://basemap.nationalmap.gov/ArcGIS/rest/services/USGSTopo/MapServer/tile/{$z}/{$y}/{$x}",
-            )),
-            BaseTile::UsgsImageryOnly => Some(xyz(
-                "https://basemap.nationalmap.gov/ArcGIS/rest/services/USGSImageryOnly/MapServer/tile/{$z}/{$y}/{$x}",
-            )),
-            BaseTile::UsgsImageryTopo => Some(xyz(
-                "https://basemap.nationalmap.gov/ArcGIS/rest/services/USGSImageryTopo/MapServer/tile/{$z}/{$y}/{$x}",
-            )),
-            BaseTile::UsgsShadedRelief => Some(xyz(
-                "https://basemap.nationalmap.gov/arcgis/rest/services/USGSShadedReliefOnly/MapServer/tile/{$z}/{$y}/{$x}",
-            )),
-
-            BaseTile::NaipUsdaConusPrime => Some(xyz(
-                "https://gis.apfo.usda.gov/arcgis/rest/services/NAIP/USDA_CONUS_PRIME/ImageServer/tile/{$z}/{$y}/{$x}",
-            )),
-
-            BaseTile::OpenTopoMap => Some(xyz_parts(
-                "https://{$serverpart}.tile.opentopomap.org/{$z}/{$x}/{$y}.png",
-                &["a", "b", "c"],
-            )),
-            BaseTile::MtbMapCzEurope => {
-                Some(xyz("http://tile.mtbmap.cz/mtbmap_tiles/{$z}/{$x}/{$y}.png"))
-            }
-            BaseTile::MichelinOsm => Some(xyz_parts(
-                "https://map{$serverpart}.viamichelin.com/map/mapdirect?map=viamichelin&z={$z}&x={$x}&y={$y}&format=png&version=201901161110&layer=background&locale=default&cs=1&protocol=https",
-                &["1", "2", "3", "4"],
-            )),
-            BaseTile::CycleOsm => Some(xyz_parts(
-                "https://{$serverpart}.tile-cyclosm.openstreetmap.fr/cyclosm/{$z}/{$x}/{$y}.png",
-                &["a", "b", "c"],
-            )),
-
-            BaseTile::OpenSeaMapBaseChart => Some(xyz_parts(
-                "https://{$serverpart}.openseamap.org/tiles/base/{$z}/{$x}/{$y}.png",
-                &["t1", "t2", "t3"],
-            )),
-            BaseTile::OpenSeaMapSeamarks => Some(xyz_parts(
-                "https://{$serverpart}.openseamap.org/seamark/{$z}/{$x}/{$y}.png",
-                &["t1", "t2", "t3"],
-            )),
-
-            BaseTile::PolandOrtofotoStd => Some(xyz(
-                "https://mapy.geoportal.gov.pl/wss/service/PZGIK/ORTO/WMTS/StandardResolution?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=ORTOFOTOMAPA&STYLE=default&TILEMATRIXSET=EPSG:3857&TILEMATRIX={$z}&TILEROW={$y}&TILECOL={$x}&FORMAT=image/jpeg",
-            )),
-
-            BaseTile::BasemapDeRasterFarbe => Some(wms(
-                "https://sgx.geodatenzentrum.de/wms_basemapde?",
-                "1.3.0",
-                "de_basemapde_web_raster_farbe",
-                "EPSG:3857",
-                "image/png",
-                false,
-                "",
-            )),
-            BaseTile::BasemapDeRasterGrau => Some(wms(
-                "https://sgx.geodatenzentrum.de/wms_basemapde?",
-                "1.3.0",
-                "de_basemapde_web_raster_grau",
-                "EPSG:3857",
-                "image/png",
-                false,
-                "",
-            )),
-
-            BaseTile::CanadaTransportation => Some(wms(
-                "https://maps.geogratis.gc.ca/wms/CBMT?",
-                "1.1.1",
-                "CBMT",
-                "EPSG:3857",
-                "image/jpeg",
-                false,
-                "",
-            )),
-            BaseTile::CanadaToporama => Some(wms(
-                "https://maps.geogratis.gc.ca/wms/toporama_en?",
-                "1.1.1",
-                "WMS-Toporama",
-                "EPSG:3857",
-                "image/jpeg",
-                false,
-                "",
-            )),
-
-            BaseTile::GrgGoogleRoadOnlyOverlay => {
-                Some(xyz("https://mt1.google.com/vt/lyrs=h&x={$x}&y={$y}&z={$z}"))
-            }
-            BaseTile::GrgGoogleTerrainShadingOverlay => {
-                Some(xyz("https://mt1.google.com/vt/lyrs=t&x={$x}&y={$y}&z={$z}"))
-            }
-            BaseTile::GrgWaymarkedTrailsCycleRoutesOverlay => Some(xyz(
-                "https://tile.waymarkedtrails.org/cycling/{$z}/{$x}/{$y}.png",
-            )),
-
-            BaseTile::FemaNfhlFloodHazardZones => Some(wms(
-                "https://hazards.fema.gov:443/arcgis/services/public/NFHLWMS/MapServer/WMSServer?",
-                "1.3.0",
-                "12",
-                "EPSG:4326",
-                "image/png",
-                true,
-                "STYLES=default",
-            )),
+    pub(crate) fn layer_count(self) -> usize {
+        if matches!(self, BaseTile::NasaGibsHybrid | BaseTile::CustomOverlay(_)) {
+            2
+        } else {
+            1
         }
     }
 
+    pub(crate) fn refresh_interval(self) -> std::time::Duration {
+        std::time::Duration::from_secs(match self {
+            Self::Osm => 7 * 24 * 60 * 60,
+            Self::OpenFreeMap | Self::Custom(_) | Self::CustomOverlay(_) => 24 * 60 * 60,
+            Self::NasaGibsTrueColor | Self::NasaGibsHybrid => 6 * 60 * 60,
+        })
+    }
+
     fn tile_url(self, z: u8, x: u32, y: u32) -> String {
-        match self.endpoint() {
-            Some(TileEndpoint::Xyz {
-                template,
-                server_parts,
-            }) => expand_template(template, server_parts, z, x, y),
-
-            Some(TileEndpoint::QuadKey { template }) => template.replace("{$q}", &quadkey(z, x, y)),
-
-            Some(TileEndpoint::Wms {
-                base_url,
-                version,
-                layers,
-                crs,
-                format,
-                transparent,
-                extra_params,
-            }) => wms_url(
-                base_url,
-                version,
-                layers,
-                crs,
-                format,
-                transparent,
-                extra_params,
-                z,
-                x,
-                y,
-            ),
-
-            None => {
-                format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png")
+        match self {
+            Self::Osm => format!("https://tile.openstreetmap.org/{z}/{x}/{y}.png"),
+            Self::NasaGibsTrueColor | Self::NasaGibsHybrid => {
+                let now = web_time::SystemTime::now()
+                    .duration_since(web_time::UNIX_EPOCH)
+                    .unwrap_or_default();
+                let seconds = now.as_secs().saturating_sub(2 * 24 * 60 * 60);
+                let date = chrono::DateTime::from_timestamp(seconds.min(i64::MAX as u64) as i64, 0)
+                    .map(|date| date.format("%Y-%m-%d").to_string())
+                    .unwrap_or_else(|| "default".to_owned());
+                format!(
+                    "https://gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_CorrectedReflectance_TrueColor/default/{date}/GoogleMapsCompatible_Level9/{z}/{y}/{x}.jpg"
+                )
+            }
+            Self::Custom(_) | Self::CustomOverlay(_) => String::new(),
+            Self::OpenFreeMap => {
+                format!("https://tiles.openfreemap.org/planet/latest/{z}/{x}/{y}.pbf")
             }
         }
     }
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "tile_http.rs"]
+mod http;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, Default)]
@@ -300,8 +105,9 @@ pub struct TileCacheStats {
 #[cfg(not(target_arch = "wasm32"))]
 struct BoundedTileCache {
     root: PathBuf,
-    modifier: Option<Arc<FileCachePathModifier>>,
+    budget_root: PathBuf,
     max_bytes: Option<u64>,
+    max_age: std::time::Duration,
     trim_running: Arc<AtomicBool>,
     access_times: Arc<parking_lot::Mutex<HashMap<PathBuf, SystemTime>>>,
 }
@@ -311,7 +117,7 @@ impl BoundedTileCache {
     fn new(
         root: &Path,
         max_bytes: Option<u64>,
-        modifier: Option<Box<FileCachePathModifier>>,
+        max_age: std::time::Duration,
     ) -> Result<Self, galileo::error::GalileoError> {
         fs::create_dir_all(root).map_err(|error| {
             galileo::error::GalileoError::FsIo(format!(
@@ -321,8 +127,9 @@ impl BoundedTileCache {
         })?;
         let cache = Self {
             root: root.to_path_buf(),
-            modifier: modifier.map(Arc::from),
+            budget_root: root.to_path_buf(),
             max_bytes,
+            max_age,
             trim_running: Arc::new(AtomicBool::new(false)),
             access_times: Arc::new(parking_lot::Mutex::new(HashMap::new())),
         };
@@ -330,17 +137,41 @@ impl BoundedTileCache {
         Ok(cache)
     }
 
+    fn namespace(mut self, namespace: &str) -> Self {
+        self.root = self.root.join(namespace);
+        self
+    }
+
     fn path_for(&self, key: &str) -> PathBuf {
         let stripped = key
             .strip_prefix("http://")
             .or_else(|| key.strip_prefix("https://"))
             .unwrap_or(key);
-        let path = self
-            .modifier
-            .as_ref()
-            .map(|modifier| modifier(stripped))
-            .unwrap_or_else(|| stripped.to_owned());
-        self.root.join(Path::new(&path))
+        if self
+            .root
+            .parent()
+            .is_some_and(|parent| parent.ends_with("custom"))
+        {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            key.hash(&mut hash);
+            self.root.join(format!("{:016x}.tile", hash.finish()))
+        } else {
+            self.root.join(Path::new(stripped))
+        }
+    }
+
+    fn get_stale(&self, key: &str) -> Option<Bytes> {
+        let path = self.path_for(key);
+        if fs::metadata(&path).ok()?.len() > MAX_TILE_PAYLOAD_BYTES as u64 {
+            self.remove(key);
+            return None;
+        }
+        let bytes = fs::read(&path).ok()?;
+        if self.max_bytes.is_some() {
+            self.access_times.lock().insert(path, SystemTime::now());
+        }
+        Some(bytes.into())
     }
 
     fn schedule_trim(&self) {
@@ -354,7 +185,7 @@ impl BoundedTileCache {
         {
             return;
         }
-        let root = self.root.clone();
+        let root = self.budget_root.clone();
         let trim_running = self.trim_running.clone();
         let access_times = self.access_times.clone();
         std::thread::spawn(move || {
@@ -368,16 +199,11 @@ impl BoundedTileCache {
 impl PersistentCacheController<str, Bytes> for BoundedTileCache {
     fn get(&self, key: &str) -> Option<Bytes> {
         let path = self.path_for(key);
-        if fs::metadata(&path).ok()?.len() > MAX_TILE_PAYLOAD_BYTES as u64 {
-            let _ = fs::remove_file(&path);
-            self.access_times.lock().remove(&path);
+        let modified = fs::metadata(&path).ok()?.modified().ok()?;
+        if modified.elapsed().ok()? >= self.max_age {
             return None;
         }
-        let bytes = fs::read(&path).ok()?;
-        if self.max_bytes.is_some() {
-            self.access_times.lock().insert(path, SystemTime::now());
-        }
-        Some(bytes.into())
+        self.get_stale(key)
     }
 
     fn insert(&self, key: &str, data: &Bytes) -> Result<(), galileo::error::GalileoError> {
@@ -385,7 +211,17 @@ impl PersistentCacheController<str, Bytes> for BoundedTileCache {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&path, data)?;
+        if data.len() > MAX_TILE_PAYLOAD_BYTES {
+            return Err(galileo::error::GalileoError::Generic(
+                "tile response exceeds size limit".into(),
+            ));
+        }
+        let temporary = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+        let result = fs::write(&temporary, data).and_then(|()| fs::rename(&temporary, &path));
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary);
+        }
+        result?;
         if self.max_bytes.is_some() {
             self.access_times.lock().insert(path, SystemTime::now());
         }
@@ -467,24 +303,31 @@ pub fn tile_cache_stats(root: &Path) -> TileCacheStats {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn tile_cache_stats_for_tile(root: &Path, tile: BaseTile) -> TileCacheStats {
-    let prefix = tile_cache_prefix(tile);
-    let quad_key_tiles = matches!(tile.endpoint(), Some(TileEndpoint::QuadKey { .. }));
+    let prefixes = if let BaseTile::Custom(id) | BaseTile::CustomOverlay(id) = tile {
+        vec![format!("custom/{id}")]
+    } else if tile == BaseTile::NasaGibsHybrid {
+        vec![
+            tile_cache_prefix(tile),
+            tile_cache_prefix(BaseTile::OpenFreeMap),
+        ]
+    } else {
+        vec![tile_cache_prefix(tile)]
+    };
     let mut entries = Vec::new();
     collect_cache_files(root, &mut entries);
-    let prefix = prefix.trim_end_matches('/');
     entries.retain(|(path, _, _)| {
         let relative = path
             .strip_prefix(root)
             .ok()
             .map(|value| value.to_string_lossy().replace('\\', "/"))
             .unwrap_or_default();
-        relative == prefix
-            || relative.strip_prefix(prefix).is_some_and(|suffix| {
-                suffix.starts_with('/')
-                    || suffix.starts_with('?')
-                    || suffix.starts_with('&')
-                    || quad_key_tiles
-            })
+        prefixes.iter().any(|prefix| {
+            let prefix = prefix.trim_end_matches('/');
+            relative == prefix
+                || relative
+                    .strip_prefix(prefix)
+                    .is_some_and(|suffix| suffix.starts_with('/'))
+        })
     });
     TileCacheStats {
         files: entries.len() as u64,
@@ -494,15 +337,15 @@ pub fn tile_cache_stats_for_tile(root: &Path, tile: BaseTile) -> TileCacheStats 
 
 #[cfg(not(target_arch = "wasm32"))]
 fn tile_cache_prefix(tile: BaseTile) -> String {
+    if matches!(tile, BaseTile::NasaGibsTrueColor | BaseTile::NasaGibsHybrid) {
+        return "gibs.earthdata.nasa.gov/wmts/epsg3857/best/MODIS_Terra_CorrectedReflectance_TrueColor".to_owned();
+    }
     let url = tile.tile_url(0, 0, 0);
     let stripped = url
         .strip_prefix("https://")
         .or_else(|| url.strip_prefix("http://"))
         .unwrap_or(&url);
     let path = stripped.split('?').next().unwrap_or(stripped);
-    if let Some(prefix) = path.split("&x=0").next() {
-        return prefix.to_owned();
-    }
     if let Some(index) = path.find("/0/0/0") {
         return path[..index].to_owned();
     }
@@ -511,62 +354,17 @@ fn tile_cache_prefix(tile: BaseTile) -> String {
 
 impl fmt::Display for BaseTile {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let s = match self {
-            BaseTile::Osm => "OSM",
-
-            BaseTile::GoogleRoadmapStandard => "Google Roadmap Standard",
-            BaseTile::GoogleRoadmapAlt => "Google Roadmap Alt",
-            BaseTile::GoogleRoadmapNoPoi => "Google Roadmap No POI",
-            BaseTile::GoogleSatelliteOnly => "Google Satellite Only",
-            BaseTile::GoogleHybrid => "Google Hybrid",
-            BaseTile::GoogleTerrain => "Google Terrain",
-
-            BaseTile::BingMaps => "Bing Maps",
-            BaseTile::BingSatellite => "Bing Satellite",
-            BaseTile::BingHybrid => "Bing Hybrid",
-
-            BaseTile::EsriClarity => "Esri Clarity",
-            BaseTile::EsriNatGeoWorld => "Esri Nat Geo World",
-            BaseTile::EsriUsaTopoMaps => "Esri USA Topo Maps",
-            BaseTile::EsriWorldTopo => "Esri World Topo",
-
-            BaseTile::UsgsBasemap => "USGS Basemap",
-            BaseTile::UsgsImageryOnly => "USGS Imagery Only",
-            BaseTile::UsgsImageryTopo => "USGS Imagery Topo",
-            BaseTile::UsgsShadedRelief => "USGS Shaded Relief",
-
-            BaseTile::NaipUsdaConusPrime => "NAIP USDA CONUS Prime",
-
-            BaseTile::OpenTopoMap => "OpenTopoMap",
-            BaseTile::MtbMapCzEurope => "MTBMap.cz Europe",
-            BaseTile::MichelinOsm => "Michelin OSM",
-            BaseTile::CycleOsm => "CycleOSM",
-
-            BaseTile::OpenSeaMapBaseChart => "OpenSeaMap Base Chart",
-            BaseTile::OpenSeaMapSeamarks => "OpenSeaMap Seamarks",
-
-            BaseTile::PolandOrtofotoStd => "Poland Ortofoto Standard",
-
-            BaseTile::BasemapDeRasterFarbe => "basemap.de Raster Farbe",
-            BaseTile::BasemapDeRasterGrau => "basemap.de Raster Grau",
-
-            BaseTile::CanadaTransportation => "Canada Transportation",
-            BaseTile::CanadaToporama => "Canada Toporama",
-
-            BaseTile::GrgGoogleRoadOnlyOverlay => "GRG Google Road Only Overlay",
-            BaseTile::GrgGoogleTerrainShadingOverlay => "GRG Google Terrain Shading Overlay",
-            BaseTile::GrgWaymarkedTrailsCycleRoutesOverlay => {
-                "GRG WaymarkedTrails Cycle Routes Overlay"
-            }
-
-            BaseTile::FemaNfhlFloodHazardZones => "FEMA NFHL Flood Hazard Zones",
-        };
-
-        write!(f, "{s}")
+        f.write_str(match self {
+            Self::Osm => "OSM",
+            Self::NasaGibsTrueColor => "NASA Satellite",
+            Self::NasaGibsHybrid => "NASA Hybrid",
+            Self::OpenFreeMap => "OpenFreeMap",
+            Self::Custom(_) | Self::CustomOverlay(_) => "Server map",
+        })
     }
 }
 
-pub fn build_tile_layer(
+fn build_raster_tile_layer(
     tile: BaseTile,
     messenger: Option<impl Messenger + 'static>,
     tile_cache_dir: Option<&Path>,
@@ -574,59 +372,172 @@ pub fn build_tile_layer(
 ) -> Result<RasterTileLayer, UiError> {
     #[cfg(target_arch = "wasm32")]
     let _ = (tile_cache_dir, tile_cache_limit);
-    match tile {
-        BaseTile::Osm => {
-            let mut builder = RasterTileLayerBuilder::new_osm();
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                builder = builder.with_image_cache_limit_bytes(decoded_image_cache_limit());
-                if let Some(cache_dir) = tile_cache_dir {
-                    builder = builder.with_cache_controller(BoundedTileCache::new(
-                        cache_dir,
-                        tile_cache_limit.bytes(),
-                        Some(Box::new(
-                            galileo::layer::data_provider::remove_parameters_modifier,
-                        )),
-                    )?);
-                }
-            }
-            if let Some(messenger) = messenger {
-                builder = builder.with_messenger(messenger);
-            }
-            let mut layer = builder.build()?;
 
-            layer.set_fade_in_duration(web_time::Duration::ZERO);
+    #[cfg(not(target_arch = "wasm32"))]
+    let mut builder = RasterTileLayerBuilder::new_with_loader(http::HttpTileLoader::new(
+        tile,
+        tile_cache_dir,
+        tile_cache_limit,
+    )?);
+    #[cfg(target_arch = "wasm32")]
+    let mut builder = RasterTileLayerBuilder::new_rest(move |index: &TileIndex| {
+        tile.tile_url(index.z as u8, index.x as u32, index.y as u32)
+    });
 
-            Ok(layer)
-        }
+    if matches!(tile, BaseTile::NasaGibsTrueColor | BaseTile::NasaGibsHybrid) {
+        let tile_schema = TileSchemaBuilder::web_mercator(0..=9)
+            .build()
+            .map_err(|error| galileo::error::GalileoError::Configuration(error.to_string()))?;
+        builder = builder.with_tile_schema(tile_schema);
+    }
 
-        _ => {
-            let mut builder = RasterTileLayerBuilder::new_rest(move |&index: &TileIndex| {
-                tile.tile_url(index.z as u8, index.x as u32, index.y as u32)
-            });
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                builder = builder.with_image_cache_limit_bytes(decoded_image_cache_limit());
-                if let Some(cache_dir) = tile_cache_dir {
-                    builder = builder.with_cache_controller(BoundedTileCache::new(
-                        cache_dir,
-                        tile_cache_limit.bytes(),
-                        Some(Box::new(
-                            galileo::layer::data_provider::remove_parameters_modifier,
-                        )),
-                    )?);
-                }
-            }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        builder = builder.with_image_cache_limit_bytes(decoded_image_cache_limit());
+    }
 
-            if let Some(messenger) = messenger {
-                builder = builder.with_messenger(messenger);
-            }
+    if let Some(messenger) = messenger {
+        builder = builder.with_messenger(messenger);
+    }
 
-            let mut layer = builder.build()?;
-            layer.set_fade_in_duration(web_time::Duration::ZERO);
+    let mut layer = builder.build()?;
+    layer.set_fade_in_duration(web_time::Duration::ZERO);
 
-            Ok(layer)
-        }
+    Ok(layer)
+}
+
+fn build_openfreemap_layer(
+    messenger: Option<impl Messenger + 'static>,
+    tile_cache_dir: Option<&Path>,
+    tile_cache_limit: TileCacheLimit,
+    transparent_background: bool,
+) -> Result<VectorTileLayer, UiError> {
+    #[cfg(target_arch = "wasm32")]
+    let _ = (tile_cache_dir, tile_cache_limit);
+
+    let tile_schema = TileSchemaBuilder::web_mercator(0..=14)
+        .rect_tile_size(512)
+        .build()
+        .map_err(|error| galileo::error::GalileoError::Configuration(error.to_string()))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let builder = {
+        use super::vector_tiles::MapTileProcessor;
+        use galileo::layer::vector_tile_layer::tile_provider::VectorTileProvider;
+        let loader =
+            http::HttpTileLoader::new(BaseTile::OpenFreeMap, tile_cache_dir, tile_cache_limit)?;
+        let provider = VectorTileProvider::new(
+            Arc::new(loader),
+            Arc::new(MapTileProcessor::new(tile_schema.clone())),
+        );
+        VectorTileLayerBuilder::new_with_provider(provider)
+    };
+    #[cfg(target_arch = "wasm32")]
+    let builder = VectorTileLayerBuilder::new_rest(|index: &TileIndex| {
+        BaseTile::OpenFreeMap.tile_url(index.z as u8, index.x as u32, index.y as u32)
+    });
+    let mut builder = builder
+        .with_tile_schema(tile_schema)
+        .with_style(openfreemap_style(transparent_background))
+        .with_fade_in_duration(web_time::Duration::ZERO);
+
+    if let Some(messenger) = messenger {
+        builder = builder.with_messenger(messenger);
+    }
+
+    Ok(builder.build()?)
+}
+
+fn openfreemap_style(transparent_background: bool) -> VectorTileStyle {
+    let mut rules = Vec::new();
+
+    if !transparent_background {
+        rules.extend([
+            polygon_rule("landcover", "#E5EBDD"),
+            polygon_rule("landuse", "#EFE9DC"),
+            polygon_rule("water", "#B9D7E8"),
+            polygon_rule("building", "#D8D4CD"),
+            line_rule("boundary", "#A8A49D", 1.0),
+            line_rule("waterway", "#8FBED8", 1.2),
+            line_rule("transportation", "#C4BBAA", 3.0),
+            line_rule("transportation", "#FFFDF8", 1.8),
+        ]);
+    } else {
+        rules.extend([
+            line_rule("boundary", "#191C20", 3.0),
+            line_rule("boundary", "#FFFFFF", 1.4),
+            line_rule("waterway", "#14212B", 3.0),
+            line_rule("waterway", "#94D9F1", 1.6),
+            line_rule("transportation", "#151719", 4.0),
+            line_rule("transportation", "#FFFDF3", 2.1),
+        ]);
+    }
+
+    rules.push(place_label_rule(transparent_background));
+
+    VectorTileStyle {
+        rules,
+        background: if transparent_background {
+            Color::TRANSPARENT.into()
+        } else {
+            Color::from_hex("#F4F2ED").into()
+        },
+    }
+}
+
+fn polygon_rule(layer: &str, color: &'static str) -> StyleRule {
+    StyleRule {
+        layer_name: Some(layer.to_owned()),
+        max_resolution: None,
+        min_resolution: None,
+        filter: None,
+        symbol: VectorTileSymbol::Polygon(VectorTilePolygonSymbol {
+            fill_color: Color::from_hex(color).into(),
+        }),
+    }
+}
+
+fn line_rule(layer: &str, color: &'static str, width: f64) -> StyleRule {
+    StyleRule {
+        layer_name: Some(layer.to_owned()),
+        max_resolution: None,
+        min_resolution: None,
+        filter: None,
+        symbol: VectorTileSymbol::Line(VectorTileLineSymbol {
+            width: width.into(),
+            stroke_color: Color::from_hex(color).into(),
+            dasharray: None,
+        }),
+    }
+}
+
+fn place_label_rule(transparent_background: bool) -> StyleRule {
+    StyleRule {
+        layer_name: Some("place".to_owned()),
+        max_resolution: None,
+        min_resolution: None,
+        filter: None,
+        symbol: VectorTileSymbol::Label(VectorTileLabelSymbol {
+            pattern: "{name}".to_owned(),
+            text_style: VtTextStyle {
+                font_family: vec!["Noto Sans".to_owned()],
+                font_size: 12.0.into(),
+                font_color: if transparent_background {
+                    Color::WHITE.into()
+                } else {
+                    Color::from_hex("#30343A").into()
+                },
+                horizontal_alignment: HorizontalAlignment::Center,
+                vertical_alignment: VerticalAlignment::Middle,
+                weight: FontWeight::default(),
+                style: FontStyle::default(),
+                outline_width: 1.5.into(),
+                outline_color: if transparent_background {
+                    Color::from_hex("#101418").into()
+                } else {
+                    Color::WHITE.into()
+                },
+            },
+        }),
     }
 }
 
@@ -645,25 +556,126 @@ fn decoded_image_cache_limit() -> Option<u64> {
 pub fn switch_base_layer(
     map_state: &mut galileo_egui::EguiMapState,
     tile: BaseTile,
+    previous_layer_count: usize,
     tile_cache_dir: Option<&std::path::Path>,
     tile_cache_limit: TileCacheLimit,
+    custom: Option<&felrax_core::profile::OnlineMapSource>,
 ) -> Result<BaseTile, UiError> {
-    let layer = build_tile_layer(
-        tile,
-        Some(map_state.messenger()),
-        tile_cache_dir,
-        tile_cache_limit,
-    )?;
+    enum NewBaseLayers {
+        Raster(RasterTileLayer),
+        Vector(VectorTileLayer),
+        Hybrid(RasterTileLayer, VectorTileLayer),
+        Overlay(VectorTileLayer, RasterTileLayer),
+    }
+
+    let new_layers = match tile {
+        BaseTile::Custom(id) | BaseTile::CustomOverlay(id) => {
+            let source = custom.filter(|source| source.id == id).ok_or_else(|| {
+                galileo::error::GalileoError::Configuration(
+                    "The saved server map is missing. Select another source.".into(),
+                )
+            })?;
+            source
+                .validate()
+                .map_err(galileo::error::GalileoError::Configuration)?;
+            if source.needs_configuration() {
+                return Err(galileo::error::GalileoError::Configuration(
+                    "Add your API key in the map source editor before using this source.".into(),
+                )
+                .into());
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                let min = source.layers.iter().map(|l| l.min_zoom).min().unwrap_or(0);
+                let max = source.layers.iter().map(|l| l.max_zoom).max().unwrap_or(18);
+                let size = source.layers[0].tile_size;
+                let schema = TileSchemaBuilder::web_mercator(min as u32..=max as u32)
+                    .rect_tile_size(size)
+                    .build()
+                    .map_err(|e| galileo::error::GalileoError::Configuration(e.to_string()))?;
+                let mut layer = RasterTileLayerBuilder::new_with_loader(
+                    http::HttpTileLoader::custom(source.clone(), tile_cache_dir, tile_cache_limit)?,
+                )
+                .with_tile_schema(schema)
+                .with_image_cache_limit_bytes(decoded_image_cache_limit())
+                .with_messenger(map_state.messenger())
+                .build()?;
+                layer.set_fade_in_duration(web_time::Duration::ZERO);
+                if matches!(tile, BaseTile::CustomOverlay(_)) {
+                    NewBaseLayers::Overlay(
+                        build_openfreemap_layer(
+                            Some(map_state.messenger()),
+                            tile_cache_dir,
+                            tile_cache_limit,
+                            false,
+                        )?,
+                        layer,
+                    )
+                } else {
+                    NewBaseLayers::Raster(layer)
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                return Err(galileo::error::GalileoError::Configuration(
+                    "Imported server maps are available in the native app.".into(),
+                )
+                .into());
+            }
+        }
+
+        BaseTile::OpenFreeMap => NewBaseLayers::Vector(build_openfreemap_layer(
+            Some(map_state.messenger()),
+            tile_cache_dir,
+            tile_cache_limit,
+            false,
+        )?),
+        BaseTile::NasaGibsHybrid => NewBaseLayers::Hybrid(
+            build_raster_tile_layer(
+                BaseTile::NasaGibsTrueColor,
+                Some(map_state.messenger()),
+                tile_cache_dir,
+                tile_cache_limit,
+            )?,
+            build_openfreemap_layer(
+                Some(map_state.messenger()),
+                tile_cache_dir,
+                tile_cache_limit,
+                true,
+            )?,
+        ),
+        _ => NewBaseLayers::Raster(build_raster_tile_layer(
+            tile,
+            Some(map_state.messenger()),
+            tile_cache_dir,
+            tile_cache_limit,
+        )?),
+    };
 
     {
         let mut map = map_state.map_mut();
         let layers = map.layers_mut();
 
-        if !layers.is_empty() {
+        for _ in 0..previous_layer_count.min(layers.len()) {
             layers.remove(0);
         }
 
-        layers.insert(0, layer);
+        match new_layers {
+            NewBaseLayers::Raster(layer) => {
+                layers.insert(0, layer);
+            }
+            NewBaseLayers::Vector(layer) => {
+                layers.insert(0, layer);
+            }
+            NewBaseLayers::Overlay(vector, raster) => {
+                layers.insert(0, vector);
+                layers.insert(1, raster);
+            }
+            NewBaseLayers::Hybrid(raster, vector) => {
+                layers.insert(0, raster);
+                layers.insert(1, vector);
+            }
+        }
 
         map.redraw();
     }
@@ -677,6 +689,7 @@ pub fn switch_base_layer(
 pub fn switch_local_base_layer(
     map_state: &mut galileo_egui::EguiMapState,
     source: &LocalTileSource,
+    previous_layer_count: usize,
 ) -> Result<(), UiError> {
     let loader = LocalRasterLoader::open(source).map_err(|error| {
         galileo::error::GalileoError::Configuration(format!("Unable to open local tiles: {error}"))
@@ -689,7 +702,7 @@ pub fn switch_local_base_layer(
 
     let mut map = map_state.map_mut();
     let layers = map.layers_mut();
-    if !layers.is_empty() {
+    for _ in 0..previous_layer_count.min(layers.len()) {
         layers.remove(0);
     }
     layers.insert(0, layer);
@@ -703,6 +716,7 @@ pub fn switch_local_base_layer(
 pub fn switch_local_base_layer(
     _map_state: &mut galileo_egui::EguiMapState,
     _source: &LocalTileSource,
+    _previous_layer_count: usize,
 ) -> Result<(), UiError> {
     Err(galileo::error::GalileoError::Configuration(
         "Local tiles are unavailable in the web build".to_owned(),
@@ -888,6 +902,37 @@ impl DirectoryLoader {
 mod local_tests {
     use super::*;
 
+    #[test]
+    fn tile_cache_expires_without_losing_offline_copy() {
+        let root = temp_path("cache");
+        let cache = BoundedTileCache::new(&root, None, std::time::Duration::from_secs(60)).unwrap();
+        let url = BaseTile::OpenFreeMap.tile_url(0, 0, 0);
+        let bytes = Bytes::from_static(b"cached tile");
+        cache.insert(&url, &bytes).unwrap();
+        assert_eq!(cache.get(&url), Some(bytes.clone()));
+        let file = fs::OpenOptions::new()
+            .write(true)
+            .open(cache.path_for(&url))
+            .unwrap();
+        file.set_modified(SystemTime::now() - std::time::Duration::from_secs(120))
+            .unwrap();
+        assert_eq!(cache.get(&url), None);
+        assert_eq!(cache.get_stale(&url), Some(bytes.clone()));
+        cache.insert(&url, &bytes).unwrap();
+        assert_eq!(cache.get(&url), Some(bytes));
+        drop(file);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn tile_cache_rejects_oversized_entries() {
+        let root = temp_path("cache");
+        let cache = BoundedTileCache::new(&root, None, BaseTile::Osm.refresh_interval()).unwrap();
+        let bytes = Bytes::from(vec![0; MAX_TILE_PAYLOAD_BYTES + 1]);
+        assert!(cache.insert("https://example.org/0/0/0", &bytes).is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
     fn temp_path(extension: &str) -> std::path::PathBuf {
         std::env::temp_dir().join(format!("felrax-{}.{}", uuid::Uuid::new_v4(), extension))
     }
@@ -952,153 +997,4 @@ mod local_tests {
         assert_eq!(loader.tile(TileIndex::new(4, 5, 3)).unwrap(), vec![7, 8, 9]);
         std::fs::remove_dir_all(root).unwrap();
     }
-}
-
-const fn xyz(template: &'static str) -> TileEndpoint {
-    TileEndpoint::Xyz {
-        template,
-        server_parts: &[],
-    }
-}
-
-const fn xyz_parts(template: &'static str, server_parts: &'static [&'static str]) -> TileEndpoint {
-    TileEndpoint::Xyz {
-        template,
-        server_parts,
-    }
-}
-
-const fn quad(template: &'static str) -> TileEndpoint {
-    TileEndpoint::QuadKey { template }
-}
-
-const fn wms(
-    base_url: &'static str,
-    version: &'static str,
-    layers: &'static str,
-    crs: &'static str,
-    format: &'static str,
-    transparent: bool,
-    extra_params: &'static str,
-) -> TileEndpoint {
-    TileEndpoint::Wms {
-        base_url,
-        version,
-        layers,
-        crs,
-        format,
-        transparent,
-        extra_params,
-    }
-}
-
-fn expand_template(template: &str, server_parts: &[&str], z: u8, x: u32, y: u32) -> String {
-    let server_part = if server_parts.is_empty() {
-        ""
-    } else {
-        let idx = ((x as usize) + (y as usize) + (z as usize)) % server_parts.len();
-        server_parts[idx]
-    };
-
-    template
-        .replace("{$serverpart}", server_part)
-        .replace("{$z}", &z.to_string())
-        .replace("{$x}", &x.to_string())
-        .replace("{$y}", &y.to_string())
-}
-
-fn quadkey(z: u8, x: u32, y: u32) -> String {
-    let mut key = String::with_capacity(z as usize);
-
-    for i in (1..=z).rev() {
-        let mut digit = 0;
-        let mask = 1_u32 << (i - 1);
-
-        if (x & mask) != 0 {
-            digit += 1;
-        }
-
-        if (y & mask) != 0 {
-            digit += 2;
-        }
-
-        key.push(char::from(b'0' + digit));
-    }
-
-    key
-}
-
-fn wms_url(
-    base_url: &str,
-    version: &str,
-    layers: &str,
-    crs: &str,
-    format: &str,
-    transparent: bool,
-    extra_params: &str,
-    z: u8,
-    x: u32,
-    y: u32,
-) -> String {
-    let (min_x, min_y, max_x, max_y) = if version == "1.3.0" && crs == "EPSG:4326" {
-        let (west, south, east, north) = tile_bounds_lon_lat(z, x, y);
-
-        (south, west, north, east)
-    } else if crs == "EPSG:4326" {
-        tile_bounds_lon_lat(z, x, y)
-    } else {
-        tile_bounds_web_mercator(z, x, y)
-    };
-
-    let join = if base_url.ends_with('?') || base_url.ends_with('&') {
-        ""
-    } else {
-        "&"
-    };
-
-    let crs_key = if version == "1.1.1" { "SRS" } else { "CRS" };
-    let transparent = if transparent { "TRUE" } else { "FALSE" };
-    let extra = if extra_params.is_empty() {
-        String::new()
-    } else {
-        format!("&{extra_params}")
-    };
-
-    format!(
-        "{base_url}{join}SERVICE=WMS&REQUEST=GetMap&VERSION={version}&LAYERS={layers}&STYLES=&FORMAT={format}&TRANSPARENT={transparent}&WIDTH=256&HEIGHT=256&{crs_key}={crs}&BBOX={min_x},{min_y},{max_x},{max_y}{extra}"
-    )
-}
-
-fn tile_bounds_lon_lat(z: u8, x: u32, y: u32) -> (f64, f64, f64, f64) {
-    fn lon(x: f64, n: f64) -> f64 {
-        x / n * 360.0 - 180.0
-    }
-
-    fn lat(y: f64, n: f64) -> f64 {
-        let v = std::f64::consts::PI * (1.0 - 2.0 * y / n);
-        v.sinh().atan().to_degrees()
-    }
-
-    let n = 2_f64.powi(i32::from(z));
-
-    let west = lon(f64::from(x), n);
-    let east = lon(f64::from(x + 1), n);
-    let north = lat(f64::from(y), n);
-    let south = lat(f64::from(y + 1), n);
-
-    (west, south, east, north)
-}
-
-fn tile_bounds_web_mercator(z: u8, x: u32, y: u32) -> (f64, f64, f64, f64) {
-    const ORIGIN_SHIFT: f64 = 20_037_508.342_789_244;
-
-    let n = 2_f64.powi(i32::from(z));
-    let tile_size = (ORIGIN_SHIFT * 2.0) / n;
-
-    let min_x = -ORIGIN_SHIFT + f64::from(x) * tile_size;
-    let max_x = -ORIGIN_SHIFT + f64::from(x + 1) * tile_size;
-    let max_y = ORIGIN_SHIFT - f64::from(y) * tile_size;
-    let min_y = ORIGIN_SHIFT - f64::from(y + 1) * tile_size;
-
-    (min_x, min_y, max_x, max_y)
 }

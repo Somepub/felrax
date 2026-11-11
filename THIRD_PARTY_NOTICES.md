@@ -8,7 +8,8 @@ Felrax, in addition to the license selected for Felrax source code.
 | Galileo (Felrax-modified fork) | Map engine source in `galileo/`, compiled into Felrax | [`third_party_licenses/Galileo-MIT.txt`](third_party_licenses/Galileo-MIT.txt) |
 | Noto Sans | Regular and bold font files in `crates/felrax-core/assets/fonts/` | [`third_party_licenses/NotoSans-OFL.txt`](third_party_licenses/NotoSans-OFL.txt) |
 | Phosphor Icons | `crates/felrax-core/assets/fonts/Phosphor.ttf` | [`third_party_licenses/Phosphor-MIT.txt`](third_party_licenses/Phosphor-MIT.txt) |
-| milsymbol 3.0.3 | Used by `scripts/milsymbol` to generate embedded SVG data in `crates/felrax-core/src/milsymbol/icon_data.rs` | [`third_party_licenses/milsymbol-3.0.3-MIT.txt`](third_party_licenses/milsymbol-3.0.3-MIT.txt) |
+| milsymbol 3.0.5 | SVG symbol artwork packed into `crates/felrax-core/assets/milsymbol/milsymbol.json.gz` from `scripts/milsymbol/tables.json` | [`third_party_licenses/milsymbol-3.0.5-MIT.txt`](third_party_licenses/milsymbol-3.0.5-MIT.txt) |
+| milstandard-e 0.2.14 | APP-06(E)(1) symbol and modifier tables in `scripts/milsymbol/tables.json` | [`third_party_licenses/milstandard-e-MIT.txt`](third_party_licenses/milstandard-e-MIT.txt) |
 
 Felrax distributes the Galileo fork under the MIT option of Galileo's upstream
 dual license. Galileo was originally developed by [The GeoRust Project
@@ -16,10 +17,12 @@ Developers](https://github.com/galileo-map/galileo). Felrax's modifications are
 not an upstream Galileo release.
 
 The Noto Sans files are copyright 2022 The Noto Project Authors. Phosphor Icons
-are copyright 2020 Phosphor Icons. Milsymbol 3.0.3 is copyright 2017 Måns
-Beckman. Their upstream projects are [Noto Sans](https://github.com/google/fonts/tree/main/ofl/notosans),
-[Phosphor Icons](https://github.com/phosphor-icons/homepage), and
-[milsymbol](https://github.com/spatialillusions/milsymbol/tree/v3.0.3).
+are copyright 2020 Phosphor Icons. Milsymbol is copyright 2017 Måns Beckman. Their upstream projects are
+[Noto Sans](https://github.com/google/fonts/tree/main/ofl/notosans),
+[Phosphor Icons](https://github.com/phosphor-icons/homepage),
+[milsymbol](https://github.com/spatialillusions/milsymbol/tree/v3.0.5), and
+[milstandard-e](https://github.com/spatialillusions/milstandard-e).
+Felrax's numeric SIDC catalog and generated symbol builder target APP-06(E)(1).
 
 The vehicle SVG sprite sheets under `crates/felrax-core/assets/vehicle_models/`
 are Felrax-authored application artwork. Their development used public vehicle

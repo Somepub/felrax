@@ -122,7 +122,7 @@ pub struct Sdk {
 }
 
 enum SdkEvent {
-    Network(Envelope),
+    Network(Box<Envelope>),
     Other,
 }
 
@@ -219,10 +219,10 @@ impl Sdk {
                 let bytes = BASE64
                     .decode(encoded)
                     .context("invalid network event encoding")?;
-                Ok(Some(SdkEvent::Network(
+                Ok(Some(SdkEvent::Network(Box::new(
                     Envelope::decode(bytes.as_slice())
                         .context("failed to decode event envelope")?,
-                )))
+                ))))
             }
             FELRAX_NO_MSG => Ok(None),
             other => Err(anyhow!("sdk poll failed with code {}", other)),
@@ -293,7 +293,7 @@ fn start_sdk_thread(
                         }
                         Err(e) => {
                             reconnect_attempts += 1;
-                            if reconnect_attempts == 1 || reconnect_attempts % 10 == 0 {
+                            if reconnect_attempts == 1 || reconnect_attempts.is_multiple_of(10) {
                                 log::error!(
                                     "sdk connection failed (attempt {}): {:#}",
                                     reconnect_attempts,
@@ -346,7 +346,7 @@ fn start_sdk_thread(
                     match s.poll() {
                         Ok(Some(SdkEvent::Network(evt))) => {
                             log::debug!("APP→PLUGIN {}", envelope_summary(&evt));
-                            network.send(evt);
+                            network.send(*evt);
                             did_work = true;
                         }
                         Ok(Some(SdkEvent::Other)) => did_work = true,

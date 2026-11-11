@@ -403,15 +403,11 @@ pub(super) fn paint_feature_preview(
             );
         }
         AddMapAction::MilSymbolPreset {
-            sidc,
-            text_fields,
-            standard,
-            ..
+            sidc, text_fields, ..
         } => {
             let symbol = felrax_core::felrax_message::MilSymbol {
                 sidc: sidc.clone(),
                 text_fields: text_fields.clone(),
-                standard: *standard,
             };
             if let Some(texture) = super::super::map_objects::milsymbol_texture(ui, &symbol) {
                 ComponentMedia::paint_texture_contained(

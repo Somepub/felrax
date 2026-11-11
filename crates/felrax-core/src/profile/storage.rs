@@ -461,6 +461,15 @@ fn migrate_profile(profile: &mut LocalProfile) {
     } else if profile.settings.radio_gnss_port == 0 {
         profile.settings.radio_gnss_port = 4350;
     }
+    if profile.schema_version < 3
+        && matches!(
+            profile.settings.active_map_tile.as_ref(),
+            Some(super::settings::MapTilePreference::Online(tile)) if tile == "OpenFreeMap"
+        )
+    {
+        profile.settings.active_map_tile =
+            Some(super::settings::MapTilePreference::Online("Osm".to_owned()));
+    }
     if profile.format_version == 0 {
         profile.format_version = PROFILE_FORMAT_VERSION;
     }

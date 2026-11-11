@@ -23,12 +23,12 @@ impl CodexPanel {
         bullet(
             ui,
             theme,
-            "Points and images: Add a Dot, Text, MilSymbol, icon, or photo. Available options include labels, size, and color.",
+            "Points and images: add a dot, text, milsymbol, icon, vehicle, or photo. The tool preview shows the selected text, symbol, model, or image.",
         );
         bullet(
             ui,
             theme,
-            "Drawings: Rectangle, Circle, Ellipse, Shape, Freehand, and Line. Builds with tactical graphics also include tactical lines and areas.",
+            "Drawings: Rectangle, Circle, Ellipse, Shape, Freehand, and Line.",
         );
         heading(ui, theme, "Add a point, image, or drawing");
         step(
@@ -57,7 +57,7 @@ impl CodexPanel {
         bullet(
             ui,
             theme,
-            "The red bar shows placement progress and lets you cancel.",
+            "The placement indicator shows progress and lets you cancel. After an object is placed, choose a tool again to add another.",
         );
         step(
             ui,
@@ -65,6 +65,23 @@ impl CodexPanel {
             3,
             "Choose recipients",
             "Select Send to group, choose one or more enabled groups, then press Send. Use Keep internal to save without sending.",
+        );
+        heading(ui, theme, "Photos on the map");
+        bullet(
+            ui,
+            theme,
+            "Take a photo or select an image in the image tool. Its preview appears in the tool. The map uses a camera icon for a captured photo and a gallery icon for a selected image.",
+        );
+        bullet(
+            ui,
+            theme,
+            "Enable Show image on map to draw the photo itself. Size changes its footprint, and the Z setting controls whether other objects appear above it. Open Info to view the full image.",
+        );
+        #[cfg(not(target_os = "android"))]
+        bullet(
+            ui,
+            theme,
+            "On desktop, move the pointer to preview text or the next drawing point before clicking. The preview updates as you move.",
         );
         step(ui, theme, 4, "Find it again", open_object_info);
         codex_link(

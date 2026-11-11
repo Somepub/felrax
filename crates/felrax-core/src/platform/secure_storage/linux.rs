@@ -52,7 +52,6 @@ pub(super) fn unprotect(protected: &[u8]) -> Result<Vec<u8>, String> {
     if version != VERSION {
         return Err(format!("Unsupported Linux profile version {version}"));
     }
-
     if protected.len() < HEADER_LEN + TAG_LEN {
         return Err("Protected Linux profile is truncated".to_owned());
     }
@@ -209,7 +208,7 @@ mod tests {
     use super::unprotect;
 
     #[test]
-    fn rejects_non_v1_profile_envelopes() {
+    fn rejects_noncurrent_profile_envelopes() {
         assert_eq!(
             unprotect(&[2]),
             Err("Unsupported Linux profile version 2".to_owned())

@@ -167,7 +167,7 @@ pub extern "system" fn Java_ee_felrax_networkplugin_NativeNetworkEngine_nativeSe
             if let Ok(envelope) = Envelope::decode(bytes.as_slice())
                 && let Some(runtime) = ENGINES
                     .lock()
-                    .get(&(handle as i64))
+                    .get(&handle)
                     .map(|engine| engine.runtime.clone())
             {
                 runtime.send(envelope);
@@ -188,7 +188,7 @@ pub extern "system" fn Java_ee_felrax_networkplugin_NativeNetworkEngine_nativeSe
 ) {
     if let Some(runtime) = ENGINES
         .lock()
-        .get(&(handle as i64))
+        .get(&handle)
         .map(|engine| engine.runtime.clone())
     {
         if available == JNI_TRUE {
@@ -205,7 +205,7 @@ pub extern "system" fn Java_ee_felrax_networkplugin_NativeNetworkEngine_nativeSt
     _class: JObject<'local>,
     handle: jlong,
 ) {
-    if let Some(engine) = ENGINES.lock().remove(&(handle as i64)) {
+    if let Some(engine) = ENGINES.lock().remove(&handle) {
         engine.runtime.stop();
         let _ = engine.stop.send(());
     }

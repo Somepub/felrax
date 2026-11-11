@@ -2,25 +2,27 @@
 name = "felrax-desktop-network-plugin"
 version.workspace = true
 edition.workspace = true
-license-file.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "felrax-desktop-network-plugin"
 path = "src/main.rs"
 
 [dependencies]
-env_logger = "0.11.11"
-tokio = { version = "1.54.1", features = ["rt", "macros", "sync", "time", "signal"] }
+felrax-network-engine = { workspace = true }
+felrax-network-plugin = { workspace = true }
+
 anyhow = { workspace = true }
-crossbeam-channel = "0.5.17"
-uuid = { workspace = true }
-prost = { workspace = true }
+env_logger = { workspace = true }
 log = { workspace = true }
-base64 = "0.23"
-serde_json = { workspace = true }
+prost = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-felrax-network-engine = { path = "../../crates/felrax-network-engine" }
-felrax-network-plugin = { path = "../../crates/felrax-network-plugin" }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros", "sync", "time", "signal"] }
+uuid = { workspace = true }
+
+base64 = "0.23.0"
+crossbeam-channel = "0.5.17"
 
 [build-dependencies]
 bindgen = { version = "0.73.2", default-features = false, features = ["runtime"] }

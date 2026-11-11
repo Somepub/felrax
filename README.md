@@ -151,3 +151,7 @@ python -m http.server
 - WebView and native SDKs
 - Plugin support
 - Public/private Felrax server support
+
+## License
+
+Felrax is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party component notices.

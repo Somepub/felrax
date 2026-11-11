@@ -29,6 +29,12 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.annotation)
     implementation(libs.play.services.code.scanner)
+    implementation(platform(libs.kotlinx.coroutines.bom))
+    constraints {
+        implementation(libs.play.services.base)
+        implementation(libs.play.services.basement)
+        implementation(libs.play.services.tasks)
+    }
 }
 
 afterEvaluate {

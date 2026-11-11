@@ -147,7 +147,6 @@ pub(super) fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
 
     let options = MilSymbolOptions {
         size: render_size as f64,
-        standard: DStandard::App6D,
         ..Default::default()
     };
 
