@@ -30,13 +30,13 @@ uuid = { workspace = true }
 
 crossbeam-channel = "0.5"
 log = "0.4"
-env_logger = "0.11.8"
+env_logger = "0.11.11"
 raw-window-handle = "0.6.2"
 serde_json = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
-base64 = "0.22"
-reqwest = { version = "0.12.8", default-features = false, features = ["blocking", "json", "rustls-tls"] }
-sysinfo = "0.37"
+base64 = "0.23"
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "query", "rustls"] }
+sysinfo = "0.40"
 
 [target.'cfg(windows)'.dependencies]
 named_pipe = "0.4"

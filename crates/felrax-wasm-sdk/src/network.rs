@@ -93,6 +93,25 @@ impl RuntimeSink for WasmNetworkSink {
 #[wasm_bindgen]
 pub struct NetworkHandle(NetworkRuntime);
 
+#[wasm_bindgen(js_name = getServerGroupFilter)]
+pub fn get_server_group_filter() -> Result<String, JsValue> {
+    let context =
+        try_get_platform_context().ok_or_else(|| JsValue::from_str("Felrax is not initialized"))?;
+    let profile = context.profile.read();
+    let mut groups = profile
+        .groups
+        .active_receive_groups()
+        .into_iter()
+        .map(|group_id| format!("{group_id:032x}"))
+        .collect::<Vec<_>>();
+    groups.sort();
+    serde_json::to_string(&serde_json::json!({
+        "groups": groups,
+        "deviceKey": hex_id(&profile.identity.signing_public_key()),
+    }))
+    .map_err(|error| js_error("unable to encode server group filter", error))
+}
+
 #[wasm_bindgen]
 impl NetworkHandle {
     #[wasm_bindgen(js_name = deliverEnvelope)]
@@ -223,6 +242,15 @@ pub fn envelope_group_id(bytes: &[u8]) -> Option<Vec<u8>> {
     Envelope::decode(bytes)
         .ok()
         .map(|envelope| envelope.group_id)
+}
+
+fn hex_id(bytes: &[u8]) -> String {
+    let mut output = String::with_capacity(bytes.len() * 2);
+    for byte in bytes {
+        use std::fmt::Write as _;
+        let _ = write!(output, "{byte:02x}");
+    }
+    output
 }
 
 fn js_error(label: &str, error: impl std::fmt::Display) -> JsValue {

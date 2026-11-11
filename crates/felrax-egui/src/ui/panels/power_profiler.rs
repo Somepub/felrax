@@ -32,7 +32,7 @@ struct ResourceSample {
 
 #[cfg(not(target_arch = "wasm32"))]
 struct ResourceSampler {
-    system: System,
+    system: Option<System>,
     pid: Pid,
     #[cfg(target_os = "android")]
     process_cpu_sample: Option<(Instant, u64)>,
@@ -119,7 +119,7 @@ impl Default for ResourceSampler {
     fn default() -> Self {
         Self {
             #[cfg(not(target_arch = "wasm32"))]
-            system: System::new(),
+            system: System::new().ok(),
             #[cfg(not(target_arch = "wasm32"))]
             pid: Pid::from_u32(std::process::id()),
             #[cfg(target_os = "android")]
@@ -169,32 +169,27 @@ impl ResourceSampler {
         #[cfg(target_os = "android")]
         {
             self.sample.gpu_percent = None;
-            self.system.refresh_memory();
-            self.system
-                .refresh_processes(ProcessesToUpdate::Some(&[self.pid]), false);
             self.sample.cpu_percent = process_cpu_percent(&mut self.process_cpu_sample);
-            self.sample.memory_bytes = self
-                .system
-                .process(self.pid)
-                .map(|process| process.memory());
+            if let Some(system) = self.system.as_mut() {
+                system.refresh_memory();
+                system.refresh_processes(ProcessesToUpdate::Some(&[self.pid]), false);
+                self.sample.memory_bytes = system.process(self.pid).map(|process| process.memory());
+            }
         }
 
         #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
         {
             self.sample.gpu_percent = felrax_core::platform::gpu_percent();
-            self.system.refresh_cpu_usage();
-            self.system.refresh_memory();
-            self.system
-                .refresh_processes(ProcessesToUpdate::Some(&[self.pid]), false);
-            let logical_cpus = self.system.cpus().len().max(1) as f32;
-            self.sample.cpu_percent = self
-                .system
-                .process(self.pid)
-                .map(|process| (process.cpu_usage() / logical_cpus).clamp(0.0, 100.0));
-            self.sample.memory_bytes = self
-                .system
-                .process(self.pid)
-                .map(|process| process.memory());
+            if let Some(system) = self.system.as_mut() {
+                system.refresh_cpu_usage();
+                system.refresh_memory();
+                system.refresh_processes(ProcessesToUpdate::Some(&[self.pid]), false);
+                let logical_cpus = system.cpus().len().max(1) as f32;
+                self.sample.cpu_percent = system
+                    .process(self.pid)
+                    .map(|process| (process.cpu_usage() / logical_cpus).clamp(0.0, 100.0));
+                self.sample.memory_bytes = system.process(self.pid).map(|process| process.memory());
+            }
         }
 
         self.sample

@@ -6,9 +6,7 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [features]
-default = ["dev-group"]
 transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
-dev-group = ["felrax-core/dev-group", "felrax-egui/dev-group"]
 milgraphics = ["felrax-core/milgraphics", "felrax-egui/milgraphics"]
 stress-visual = ["felrax-core/stress-visual"]
 
@@ -19,21 +17,21 @@ felrax-egui = { path = "../../crates/felrax-egui" }
 galileo-types = { path = "../../galileo/galileo-types" }
 galileo-egui = { path = "../../galileo/galileo-egui" }
 
-parking_lot = "0.12"
+parking_lot = "0.13"
 anyhow = { workspace = true }
 eframe = { version = "=0.37.0", default-features = false, features = ["wgpu", "android-native-activity"]}
-wgpu = { version = "=30.0.0" }
+wgpu = { version = "=30.0.1" }
 log = "0.4"
 web-time = "1.1.0"
 egui-wgpu = { version = "=0.37.0" }
-pollster = "0.4"
-ndk-sys = "0.6"
+pollster = "1.0"
 raw-window-handle = "0.6"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "time"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6", features = ["native-activity"] }
 android_logger = "0.15.1"
-env_filter = "0.1.3"
+env_filter = "2.0.0"
 winit = { version = "=0.30.13", features = ["android-native-activity"] }
 jni = "0.21.1"
+ndk-sys = "0.6"

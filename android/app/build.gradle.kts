@@ -4,6 +4,15 @@ plugins {
     id("com.android.application")
 }
 
+val generatedThirdPartyNotices = layout.buildDirectory.dir("generated/assets/third-party-notices")
+val copyThirdPartyNotices = tasks.register<Copy>("copyThirdPartyNotices") {
+    from(rootProject.file("../THIRD_PARTY_NOTICES.md"))
+    from(rootProject.file("../third_party_licenses")) {
+        into("third_party_licenses")
+    }
+    into(generatedThirdPartyNotices)
+}
+
 android {
     namespace = "ee.felrax.android"
     compileSdk = 37
@@ -18,7 +27,10 @@ android {
     }
 
     sourceSets {
-        getByName("main").jniLibs.directories.clear()
+        getByName("main") {
+            jniLibs.directories.clear()
+            assets.directories.add(generatedThirdPartyNotices.get().asFile.absolutePath)
+        }
     }
 
     val releaseKeystore = providers.environmentVariable("FELRAX_ANDROID_KEYSTORE").orNull
@@ -58,6 +70,10 @@ android {
     packaging {
         resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
     }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn(copyThirdPartyNotices)
 }
 
 dependencies {

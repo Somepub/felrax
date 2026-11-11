@@ -13,7 +13,7 @@ use crate::{
 };
 use crossbeam_channel::{Receiver, Sender};
 use parking_lot::{Mutex, RwLock};
-use rustls::pki_types::{CertificateDer, ServerName};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, pem::PemObject};
 use std::{
     collections::{HashMap, VecDeque},
     io::{self, Read, Write},
@@ -970,7 +970,10 @@ fn import_cot_from_zip(bytes: &[u8], dispatcher: &DispatcherHandle, depth: usize
         if entry.is_dir() || entry.size() > 8 * 1024 * 1024 {
             continue;
         }
-        let name = entry.name().to_ascii_lowercase();
+        let Ok(name) = entry.name() else {
+            continue;
+        };
+        let name = name.to_ascii_lowercase();
         if name.ends_with(".zip") && depth < 2 {
             let mut nested = Vec::new();
             if entry
@@ -1483,8 +1486,7 @@ fn tls_config(server: &TakServer) -> Result<rustls::ClientConfig, String> {
         .as_deref()
         .or_else(|| imported.as_ref()?.ca_certificate_pem.as_deref());
     if let Some(ca_pem) = ca_pem {
-        let mut reader = ca_pem.as_bytes();
-        let certificates = rustls_pemfile::certs(&mut reader)
+        let certificates = CertificateDer::pem_slice_iter(ca_pem.as_bytes())
             .collect::<Result<Vec<_>, _>>()
             .map_err(|error| format!("invalid TAK server CA certificate: {error}"))?;
         for certificate in certificates {
@@ -1503,15 +1505,16 @@ fn tls_config(server: &TakServer) -> Result<rustls::ClientConfig, String> {
         .as_deref()
         .or_else(|| imported.as_ref()?.client_private_key_pem.as_deref());
     let client_certificates = if let Some(pem) = certificate_pem {
-        let mut reader = pem.as_bytes();
-        rustls_pemfile::certs(&mut reader)
+        CertificateDer::pem_slice_iter(pem.as_bytes())
             .collect::<Result<Vec<CertificateDer<'static>>, _>>()
             .map_err(|error| format!("invalid TAK client certificate: {error}"))?
     } else {
         Vec::new()
     };
     let private_key = if let Some(pem) = private_key_pem {
-        rustls_pemfile::private_key(&mut pem.as_bytes())
+        PrivateKeyDer::pem_slice_iter(pem.as_bytes())
+            .next()
+            .transpose()
             .map_err(|error| format!("invalid TAK client private key: {error}"))?
     } else {
         None

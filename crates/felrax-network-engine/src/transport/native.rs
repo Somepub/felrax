@@ -35,26 +35,26 @@ pub enum HistoryFilter {
 #[derive(Clone, PartialEq, Eq)]
 pub struct TransportConfig {
     pub endpoint: String,
-    pub access_token: String,
-    pub subscription_token: String,
+    pub group_ids: Vec<Vec<u8>>,
+    pub device_signing_public_key: Vec<u8>,
 }
 
 impl TransportConfig {
     pub fn new(endpoint: impl Into<String>) -> Self {
         Self {
             endpoint: normalize_endpoint(&endpoint.into()),
-            access_token: String::new(),
-            subscription_token: String::new(),
+            group_ids: Vec::new(),
+            device_signing_public_key: Vec::new(),
         }
     }
 
-    pub fn with_access_token(mut self, access_token: impl Into<String>) -> Self {
-        self.access_token = access_token.into();
-        self
-    }
-
-    pub fn with_subscription_token(mut self, subscription_token: impl Into<String>) -> Self {
-        self.subscription_token = subscription_token.into();
+    pub fn with_group_filter(
+        mut self,
+        group_ids: Vec<Vec<u8>>,
+        device_signing_public_key: Vec<u8>,
+    ) -> Self {
+        self.group_ids = group_ids;
+        self.device_signing_public_key = device_signing_public_key;
         self
     }
 }
@@ -107,11 +107,11 @@ impl ReplayCacheStore {
     }
 
     pub fn save(&self, cache: &ReplayCache) {
-        if let Some(parent) = self.path.parent() {
-            if let Err(error) = std::fs::create_dir_all(parent) {
-                log::warn!("failed to create replay cache directory: {error}");
-                return;
-            }
+        if let Some(parent) = self.path.parent()
+            && let Err(error) = std::fs::create_dir_all(parent)
+        {
+            log::warn!("failed to create replay cache directory: {error}");
+            return;
         }
         let temp = self.path.with_extension("tmp");
         let bytes = cache.encode_to_vec();
@@ -701,6 +701,7 @@ fn compact_discovery(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Envel
     snapshot.into_vec()
 }
 
+#[derive(Default)]
 struct DiscoverySnapshot {
     positions: HashMap<String, usize>,
     entries: Vec<DiscoverySnapshotEntry>,
@@ -709,15 +710,6 @@ struct DiscoverySnapshot {
 struct DiscoverySnapshotEntry {
     envelope: Envelope,
     active_keys: usize,
-}
-
-impl Default for DiscoverySnapshot {
-    fn default() -> Self {
-        Self {
-            positions: HashMap::new(),
-            entries: Vec::new(),
-        }
-    }
 }
 
 impl FromIterator<Envelope> for DiscoverySnapshot {
@@ -885,7 +877,7 @@ async fn fetch_page_with_mode(
     filter: HistoryFilter,
 ) -> Result<FetchPage> {
     let started = std::time::Instant::now();
-    let mut request = authenticated_request(
+    let mut request = group_filtered_request(
         FetchRequest {
             after_cursor,
             before_cursor,
@@ -921,7 +913,7 @@ pub async fn fetch_history_page(addr: &str, request: FetchRequest) -> Result<Fet
         .context("failed to connect for fetch")?;
     let mut client = FelraxBusClient::new(channel);
     Ok(client
-        .fetch(authenticated_request(request, &config)?)
+        .fetch(group_filtered_request(request, &config)?)
         .await?
         .into_inner())
 }
@@ -999,7 +991,7 @@ impl TransportClient {
                     let mut client = FelraxBusClient::new(channel);
                     let (stream_tx, stream_rx) = mpsc::channel::<Envelope>(128);
                     let request =
-                        match authenticated_request(ReceiverStream::new(stream_rx), &config) {
+                        match group_filtered_request(ReceiverStream::new(stream_rx), &config) {
                             Ok(request) => request,
                             Err(error) => {
                                 log::error!("grpc authorization setup failed: {error:#}");
@@ -1019,14 +1011,14 @@ impl TransportClient {
                     generation = generation.saturating_add(1);
                     on_connected(generation);
                     let connected_at = std::time::Instant::now();
-                    if let Some(envelope) = pending.take() {
-                        if let Err(error) = stream_tx.send(envelope).await {
-                            pending = Some(error.0);
-                            on_disconnected(generation);
-                            reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(5));
-                            sleep(reconnect_delay).await;
-                            continue;
-                        }
+                    if let Some(envelope) = pending.take()
+                        && let Err(error) = stream_tx.send(envelope).await
+                    {
+                        pending = Some(error.0);
+                        on_disconnected(generation);
+                        reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(5));
+                        sleep(reconnect_delay).await;
+                        continue;
                     }
                     loop {
                         tokio::select! {
@@ -1073,6 +1065,7 @@ impl TransportClient {
         let _ = self.tx.send(envelope).await;
     }
 
+    #[allow(clippy::result_large_err)]
     pub fn try_send(&self, envelope: Envelope) -> Result<(), Envelope> {
         self.tx
             .try_send(envelope)
@@ -1122,19 +1115,26 @@ fn normalize_endpoint(endpoint: &str) -> String {
     }
 }
 
-fn authenticated_request<T>(value: T, config: &TransportConfig) -> Result<Request<T>> {
+fn group_filtered_request<T>(value: T, config: &TransportConfig) -> Result<Request<T>> {
     let mut request = Request::new(value);
-    if !config.access_token.is_empty() {
-        let value = MetadataValue::try_from(format!("Bearer {}", config.access_token))
-            .context("invalid access token")?;
-        request.metadata_mut().insert("authorization", value);
-    }
-    if !config.subscription_token.is_empty() {
-        let value = MetadataValue::try_from(config.subscription_token.as_str())
-            .context("invalid subscription token")?;
+    let group_ids = config
+        .group_ids
+        .iter()
+        .map(|group_id| binary_id(group_id))
+        .collect::<Vec<_>>()
+        .join(",");
+    let group_value =
+        MetadataValue::try_from(group_ids.as_str()).context("invalid group filter metadata")?;
+    request
+        .metadata_mut()
+        .insert("x-felrax-groups", group_value);
+    if !config.device_signing_public_key.is_empty() {
+        let device_key = binary_id(&config.device_signing_public_key);
+        let device_value = MetadataValue::try_from(device_key.as_str())
+            .context("invalid device signing key metadata")?;
         request
             .metadata_mut()
-            .insert("x-felrax-subscription", value);
+            .insert("x-felrax-device-key", device_value);
     }
     Ok(request)
 }

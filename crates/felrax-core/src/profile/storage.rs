@@ -70,7 +70,7 @@ enum ProfileStoreBackend {
     },
 
     #[cfg(target_arch = "wasm32")]
-    Web { key: String },
+    Web { key: String, writable: bool },
 
     #[cfg(target_arch = "wasm32")]
     Memory,
@@ -81,6 +81,7 @@ impl ProfileStore {
     pub fn load(dir: impl AsRef<Path>) -> Self {
         let protected_path = dir.as_ref().join("profile.enc");
         let backup_path = protected_path.with_extension("enc.bak");
+        let existing_data = protected_path.exists() || backup_path.exists();
         log::debug!("ProfileStore::load: reading {}", protected_path.display());
         let (mut profile, writable) = match load_profile_file(&protected_path) {
             Ok(profile) => (profile, true),
@@ -100,10 +101,14 @@ impl ProfileStore {
                     (profile, true)
                 }
                 Err(backup_error) => {
-                    log::error!(
-                        "Unable to load profile or backup (primary: {primary_error}; backup: {backup_error}); starting fresh"
-                    );
-                    (LocalProfile::default(), true)
+                    if existing_data {
+                        log::error!(
+                            "Unable to load existing profile or backup (primary: {primary_error}; backup: {backup_error}); preserving the files and disabling persistence"
+                        );
+                    } else {
+                        log::info!("No existing profile found; creating a new profile");
+                    }
+                    (LocalProfile::default(), !existing_data)
                 }
             },
         };
@@ -130,7 +135,9 @@ impl ProfileStore {
             hosted_ready: AtomicBool::new(false),
         };
 
-        store.save();
+        if writable {
+            store.save();
+        }
 
         store
     }
@@ -139,29 +146,50 @@ impl ProfileStore {
     pub async fn load_wasm(key: impl Into<String>, storage: WasmProfileStorage) -> Self {
         let key = key.into();
 
+        let mut writable = true;
         let stored = if storage == WasmProfileStorage::Memory {
             None
         } else {
-            match platform::web_store::load(&key).await {
-                Some(bytes) => match serde_json::from_slice::<LocalProfile>(&bytes) {
+            match platform::web_store::load_checked(&key).await {
+                Ok(Some(bytes)) => match serde_json::from_slice::<LocalProfile>(&bytes) {
                     Ok(profile) => {
                         log::info!("loaded profile from IndexedDB ({} bytes)", bytes.len());
                         Some(profile)
                     }
                     Err(error) => {
                         log::error!("stored profile is invalid; refusing to use it: {error}");
+                        writable = false;
                         None
                     }
                 },
-                None => None,
+                Ok(None) => None,
+                Err(error) => {
+                    log::error!(
+                        "unable to inspect stored profile; persistence is disabled: {error}"
+                    );
+                    writable = false;
+                    None
+                }
             }
         };
 
-        let stored = stored.or_else(|| {
-            read_wasm_profile(&key, storage).inspect(|_| {
-                log::info!("migrating profile out of web storage into IndexedDB");
-            })
-        });
+        let stored = if stored.is_some() {
+            stored
+        } else {
+            match read_wasm_profile(&key, storage) {
+                Ok(profile) => {
+                    if profile.is_some() {
+                        log::info!("migrating profile out of web storage into IndexedDB");
+                    }
+                    profile
+                }
+                Err(error) => {
+                    log::error!("stored browser profile is invalid; preserving it: {error}");
+                    writable = false;
+                    None
+                }
+            }
+        };
 
         let mut profile = stored.unwrap_or_else(|| {
             if storage == WasmProfileStorage::Memory {
@@ -180,7 +208,7 @@ impl ProfileStore {
         let backend = if storage == WasmProfileStorage::Memory {
             ProfileStoreBackend::Memory
         } else {
-            ProfileStoreBackend::Web { key }
+            ProfileStoreBackend::Web { key, writable }
         };
         let store = Self {
             backend,
@@ -191,7 +219,9 @@ impl ProfileStore {
             hosted_ready: AtomicBool::new(false),
         };
 
-        store.save();
+        if writable {
+            store.save();
+        }
 
         store
     }
@@ -356,13 +386,11 @@ impl ProfileStore {
             }
 
             #[cfg(target_arch = "wasm32")]
-            ProfileStoreBackend::Web { key } => {
-                log::trace!(
-                    "queueing profile write ({} bytes, {} group state(s), {} retained epoch blob(s))",
-                    json.len(),
-                    group_count,
-                    epoch_count
-                );
+            ProfileStoreBackend::Web { key, writable } => {
+                if !writable {
+                    return;
+                }
+                log::trace!("queueing profile write ({} bytes)", json.len());
                 platform::web_store::queue_save(key, json);
             }
 
@@ -481,14 +509,24 @@ pub async fn load_profile_store_wasm(
 }
 
 #[cfg(target_arch = "wasm32")]
-fn read_wasm_profile(key: &str, storage: WasmProfileStorage) -> Option<LocalProfile> {
+fn read_wasm_profile(
+    key: &str,
+    storage: WasmProfileStorage,
+) -> Result<Option<LocalProfile>, String> {
     if storage == WasmProfileStorage::Memory {
-        return None;
+        return Ok(None);
     }
-    let storage = wasm_storage(storage)?;
-    let json = storage.get_item(key).ok().flatten()?;
-
-    serde_json::from_str::<LocalProfile>(&json).ok()
+    let Some(storage) = wasm_storage(storage) else {
+        return Ok(None);
+    };
+    let json = storage
+        .get_item(key)
+        .map_err(|error| format!("unable to read browser storage: {error:?}"))?;
+    json.map(|json| {
+        serde_json::from_str::<LocalProfile>(&json)
+            .map_err(|error| format!("invalid profile JSON: {error}"))
+    })
+    .transpose()
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -499,6 +537,28 @@ fn wasm_storage(kind: WasmProfileStorage) -> Option<web_sys::Storage> {
         WasmProfileStorage::Memory => None,
         WasmProfileStorage::LocalStorage => window.local_storage().ok().flatten(),
         WasmProfileStorage::SessionStorage => window.session_storage().ok().flatten(),
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod recovery_tests {
+    use super::*;
+    use uuid::Uuid;
+
+    #[test]
+    fn unreadable_existing_profile_is_preserved_and_not_overwritten() {
+        let directory =
+            std::env::temp_dir().join(format!("felrax-profile-recovery-{}", Uuid::new_v4()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("profile.enc");
+        let original = b"damaged profile data";
+        fs::write(&path, original).unwrap();
+
+        let store = ProfileStore::load(&directory);
+        store.edit(|profile| profile.identity.callsign = "temporary recovery".to_owned());
+
+        assert_eq!(fs::read(&path).unwrap(), original);
+        fs::remove_dir_all(directory).unwrap();
     }
 }
 

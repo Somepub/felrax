@@ -18,9 +18,9 @@ use std::{
 
 const NATIVE_UI_ABI_VERSION: u32 = 1;
 const NATIVE_UI_ABI_FINGERPRINT: &[u8] = if cfg!(debug_assertions) {
-    b"felrax-native-ui-v1;assertions=on;egui=0.34.1;egui-wgpu=0.34.1;wgpu=29.0.4;wgpu-core=29.0.4;wgpu-hal=29.0.4;wgpu-types=29.0.4\0"
+    b"felrax-native-ui-v1;assertions=on;egui=0.37.0;egui-wgpu=0.37.0;wgpu=30.0.0;wgpu-core=30.0.1;wgpu-hal=30.0.1;wgpu-types=30.0.1\0"
 } else {
-    b"felrax-native-ui-v1;assertions=off;egui=0.34.1;egui-wgpu=0.34.1;wgpu=29.0.4;wgpu-core=29.0.4;wgpu-hal=29.0.4;wgpu-types=29.0.4\0"
+    b"felrax-native-ui-v1;assertions=off;egui=0.37.0;egui-wgpu=0.37.0;wgpu=30.0.0;wgpu-core=30.0.1;wgpu-hal=30.0.1;wgpu-types=30.0.1\0"
 };
 
 pub struct FelraxNativeUi {

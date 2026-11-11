@@ -249,8 +249,12 @@ impl FelraxUi {
             data.insert_temp(widgets_cache_id, widgets_cache);
         });
 
+        #[cfg(not(target_arch = "wasm32"))]
+        let camera_fullscreen = self.camera_feed.receive.fullscreen_uid.is_some();
+        #[cfg(target_arch = "wasm32")]
+        let camera_fullscreen = false;
         let favorites_visible = settings.show_favorites
-            && self.camera_feed.receive.fullscreen_uid.is_none()
+            && !camera_fullscreen
             && !self.object_info.is_fullscreen_image_open()
             && !codex_open;
         if !favorites_visible && self.add_map_flow == super::app::AddMapFlow::SidebarPicker {

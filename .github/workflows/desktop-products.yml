@@ -40,7 +40,7 @@ jobs:
             version="${GITHUB_REF_NAME}"
             if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta[0-9]+|rc[0-9]*))?$ ]]; then
               echo "Unsupported release tag: ${GITHUB_REF_NAME}" >&2
-              echo "Use tags such as 0.1.0-beta13, 0.1.0-rc1, or 0.1.0." >&2
+              echo "Use tags such as 0.1.0-beta1, 0.1.0-rc1, or 0.1.0." >&2
               exit 1
             fi
             if [[ "${version}" != "${workspace_version}" ]]; then
@@ -241,11 +241,16 @@ jobs:
           FELRAX_VERSION: ${{ needs.version.outputs.version }}
         run: |
           $output = Join-Path $env:GITHUB_WORKSPACE "target/desktop-products"
+          $releaseDir = Join-Path $env:GITHUB_WORKSPACE "target/release"
+          $noticeDir = Join-Path $releaseDir "third_party_licenses"
           $iconPath = Join-Path $env:GITHUB_WORKSPACE "desktop/assets/felrax.ico"
           if (-not (Test-Path -LiteralPath $iconPath)) {
             throw "Installer icon not found: $iconPath"
           }
           New-Item -ItemType Directory -Force $output | Out-Null
+          New-Item -ItemType Directory -Force $noticeDir | Out-Null
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "THIRD_PARTY_NOTICES.md") -Destination $releaseDir -Force
+          Copy-Item -Path (Join-Path $env:GITHUB_WORKSPACE "third_party_licenses/*") -Destination $noticeDir -Force
           iscc `
             "/DAppVersion=$env:FELRAX_VERSION" `
             "/DSourceDir=$(Join-Path $env:GITHUB_WORKSPACE 'target/release')" `

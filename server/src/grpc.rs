@@ -4,6 +4,7 @@ use felrax_network_engine::proto::message::{
     felrax_bus_server::{FelraxBus, FelraxBusServer},
 };
 use futures::Stream;
+use prost::Message as _;
 use std::pin::Pin;
 use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 use tonic::{Request, Response, Status, Streaming};
@@ -12,59 +13,36 @@ type ResponseStream = Pin<Box<dyn Stream<Item = Result<Envelope, Status>> + Send
 
 pub(crate) struct Service {
     relay: RelayHandle,
-    token: String,
     max_messages_per_connection_per_second: u32,
-    require_subscriptions: bool,
+    max_bytes_per_connection_per_second: u64,
 }
 
 pub fn service(
     relay: RelayHandle,
-    token: String,
     max_message_bytes: usize,
     max_messages_per_connection_per_second: u32,
-    require_subscriptions: bool,
+    max_bytes_per_connection_per_second: u64,
 ) -> FelraxBusServer<Service> {
     FelraxBusServer::new(Service {
         relay,
-        token,
         max_messages_per_connection_per_second,
-        require_subscriptions,
+        max_bytes_per_connection_per_second,
     })
     .max_decoding_message_size(max_message_bytes)
     .max_encoding_message_size(max_message_bytes)
 }
 
 impl Service {
-    fn authorize<T>(&self, request: &Request<T>) -> Result<(), Status> {
-        let authorization = request
+    fn subscription_access<T>(&self, request: &Request<T>) -> Result<SubscriptionAccess, Status> {
+        let groups = request
             .metadata()
-            .get("authorization")
+            .get("x-felrax-groups")
             .and_then(|value| value.to_str().ok());
-        validation::authorized(&self.token, authorization)
-            .then_some(())
-            .ok_or_else(|| Status::unauthenticated("invalid access token"))
-    }
-
-    fn subscription_access<T>(
-        &self,
-        request: &Request<T>,
-    ) -> Result<Option<SubscriptionAccess>, Status> {
-        let token = request
+        let device_key = request
             .metadata()
-            .get("x-felrax-subscription")
+            .get("x-felrax-device-key")
             .and_then(|value| value.to_str().ok());
-        let Some(token) = token else {
-            return if self.require_subscriptions {
-                Ok(Some(SubscriptionAccess::default()))
-            } else {
-                Ok(None)
-            };
-        };
-        self.relay
-            .subscription_access(token)
-            .map_err(Status::internal)?
-            .ok_or_else(|| Status::permission_denied("invalid or expired group subscription"))
-            .map(Some)
+        SubscriptionAccess::from_client_filter(groups, device_key).map_err(Status::invalid_argument)
     }
 }
 
@@ -76,44 +54,51 @@ impl FelraxBus for Service {
         &self,
         request: Request<Streaming<Envelope>>,
     ) -> Result<Response<Self::StreamStream>, Status> {
-        self.authorize(&request)?;
         let access = self.subscription_access(&request)?;
         let mut inbound = request.into_inner();
         let (subscriber_id, rx) = self
             .relay
-            .subscribe(access)
+            .subscribe(Some(access.clone()))
             .await
             .map_err(Status::resource_exhausted)?;
         let relay = self.relay.clone();
         let max_messages = self.max_messages_per_connection_per_second;
+        let max_bytes = self.max_bytes_per_connection_per_second;
         tokio::spawn(async move {
             let mut rate_window = validation::RateWindow::new(max_messages);
+            let mut byte_window = validation::ByteRateWindow::new(max_bytes);
             while let Ok(Some(envelope)) = inbound.message().await {
-                if !rate_window.allow() {
+                let envelope_bytes = envelope.encoded_len() as u64;
+                if !rate_window.allow() || !byte_window.allow(envelope_bytes) {
                     log::warn!("Felrax stream rate limit exceeded subscriber={subscriber_id}");
                     break;
+                }
+                if !access.allows_outbound(&envelope) {
+                    log::warn!(
+                        "Felrax stream rejected unauthorized group subscriber={subscriber_id}"
+                    );
+                    continue;
                 }
                 if let Err(error) = relay.accept(envelope, Some(subscriber_id)).await {
                     log::warn!(
                         "Felrax stream rejected envelope subscriber={subscriber_id}: {error}"
                     );
-                    if error == "rate limit exceeded" {
+                    if error.contains("rate limit exceeded") {
                         break;
                     }
                 }
             }
             relay.unsubscribe(subscriber_id).await;
         });
-        Ok(Response::new(Box::pin(ReceiverStream::new(rx).map(Ok))))
+        Ok(Response::new(Box::pin(
+            ReceiverStream::new(rx).map(|queued| Ok(queued.take_envelope())),
+        )))
     }
 
     async fn send(&self, request: Request<Envelope>) -> Result<Response<Ack>, Status> {
-        self.authorize(&request)?;
         let access = self.subscription_access(&request)?;
         let envelope = request.into_inner();
-        if let Some(access) = access.as_ref()
-            && !access.allows_outbound(&envelope)
-        {
+        if !access.allows_outbound(&envelope) {
             return Err(Status::permission_denied(
                 "device is not subscribed to this group",
             ));
@@ -127,11 +112,10 @@ impl FelraxBus for Service {
     }
 
     async fn fetch(&self, request: Request<FetchRequest>) -> Result<Response<FetchPage>, Status> {
-        self.authorize(&request)?;
         let access = self.subscription_access(&request)?;
         let request = request.into_inner();
         self.relay
-            .fetch_authorized(request, access.as_ref())
+            .fetch_authorized(request, Some(&access))
             .await
             .map(Response::new)
             .map_err(Status::internal)

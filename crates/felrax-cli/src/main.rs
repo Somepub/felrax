@@ -1103,7 +1103,9 @@ fn processes_for_executables(executables: impl IntoIterator<Item = PathBuf>) -> 
         .into_iter()
         .map(|path| comparable_path(&path))
         .collect::<std::collections::HashSet<_>>();
-    let system = System::new_all();
+    let Ok(system) = System::new_all() else {
+        return Vec::new();
+    };
 
     system
         .processes()

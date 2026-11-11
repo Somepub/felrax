@@ -506,7 +506,14 @@ impl MapController {
                 transport: transport as i32,
                 stream_url: String::new(),
                 multicast_group: if transport == StreamTransport::RtpUdp {
-                    crate::camera::rtp::multicast_group_for(uid)
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        crate::camera::rtp::multicast_group_for(uid)
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        String::new()
+                    }
                 } else {
                     String::new()
                 },

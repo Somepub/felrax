@@ -702,7 +702,7 @@ impl NetworkBus {
     }
 
     pub(crate) fn route_history_worker_finished(&self) {
-        let remaining = match self.inner.route_history_workers.fetch_update(
+        let remaining = match self.inner.route_history_workers.try_update(
             Ordering::AcqRel,
             Ordering::Acquire,
             |count| Some(count.saturating_sub(1)),

@@ -1,7 +1,7 @@
 #![cfg(target_os = "android")]
 
 mod ime;
-use ime::{with_ime, AndroidImeContext, AndroidImeEditableHandler};
+use ime::{AndroidImeContext, AndroidImeEditableHandler, with_ime};
 mod embedded_view;
 
 use android_activity::AndroidApp;
@@ -12,22 +12,21 @@ use felrax_core::{
         create_selection_handler,
     },
     platform::{
-        init_platform, jni as platform_jni,
-        plugins::{android as android_plugins, PluginManager},
-        PlatformConfig,
+        PlatformConfig, init_platform, jni as platform_jni,
+        plugins::{PluginManager, android as android_plugins},
     },
     runtime::{HostRuntimeSettings, RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::{
-    control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, Map, MapBuilder,
+    Map, MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
 };
 use galileo_egui::InitBuilder;
 use jni::{
-    objects::{GlobalRef, JClass, JObject, JString},
-    sys::{jboolean, jint, JNI_FALSE, JNI_TRUE},
     JNIEnv,
+    objects::{GlobalRef, JClass, JObject, JString},
+    sys::{JNI_FALSE, JNI_TRUE, jboolean, jint},
 };
 use log::LevelFilter;
 use std::path::{Path, PathBuf};

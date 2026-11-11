@@ -13,7 +13,7 @@ remote-sdk = []
 
 [dependencies]
 anyhow = { workspace = true }
-arboard = { version = "3.6.1", default-features = false }
+arboard = { version = "3.7.0", default-features = false }
 egui = { workspace = true, features = ["default", "bytemuck", "default_fonts", "persistence"] }
 egui-wgpu = {
     workspace = true,
@@ -22,9 +22,9 @@ egui-wgpu = {
 log = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-tauri = { version = "2.11.5", features = ["unstable"] }
-tauri-runtime = "2.11.3"
-tauri-runtime-wry = "2.11.4"
+tauri = { version = "2.12.5", features = ["unstable"] }
+tauri-runtime = "2.12.2"
+tauri-runtime-wry = "2.12.3"
 tokio = { workspace = true, features = ["time"] }
 wgpu = { workspace = true }
 

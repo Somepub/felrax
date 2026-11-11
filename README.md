@@ -101,10 +101,9 @@ bash crates/felrax-wasm-sdk/build-wasm.sh
 
 ## Server
 
-```shell
-cd server
-docker compose up --build
-```
+Server deployment is managed in the separate `felrax-infra` repository, which owns the Compose stack for the server, website, and TLS proxy. The public relay does not require a shared access token or group subscription token: clients automatically send the IDs of their active groups and the server filters delivery to those groups. This filter controls routing for normal clients; a modified client can request other group IDs. Static Group Key message bodies are encrypted end to end. Transport Only messages and relay metadata are visible to the server. See that repository's deployment instructions before exposing a server publicly.
+
+The relay limits envelopes to 4 MiB, gRPC subscribers to 256, queued stream data to 8 MiB per subscriber and 256 MiB total, ingress to 64 MiB/s, and the SQLite database to 4 GiB by default. Override these with `FELRAX_MAX_MESSAGE_BYTES`, `FELRAX_MAX_CONNECTIONS`, `FELRAX_MAX_SUBSCRIBER_BUFFER_BYTES`, `FELRAX_MAX_TOTAL_SUBSCRIBER_BUFFER_BYTES`, `FELRAX_MAX_INGRESS_BYTES_PER_SECOND`, and `FELRAX_MAX_DATABASE_BYTES`. gRPC streams also have a per-connection byte limit controlled by `FELRAX_MAX_BYTES_PER_CONNECTION_PER_SECOND`; REST has a concurrent request limit based on `FELRAX_MAX_CONNECTIONS`.
 
 ## Samples
 

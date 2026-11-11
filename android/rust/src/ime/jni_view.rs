@@ -2,7 +2,7 @@ use super::callbacks::*;
 use jni::objects::*;
 use jni::signature::{Primitive, ReturnType};
 use jni::{JNIEnv, JavaVM, NativeMethod};
-use parking_lot::{Mutex, const_mutex};
+use parking_lot::Mutex;
 use std::ops::Range;
 use std::os::raw::c_void;
 use std::sync::Arc;
@@ -149,7 +149,7 @@ struct JImeViewJni {
 
 impl JImeViewJni {
     fn load(env: &mut JNIEnv, activity: &JObject) -> anyhow::Result<Arc<Self>> {
-        static CELL: Mutex<Option<Arc<JImeViewJni>>> = const_mutex(None);
+        static CELL: Mutex<Option<Arc<JImeViewJni>>> = Mutex::new(None);
 
         let lock = &mut *CELL.lock();
         if let Some(value) = lock.as_ref() {

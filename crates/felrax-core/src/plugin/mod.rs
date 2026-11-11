@@ -666,8 +666,12 @@ impl PluginHost {
             .collect::<BTreeSet<_>>();
         self.disconnect_plugin_sessions(&plugin_id);
         let mut state = self.state.lock();
-        state.next_session_id = state.next_session_id.saturating_add(1).max(1);
-        let session_id = state.next_session_id;
+        let session_id = loop {
+            let candidate = uuid::Uuid::new_v4().as_u128() as u64;
+            if candidate != 0 && !state.sessions.contains_key(&candidate) {
+                break candidate;
+            }
+        };
         let connected_at = now_seconds();
         let connected_at_instant = Instant::now();
         state.sessions.insert(

@@ -5,17 +5,21 @@ use std::{net::SocketAddr, path::PathBuf};
 pub struct ServerConfig {
     pub grpc_bind: SocketAddr,
     pub http_bind: SocketAddr,
+    pub allowed_origins: Vec<String>,
     pub database: PathBuf,
-    pub access_token: String,
     pub max_message_bytes: usize,
     pub subscriber_capacity: usize,
+    pub max_subscriber_buffer_bytes: usize,
+    pub max_total_subscriber_buffer_bytes: usize,
     pub max_connections: usize,
     pub max_messages_per_second: u32,
+    pub max_ingress_bytes_per_second: u64,
     pub max_messages_per_connection_per_second: u32,
+    pub max_bytes_per_connection_per_second: u64,
+    pub max_database_bytes: u64,
     pub retention_days: u64,
     pub max_history_envelopes: u64,
     pub max_history_bytes: u64,
-    pub require_subscriptions: bool,
 }
 
 impl ServerConfig {
@@ -27,32 +31,43 @@ impl ServerConfig {
             http_bind: env("FELRAX_HTTP_BIND", "0.0.0.0:8080")
                 .parse()
                 .context("invalid FELRAX_HTTP_BIND")?,
+            allowed_origins: std::env::var("FELRAX_ALLOWED_ORIGINS")
+                .unwrap_or_default()
+                .split(',')
+                .map(str::trim)
+                .filter(|origin| !origin.is_empty())
+                .map(str::to_owned)
+                .collect(),
             database: PathBuf::from(env("FELRAX_DATABASE", "felrax-server.sqlite3")),
-            access_token: std::env::var("FELRAX_ACCESS_TOKEN").unwrap_or_default(),
             max_message_bytes: parse("FELRAX_MAX_MESSAGE_BYTES", 4 * 1024 * 1024)?,
-            subscriber_capacity: parse("FELRAX_SUBSCRIBER_CAPACITY", 2048)?,
+            subscriber_capacity: parse("FELRAX_SUBSCRIBER_CAPACITY", 256)?,
+            max_subscriber_buffer_bytes: parse(
+                "FELRAX_MAX_SUBSCRIBER_BUFFER_BYTES",
+                8 * 1024 * 1024,
+            )?,
+            max_total_subscriber_buffer_bytes: parse(
+                "FELRAX_MAX_TOTAL_SUBSCRIBER_BUFFER_BYTES",
+                256 * 1024 * 1024,
+            )?,
             max_connections: parse("FELRAX_MAX_CONNECTIONS", 256)?,
             max_messages_per_second: parse("FELRAX_MAX_MESSAGES_PER_SECOND", 5_000)?,
+            max_ingress_bytes_per_second: parse(
+                "FELRAX_MAX_INGRESS_BYTES_PER_SECOND",
+                64 * 1024 * 1024,
+            )?,
             max_messages_per_connection_per_second: parse(
                 "FELRAX_MAX_MESSAGES_PER_CONNECTION_PER_SECOND",
                 100,
             )?,
+            max_bytes_per_connection_per_second: parse(
+                "FELRAX_MAX_BYTES_PER_CONNECTION_PER_SECOND",
+                16 * 1024 * 1024,
+            )?,
+            max_database_bytes: parse("FELRAX_MAX_DATABASE_BYTES", 4 * 1024 * 1024 * 1024)?,
             retention_days: parse("FELRAX_RETENTION_DAYS", 30)?,
             max_history_envelopes: parse("FELRAX_MAX_HISTORY_ENVELOPES", 1_000_000)?,
             max_history_bytes: parse("FELRAX_MAX_HISTORY_BYTES", 1_073_741_824)?,
-            require_subscriptions: parse_bool("FELRAX_REQUIRE_SUBSCRIPTIONS", false)?,
         })
-    }
-}
-
-fn parse_bool(key: &str, default: bool) -> Result<bool> {
-    match std::env::var(key) {
-        Ok(value) => match value.trim().to_ascii_lowercase().as_str() {
-            "1" | "true" | "yes" | "on" => Ok(true),
-            "0" | "false" | "no" | "off" => Ok(false),
-            _ => Err(anyhow::anyhow!("invalid {key}: expected true or false")),
-        },
-        Err(_) => Ok(default),
     }
 }
 

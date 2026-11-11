@@ -36,9 +36,18 @@ pub fn install(backend: WebRecordStoreBackend) {
 }
 
 pub async fn load(id: &str) -> Option<Vec<u8>> {
+    match load_checked(id).await {
+        Ok(value) => value,
+        Err(error) => {
+            log::error!("unable to read {id} from IndexedDB: {error}");
+            None
+        }
+    }
+}
+
+pub async fn load_checked(id: &str) -> Result<Option<Vec<u8>>, String> {
     let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {
-        log::error!("browser record-store backend is not installed");
-        return None;
+        return Err("browser record-store backend is not installed".to_owned());
     };
 
     if !(backend.encryption_available)() {
@@ -50,21 +59,17 @@ pub async fn load(id: &str) -> Option<Vec<u8>> {
     let value = match JsFuture::from((backend.load)(id)).await {
         Ok(value) => value,
         Err(error) => {
-            log::error!("unable to read {id} from IndexedDB: {error:?}");
-            return None;
+            return Err(format!("unable to read {id} from IndexedDB: {error:?}"));
         }
     };
 
     if value.is_null() || value.is_undefined() {
-        return None;
+        return Ok(None);
     }
 
     match value.dyn_into::<Uint8Array>() {
-        Ok(bytes) => Some(bytes.to_vec()),
-        Err(_) => {
-            log::error!("stored record {id} is not a byte array");
-            None
-        }
+        Ok(bytes) => Ok(Some(bytes.to_vec())),
+        Err(_) => Err(format!("stored record {id} is not a byte array")),
     }
 }
 

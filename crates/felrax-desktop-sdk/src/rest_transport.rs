@@ -4,6 +4,7 @@ use felrax_core::{
     felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{Envelope, ReplayCache, envelope::Body},
     network::monitor::NetworkIngressSource,
+    profile::ProfileHandle,
 };
 use parking_lot::Mutex;
 use prost::Message as _;
@@ -26,8 +27,7 @@ const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 2;
 pub struct RestTransport {
     server_url: String,
     client: reqwest::blocking::Client,
-    access_token: String,
-    subscription_token: String,
+    profile: Option<ProfileHandle>,
     active: AtomicBool,
     outbound_ids: Mutex<OutboundIds>,
     inbound_ids: Mutex<OutboundIds>,
@@ -131,8 +131,7 @@ impl RestTransport {
         Ok(Self {
             server_url,
             client,
-            access_token: String::new(),
-            subscription_token: String::new(),
+            profile: None,
             active: AtomicBool::new(false),
             outbound_ids: Mutex::new(OutboundIds::default()),
             inbound_ids: Mutex::new(OutboundIds::default()),
@@ -142,14 +141,30 @@ impl RestTransport {
         })
     }
 
-    pub fn with_subscription_token(mut self, token: impl Into<String>) -> Self {
-        self.subscription_token = token.into();
+    pub fn with_profile(mut self, profile: ProfileHandle) -> Self {
+        self.profile = Some(profile);
         self
     }
 
-    pub fn with_access_token(mut self, token: impl Into<String>) -> Self {
-        self.access_token = token.into();
-        self
+    fn add_group_filter_headers(
+        &self,
+        request: reqwest::blocking::RequestBuilder,
+    ) -> reqwest::blocking::RequestBuilder {
+        let Some(profile) = &self.profile else {
+            return request.header("x-felrax-groups", "");
+        };
+        let profile = profile.read();
+        let mut groups = profile
+            .groups
+            .active_receive_groups()
+            .into_iter()
+            .map(|group_id| format!("{group_id:032x}"))
+            .collect::<Vec<_>>();
+        groups.sort();
+        request.header("x-felrax-groups", groups.join(",")).header(
+            "x-felrax-device-key",
+            hex_id(&profile.identity.signing_public_key()),
+        )
     }
 
     fn receive_loop(self: Arc<Self>, session: DesktopTransportSession, generation: u64) {
@@ -176,7 +191,7 @@ impl RestTransport {
         session.report_replay_status(true, 0, 0);
         while self.is_current(generation) {
             let route = if history { "v1/envelopes" } else { "v1/live" };
-            let mut request = self
+            let request = self
                 .client
                 .get(format!("{}/{route}", self.server_url))
                 .query(&[
@@ -185,13 +200,8 @@ impl RestTransport {
                     ("maxBytes", (256 * 1024).to_string()),
                     ("waitMs", "25000".to_owned()),
                 ]);
-            if !self.subscription_token.is_empty() {
-                request = request.header("x-felrax-subscription", &self.subscription_token);
-            }
-            if !self.access_token.is_empty() {
-                request = request.header("authorization", format!("Bearer {}", self.access_token));
-            }
-            let response = request
+            let response = self
+                .add_group_filter_headers(request)
                 .send()
                 .and_then(reqwest::blocking::Response::error_for_status)
                 .and_then(reqwest::blocking::Response::json::<FetchPage>);
@@ -324,7 +334,7 @@ impl RestTransport {
         let mut retry_attempt = 0_u32;
         log::info!("REST route history backfill starting cursor={cursor}");
         while self.is_current(generation) {
-            let mut request = self
+            let request = self
                 .client
                 .get(format!("{}/v1/envelopes", self.server_url))
                 .query(&[
@@ -333,13 +343,8 @@ impl RestTransport {
                     ("maxBytes", (256 * 1024).to_string()),
                     ("waitMs", "0".to_owned()),
                 ]);
-            if !self.subscription_token.is_empty() {
-                request = request.header("x-felrax-subscription", &self.subscription_token);
-            }
-            if !self.access_token.is_empty() {
-                request = request.header("authorization", format!("Bearer {}", self.access_token));
-            }
-            let page = match request
+            let page = match self
+                .add_group_filter_headers(request)
                 .send()
                 .and_then(reqwest::blocking::Response::error_for_status)
                 .and_then(reqwest::blocking::Response::json::<FetchPage>)
@@ -503,18 +508,13 @@ impl DesktopTransport for RestTransport {
         let generation = self.generation.load(Ordering::SeqCst);
         let mut retry_attempt = 0_u32;
         while self.is_current(generation) {
-            let mut request = self
+            let request = self
                 .client
                 .post(format!("{}/v1/envelopes", self.server_url))
                 .header("content-type", "application/x-protobuf")
                 .body(bytes.to_vec());
-            if !self.subscription_token.is_empty() {
-                request = request.header("x-felrax-subscription", &self.subscription_token);
-            }
-            if !self.access_token.is_empty() {
-                request = request.header("authorization", format!("Bearer {}", self.access_token));
-            }
-            match request
+            match self
+                .add_group_filter_headers(request)
                 .send()
                 .and_then(reqwest::blocking::Response::error_for_status)
             {

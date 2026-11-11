@@ -2,7 +2,6 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct HostState {
-    pub(super) next_session_id: u64,
     pub(super) cursor: u64,
     pub(super) policies: HashMap<String, PluginPolicy>,
     pub(super) disabled: HashSet<String>,
