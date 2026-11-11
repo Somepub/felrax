@@ -20,7 +20,7 @@ tonic = { version = "0.14.9", features = ["transport", "tls-webpki-roots", "tls-
 tonic-prost = "0.14.9"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-tokio = { workspace = true, features = ["sync"], default-features = false }
+tokio = { version = "1.54.1", features = ["sync"], default-features = false }
 
 js-sys = "0.3.0"
 tonic = { version = "0.14.9", default-features = false, features = ["codegen"] }
