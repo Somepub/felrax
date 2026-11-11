@@ -3,7 +3,7 @@ mod replay;
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 pub use builder::EnvelopeBuilder;
-use rand::RngCore as _;
+use rand::RngExt as _;
 pub use replay::ReplayGuard;
 use thiserror::Error;
 
@@ -17,7 +17,7 @@ pub fn random_object_id() -> String {
 
 fn random_id_bytes() -> [u8; 8] {
     let mut id = [0; 8];
-    rand::rng().fill_bytes(&mut id);
+    rand::rng().fill(&mut id);
     id
 }
 

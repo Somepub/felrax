@@ -159,8 +159,6 @@ message UpdatePli {
 }
 
 message PliUpdate {
-  reserved 10;
-
   sint32 latitude_e7 = 1;
   sint32 longitude_e7 = 2;
   uint64 ts = 3;
@@ -174,8 +172,6 @@ message PliUpdate {
 }
 
 message Pli {
-  reserved 12;
-
   string uid = 1;
   string callsign = 2;
   Point pos = 3;
@@ -289,7 +285,3 @@ message Picture {
   google.protobuf.Timestamp ts = 8;
 }
 
-enum PictureFormat {
-  PICTURE_FORMAT_UNSPECIFIED = 0;
-  PICTURE_FORMAT_AVIF = 1;
-}

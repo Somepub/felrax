@@ -104,7 +104,10 @@ export async function startFelraxRuntime(options = {}) {
   let network = null;
   let transport = null;
   if (options.serverUrl) {
-    transport = createFelraxRestTransport(options.serverUrl, options.transport);
+    transport = createFelraxRestTransport(options.serverUrl, {
+      ...options.transport,
+      groupFilter: () => JSON.parse(options.wasm.getServerGroupFilter()),
+    });
     network = await options.wasm.startNetwork(transport);
     void transport.startLive(network);
   }

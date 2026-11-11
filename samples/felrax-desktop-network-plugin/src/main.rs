@@ -391,9 +391,7 @@ async fn main() -> Result<()> {
 
     let endpoint = std::env::var("FELRAX_SERVER_ENDPOINT")
         .unwrap_or_else(|_| "http://127.0.0.1:50051".to_owned());
-    let access_token = std::env::var("FELRAX_SERVER_ACCESS_TOKEN").unwrap_or_default();
-    let config = felrax_network_engine::transport::TransportConfig::new(endpoint)
-        .with_access_token(access_token);
+    let config = felrax_network_engine::transport::TransportConfig::new(endpoint);
     let network = NetworkRuntime::start_with_config(
         config,
         felrax_network_engine::transport::default_replay_cache_store(),

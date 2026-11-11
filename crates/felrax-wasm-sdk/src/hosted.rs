@@ -99,6 +99,11 @@ pub(crate) fn forward_feature(event: FeatureInput) -> Result<(), JsValue> {
             id: uid,
             expected_revision: None,
         },
+        FeatureInput::SendToTak { .. } => {
+            return Err(JsValue::from_str(
+                "TAK Server delivery requires the native runtime",
+            ));
+        }
         FeatureInput::MirrorUpsert { .. } | FeatureInput::MirrorRemove { .. } => return Ok(()),
     };
     forward_command(command)
@@ -468,7 +473,12 @@ fn apply_identity_and_groups(profile: &ProfileHandle, snapshot: &PluginUiSnapsho
     profile.groups.entries.clear();
     for snapshot in &snapshot.groups {
         if let Ok(id) = parse_group_id(&snapshot.group.id) {
-            let group = group_from_snapshot(id, &snapshot.group, snapshot.members.clone());
+            let group = group_from_snapshot(
+                id,
+                &snapshot.group,
+                snapshot.members.clone(),
+                snapshot.audit_log.clone(),
+            );
             profile.groups.entries.insert(group.name.clone(), group);
         }
     }
@@ -488,6 +498,13 @@ fn upsert_group(
         .find(|candidate| candidate.id == id)
         .map(|candidate| candidate.members.clone())
         .unwrap_or_default();
+    let prior_audit_log = profile
+        .groups
+        .entries
+        .values()
+        .find(|candidate| candidate.id == id)
+        .map(|candidate| candidate.audit_log.clone())
+        .unwrap_or_default();
     profile
         .groups
         .entries
@@ -500,6 +517,7 @@ fn upsert_group(
         } else {
             members
         },
+        prior_audit_log,
     );
     profile.groups.entries.insert(group.name.clone(), group);
     Ok(())
@@ -509,6 +527,7 @@ fn group_from_snapshot(
     id: GroupId,
     snapshot: &PluginGroup,
     members: Vec<felrax_core::group::GroupMember>,
+    audit_log: Vec<felrax_core::group::GroupAuditEntry>,
 ) -> Group {
     Group {
         id,
@@ -521,6 +540,7 @@ fn group_from_snapshot(
             .into_iter()
             .map(|member| (member.device_id.clone(), member))
             .collect::<BTreeMap<_, _>>(),
+        audit_log,
         receive: snapshot.receive,
         send: snapshot.send,
         enabled: snapshot.enabled,

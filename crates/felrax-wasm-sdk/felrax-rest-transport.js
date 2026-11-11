@@ -19,6 +19,14 @@ export function createFelraxRestTransport(serverUrl, options = {}) {
   let liveGeneration = 0;
   let liveTask = null;
 
+  function requestHeaders(extra = {}) {
+    const filter = options.groupFilter?.() ?? {};
+    const headers = { ...extra };
+    if (Array.isArray(filter.groups)) headers["x-felrax-groups"] = filter.groups.join(",");
+    if (typeof filter.deviceKey === "string") headers["x-felrax-device-key"] = filter.deviceKey;
+    return headers;
+  }
+
   async function fetchPage(request) {
     const response = await fetchImpl(`${baseUrl}/v1/envelopes?${query({
       afterCursor: request.afterCursor,
@@ -29,7 +37,7 @@ export function createFelraxRestTransport(serverUrl, options = {}) {
       excludeRetainedStateHistory: request.excludeRetainedStateHistory ?? !request.retainedStateOnly,
       retainedStateOnly: request.retainedStateOnly ?? false,
       maxBytes: options.maxBytes,
-    })}`, { signal: abort.signal });
+    })}`, { headers: requestHeaders(), signal: abort.signal });
     if (!response.ok) throw new Error(`Felrax history failed: HTTP ${response.status}`);
     const page = await response.json();
     if (liveCursor === null) liveCursor = page.highWatermark;
@@ -42,7 +50,7 @@ export function createFelraxRestTransport(serverUrl, options = {}) {
   async function send(bytes) {
     const response = await fetchImpl(`${baseUrl}/v1/envelopes`, {
       method: "POST",
-      headers: { "content-type": "application/x-protobuf" },
+      headers: requestHeaders({ "content-type": "application/x-protobuf" }),
       body: bytes,
       signal: abort.signal,
     });
@@ -56,7 +64,7 @@ export function createFelraxRestTransport(serverUrl, options = {}) {
         limit: 1,
         newestFirst: true,
         maxBytes: options.maxBytes,
-      })}`, { signal: abort.signal });
+      })}`, { headers: requestHeaders(), signal: abort.signal });
       if (!response.ok) throw new Error(`Felrax live bootstrap failed: HTTP ${response.status}`);
       const page = await response.json();
       liveCursor = page.highWatermark;
@@ -72,13 +80,14 @@ export function createFelraxRestTransport(serverUrl, options = {}) {
             limit: options.liveLimit ?? 1000,
             maxBytes: options.maxBytes,
             waitMs: options.waitMs ?? 25000,
-          })}`, { signal: abort.signal });
+          })}`, { headers: requestHeaders(), signal: abort.signal });
           if (!response.ok) throw new Error(`Felrax live receive failed: HTTP ${response.status}`);
           const page = await response.json();
           for (const item of page.items) {
             networkHandle.deliverEnvelope(decodeBase64(item.bytes));
             liveCursor = Math.max(liveCursor, item.cursor);
           }
+          if (!page.hasMore) liveCursor = Math.max(liveCursor, page.highWatermark);
         } catch (error) {
           if (abort.signal.aborted) break;
           networkHandle.setDisconnected(liveGeneration);

@@ -2,27 +2,34 @@ use aes_gcm::{
     Aes256Gcm, Nonce as AesNonce,
     aead::{Aead as AesAead, KeyInit as AesKeyInit, Payload as AesPayload},
 };
-use rand::RngCore;
+use rand::RngExt as _;
 use std::{fs, io::Write, path::PathBuf};
 use zeroize::Zeroizing;
 
 const SERVICE: &str = "felrax";
 const ACCOUNT: &str = "profile-protection-key-v1";
 const AAD: &[u8] = b"felrax.profile";
-const VERSION: u8 = 2;
+const VERSION: u8 = 1;
 const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
-const HEADER_LEN: usize = 1 + NONCE_LEN;
+const HEADER_LEN: usize = 1 + 1 + NONCE_LEN;
+
+#[derive(Clone, Copy)]
+enum KeySource {
+    Keyring = 0,
+    File = 1,
+}
 
 pub(super) fn protect(plaintext: &[u8]) -> Result<Vec<u8>, String> {
-    let key = load_or_create_key()?;
+    let (key, source) = load_or_create_key()?;
     let cipher = cipher(&key)?;
     let mut nonce = [0_u8; NONCE_LEN];
-    rand::rng().fill_bytes(&mut nonce);
+    rand::rng().fill(&mut nonce);
+    let nonce = AesNonce::from(nonce);
     let ciphertext = cipher
         .encrypt(
-            AesNonce::from_slice(&nonce),
+            &nonce,
             AesPayload {
                 msg: plaintext,
                 aad: AAD,
@@ -32,28 +39,30 @@ pub(super) fn protect(plaintext: &[u8]) -> Result<Vec<u8>, String> {
     let mut output = Vec::with_capacity(HEADER_LEN + ciphertext.len());
 
     output.push(VERSION);
+    output.push(source as u8);
     output.extend_from_slice(&nonce);
     output.extend_from_slice(&ciphertext);
     Ok(output)
 }
 
 pub(super) fn unprotect(protected: &[u8]) -> Result<Vec<u8>, String> {
-    let (version, nonce, ciphertext) = parse(protected)?;
-    let key = load_key()?;
-
+    let version = *protected
+        .first()
+        .ok_or_else(|| "Protected Linux profile is truncated".to_owned())?;
     if version != VERSION {
         return Err(format!("Unsupported Linux profile version {version}"));
     }
 
-    cipher(&key)?
-        .decrypt(
-            AesNonce::from_slice(nonce),
-            AesPayload {
-                msg: ciphertext,
-                aad: AAD,
-            },
-        )
-        .map_err(|_| "Unable to decrypt the Linux profile".to_owned())
+    if protected.len() < HEADER_LEN + TAG_LEN {
+        return Err("Protected Linux profile is truncated".to_owned());
+    }
+    let source = match protected[1] {
+        0 => KeySource::Keyring,
+        1 => KeySource::File,
+        _ => return Err("Protected Linux profile has an invalid key source".to_owned()),
+    };
+    let key = load_key(source)?;
+    decrypt(&key, &protected[2..HEADER_LEN], &protected[HEADER_LEN..])
 }
 
 fn entry() -> Result<keyring::Entry, String> {
@@ -61,26 +70,21 @@ fn entry() -> Result<keyring::Entry, String> {
         .map_err(|error| format!("Unable to open the Linux keyring: {error}"))
 }
 
-fn load_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
-    match keyring_load_key() {
-        Ok(key) => Ok(key),
-        Err(keyring_error) => match file_load_key() {
-            Ok(key) => Ok(key),
-            Err(file_error) => Err(format!(
-                "Unable to read the Linux profile key from the keyring ({keyring_error}) or from the fallback key file ({file_error})"
-            )),
-        },
+fn load_key(source: KeySource) -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
+    match source {
+        KeySource::Keyring => keyring_load_key(),
+        KeySource::File => file_load_key(),
     }
 }
 
-fn load_or_create_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
+fn load_or_create_key() -> Result<(Zeroizing<[u8; KEY_LEN]>, KeySource), String> {
     match keyring_load_or_create_key() {
-        Ok(key) => Ok(key),
+        Ok(key) => Ok((key, KeySource::Keyring)),
         Err(keyring_error) => {
             log::warn!(
                 "Linux keyring is unavailable ({keyring_error}); falling back to a local key file for profile protection"
             );
-            file_load_or_create_key()
+            file_load_or_create_key().map(|key| (key, KeySource::File))
         }
     }
 }
@@ -101,7 +105,7 @@ fn keyring_load_or_create_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
         Ok(secret) => parse_key(&Zeroizing::new(secret)),
         Err(keyring::Error::NoEntry) => {
             let mut key = Zeroizing::new([0_u8; KEY_LEN]);
-            rand::rng().fill_bytes(key.as_mut());
+            rand::rng().fill(key.as_mut());
             keyring_entry
                 .set_secret(key.as_ref())
                 .map_err(|error| format!("Unable to store the Linux profile key: {error}"))?;
@@ -129,12 +133,14 @@ fn file_load_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
 
 fn file_load_or_create_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
     let path = fallback_key_file()?;
-    if let Ok(secret) = fs::read(&path) {
-        return parse_key(&Zeroizing::new(secret));
+    match fs::read(&path) {
+        Ok(secret) => return parse_key(&Zeroizing::new(secret)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(format!("Unable to read {}: {error}", path.display())),
     }
 
     let mut key = Zeroizing::new([0_u8; KEY_LEN]);
-    rand::rng().fill_bytes(key.as_mut());
+    rand::rng().fill(key.as_mut());
 
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
@@ -148,8 +154,12 @@ fn file_load_or_create_key() -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
 
 #[cfg(unix)]
 fn write_key_file(path: &PathBuf, key: &[u8]) -> Result<(), String> {
-    use std::os::unix::fs::OpenOptionsExt;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
+    if let Some(parent) = path.parent() {
+        fs::set_permissions(parent, fs::Permissions::from_mode(0o700))
+            .map_err(|error| format!("Unable to protect {}: {error}", parent.display()))?;
+    }
     let mut file = fs::OpenOptions::new()
         .write(true)
         .create(true)
@@ -158,7 +168,11 @@ fn write_key_file(path: &PathBuf, key: &[u8]) -> Result<(), String> {
         .open(path)
         .map_err(|error| format!("Unable to create {}: {error}", path.display()))?;
     file.write_all(key)
-        .map_err(|error| format!("Unable to write {}: {error}", path.display()))
+        .map_err(|error| format!("Unable to write {}: {error}", path.display()))?;
+    file.sync_all()
+        .map_err(|error| format!("Unable to sync {}: {error}", path.display()))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+        .map_err(|error| format!("Unable to protect {}: {error}", path.display()))
 }
 
 fn parse_key(secret: &[u8]) -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
@@ -176,20 +190,29 @@ fn cipher(key: &[u8; KEY_LEN]) -> Result<Aes256Gcm, String> {
         .map_err(|_| "Unable to initialize the Linux profile cipher".to_owned())
 }
 
-fn parse(protected: &[u8]) -> Result<(u8, &[u8], &[u8]), String> {
-    if protected.len() < HEADER_LEN + TAG_LEN {
-        return Err("Protected Linux profile is truncated".to_owned());
-    }
-    if protected[0] != VERSION {
-        return Err(format!(
-            "Unsupported Linux profile version {}",
-            protected[0]
-        ));
-    }
+fn decrypt(key: &[u8; KEY_LEN], nonce: &[u8], ciphertext: &[u8]) -> Result<Vec<u8>, String> {
+    let nonce =
+        AesNonce::try_from(nonce).map_err(|_| "Unable to decrypt the Linux profile".to_owned())?;
+    cipher(key)?
+        .decrypt(
+            &nonce,
+            AesPayload {
+                msg: ciphertext,
+                aad: AAD,
+            },
+        )
+        .map_err(|_| "Unable to decrypt the Linux profile".to_owned())
+}
 
-    Ok((
-        protected[0],
-        &protected[1..HEADER_LEN],
-        &protected[HEADER_LEN..],
-    ))
+#[cfg(test)]
+mod tests {
+    use super::unprotect;
+
+    #[test]
+    fn rejects_non_v1_profile_envelopes() {
+        assert_eq!(
+            unprotect(&[2]),
+            Err("Unsupported Linux profile version 2".to_owned())
+        );
+    }
 }

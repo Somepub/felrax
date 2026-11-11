@@ -2,11 +2,11 @@
 name = "felrax-desktop"
 version.workspace = true
 edition.workspace = true
+license-file.workspace = true
 
 [features]
 default = []
 transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
-dev-group = ["felrax-core/dev-group", "felrax-egui/dev-group"]
 milgraphics = ["felrax-core/milgraphics", "felrax-egui/milgraphics"]
 hotreload = [
     "dep:dioxus-devtools",
@@ -24,10 +24,10 @@ galileo-egui = { workspace = true }
 eframe = { workspace = true }
 
 image = "0.25.10"
-subsecond = { version = "0.8.0-alpha.0", optional = true }
-dioxus-devtools = { version = "0.8.0-alpha.0", optional = true }
+subsecond = { version = "0.8.0-alpha.3", optional = true }
+dioxus-devtools = { version = "0.8.0-alpha.3", optional = true }
 log = { workspace = true }
 env_logger = { workspace = true }
-ctrlc = "3.4"
+ctrlc = "3.5"
 parking_lot = { workspace = true }
 web-time = { workspace = true }

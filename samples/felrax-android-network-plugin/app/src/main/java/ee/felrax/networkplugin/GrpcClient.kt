@@ -4,7 +4,6 @@ import felrax_message.FelraxMessage
 
 class GrpcClient(
     endpoint: String,
-    accessToken: String,
     cachePath: String,
     listener: (FelraxMessage.Envelope, NetworkIngressSource) -> Unit,
     onStreamConnected: (Long) -> Unit = {},
@@ -12,7 +11,6 @@ class GrpcClient(
 ) {
     private val engine = NativeNetworkEngine(
         endpoint,
-        accessToken,
         cachePath,
         object : NativeNetworkEngine.Listener {
             override fun onInbound(

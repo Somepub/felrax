@@ -79,7 +79,7 @@ the GPG secrets are not configured; every version tag requires Linux signing.
 Beta and RC tags create GitHub prereleases. Product builds do not run on
 ordinary branch pushes.
 
-Use `0.1.0-beta13` tags from a commit on a `beta/*` branch and `0.1.0-rc1`
+Use `0.1.0-beta1` tags from a commit on a `beta/*` branch and `0.1.0-rc1`
 tags from a commit on an `rc/*` branch. Stable tags such as `0.1.0` must point
 to `main`. The tag must match `workspace.package.version` in `Cargo.toml`.
 Pull requests continue to run the lightweight network crate checks.

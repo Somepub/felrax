@@ -207,10 +207,6 @@ pub struct FelraxServer {
     pub name: String,
     pub endpoint: String,
     #[serde(default)]
-    pub access_token: String,
-    #[serde(default)]
-    pub subscription_token: String,
-    #[serde(default)]
     pub enabled: bool,
 }
 
@@ -221,8 +217,6 @@ impl std::fmt::Debug for FelraxServer {
             .field("id", &self.id)
             .field("name", &self.name)
             .field("endpoint", &self.endpoint)
-            .field("access_token", &"<redacted>")
-            .field("subscription_token", &"<redacted>")
             .field("enabled", &self.enabled)
             .finish()
     }
@@ -237,8 +231,6 @@ impl FelraxServer {
             id: Self::PUBLIC_ID.to_owned(),
             name: "Public Felrax Server".to_owned(),
             endpoint: Self::PUBLIC_ENDPOINT.to_owned(),
-            access_token: String::new(),
-            subscription_token: String::new(),
             enabled: false,
         }
     }

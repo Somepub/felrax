@@ -17,7 +17,7 @@ env:
 
 jobs:
   rust:
-    name: Rust network crate checks
+    name: Felrax Rust checks
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -46,7 +46,29 @@ jobs:
       - name: Install Rust 1.96
         run: |
           rustup toolchain install 1.96.0 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.96.0
           rustup default 1.96.0
 
-      - name: Test network crates
-        run: cargo test --locked --package felrax-network-engine --package felrax-network-plugin
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+
+      - name: Test application and server crates
+        run: >-
+          cargo test --locked
+          --package felrax-core
+          --package felrax-egui
+          --package felrax-server
+          --package felrax-network-engine
+          --package felrax-network-plugin
+
+      - name: Strictly lint server and network transport
+        run: >-
+          cargo clippy --locked --no-deps --all-targets
+          --package felrax-server
+          --package felrax-network-engine
+          -- -D warnings
+
+      - name: Audit Rust dependencies
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit

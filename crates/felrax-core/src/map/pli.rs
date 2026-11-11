@@ -80,8 +80,7 @@ impl PliSymbolAppearance {
         } else {
             style
         };
-        let phosphor_icon =
-            vehicle_icon_without_heading(&phosphor_icon).unwrap_or(phosphor_icon);
+        let phosphor_icon = vehicle_icon_without_heading(&phosphor_icon).unwrap_or(phosphor_icon);
         Self {
             style,
             milsymbol_sidc: milsymbol_sidc.unwrap_or_default(),
@@ -377,5 +376,4 @@ mod tests {
         assert_eq!(expired.removed, vec!["peer".to_owned()]);
         assert!(state.get("peer").is_none());
     }
-
 }

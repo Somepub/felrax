@@ -1,11 +1,11 @@
-use cbc::cipher::{BlockDecryptMut, KeyIvInit, block_padding::Pkcs7};
+use cbc::cipher::{BlockCipherDecrypt, BlockModeDecrypt, KeyInit, KeyIvInit, block_padding::Pkcs7};
 use cms::content_info::ContentInfo;
 use cms::encrypted_data::EncryptedData;
 use der::asn1::{ContextSpecific, ObjectIdentifier, OctetString};
 use der::{Decode, Encode, Reader, SliceReader};
-use hmac::digest::core_api::BlockSizeUser;
-use hmac::digest::{Digest, FixedOutputReset};
-use hmac::{Mac, SimpleHmac};
+use hmac_legacy::digest::core_api::BlockSizeUser;
+use hmac_legacy::digest::{Digest, FixedOutputReset};
+use hmac_legacy::{Mac, SimpleHmac};
 use pkcs12::cert_type::CertBag;
 use pkcs12::kdf::{Pkcs12KeyType, derive_key_utf8};
 use pkcs12::mac_data::MacData;
@@ -218,10 +218,10 @@ impl P12 {
 
     fn verify_mac(mac_data: &MacData, password: &str, data: &[u8]) -> Result<(), P12Error> {
         match mac_data.mac.algorithm.oid {
-            SHA1 => Self::check_mac::<sha1::Sha1>(mac_data, password, data),
-            SHA256 => Self::check_mac::<sha2::Sha256>(mac_data, password, data),
-            SHA384 => Self::check_mac::<sha2::Sha384>(mac_data, password, data),
-            SHA512 => Self::check_mac::<sha2::Sha512>(mac_data, password, data),
+            SHA1 => Self::check_mac::<sha1_legacy::Sha1>(mac_data, password, data),
+            SHA256 => Self::check_mac::<sha2_legacy::Sha256>(mac_data, password, data),
+            SHA384 => Self::check_mac::<sha2_legacy::Sha384>(mac_data, password, data),
+            SHA512 => Self::check_mac::<sha2_legacy::Sha512>(mac_data, password, data),
             other => Err(P12Error::Malformed(format!(
                 "unsupported MAC algorithm {}",
                 other
@@ -260,7 +260,8 @@ impl P12 {
 
         match algorithm.oid {
             PBES2 => {
-                let parameters = pkcs5::pbes2::Parameters::from_der(&parameters)?;
+                let parameters = <pkcs5::pbes2::Parameters as der08::Decode>::from_der(&parameters)
+                    .map_err(|error| P12Error::Malformed(error.to_string()))?;
                 parameters
                     .decrypt(password.as_bytes(), data)
                     .map_err(|_| P12Error::Password)
@@ -288,7 +289,7 @@ impl P12 {
         key_len: usize,
     ) -> Result<Vec<u8>, P12Error>
     where
-        C: cbc::cipher::BlockCipher + cbc::cipher::BlockDecrypt + cbc::cipher::KeyInit,
+        C: BlockCipherDecrypt + KeyInit,
     {
         let mut reader = SliceReader::new(parameters)?;
         let (salt, iterations) = reader.sequence(|reader| {
@@ -297,14 +298,14 @@ impl P12 {
             Ok((salt, iterations))
         })?;
 
-        let key = derive_key_utf8::<sha1::Sha1>(
+        let key = derive_key_utf8::<sha1_legacy::Sha1>(
             password,
             salt.as_bytes(),
             Pkcs12KeyType::EncryptionKey,
             iterations,
             key_len,
         )?;
-        let iv = derive_key_utf8::<sha1::Sha1>(
+        let iv = derive_key_utf8::<sha1_legacy::Sha1>(
             password,
             salt.as_bytes(),
             Pkcs12KeyType::Iv,
@@ -315,7 +316,7 @@ impl P12 {
         let cipher = cbc::Decryptor::<C>::new_from_slices(&key, &iv)
             .map_err(|err| P12Error::Malformed(err.to_string()))?;
         cipher
-            .decrypt_padded_vec_mut::<Pkcs7>(data)
+            .decrypt_padded_vec::<Pkcs7>(data)
             .map_err(|_| P12Error::Password)
     }
 }

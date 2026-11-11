@@ -2,6 +2,7 @@
 name = "felrax-wasm-sdk"
 version.workspace = true
 edition.workspace = true
+license-file.workspace = true
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -24,7 +25,7 @@ felrax-network-plugin = { path = "../felrax-network-plugin", version = "0.1.0-rc
 log = { workspace = true }
 prost = { workspace = true }
 
-wasm-bindgen = "0.2.114"
+wasm-bindgen = "0.2.130"
 web-sys = { version = "0.3", features = [
     "Window",
     "Document",
@@ -48,9 +49,9 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 serde-wasm-bindgen = "0.6"
 console_error_panic_hook = "0.1"
-console_log = "1.0"
-getrandom = { version = "0.2", features = ["js"] }
+console_log = "1.1"
+getrandom = { version = "0.4.3", features = ["wasm_js"] }
 web-time = { workspace = true }
-base64 = "0.22"
-gloo-timers = { version = "0.3", features = ["futures"] }
+base64 = "0.23"
+gloo-timers = { version = "0.4", features = ["futures"] }
 crossbeam-channel = "0.5"

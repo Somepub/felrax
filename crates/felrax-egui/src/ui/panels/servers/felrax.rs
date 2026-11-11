@@ -2,7 +2,7 @@ use crate::ui::panels::plugins::{PluginsPanel, plugin_section_label};
 use crate::ui::{
     components::{
         ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentIcons,
-        ComponentInputs, InputWidth, TextInputSpec, UiIcon, UiTheme, tokens::*,
+        ComponentInputs, TextInputSpec, UiIcon, UiTheme, tokens::*,
     },
     toast::{Toast, Toasts},
 };
@@ -80,16 +80,6 @@ impl PluginsPanel {
                     &mut self.felrax_server_endpoint,
                 );
                 ui.add_space(S10);
-                field_label(ui, theme, "Access token");
-                ComponentInputs::password_input(
-                    ui,
-                    input_theme,
-                    "felrax_server_token",
-                    &mut self.felrax_server_token,
-                    InputWidth::Fill,
-                    "Optional bearer token",
-                );
-                ui.add_space(S10);
                 let valid = !self.felrax_server_name.trim().is_empty()
                     && valid_endpoint(&self.felrax_server_endpoint);
                 if full_width_button(
@@ -106,15 +96,11 @@ impl PluginsPanel {
                             id: uuid::Uuid::new_v4().to_string(),
                             name: self.felrax_server_name.trim().to_owned(),
                             endpoint: self.felrax_server_endpoint.trim().to_owned(),
-                            access_token: self.felrax_server_token.clone(),
-                            subscription_token: self.felrax_server_subscription_token.clone(),
                             enabled: true,
                         });
                     });
                     self.felrax_server_name.clear();
                     self.felrax_server_endpoint.clear();
-                    self.felrax_server_token.clear();
-                    self.felrax_server_subscription_token.clear();
                     toasts.add(Toast::success("Felrax server added"));
                 }
             });
@@ -125,10 +111,6 @@ impl PluginsPanel {
         self.edit_felrax_server_name.clone_from(&server.name);
         self.edit_felrax_server_endpoint
             .clone_from(&server.endpoint);
-        self.edit_felrax_server_token
-            .clone_from(&server.access_token);
-        self.edit_felrax_server_subscription_token
-            .clone_from(&server.subscription_token);
     }
 
     fn show_felrax_server_editor(
@@ -167,16 +149,6 @@ impl PluginsPanel {
                     &mut self.edit_felrax_server_endpoint,
                 );
                 ui.add_space(S10);
-                field_label(ui, theme, "Access token");
-                ComponentInputs::password_input(
-                    ui,
-                    input_theme,
-                    "felrax_edit_server_token",
-                    &mut self.edit_felrax_server_token,
-                    InputWidth::Fill,
-                    "Optional bearer token",
-                );
-                ui.add_space(S10);
                 ui.horizontal(|ui| {
                     let valid = !self.edit_felrax_server_name.trim().is_empty()
                         && valid_endpoint(&self.edit_felrax_server_endpoint);
@@ -192,13 +164,9 @@ impl PluginsPanel {
                     ) {
                         let name = self.edit_felrax_server_name.trim().to_owned();
                         let endpoint = self.edit_felrax_server_endpoint.trim().to_owned();
-                        let token = self.edit_felrax_server_token.clone();
-                        let subscription_token = self.edit_felrax_server_subscription_token.clone();
                         update_server(&context.profile_store, &server.id, |entry| {
                             entry.name = name;
                             entry.endpoint = endpoint;
-                            entry.access_token = token;
-                            entry.subscription_token = subscription_token;
                         });
                         self.editing_felrax_server_id = None;
                         toasts.add(Toast::success("Felrax server updated"));
