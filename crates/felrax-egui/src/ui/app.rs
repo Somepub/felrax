@@ -61,6 +61,7 @@ pub struct FelraxUi {
     pub(super) profile_store: ProfileStoreHandle,
     pub(super) last_saved_camera: Option<MapCamera>,
     pub(super) pending_camera_restore: Option<MapCamera>,
+    pub(super) pending_initial_location: Option<Instant>,
     pub(super) last_camera_save_at: Instant,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) camera_save_tx: std::sync::mpsc::Sender<MapCamera>,
@@ -249,7 +250,7 @@ impl FelraxUi {
                 map_widget_duration = map_started_at.elapsed();
                 map_widget_ms = map_widget_duration.as_millis();
                 let overlays_started_at = Instant::now();
-                self.restore_saved_camera();
+                self.restore_saved_camera(ui.ctx());
                 if show_map_grid {
                     self.paint_map_grid(ui);
                 }

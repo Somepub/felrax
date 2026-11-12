@@ -251,6 +251,7 @@ impl FelraxUi {
             .read()
             .map_camera
             .filter(|camera| camera.is_valid());
+        let pending_initial_location = saved_camera.is_none().then(Instant::now);
 
         {
             let state = map_state_handle.read();
@@ -363,6 +364,7 @@ impl FelraxUi {
             profile_store,
             last_saved_camera: saved_camera,
             pending_camera_restore: saved_camera,
+            pending_initial_location,
             last_camera_save_at: Instant::now(),
             last_map_dpi,
             last_ui_perf_log_at: Instant::now(),
