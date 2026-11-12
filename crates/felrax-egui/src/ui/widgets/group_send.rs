@@ -118,6 +118,25 @@ impl GroupSendWidget {
         };
         let object_label = feature_label(feature);
         let uid = feature.uid.clone();
+
+        let default_group = if groups.len() == 1 {
+            groups.first()
+        } else {
+            groups.iter().find(|group| group.enabled && group.auto_send)
+        };
+        if tak_destinations.is_empty()
+            && let Some(group) = default_group
+            && group_disabled_reason(group, sent_groups.contains(&group.id)).is_none()
+        {
+            dispatcher.dispatch_feature(FeatureInput::Share {
+                uid,
+                groups: vec![group.id],
+                publication: None,
+            });
+            self.close();
+            return;
+        }
+
         let mut close = false;
         let mut send: Option<(Vec<GroupId>, Vec<TakDeliveryDestination>)> = None;
         let mut open_groups = false;

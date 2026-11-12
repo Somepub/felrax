@@ -17,6 +17,11 @@ use std::{path::Path, sync::LazyLock, time::Duration};
 use tokio::sync::Semaphore;
 
 static DOWNLOADS: LazyLock<Semaphore> = LazyLock::new(|| Semaphore::new(8));
+const FELRAX_MAP_USER_AGENT: &str = concat!(
+    "Felrax/",
+    env!("CARGO_PKG_VERSION"),
+    " (+https://felrax.app; info@felrax.app)"
+);
 
 pub(super) struct HttpTileLoader {
     tile: BaseTile,
@@ -31,16 +36,9 @@ impl HttpTileLoader {
         cache_dir: Option<&Path>,
         limit: TileCacheLimit,
     ) -> Result<Self, GalileoError> {
-        let client = reqwest::Client::builder()
-            .user_agent(concat!(
-                "Felrax/",
-                env!("CARGO_PKG_VERSION"),
-                " (+https://felrax.app; info@felrax.app)"
-            ))
+        let client = galileo::platform::native::http_client_builder(FELRAX_MAP_USER_AGENT)?
             .https_only(true)
             .redirect(reqwest::redirect::Policy::limited(3))
-            .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(20))
             .build()
             .map_err(|error| GalileoError::Configuration(error.to_string()))?;
         let cache = cache_dir
@@ -60,12 +58,7 @@ impl HttpTileLoader {
         limit: TileCacheLimit,
     ) -> Result<Self, GalileoError> {
         let mut loader = Self::new(BaseTile::Custom(source.id), None, limit)?;
-        loader.client = reqwest::Client::builder()
-            .user_agent(concat!(
-                "Felrax/",
-                env!("CARGO_PKG_VERSION"),
-                " (+https://felrax.app; info@felrax.app)"
-            ))
+        loader.client = galileo::platform::native::http_client_builder(FELRAX_MAP_USER_AGENT)?
             .redirect(reqwest::redirect::Policy::custom(|attempt| {
                 if attempt.previous().len() >= 3
                     || !matches!(attempt.url().scheme(), "http" | "https")
@@ -75,8 +68,6 @@ impl HttpTileLoader {
                     attempt.follow()
                 }
             }))
-            .connect_timeout(Duration::from_secs(8))
-            .timeout(Duration::from_secs(20))
             .build()
             .map_err(|e| GalileoError::Configuration(e.to_string()))?;
         loader.cache = cache_dir
@@ -190,9 +181,17 @@ impl HttpTileLoader {
             .get(url)
             .send()
             .await
-            .map_err(|e| e.without_url())?
+            .map_err(|error| {
+                let error = error.without_url();
+                log::warn!("Map tile request failed: {error}");
+                error
+            })?
             .error_for_status()
-            .map_err(|e| e.without_url())?;
+            .map_err(|error| {
+                let error = error.without_url();
+                log::warn!("Map tile server returned an error: {error}");
+                error
+            })?;
         if response
             .content_length()
             .is_some_and(|length| length > MAX_TILE_PAYLOAD_BYTES as u64)
@@ -202,11 +201,11 @@ impl HttpTileLoader {
             ));
         }
         let mut bytes = BytesMut::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|error| error.without_url())?
-        {
+        while let Some(chunk) = response.chunk().await.map_err(|error| {
+            let error = error.without_url();
+            log::warn!("Map tile response read failed: {error}");
+            error
+        })? {
             if bytes.len().saturating_add(chunk.len()) > MAX_TILE_PAYLOAD_BYTES {
                 return Err(GalileoError::Generic(
                     "tile response exceeds size limit".into(),

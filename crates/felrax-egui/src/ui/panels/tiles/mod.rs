@@ -48,6 +48,18 @@ struct OnlineTile<'a> {
 
 const ONLINE_TILES: &[OnlineTile] = &[
     OnlineTile {
+        tile: BaseTile::Osm,
+        label: "OSM",
+        description: "OpenStreetMap street map",
+        attribution: "© OpenStreetMap contributors",
+    },
+    OnlineTile {
+        tile: BaseTile::OpenFreeMap,
+        label: "OpenFreeMap",
+        description: "Worldwide vector street map",
+        attribution: "© OpenMapTiles / OpenStreetMap",
+    },
+    OnlineTile {
         tile: BaseTile::NasaGibsTrueColor,
         label: "NASA Satellite",
         description: "Global overview imagery; 250 m source data",
@@ -58,18 +70,6 @@ const ONLINE_TILES: &[OnlineTile] = &[
         label: "NASA Hybrid",
         description: "Overview imagery with roads and place names",
         attribution: "NASA GIBS / OpenMapTiles / OpenStreetMap",
-    },
-    OnlineTile {
-        tile: BaseTile::OpenFreeMap,
-        label: "OpenFreeMap",
-        description: "Worldwide vector street map",
-        attribution: "© OpenMapTiles / OpenStreetMap",
-    },
-    OnlineTile {
-        tile: BaseTile::Osm,
-        label: "OSM",
-        description: "OpenStreetMap street map",
-        attribution: "© OpenStreetMap contributors",
     },
 ];
 

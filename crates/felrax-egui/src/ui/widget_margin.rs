@@ -75,7 +75,7 @@ const DESKTOP_LOADING: MapWidgetMargins = MapWidgetMargins {
     top: 78.0,
     right: 0.0,
     bottom: 0.0,
-    left: 42.0,
+    left: 65.0,
     portrait_panel_gap: 0.0,
     landscape_panel_gap: 0.0,
 };
@@ -164,7 +164,7 @@ const ANDROID_PORTRAIT_LOADING: MapWidgetMargins = MapWidgetMargins {
     top: 66.0,
     right: 0.0,
     bottom: 0.0,
-    left: 46.0,
+    left: 65.0,
     portrait_panel_gap: 0.0,
     landscape_panel_gap: 0.0,
 };
@@ -173,7 +173,7 @@ const ANDROID_LANDSCAPE_LOADING: MapWidgetMargins = MapWidgetMargins {
     top: 66.0,
     right: 0.0,
     bottom: 0.0,
-    left: 40.0,
+    left: 65.0,
     portrait_panel_gap: 0.0,
     landscape_panel_gap: 0.0,
 };

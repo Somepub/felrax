@@ -28,7 +28,13 @@ impl PluginsPanel {
                     self.show_felrax_server_editor(ui, theme, &server, toasts);
                 } else {
                     let diagnostics = context.network.server_replay_diagnostics(&server.id);
-                    match server_card(ui, theme, &server, diagnostics) {
+                    let connection = server.enabled.then(|| {
+                        context
+                            .network
+                            .server_connection(&server.id)
+                            .unwrap_or(felrax_core::network::bus::ServerConnectionState::Connecting)
+                    });
+                    match server_card(ui, theme, &server, connection, diagnostics) {
                         ServerAction::Toggle => {
                             update_server(&context.profile_store, &server.id, |entry| {
                                 entry.enabled = !entry.enabled;
@@ -200,23 +206,31 @@ fn server_card(
     ui: &mut Ui,
     theme: UiTheme,
     server: &FelraxServer,
+    connection: Option<felrax_core::network::bus::ServerConnectionState>,
     diagnostics: Option<felrax_core::network::bus::ServerReplayDiagnostics>,
 ) -> ServerAction {
     let mut action = ServerAction::None;
+    let (connection_label, connection_color) = match connection {
+        None => ("Disabled", theme.text_muted),
+        Some(felrax_core::network::bus::ServerConnectionState::Connecting) => {
+            ("Connecting…", theme.primary)
+        }
+        Some(felrax_core::network::bus::ServerConnectionState::Connected) => {
+            ("Connected", theme.accent_green)
+        }
+        Some(felrax_core::network::bus::ServerConnectionState::Reconnecting) => {
+            ("Disconnected · retrying", theme.danger)
+        }
+        Some(felrax_core::network::bus::ServerConnectionState::Disconnected) => {
+            ("Disconnected", theme.danger)
+        }
+    };
     let stroke = Stroke::new(
         SW,
-        if server.enabled {
-            theme.accent_green.gamma_multiply(0.65)
-        } else {
-            theme.border
-        },
+        connection_color.gamma_multiply(if connection.is_some() { 0.65 } else { 0.35 }),
     );
     Frame::new()
-        .fill(if server.enabled {
-            theme.accent_green.gamma_multiply(0.10)
-        } else {
-            theme.card
-        })
+        .fill(connection_color.gamma_multiply(if connection.is_some() { 0.10 } else { 0.0 }))
         .stroke(stroke)
         .corner_radius(R8)
         .inner_margin(Margin::same(12))
@@ -228,11 +242,7 @@ fn server_card(
                     ui,
                     icon_rect.center(),
                     UiIcon::NetworkWeb,
-                    if server.enabled {
-                        theme.accent_green
-                    } else {
-                        theme.text_muted
-                    },
+                    connection_color,
                     SECTION_ICON,
                 );
                 ui.vertical(|ui| {
@@ -247,6 +257,11 @@ fn server_card(
                             .size(F10)
                             .color(theme.text_muted)
                             .monospace(),
+                    );
+                    ui.label(
+                        RichText::new(connection_label)
+                            .size(F10)
+                            .color(connection_color),
                     );
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {

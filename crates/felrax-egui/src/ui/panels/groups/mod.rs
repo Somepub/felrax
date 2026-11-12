@@ -8,8 +8,8 @@ mod members;
 use crate::ui::{
     components::{
         BulkAction, ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentDisplay,
-        ComponentIcons, ComponentInputs, ComponentLayout, ComponentPanelControls,
-        EmptyStateContent, PanelControlItem, PanelShell, TextInputSpec, UiIcon, UiTheme,
+        ComponentIcons, ComponentInputs, ComponentLayout, ComponentPanelControls, PanelControlItem,
+        PanelShell, TextInputSpec, UiIcon, UiTheme,
     },
     state::UiStateHandle,
     toast::{Toast, Toasts},
@@ -222,14 +222,7 @@ impl GroupsPanel {
                         self.delete_mode = false;
                         self.selected_for_delete.clear();
                     }
-                    self.show_body(
-                        ui,
-                        theme,
-                        toasts,
-                        runtime,
-                        tak_virtual_group_count,
-                        tak_group_lookups_pending,
-                    );
+                    self.show_body(ui, theme, toasts, runtime);
                 },
             );
 
@@ -238,15 +231,7 @@ impl GroupsPanel {
         }
     }
 
-    fn show_body(
-        &mut self,
-        ui: &mut Ui,
-        theme: UiTheme,
-        toasts: &mut Toasts,
-        runtime: &UiRuntime,
-        tak_virtual_group_count: usize,
-        tak_group_lookups_pending: usize,
-    ) {
+    fn show_body(&mut self, ui: &mut Ui, theme: UiTheme, toasts: &mut Toasts, runtime: &UiRuntime) {
         let mut changed = false;
 
         let profile_handle = self.profile_store.profile();
