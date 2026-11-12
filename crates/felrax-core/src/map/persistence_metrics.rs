@@ -1,3 +1,5 @@
+//! Persistence diagnostics for the map model.
+
 use std::sync::atomic::{AtomicU64, AtomicUsize};
 
 #[derive(Default)]

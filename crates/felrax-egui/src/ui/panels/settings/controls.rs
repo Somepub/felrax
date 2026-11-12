@@ -1,3 +1,5 @@
+//! Shared controls used by application settings panels.
+
 use super::*;
 
 pub(super) fn collapsible_card(

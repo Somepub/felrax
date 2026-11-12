@@ -1,3 +1,5 @@
+//! Radial menu interaction for reusable UI widgets.
+
 use crate::ui::components::{ComponentIcons, UiIcon, UiTheme, tokens::*};
 use eframe::egui::{
     Align2, Area, Color32, FontId, Id, Key, Order, Pos2, Rect, Response, Sense, Shape, Stroke, Ui,

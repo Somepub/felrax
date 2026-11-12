@@ -1,3 +1,5 @@
+//! Milgraphic handling for map handler.
+
 use crate::{
     dispatcher::DispatcherHandle,
     envelope::random_object_id,

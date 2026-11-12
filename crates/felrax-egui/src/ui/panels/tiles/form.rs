@@ -1,3 +1,5 @@
+//! Tile source form handling for map tile application panels.
+
 use super::*;
 
 pub(super) fn add_local_form(

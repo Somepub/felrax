@@ -1,3 +1,5 @@
+//! Location settings panel for Codex application panels.
+
 use super::*;
 
 impl CodexPanel {

@@ -1,3 +1,5 @@
+//! REST transport adapter for the desktop runtime.
+
 use crate::{DesktopTransport, DesktopTransportSession};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use felrax_core::{
@@ -24,6 +26,7 @@ const OUTBOUND_ID_CAPACITY: usize = 4_096;
 const INBOUND_ID_CAPACITY: usize = 16_384;
 const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 2;
 
+/// Built-in HTTP transport for a Felrax REST server.
 pub struct RestTransport {
     server_url: String,
     client: reqwest::blocking::Client,
@@ -104,10 +107,12 @@ struct RouteHistoryCheckpoint {
 }
 
 impl RestTransport {
+    /// Create a REST transport for `server_url` without a persistent replay cache.
     pub fn new(server_url: impl Into<String>) -> Result<Self, String> {
         Self::build(server_url.into(), None)
     }
 
+    /// Create a REST transport and persist replay state at `replay_cache_path`.
     pub fn with_replay_cache(
         server_url: impl Into<String>,
         replay_cache_path: impl Into<PathBuf>,
@@ -141,6 +146,7 @@ impl RestTransport {
         })
     }
 
+    /// Attach the runtime profile so requests include its active group filter.
     pub fn with_profile(mut self, profile: ProfileHandle) -> Self {
         self.profile = Some(profile);
         self

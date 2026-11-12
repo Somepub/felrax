@@ -1,3 +1,5 @@
+//! TAK group configuration and conversion.
+
 use crate::profile::{
     TakServer, TakServerContact, TakServerGroup, TakServerMission, TakServerMissionContent,
 };

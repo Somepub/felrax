@@ -1,3 +1,5 @@
+//! Group chat panel.
+
 use crate::ui::components::tokens::*;
 use crate::ui::components::{
     ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, UiIcon, UiTheme,

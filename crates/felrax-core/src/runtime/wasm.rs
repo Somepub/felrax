@@ -1,3 +1,5 @@
+//! WebAssembly runtime integration.
+
 use super::{RuntimeCommand, RuntimeHandle, RuntimeShared, RuntimeSnapshot};
 use crate::{platform::PlatformRuntime, runtime::common::process_runtime_once};
 use galileo::SharedMap;

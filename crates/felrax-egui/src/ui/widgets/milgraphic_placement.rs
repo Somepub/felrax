@@ -1,3 +1,5 @@
+//! Military graphic placement for reusable UI widgets.
+
 use crate::ui::{
     components::{ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, UiIcon, UiTheme},
     widget_margin::MapWidget,

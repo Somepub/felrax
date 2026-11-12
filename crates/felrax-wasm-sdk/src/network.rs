@@ -1,3 +1,5 @@
+//! Network event handling for the WebAssembly SDK.
+
 use crate::hosted;
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use felrax_core::{

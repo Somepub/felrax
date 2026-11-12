@@ -1,3 +1,5 @@
+//! Map state, interaction, persistence, and rendering.
+
 mod tiles;
 
 pub use tiles::{

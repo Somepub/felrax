@@ -1,3 +1,5 @@
+//! Platform services used by the Felrax runtime.
+
 pub mod gps;
 pub mod gpu;
 pub mod ipc;

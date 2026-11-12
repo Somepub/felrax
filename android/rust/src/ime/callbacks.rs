@@ -1,3 +1,5 @@
+//! Native callbacks for Android IME.
+
 use super::connection::{AndroidImeConnectionHandler, AndroidImeConnectionRegistry};
 use super::editable::AndroidImeEditableState;
 use super::manager::with_ime;

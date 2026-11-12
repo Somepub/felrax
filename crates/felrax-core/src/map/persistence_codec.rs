@@ -1,3 +1,5 @@
+//! Persistence encoding and decoding for the map model.
+
 #[cfg(target_arch = "wasm32")]
 use crate::map::persistence::LoadedCache;
 use crate::{
@@ -68,6 +70,9 @@ pub(crate) fn valid_integrity(batch: &LocalMapBatch) -> bool {
 }
 
 fn batch_checksum(batch: &LocalMapBatch) -> Vec<u8> {
+    // Exclude the checksum itself from the canonical record. This unkeyed hash
+    // detects record inconsistency; native confidentiality/authentication comes
+    // from the separate secure_storage protection layer.
     let canonical = LocalMapBatch {
         version: batch.version,
         upserts: batch.upserts.clone(),

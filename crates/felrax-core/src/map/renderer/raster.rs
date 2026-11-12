@@ -1,8 +1,8 @@
-use crate::text::usvg_fontdb;
-use crate::{
-    map::{VehicleModelIdentity, vehicle_model_svg},
-    milsymbol::MilSymbol,
-};
+//! Raster handling for map renderer.
+
+use crate::map::renderer::vehicle_model_svg;
+use crate::{map::renderer::VehicleModelIdentity, text::usvg_fontdb};
+use crate::milsymbol::MilSymbol;
 use egui_phosphor_icons::Icon;
 use galileo::decoded_image::DecodedImage;
 use galileo_types::cartesian::{Size, Vector2};

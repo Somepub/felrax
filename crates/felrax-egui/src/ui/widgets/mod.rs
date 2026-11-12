@@ -1,3 +1,5 @@
+//! Reusable interactive UI widgets.
+
 mod add_map_radial;
 mod chat;
 mod confirmation;

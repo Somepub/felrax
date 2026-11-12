@@ -1,3 +1,5 @@
+//! Track history display and controls for Codex application panels.
+
 use super::*;
 
 impl CodexPanel {

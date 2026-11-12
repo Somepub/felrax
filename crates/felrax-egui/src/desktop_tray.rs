@@ -1,3 +1,5 @@
+//! Desktop tray handling for Felrax UI.
+
 use eframe::egui::{Context, ViewportCommand};
 use tray_icon::{
     Icon, TrayIcon, TrayIconBuilder, TrayIconEvent,

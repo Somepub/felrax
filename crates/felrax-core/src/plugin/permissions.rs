@@ -1,3 +1,5 @@
+//! Permissions handling for the plugin system.
+
 use super::PluginError;
 use std::collections::BTreeSet;
 

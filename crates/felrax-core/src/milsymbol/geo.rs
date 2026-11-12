@@ -1,3 +1,5 @@
+//! Geo handling for the military symbol renderer.
+
 use crate::bbox::BBox;
 
 use super::{Affiliation, Dimension, tables};

@@ -1,3 +1,5 @@
+//! Map input, network events, persistence, and outbound updates.
+
 use crate::map;
 mod camera;
 mod chat;

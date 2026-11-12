@@ -1,3 +1,5 @@
+//! Drawing handling for map handler.
+
 use crate::{
     dispatcher::DispatcherHandle,
     envelope::EnvelopeBuilder,

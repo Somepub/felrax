@@ -1,3 +1,5 @@
+//! Vector handling for the military graphics renderer.
+
 use resvg::usvg::{self, Node, Paint, Tree};
 use std::fmt::Write as _;
 use tiny_skia::PathSegment;

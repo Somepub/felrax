@@ -1,3 +1,5 @@
+//! Map widgets handling for the Felrax UI.
+
 use super::app::FelraxUi;
 use crate::ui::{
     format::short_object_id,

@@ -1,3 +1,5 @@
+//! Application UI composition for the Felrax UI.
+
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 use crate::desktop_notifications::DesktopNotificationService;
 #[cfg(all(
@@ -43,6 +45,7 @@ use crate::ui::panels::NotificationsPanel;
 
 const DISPLAY_SCALE_EPSILON: f32 = 0.01;
 
+/// Stateful egui application view for the Felrax map and its panels.
 pub struct FelraxUi {
     pub(super) map_state: EguiMapState,
     pub(super) runtime: UiRuntime,
@@ -120,10 +123,12 @@ pub(super) enum AddMapFlow {
 }
 
 impl FelraxUi {
+    /// Release map and tile caches in response to platform memory pressure.
     pub fn trim_map_memory(&mut self, aggressive: bool) {
         self.map_state.trim_memory(aggressive);
     }
 
+    /// Draw one UI frame into the host egui surface.
     pub fn show_ui(&mut self, ui: &mut Ui) {
         #[cfg(all(
             feature = "desktop-tray",
@@ -327,6 +332,7 @@ impl FelraxUi {
         }
     }
 
+    /// Draw one frame below a reserved inset, measured in egui points.
     pub fn show_ui_with_top_inset(&mut self, ui: &mut Ui, top_inset: f32) {
         if top_inset > 0.0 {
             ui.add_space(top_inset);

@@ -1,3 +1,5 @@
+//! Config handling in the Felrax server.
+
 use anyhow::{Context, Result};
 use std::{net::SocketAddr, path::PathBuf};
 

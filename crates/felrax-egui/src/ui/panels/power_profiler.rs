@@ -1,3 +1,5 @@
+//! Power and resource monitor panel.
+
 use crate::ui::{
     components::{ComponentIcons, PanelShell, UiIcon, UiTheme, tokens::*},
     state::{Panel, UiStateHandle},

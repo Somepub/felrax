@@ -1,3 +1,8 @@
+//! Authorize discovery changes against local membership before applying group state.
+//!
+//! Roster snapshots and deltas, lifecycle notifications, and invite decisions meet
+//! here. A valid discovery signature alone does not grant membership-management rights.
+
 use super::*;
 use crate::{felrax_discovery, notifications, platform, profile};
 

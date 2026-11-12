@@ -1,3 +1,5 @@
+//! Platform credential storage implementations.
+
 #[cfg(target_os = "android")]
 mod android;
 

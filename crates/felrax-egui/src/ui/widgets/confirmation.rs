@@ -1,3 +1,5 @@
+//! Confirmation handling for reusable UI widgets.
+
 use crate::ui::components::{ComponentButtons, ComponentIcons, UiIcon, UiTheme, tokens::*};
 use eframe::egui::{
     Align2, Area, Context, Frame, Id, Margin, Order, RichText, Sense, Stroke, pos2, vec2,

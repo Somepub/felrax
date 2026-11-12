@@ -1,3 +1,5 @@
+//! Felrax and TAK server configuration application panels.
+
 mod felrax;
 mod tak;
 

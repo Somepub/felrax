@@ -1,3 +1,5 @@
+//! Layer visibility and object management controls.
+
 use super::*;
 
 #[allow(clippy::too_many_arguments)]

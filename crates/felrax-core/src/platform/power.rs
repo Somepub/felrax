@@ -1,3 +1,5 @@
+//! Power handling for platform services.
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PowerActivityState {
     Active,

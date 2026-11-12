@@ -1,3 +1,5 @@
+//! WebAssembly runtime behavior for GPS providers.
+
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     platform::gps::{

@@ -1,3 +1,5 @@
+//! Shape handling for map renderer.
+
 #[cfg(feature = "milgraphics")]
 use crate::milgraphics::{VectorMilGraphic, VectorRgba};
 use crate::ui_profile::{

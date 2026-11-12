@@ -1,3 +1,5 @@
+//! Reusable egui UI components.
+
 #![allow(unused)]
 
 mod buttons;

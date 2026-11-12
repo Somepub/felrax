@@ -1,22 +1,18 @@
+//! Feature handling for the map model.
+
 #[cfg(feature = "milgraphics")]
 use crate::{
     bbox::BBox,
     milgraphics::{Cp, MilGraphic, MilGraphicOptions},
 };
 use crate::{
-    envelope::{EnvelopeBuilder, EnvelopeError},
-    felrax_message::{
+    envelope::{EnvelopeBuilder, EnvelopeError}, felrax_message::{
         Feature as FeatureProto, ImageFeature, Rgba, Style, drawing, feature as proto_feature,
-    },
-    map::{
-        FEATURE_ICON_SIZE_POINTS, MapError, MapSymbolSize, VehicleModelIdentity,
-        image_world_corners, lat_lon_to_web_mercator,
-        renderer::{
-            LayerType, ShapeFeature, ShapeStyle, rasterize_milsymbol, rasterize_phosphor_icon,
-            rasterize_vehicle_model_with_outline,
+    }, map::{
+        FEATURE_ICON_SIZE_POINTS, MapError, MapSymbolSize, image_world_corners, lat_lon_to_web_mercator, renderer::{
+            LayerType, ShapeFeature, ShapeStyle, VehicleModelIdentity, rasterize_milsymbol, rasterize_phosphor_icon, rasterize_vehicle_model_with_outline,
         },
-    },
-    milsymbol::{MilSymbol, MilSymbolOptions, TextFields},
+    }, milsymbol::{MilSymbol, MilSymbolOptions, TextFields},
 };
 use galileo::{Color, Map as GalileoMap, decoded_image::DecodedImage};
 use galileo_types::{

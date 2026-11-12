@@ -1,3 +1,5 @@
+//! Group member list and membership actions.
+
 use super::*;
 use felrax_core::group::{
     MemberRole, MemberStatus,

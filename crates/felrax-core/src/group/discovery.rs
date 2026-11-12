@@ -1,3 +1,5 @@
+//! Discovery handling for group state.
+
 use crate::{
     diagnostics::short_binary_id,
     envelope::random_message_id,

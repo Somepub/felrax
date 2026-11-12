@@ -1,3 +1,5 @@
+//! Editable handling for Android IME.
+
 use super::callbacks::ConnectionHandler;
 use super::connection::AndroidImeConnection;
 use super::manager::AndroidImeContext;

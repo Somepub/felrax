@@ -1,3 +1,5 @@
+//! Plugin protocol, permissions, commands, and session state.
+
 mod geometry;
 mod group_commands;
 mod map_object_commands;
@@ -660,6 +662,8 @@ impl PluginHost {
             ));
         }
         let requested = requested.into_iter().collect::<BTreeSet<_>>();
+        // Registration is host policy; a client's request can reduce its grant
+        // but cannot add capabilities missing from that policy.
         let granted = requested
             .intersection(&policy.capabilities)
             .cloned()
@@ -998,6 +1002,8 @@ impl PluginHost {
         };
         session.event_signal.notify();
         let plugin_id = session.plugin_id;
+        // Session-owned objects disappear with their session. Persistent plugin
+        // objects retain ownership metadata and are intentionally not removed here.
         let session_objects = self
             .state
             .lock()

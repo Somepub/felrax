@@ -1,3 +1,5 @@
+//! Android handling for GPS providers.
+
 use crate::platform;
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},

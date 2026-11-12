@@ -1,3 +1,5 @@
+//! Online map source handling for map tile application panels.
+
 use super::*;
 
 pub(super) fn online_tile_card(

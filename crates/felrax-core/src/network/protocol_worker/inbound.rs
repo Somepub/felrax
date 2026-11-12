@@ -1,3 +1,5 @@
+//! Inbound message processing for the network protocol worker.
+
 use super::{GroupMessageProcessor, GroupMessageWorkerResult, GroupWorkerMetrics};
 use crate::{
     diagnostics::short_binary_id,

@@ -1,3 +1,9 @@
+//! Client-declared routing filters for live delivery, history, and discovery targets.
+//!
+//! Group headers select traffic; they are not proof of membership. Static payload
+//! signature checks prove possession of the declared sender key, not that an
+//! independent server roster authorized that key for the declared group.
+
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use felrax_network_engine::proto::{
     discovery::{DiscoveryPacket, discovery_packet},
@@ -7,6 +13,7 @@ use prost::Message as _;
 use std::collections::HashSet;
 
 #[derive(Clone, Default)]
+/// Routing selections parsed from client headers, not a server-issued group credential.
 pub struct SubscriptionAccess {
     pub groups: HashSet<Vec<u8>>,
     pub device_signing_public_key: Vec<u8>,
@@ -43,6 +50,10 @@ impl SubscriptionAccess {
         })
     }
 
+    /// Check envelope consistency with the client's declared groups and device key.
+    ///
+    /// Static payloads additionally verify a sender signature. Transport-only
+    /// payloads have no equivalent signature check in this implementation.
     pub fn allows_outbound(&self, envelope: &Envelope) -> bool {
         if envelope.group_id.is_empty() {
             return true;
@@ -85,6 +96,8 @@ impl SubscriptionAccess {
                 .iter()
                 .any(|group_id| self.allows_group(group_id)),
             discovery_packet::Body::Invite(invite) => {
+                // An invite must reach its named recipient before that recipient
+                // can add the group to its subscription filter.
                 let targeted_to_device = self.device_signing_public_key.len() == 32
                     && !invite.target_signing_public_key.is_empty()
                     && invite.target_signing_public_key == self.device_signing_public_key;

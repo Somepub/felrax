@@ -1,3 +1,8 @@
+//! AES-128-GCM group payloads, Ed25519 signatures, and per-recipient key wrapping.
+//!
+//! Ciphertext authentication binds group, sender, sequence and key ID through
+//! GCM AAD. The separate sender signature also covers signed retention metadata.
+
 use crate::{
     felrax_discovery::StaticGroupKeyPackage,
     felrax_message::StaticGroupPayload,
@@ -111,6 +116,10 @@ impl SharedGroupKey {
         Ok(payload)
     }
 
+    /// Derive an opaque retained-state slot identifier, not an encryption key.
+    ///
+    /// The group ID and domain label separate identical application labels across
+    /// groups and uses. Truncation keeps the outer routing metadata compact.
     pub fn state_key(&self, group_id: GroupId, label: &[u8]) -> anyhow::Result<Vec<u8>> {
         let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(self.as_bytes())
             .map_err(|_| anyhow::anyhow!("invalid state-key HMAC key"))?;
@@ -120,6 +129,10 @@ impl SharedGroupKey {
         Ok(mac.finalize().into_bytes()[..STATE_KEY_LEN].to_vec())
     }
 
+    /// Authenticate and decrypt the GCM payload after the caller verifies its sender signature.
+    ///
+    /// Successful GCM decryption proves possession of the shared key; it does
+    /// not identify which group member created the message.
     pub fn decrypt(
         &self,
         group_id: GroupId,
@@ -211,6 +224,11 @@ impl SharedGroupKey {
         Ok(package)
     }
 
+    /// Unwrap the recipient's shared group key after invite/package authorization.
+    ///
+    /// This checks the recipient and GCM authentication, but does not call
+    /// `verify_key_package_signature`. The invite workflow verifies that signature
+    /// separately against its authorized sender before calling this method.
     pub fn unwrap_from(
         identity: &Identity,
         group_id: GroupId,
@@ -288,6 +306,8 @@ fn aad(group_id: GroupId, sender_device_id: &[u8], sequence: u64, key: &SharedGr
 }
 
 fn signing_bytes(group_id: GroupId, payload: &StaticGroupPayload) -> Vec<u8> {
+    // Serialize exactly the transmitted fields with the signature removed. The
+    // group prefix prevents moving a signed payload into another group's envelope.
     let mut bytes = Vec::with_capacity(16 + payload.encoded_len());
     bytes.extend_from_slice(&group_id.to_be_bytes());
     let mut unsigned = payload.clone();

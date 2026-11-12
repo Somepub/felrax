@@ -1,3 +1,5 @@
+//! UI maintenance work for the Felrax UI.
+
 use super::app::FelraxUi;
 use crate::ui::toast::{Toast, ToastAction};
 use eframe::egui;

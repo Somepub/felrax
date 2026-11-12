@@ -1,3 +1,5 @@
+//! NMEA location sentence parsing for GPS providers.
+
 use super::{GpsLocation, GpsOrigin};
 use std::time::{SystemTime, UNIX_EPOCH};
 

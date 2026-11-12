@@ -1,3 +1,5 @@
+//! Registry handling for map renderer.
+
 use crate::map::renderer::shape::LayerType;
 use ahash::{HashMap, HashMapExt as _};
 use galileo::layer::FeatureId;

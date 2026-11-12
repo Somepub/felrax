@@ -1,3 +1,5 @@
+//! JNI entry points for Android text input views.
+
 use super::callbacks::*;
 use jni::objects::{Global, JClass, JObject, JValue};
 use jni::{Env, JavaVM, NativeMethod};

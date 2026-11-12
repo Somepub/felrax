@@ -1,3 +1,5 @@
+//! Inbound and outbound protocol message processing.
+
 use crate::{
     felrax_message::{ApplicationContent, Envelope},
     group::{self, GroupId, GroupProtocol},

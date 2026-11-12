@@ -1,3 +1,5 @@
+//! Browser-backed settings storage for the WebAssembly SDK.
+
 use felrax_core::platform::web_store::WebRecordStoreBackend;
 use js_sys::{Promise, Uint8Array};
 use wasm_bindgen::prelude::*;

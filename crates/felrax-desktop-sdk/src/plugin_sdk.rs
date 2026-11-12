@@ -1,3 +1,5 @@
+//! C ABI client for communicating with registered Felrax plugins.
+
 use felrax_core::{
     platform::ipc::ClientInner,
     plugin::{
@@ -13,12 +15,19 @@ use std::{
     time::Duration,
 };
 
+/// Version of the plugin client C ABI.
 pub const ABI_VERSION: u32 = 1;
+/// Request completed successfully.
 pub const FELRAX_OK: i32 = 0;
+/// No plugin event was available before the poll or wait timed out.
 pub const FELRAX_NO_MSG: i32 = 1;
+/// The request failed in the host runtime.
 pub const FELRAX_ERR: i32 = -1;
+/// One or more supplied pointers or arguments were invalid.
 pub const FELRAX_ERR_INVALID_ARGUMENT: i32 = -2;
+/// A panic occurred while handling the request.
 pub const FELRAX_ERR_PANIC: i32 = -3;
+/// The request or response could not be decoded.
 pub const FELRAX_ERR_DECODE: i32 = -4;
 
 static INIT_LOGGER: std::sync::Once = std::sync::Once::new();
@@ -28,11 +37,13 @@ thread_local! {
 }
 
 #[repr(C)]
+/// Client for the local Felrax plugin IPC endpoint.
 pub struct Client {
     inner: ClientInner,
 }
 
 impl Client {
+    /// Connect to the local Felrax plugin endpoint.
     pub fn connect() -> Result<Self, String> {
         init_logger();
         ClientInner::connect()
@@ -40,18 +51,21 @@ impl Client {
             .map_err(|error| error.to_string())
     }
 
+    /// Send one serialized plugin request and return its serialized response.
     pub fn request(&mut self, request: &[u8]) -> Result<Vec<u8>, String> {
         self.inner
             .send_plugin_request(request)
             .map_err(|error| error.to_string())
     }
 
+    /// Poll once for a serialized plugin event.
     pub fn poll_event(&mut self) -> Result<Option<Vec<u8>>, String> {
         self.inner
             .poll_plugin_event()
             .map_err(|error| error.to_string())
     }
 
+    /// Wait for a serialized plugin event for at most `timeout`.
     pub fn wait_event(&mut self, timeout: Duration) -> Result<Option<Vec<u8>>, String> {
         self.inner
             .wait_plugin_event(timeout)
@@ -110,6 +124,7 @@ fn init_logger() {
     });
 }
 
+/// Client for a negotiated plugin session with the local Felrax host.
 pub struct PluginSessionClient {
     inner: ClientInner,
     session_id: u64,
@@ -117,6 +132,7 @@ pub struct PluginSessionClient {
 }
 
 impl PluginSessionClient {
+    /// Connect and negotiate the plugin identity, requested capabilities, and optional token.
     pub fn connect(
         plugin_id: impl Into<String>,
         capabilities: Vec<String>,
@@ -145,10 +161,12 @@ impl PluginSessionClient {
         Ok(client)
     }
 
+    /// Return the session identifier assigned by the host.
     pub fn session_id(&self) -> u64 {
         self.session_id
     }
 
+    /// Send a command in the negotiated plugin session.
     pub fn request(&mut self, command: PluginCommand) -> Result<PluginResult, String> {
         self.request_counter = self.request_counter.saturating_add(1);
         let response = self.send_envelope(PluginRequestEnvelope {
@@ -161,6 +179,7 @@ impl PluginSessionClient {
             .ok_or_else(|| "host returned no plugin result".to_owned())
     }
 
+    /// Poll once for an event associated with this plugin session.
     pub fn poll_event(&mut self) -> Result<Option<PluginEventEnvelope>, String> {
         let Some(bytes) = self
             .inner
@@ -174,6 +193,7 @@ impl PluginSessionClient {
             .map_err(|error| error.to_string())
     }
 
+    /// Send a heartbeat and return the host's timestamp.
     pub fn heartbeat(&mut self) -> Result<u64, String> {
         match self.request(PluginCommand::Heartbeat)? {
             PluginResult::Heartbeat { server_time } => Ok(server_time),
@@ -181,6 +201,7 @@ impl PluginSessionClient {
         }
     }
 
+    /// Publish a map object and return the host's operation identifier.
     pub fn publish_map_object(
         &mut self,
         id: impl Into<String>,

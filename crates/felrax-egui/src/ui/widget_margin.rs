@@ -1,3 +1,5 @@
+//! Widget margin handling for the Felrax UI.
+
 use eframe::egui::Context;
 use felrax_core::ui_profile;
 

@@ -1,3 +1,5 @@
+//! Bounding box operations for Felrax core.
+
 use crate::milgraphics::Cp;
 use euclid::{Point2D, Rect, Size2D, UnknownUnit};
 

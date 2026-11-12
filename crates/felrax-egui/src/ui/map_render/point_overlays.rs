@@ -1,3 +1,5 @@
+//! Point and coordinate overlay rendering.
+
 use crate::ui::{
     app::FelraxUi,
     components::{UiTheme, paint_contrast_outlined_galley},

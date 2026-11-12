@@ -1,3 +1,5 @@
+//! Linux local socket framing for IPC transport.
+
 use std::io::{self, Read, Write};
 use std::os::unix::net::UnixStream;
 

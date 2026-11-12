@@ -1,3 +1,5 @@
+//! Map handling for the WebAssembly SDK.
+
 use crate::{hosted, logging, web_store};
 use felrax_core::ui_profile;
 use felrax_core::{

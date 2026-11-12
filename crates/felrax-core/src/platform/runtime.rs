@@ -1,3 +1,9 @@
+//! Construct shared platform services and stage their inbound work for the runtime.
+//!
+//! `PlatformContext` exposes service handles, while `PlatformRuntime` owns mutable
+//! dispatcher/worker processing and deferred envelopes. This lets UI hosts share
+//! the same profile, discovery state, and network bus rather than initialize copies.
+
 use crate::map;
 #[cfg(not(target_os = "android"))]
 use crate::platform;

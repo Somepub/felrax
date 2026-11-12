@@ -1,3 +1,5 @@
+//! Group send handling for reusable UI widgets.
+
 use crate::ui::{
     components::{
         ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentDisplay,

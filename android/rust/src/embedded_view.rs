@@ -1,3 +1,5 @@
+//! Android embedded map view and surface lifecycle.
+
 use super::{android_state, create_handlers};
 use crate::init_ime_for_embedded_activity;
 use eframe::egui;
@@ -144,6 +146,7 @@ struct SurfaceRenderer {
     config: wgpu::SurfaceConfiguration,
     format: wgpu::TextureFormat,
     render_state: RenderState,
+    // Keep the acquired Android window reference alive for the raw-handle surface.
     _window: Option<NativeWindow>,
     presented_frames: u64,
     last_surface_status: Option<String>,
@@ -154,6 +157,8 @@ struct SurfaceRenderer {
 
 struct NativeWindow(usize);
 
+// The JNI callback transfers an acquired ANativeWindow reference to the render
+// thread. The wrapper releases that reference only after the renderer drops its surface.
 unsafe impl Send for NativeWindow {}
 
 impl Drop for NativeWindow {
@@ -1165,6 +1170,8 @@ pub fn surface_destroyed(value: usize) {
                 .recv_timeout(Duration::from_millis(750))
                 .is_err()
             {
+                // Bound the Java/UI callback wait. This timeout reports that
+                // teardown was not acknowledged; it does not prove GPU completion.
                 log::warn!("Timed out waiting for embedded Felrax map surface teardown");
             }
         }

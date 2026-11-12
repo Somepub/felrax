@@ -1,3 +1,5 @@
+//! Render handling for the military symbol renderer.
+
 use std::fmt::Write as _;
 
 use crate::bbox::BBox;

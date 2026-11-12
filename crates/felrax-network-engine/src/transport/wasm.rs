@@ -1,3 +1,5 @@
+//! WebAssembly network transport and history synchronization.
+
 use crate::proto::discovery::{DiscoveryPacket, discovery_packet};
 use crate::proto::message::{
     Envelope, FetchPage, FetchRequest, ReplayCache, StoredEnvelope, envelope,

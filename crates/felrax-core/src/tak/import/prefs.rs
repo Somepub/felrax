@@ -1,3 +1,5 @@
+//! Parsing TAK preference files.
+
 use super::package::Files;
 use crate::profile::TakServerProtocol;
 use std::collections::{BTreeMap, BTreeSet};

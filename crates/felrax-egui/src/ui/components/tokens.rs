@@ -1,3 +1,5 @@
+//! UI design tokens for reusable UI components.
+
 use eframe::egui::Color32;
 use felrax_core::ui_profile;
 

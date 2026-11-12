@@ -5,11 +5,11 @@
   "type": "module",
   "packageManager": "yarn@1.22.22",
   "scripts": {
-    "dev": "node scripts/build-vehicle-models-preview.mjs && vite",
-    "build": "node scripts/build-vehicle-models-preview.mjs && vite build && vite build --config vite.config.element.js && node scripts/copy-wasm.mjs",
-    "build:hosted": "node scripts/build-vehicle-models-preview.mjs && vite build && vite build --config vite.config.element.js && node scripts/copy-wasm.mjs",
+    "dev": "node scripts/prepare-wasm-dev.mjs && vite",
+    "build": "vite build && vite build --config vite.config.element.js && node scripts/copy-wasm.mjs",
+    "build:hosted": "vite build && vite build --config vite.config.element.js && node scripts/copy-wasm.mjs",
     "preview": "vite preview",
-    "build:element": "node scripts/build-vehicle-models-preview.mjs && vite build --config vite.config.element.js"
+    "build:element": "vite build --config vite.config.element.js"
   },
   "dependencies": {
     "vite": "8.3.8"

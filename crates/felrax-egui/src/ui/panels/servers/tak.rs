@@ -1,3 +1,5 @@
+//! TAK server controls.
+
 use crate::ui::panels::plugins::{PluginsPanel, PluginsPanelTab, plugin_section_label};
 use crate::ui::{
     components::{

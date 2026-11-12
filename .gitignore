@@ -10,6 +10,7 @@ target
 build
 node_modules
 web/*/dist
+web/felrax-web/public/wasm/
 android/tools
 *.aar
 *.so

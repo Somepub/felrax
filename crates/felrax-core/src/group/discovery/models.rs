@@ -1,3 +1,5 @@
+//! Models handling for group discovery.
+
 use super::*;
 use crate::felrax_message;
 

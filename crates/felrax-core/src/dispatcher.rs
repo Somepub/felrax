@@ -1,3 +1,5 @@
+//! Event dispatch between runtime components for Felrax core.
+
 use crate::{
     felrax_message::Envelope,
     group::GroupId,

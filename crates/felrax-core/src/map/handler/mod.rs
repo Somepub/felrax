@@ -1,3 +1,5 @@
+//! Map object drawing and selection handlers.
+
 mod drawing;
 mod marker;
 mod milgraphic;

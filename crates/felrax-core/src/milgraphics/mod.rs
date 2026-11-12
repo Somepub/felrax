@@ -1,3 +1,5 @@
+//! Military graphic data, conversion, and rendering.
+
 mod catalog;
 mod draw;
 mod graphics;

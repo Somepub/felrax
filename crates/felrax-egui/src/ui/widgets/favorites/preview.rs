@@ -1,3 +1,5 @@
+//! Favorite object preview.
+
 use super::*;
 
 pub(super) fn action_label(action: &AddMapAction) -> &str {

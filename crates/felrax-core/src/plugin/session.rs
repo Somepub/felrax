@@ -1,3 +1,5 @@
+//! Plugin session subscriptions, bounded event queues, ownership, and wake signals.
+
 use super::{PluginEventContext, PluginEventEnvelope, PluginObjectPersistence};
 use crossbeam_channel::Receiver;
 use parking_lot::{Condvar, Mutex};
@@ -11,6 +13,7 @@ use std::{
 use web_time::Instant;
 
 #[derive(Debug, Default)]
+/// Wake generation for event waiters; unrelated to plugin event or server cursors.
 pub(super) struct EventSignal {
     generation: AtomicU64,
     wait_lock: Mutex<()>,

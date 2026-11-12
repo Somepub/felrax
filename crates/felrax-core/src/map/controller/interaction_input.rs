@@ -1,3 +1,5 @@
+//! Map interaction input handling for map controller.
+
 use super::*;
 use crate::map::{MapFocusViewport, focus_map_object, map_focus_screen_center};
 

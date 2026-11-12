@@ -1,3 +1,5 @@
+//! JNI helpers for platform services.
+
 use android_activity::AndroidApp;
 use jni::{
     Env, EnvUnowned, JavaVM,

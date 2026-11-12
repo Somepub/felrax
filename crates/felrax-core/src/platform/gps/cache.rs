@@ -1,3 +1,5 @@
+//! Cache handling for GPS providers.
+
 use super::GpsLocation;
 #[cfg(target_arch = "wasm32")]
 use crate::platform;

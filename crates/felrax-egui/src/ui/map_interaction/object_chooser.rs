@@ -1,3 +1,5 @@
+//! Map object chooser for map interaction.
+
 use crate::ui::app::FelraxUi;
 use crate::ui::{
     components::{ComponentButtons, ComponentIcons, UiIcon, UiTheme, tokens::*},
