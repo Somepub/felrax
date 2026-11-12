@@ -1,3 +1,5 @@
+//! Map chat state and message handling.
+
 use ahash::{AHashMap, HashSet};
 use parking_lot::RwLock;
 use std::{

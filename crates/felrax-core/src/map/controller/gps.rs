@@ -1,3 +1,5 @@
+//! GPS location integration for map controller.
+
 use crate::felrax_message;
 use crate::{
     felrax_message::{Pli, Point},

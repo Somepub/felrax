@@ -1,3 +1,5 @@
+//! Transport-neutral networking primitives and protocol workers for Felrax.
+
 pub mod transport;
 
 pub mod proto {

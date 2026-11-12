@@ -1,3 +1,5 @@
+//! Local IPC framing and platform client or host implementations.
+
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use std::sync::Arc;
 

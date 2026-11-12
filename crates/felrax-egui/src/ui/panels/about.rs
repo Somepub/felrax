@@ -1,3 +1,5 @@
+//! Application information panel for application panels.
+
 use crate::ui::{
     components::{ComponentLayout, PanelShell, UiIcon, UiTheme},
     state::UiStateHandle,

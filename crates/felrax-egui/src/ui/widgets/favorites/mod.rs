@@ -1,3 +1,5 @@
+//! Favorite object previews and navigation.
+
 mod preview;
 mod rail;
 

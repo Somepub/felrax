@@ -1,3 +1,5 @@
+//! Plugin integration for the WebAssembly SDK.
+
 use felrax_core::{
     platform::try_get_platform_context,
     plugin::{PLUGIN_API_VERSION, PluginCommand, PluginRequestEnvelope, PluginResponseEnvelope},

@@ -1,3 +1,5 @@
+//! Viewer handling for Felrax core camera.
+
 use crate::camera::RgbaFrame;
 use crate::camera::decode::decode_loop;
 use crate::camera::transport::StreamReceiver;

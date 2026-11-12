@@ -1,3 +1,5 @@
+//! Manager handling for Android IME.
+
 use super::connection::AndroidImeConnectionRegistry;
 use super::editable::{AndroidImeEditable, AndroidImeEditableHandler};
 use super::jni_view::JImeView;

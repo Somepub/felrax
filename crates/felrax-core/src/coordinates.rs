@@ -1,3 +1,5 @@
+//! Coordinate conversion for Felrax core.
+
 use crate::profile::CoordinateFormat;
 use geoconvert::LatLon;
 

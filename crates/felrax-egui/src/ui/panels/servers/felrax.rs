@@ -1,3 +1,5 @@
+//! Felrax server controls.
+
 use crate::ui::panels::plugins::{PluginsPanel, plugin_section_label};
 use crate::ui::{
     components::{

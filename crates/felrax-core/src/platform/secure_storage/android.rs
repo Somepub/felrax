@@ -1,3 +1,5 @@
+//! Android secure credential storage.
+
 use crate::platform;
 use jni::objects::{JByteArray, JObject, JValue};
 

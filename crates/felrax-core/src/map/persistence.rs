@@ -1,3 +1,9 @@
+//! Background restore and protected append-only journal for map objects and replay checkpoints.
+//!
+//! Disk restoration merges beneath newer in-memory changes. Writer flushes drain
+//! dirty IDs under the state lock, perform protection/I/O outside it, and requeue
+//! changes on append failure. This local format is never a group wire message.
+
 #[cfg(target_arch = "wasm32")]
 use super::persistence_codec::decode_batch;
 #[cfg(not(target_arch = "wasm32"))]
@@ -405,6 +411,8 @@ fn spawn_loader_and_writer(
             {
                 let mut state = state.write();
                 if !state.replace_file {
+                    // Startup loading races with live edits. Do not resurrect
+                    // objects removed or replaced in memory while disk was read.
                     for (uid, info) in loaded.entries {
                         if !state.entries.contains_key(&uid) && !state.removed.contains(&uid) {
                             state.entries.insert(uid, info.clone());
@@ -488,6 +496,8 @@ fn flush_changes(
     metrics: &CacheMetrics,
 ) -> Result<(), String> {
     let started = web_time::Instant::now();
+    // Capture one flush under the lock, then release it before encryption and
+    // filesystem operations so map edits are not blocked by storage latency.
     let (replace_file, batch, current) = {
         let mut state = state.write();
         if !state.replace_file
@@ -552,6 +562,8 @@ fn flush_changes(
         std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     }
     if let Err(error) = append_record(path, &batch) {
+        // The batch left the dirty sets before I/O; restore its IDs so a failed
+        // append does not silently turn pending memory state into a clean store.
         let mut state = state.write();
         for object in &batch.upserts {
             state.dirty.insert(object.object_id.clone());

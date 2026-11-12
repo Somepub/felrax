@@ -1,3 +1,5 @@
+//! Text input and formatting for reusable UI components.
+
 use eframe::egui::{Color32, Galley, Pos2, Ui, vec2};
 use std::sync::Arc;
 

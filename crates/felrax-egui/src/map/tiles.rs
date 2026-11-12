@@ -1,3 +1,5 @@
+//! Tiles handling for map rendering.
+
 use crate::UiError;
 #[cfg(not(target_arch = "wasm32"))]
 use bytes::Bytes;

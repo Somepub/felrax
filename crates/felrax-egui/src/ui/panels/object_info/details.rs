@@ -1,3 +1,5 @@
+//! Detail rows and metadata shown for the selected map object.
+
 use super::*;
 
 pub(super) fn detail_row(

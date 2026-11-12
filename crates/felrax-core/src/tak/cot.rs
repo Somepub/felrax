@@ -1,10 +1,13 @@
+//! CoT message encoding and decoding for TAK integration.
+
+use crate::map::VehicleModelIdentity;
 use crate::time;
 use crate::{
     felrax_message::{
         Circle, Dot, Drawing, Feature, MilGraphic, MilSymbol, Pli, PliSymbolKind, Point, Rectangle,
         Rgba, Style, drawing, feature,
     },
-    map::{MapObjectInfo, MapObjectPayload, VehicleModelIdentity},
+    map::{MapObjectInfo, MapObjectPayload},
 };
 use thiserror::Error;
 

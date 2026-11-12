@@ -1,3 +1,5 @@
+//! Map object selection for map handler.
+
 use crate::{
     dispatcher::DispatcherHandle,
     map::{

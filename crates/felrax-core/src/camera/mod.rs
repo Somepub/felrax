@@ -1,3 +1,5 @@
+//! Platform camera transports and the shared viewer lifecycle.
+
 use crate::platform;
 #[cfg(target_os = "android")]
 pub mod android;

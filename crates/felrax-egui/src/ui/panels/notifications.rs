@@ -1,3 +1,5 @@
+//! Notifications panel for application panels.
+
 use crate::ui::{
     components::{ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, PanelShell, UiIcon},
     state::UiStateHandle,

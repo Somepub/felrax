@@ -1,3 +1,5 @@
+//! Moving object handling for reusable UI widgets.
+
 use crate::ui::components::{
     ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentIcons, UiIcon, UiTheme,
     tokens::*,

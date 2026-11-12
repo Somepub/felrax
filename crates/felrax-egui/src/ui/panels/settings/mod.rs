@@ -1,3 +1,5 @@
+//! Application settings controls and sections.
+
 use crate::request_shutdown;
 use crate::ui::components::tokens::*;
 

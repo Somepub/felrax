@@ -1,3 +1,5 @@
+//! Application settings and operational application panels.
+
 mod about;
 mod codex;
 mod feature_tools;

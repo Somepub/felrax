@@ -1,3 +1,5 @@
+//! Orientation handling for platform services.
+
 use super::jni::with_activity;
 use crate::profile::ScreenOrientation;
 use jni::objects::{JObject, JValue};

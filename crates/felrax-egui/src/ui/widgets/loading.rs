@@ -1,3 +1,5 @@
+//! Loading handling for reusable UI widgets.
+
 use crate::ui::{
     components::{UiTheme, tokens::*},
     platform::margin::safe_insets,

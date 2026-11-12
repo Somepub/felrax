@@ -1,3 +1,5 @@
+//! Upstream handling for the military graphics renderer.
+
 use super::{
     BBox, Cp, MilGraphicOptions, VectorContour, VectorLabel, VectorMilGraphic, VectorPath,
     VectorRgba, catalog::GraphicKind,

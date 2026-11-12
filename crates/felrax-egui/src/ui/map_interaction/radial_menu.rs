@@ -1,3 +1,5 @@
+//! Radial menu interaction for map interaction.
+
 use crate::ui::app::AddMapFlow;
 use crate::ui::app::FelraxUi;
 use crate::ui::state::Panel;

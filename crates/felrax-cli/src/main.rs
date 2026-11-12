@@ -1,3 +1,5 @@
+//! Felrax CLI entry point and command dispatch.
+
 mod publishing;
 mod versioning;
 

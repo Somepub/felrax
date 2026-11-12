@@ -1,3 +1,5 @@
+//! Map state, interaction, persistence, and rendering.
+
 mod chat;
 mod controller;
 mod feature;
@@ -13,7 +15,6 @@ mod renderer;
 mod route;
 mod state;
 mod symbol_size;
-mod vehicle_model;
 
 use crate::{envelope::EnvelopeError, map::feature::FeatureError};
 pub use chat::{ChatHandle, ChatMessage, ChatState};
@@ -53,7 +54,7 @@ pub use route::{
 pub use state::{CameraUiEvent, MapClickContext, MapStateHandle};
 pub use symbol_size::MapSymbolSize;
 use thiserror::Error;
-pub use vehicle_model::{
+pub use renderer::{
     VEHICLE_MODEL_ASSET_PACK_BYTES, VehicleModelCategory, VehicleModelIdentity, vehicle_model_svg,
 };
 
@@ -120,6 +121,7 @@ pub fn image_world_corners(
     ]
 }
 
+// TODO:: Maybe there is a lib or galileo func for this?
 pub fn web_mercator_to_lat_lon(point: Point2) -> (f64, f64) {
     const WEB_MERCATOR_EARTH_RADIUS_M: f64 = 6_378_137.0;
 

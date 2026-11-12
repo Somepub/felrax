@@ -1,3 +1,5 @@
+//! Android handling for platform plugins.
+
 use jni::{
     Env,
     objects::{JObject, JObjectArray, JString, JValue},

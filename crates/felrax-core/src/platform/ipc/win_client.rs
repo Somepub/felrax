@@ -1,3 +1,5 @@
+//! Win client handling for IPC transport.
+
 use crate::platform::ipc::frame::{read_frame, write_frame};
 use crate::platform::ipc::win_pipe;
 use crossbeam_channel::{Receiver, Sender, unbounded};

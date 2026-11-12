@@ -1,3 +1,5 @@
+//! Message delivery and network status for the runtime.
+
 use crate::{
     envelope::{EnvelopeBuilder, EnvelopeError},
     felrax_message::{Command, Envelope},

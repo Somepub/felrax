@@ -1,3 +1,5 @@
+//! Toast handling for the Felrax UI.
+
 #![allow(dead_code)]
 
 use crate::ui::components::tokens::{FM, FS};

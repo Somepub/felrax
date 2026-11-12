@@ -1,3 +1,5 @@
+//! Shared IPC host behavior for IPC transport.
+
 use super::frame::{read_frame, write_frame};
 use crate::plugin::{PluginCommand, PluginHost, PluginRequestEnvelope, PluginResponseEnvelope};
 use crossbeam_channel::{Sender, bounded};

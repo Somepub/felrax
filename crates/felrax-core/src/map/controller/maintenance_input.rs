@@ -1,3 +1,5 @@
+//! Periodic map maintenance for map controller.
+
 use super::*;
 
 impl MapController {

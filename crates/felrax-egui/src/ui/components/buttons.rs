@@ -1,3 +1,5 @@
+//! Reusable button components for reusable UI components.
+
 use super::tokens::*;
 use super::{ComponentDisplay, UiIcon, UiTheme, phosphor_icon};
 use eframe::egui::{Align2, Color32, FontId, Id, Rect, Response, Sense, Stroke, Ui, pos2};

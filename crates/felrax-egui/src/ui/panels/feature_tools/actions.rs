@@ -1,3 +1,5 @@
+//! Feature tool actions for feature tool application panels.
+
 use super::*;
 use felrax_core::ui_profile;
 

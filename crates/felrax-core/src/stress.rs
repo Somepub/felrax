@@ -1,3 +1,5 @@
+//! Stress handling for Felrax core.
+
 use crate::{
     envelope::EnvelopeBuilder,
     felrax_message::{

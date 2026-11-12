@@ -1,3 +1,5 @@
+//! Registry handling for group discovery.
+
 use super::*;
 
 #[derive(Debug, Default)]

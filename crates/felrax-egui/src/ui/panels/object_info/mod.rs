@@ -1,3 +1,5 @@
+//! Selected map object details and actions.
+
 mod content;
 mod details;
 

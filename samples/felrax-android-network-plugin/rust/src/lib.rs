@@ -1,3 +1,5 @@
+//! Android network plugin sample.
+
 use felrax_network_engine::proto::message::Envelope;
 use felrax_network_plugin::{DeliverySource, NetworkRuntime, RuntimeSink};
 use jni::{

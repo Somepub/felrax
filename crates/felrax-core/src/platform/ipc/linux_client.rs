@@ -1,3 +1,5 @@
+//! Linux client handling for IPC transport.
+
 use super::frame::{read_frame, write_frame};
 use crate::platform::ipc::linux_socket::SocketStream;
 use crossbeam_channel::{Receiver, Sender, unbounded};

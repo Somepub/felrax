@@ -1,3 +1,5 @@
+//! Build-time configuration for the Felrax Tauri plugin.
+
 use std::{
     env, fs,
     path::{Path, PathBuf},

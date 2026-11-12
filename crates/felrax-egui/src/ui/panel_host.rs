@@ -1,3 +1,5 @@
+//! Panel lifecycle management for the Felrax UI.
+
 use super::app::FelraxUi;
 use eframe::egui::Ui;
 

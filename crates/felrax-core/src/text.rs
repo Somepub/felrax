@@ -1,3 +1,5 @@
+//! Text input and formatting for Felrax core.
+
 use crate::felrax_message::{Feature, feature::Geom};
 use galileo::render::text::{RustybuzzRasterizer, text_service::TextService};
 use resvg::usvg::fontdb::Database;

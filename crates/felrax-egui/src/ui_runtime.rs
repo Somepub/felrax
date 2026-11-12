@@ -1,3 +1,5 @@
+//! UI runtime coordination for Felrax UI.
+
 use felrax_core::{
     dispatcher::DispatcherHandle,
     map::{MapStateHandle, RendererHandle},
@@ -8,11 +10,13 @@ use felrax_core::{
 use galileo::SharedMap;
 
 #[derive(Clone)]
+/// UI-facing access to the shared Felrax runtime.
 pub struct UiRuntime {
     inner: RuntimeHandle,
 }
 
 impl UiRuntime {
+    /// Wrap an existing runtime for use by an embedded UI.
     pub fn embedded(inner: RuntimeHandle) -> Self {
         Self { inner }
     }

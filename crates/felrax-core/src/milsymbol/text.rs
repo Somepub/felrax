@@ -1,3 +1,5 @@
+//! Military symbol label layout and text rendering.
+
 use crate::bbox::BBox;
 
 use super::modifiers::ModifierCtx;

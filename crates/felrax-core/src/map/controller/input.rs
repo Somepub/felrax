@@ -1,3 +1,5 @@
+//! Input handling for map controller.
+
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use crate::camera::desktop::{start_capture, stop_capture};
 #[cfg(target_os = "android")]

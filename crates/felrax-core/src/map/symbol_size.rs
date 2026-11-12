@@ -1,3 +1,5 @@
+//! Map symbol sizing for the map model.
+
 use crate::ui_profile::{
     EMBEDDED_MAP_RENDER_SCALE, embedded_map_render_scale, map_render_target_scale,
 };

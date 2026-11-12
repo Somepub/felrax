@@ -1,3 +1,5 @@
+//! Observe handling for the plugin system.
+
 use super::{
     MAX_SESSION_EVENTS, OwnedObject, PluginEvent, PluginEventContext, PluginEventEnvelope,
     PluginGroup, PluginHost, PluginObjectPersistence,
@@ -366,6 +368,8 @@ impl PluginHost {
 }
 
 fn push_event(session: &mut super::Session, cursor: u64, event: PluginEvent) {
+    // Reserve room for both an overflow marker and the new event. The marker
+    // tells consumers to refresh snapshots; this deque is not a durable replay log.
     while session.events.len() >= MAX_SESSION_EVENTS - 1 {
         session.events.pop_front();
         session.dropped = session.dropped.saturating_add(1);

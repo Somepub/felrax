@@ -1,3 +1,5 @@
+//! Runtime state types and access for the map model.
+
 use crate::map;
 use crate::{
     felrax_message::{CameraSignal, Feature, StreamAnnounce},

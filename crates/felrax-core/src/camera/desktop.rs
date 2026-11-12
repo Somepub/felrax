@@ -1,3 +1,5 @@
+//! Desktop handling for Felrax core camera.
+
 use crate::{camera::RgbaFrame, platform};
 use nokhwa::pixel_format::RgbFormat;
 use nokhwa::query;

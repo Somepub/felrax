@@ -1,3 +1,5 @@
+//! Runtime startup, platform integration, and shared services.
+
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{servers, tak};
 pub mod common;
@@ -67,6 +69,10 @@ pub struct RuntimeHandle {
 }
 
 impl RuntimeHandle {
+    /// Stop server managers and request termination of the runtime worker.
+    ///
+    /// This handle does not expose a join for the runtime worker; returning does
+    /// not mean every holder of shared runtime/map resources has been released.
     pub fn stop(&self) {
         #[cfg(not(target_arch = "wasm32"))]
         self.tak_servers.stop();
@@ -77,6 +83,9 @@ impl RuntimeHandle {
         self.wake();
     }
 
+    /// Notify the worker to inspect its queues. Multiple wakes may coalesce.
+    ///
+    /// Enqueue the actual work before waking; a wake token carries no command.
     pub fn wake(&self) {
         let _ = self.wake_tx.try_send(());
     }

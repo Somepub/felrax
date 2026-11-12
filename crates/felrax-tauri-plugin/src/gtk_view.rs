@@ -1,3 +1,5 @@
+//! Gtk view handling for the Tauri plugin.
+
 use anyhow::{Result, anyhow};
 use gtk::{gdk, glib::translate::ToGlibPtr, prelude::*};
 use std::{cell::RefCell, collections::HashMap, ffi::c_void, ptr::NonNull};

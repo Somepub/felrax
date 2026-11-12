@@ -1,3 +1,5 @@
+//! Meta handling for the military symbol renderer.
+
 use super::MilSymbolOptions;
 use super::*;
 

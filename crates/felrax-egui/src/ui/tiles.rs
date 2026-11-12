@@ -1,3 +1,5 @@
+//! Tiles handling for the Felrax UI.
+
 use super::app::FelraxUi;
 use crate::map::{BaseTile, LocalTileSource, switch_base_layer, switch_local_base_layer};
 use crate::ui::panels::{ACTIVE_LOCAL_TILE_ID, TileSwitch};

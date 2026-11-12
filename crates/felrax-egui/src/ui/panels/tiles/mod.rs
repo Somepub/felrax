@@ -1,3 +1,5 @@
+//! Map tile sources, loaders, and cache setup.
+
 use crate::map;
 use crate::ui::components::tokens::*;
 

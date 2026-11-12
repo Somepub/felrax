@@ -1,3 +1,5 @@
+//! Native desktop runtime and C ABI for embedding Felrax in desktop applications.
+
 mod native_ui;
 mod plugin_sdk;
 mod rest_transport;
@@ -20,11 +22,16 @@ pub use transport::{
 };
 
 #[unsafe(no_mangle)]
+/// Return the version of the plugin client C ABI provided by this library.
 pub extern "C" fn felrax_plugin_sdk_abi_version() -> u32 {
     plugin_sdk::ABI_VERSION
 }
 
 #[unsafe(no_mangle)]
+/// Create a plugin client connected to the local Felrax runtime.
+///
+/// The returned pointer must be released with [`felrax_client_close`]. A null
+/// pointer indicates failure; read the cause with [`felrax_plugin_last_error`].
 pub extern "C" fn felrax_client_connect() -> *mut Client {
     match Client::connect() {
         Ok(client) => Box::into_raw(Box::new(client)),
@@ -36,6 +43,14 @@ pub extern "C" fn felrax_client_connect() -> *mut Client {
 }
 
 #[unsafe(no_mangle)]
+/// Send a JSON request through a plugin client and allocate its response buffer.
+///
+/// The caller must release a returned response with [`felrax_free`].
+///
+/// # Safety
+/// `client` must be a live pointer returned by [`felrax_client_connect`]. The
+/// input range must be readable for `in_len` bytes. `out_ptr` and `out_len`
+/// must point to writable output locations.
 pub unsafe extern "C" fn felrax_plugin_request(
     client: *mut Client,
     in_ptr: *const u8,
@@ -65,6 +80,14 @@ pub unsafe extern "C" fn felrax_plugin_request(
 }
 
 #[unsafe(no_mangle)]
+/// Poll a plugin client for an event without waiting.
+///
+/// Returns [`FELRAX_NO_MSG`] when no event is ready. Event bytes must be released
+/// with [`felrax_free`].
+///
+/// # Safety
+/// `client` must be a live pointer returned by [`felrax_client_connect`].
+/// `out_ptr` and `out_len` must point to writable output locations.
 pub unsafe extern "C" fn felrax_plugin_poll_event(
     client: *mut Client,
     out_ptr: *mut *mut u8,
@@ -74,6 +97,14 @@ pub unsafe extern "C" fn felrax_plugin_poll_event(
 }
 
 #[unsafe(no_mangle)]
+/// Wait up to `timeout_ms` for a plugin event.
+///
+/// Returns [`FELRAX_NO_MSG`] when the timeout expires. Event bytes must be
+/// released with [`felrax_free`].
+///
+/// # Safety
+/// `client` must be a live pointer returned by [`felrax_client_connect`].
+/// `out_ptr` and `out_len` must point to writable output locations.
 pub unsafe extern "C" fn felrax_plugin_wait_event(
     client: *mut Client,
     timeout_ms: u64,
@@ -123,6 +154,12 @@ unsafe fn plugin_event(
 }
 
 #[unsafe(no_mangle)]
+/// Decode an envelope and copy its group identifier into the caller's buffer.
+///
+/// # Safety
+/// `envelope` must be readable for `envelope_len` bytes. `out_len` must be
+/// writable. If the decoded identifier is nonempty, `out` must be writable for
+/// `out_capacity` bytes.
 pub unsafe extern "C" fn felrax_envelope_group_id(
     envelope: *const u8,
     envelope_len: usize,
@@ -155,11 +192,19 @@ pub unsafe extern "C" fn felrax_envelope_group_id(
 }
 
 #[unsafe(no_mangle)]
+/// Return the last error as a NUL-terminated string owned by the SDK.
+///
+/// The pointer remains valid until the next SDK call on the same thread.
 pub extern "C" fn felrax_plugin_last_error() -> *const std::ffi::c_char {
     plugin_sdk::last_error()
 }
 
 #[unsafe(no_mangle)]
+/// Release a client created by [`felrax_client_connect`].
+///
+/// # Safety
+/// A non-null `client` must be a live pointer returned by
+/// [`felrax_client_connect`] and must not have been closed already.
 pub unsafe extern "C" fn felrax_client_close(client: *mut Client) {
     if !client.is_null() {
         drop(unsafe { Box::from_raw(client) });
@@ -167,6 +212,11 @@ pub unsafe extern "C" fn felrax_client_close(client: *mut Client) {
 }
 
 #[unsafe(no_mangle)]
+/// Release a byte buffer returned by another Felrax C ABI call.
+///
+/// # Safety
+/// `pointer` and `length` must be the exact pair returned by the SDK. Do not
+/// call this function for buffers allocated by another allocator.
 pub unsafe extern "C" fn felrax_free(pointer: *mut u8, length: usize) {
     unsafe { plugin_sdk::free_buffer(pointer, length) };
 }

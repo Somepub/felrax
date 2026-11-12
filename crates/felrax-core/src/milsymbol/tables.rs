@@ -1,3 +1,5 @@
+//! Tables handling for the military symbol renderer.
+
 use std::{io::Read, sync::OnceLock};
 
 use flate2::read::GzDecoder;

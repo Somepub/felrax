@@ -1,3 +1,5 @@
+//! Group chat panel for reusable UI widgets.
+
 use crate::ui::components::tokens::*;
 use crate::ui::components::{
     ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, ComponentWindows,

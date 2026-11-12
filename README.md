@@ -18,6 +18,10 @@ Tagged releases are published on the [GitHub Releases page](https://github.com/S
 
 ## Development
 
+The [implementation guide](docs/README.md) explains the runtime, wire protocol,
+groups, encryption, message replay, platform services, and profile storage with diagrams.
+Build the searchable [engineering guide](docs/book.toml) with mdBook.
+
 ### Prerequisites
 
 ```sh

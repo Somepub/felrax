@@ -1,3 +1,9 @@
+//! Persisted group collection and selection of send, receive, and location destinations.
+//!
+//! Entries are stored under display names but matched on the wire by group ID.
+//! Auto-send selection changes as groups are added or removed; membership mutation
+//! and remote lifecycle publication are handled by the group/controller layers.
+
 use crate::{
     group::{
         GROUP_NAME_MAX_CHARS, Group, GroupId, GroupProtocol, random_group_id, validate_group_name,

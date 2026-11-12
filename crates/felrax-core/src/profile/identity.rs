@@ -1,3 +1,8 @@
+//! Ed25519 signing and X25519 encryption identity stored with the local profile.
+//!
+//! The full signing public key determines the stable device UID. Callsigns are
+//! mutable display names; the 16-byte wire ID is only a compact roster lookup key.
+
 use ed25519_dalek::{Signer as _, SigningKey};
 use rand::RngExt as _;
 use serde::{Deserialize, Serialize};

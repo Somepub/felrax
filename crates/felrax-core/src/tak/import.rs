@@ -1,3 +1,5 @@
+//! Import of TAK certificates, preferences, and packages.
+
 mod p12;
 mod package;
 mod prefs;

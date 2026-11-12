@@ -1,3 +1,5 @@
+//! Events handling for map renderer.
+
 use crate::{felrax_message::Feature, map::pli::PliLocationUpdate, platform::gps::GpsLocation};
 use galileo_types::cartesian::Point2;
 

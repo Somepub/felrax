@@ -1,3 +1,5 @@
+//! Linux secure credential storage.
+
 use aes_gcm::{
     Aes256Gcm, Nonce as AesNonce,
     aead::{Aead as AesAead, KeyInit as AesKeyInit, Payload as AesPayload},

@@ -1,3 +1,5 @@
+//! Preview rendering for map objects in the layer panel.
+
 use super::*;
 
 pub(crate) fn paint_pli_symbol_preview(

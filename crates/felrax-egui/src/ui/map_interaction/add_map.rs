@@ -1,3 +1,5 @@
+//! Map source selection and insertion for map interaction.
+
 use crate::ui::{
     app::{AddMapFlow, FelraxUi},
     components::{UiTheme, tokens::*},

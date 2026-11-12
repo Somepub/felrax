@@ -1,3 +1,5 @@
+//! Map feature input handling for map controller.
+
 use super::*;
 use crate::tak;
 use crate::text::{self, normalize_feature_text};

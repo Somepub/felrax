@@ -1,10 +1,12 @@
+//! Vehicle symbol selection for the map model.
+
 use std::borrow::Cow;
 
 const ICON_PREFIX: &str = "felrax-vehicle-model:v1/";
 const MAX_ASSET_PACK_BYTES: usize = 1_000_000;
-const VEHICLE_ART: &[u8] = include_bytes!("../../assets/vehicle_models/vehicles.svg");
+const VEHICLE_ART: &[u8] = include_bytes!("../../../assets/vehicle_models/vehicles.svg");
 const ESTONIAN_VEHICLE_ART: &str =
-    include_str!("../../assets/vehicle_models/estonian-vehicles.svg");
+    include_str!("../../../assets/vehicle_models/estonian-vehicles.svg");
 
 pub const VEHICLE_MODEL_ASSET_PACK_BYTES: usize = VEHICLE_ART.len() + ESTONIAN_VEHICLE_ART.len();
 
@@ -216,7 +218,7 @@ pub fn vehicle_model_svg(
     identity: &VehicleModelIdentity,
     _color: galileo::Color,
 ) -> Cow<'static, str> {
-    let pack = include_str!("../../assets/vehicle_models/vehicles.svg");
+    let pack = include_str!("../../../assets/vehicle_models/vehicles.svg");
     let category = match identity.category {
         VehicleModelCategory::Aircraft => "aircraft",
         VehicleModelCategory::Automobile => "automobiles",

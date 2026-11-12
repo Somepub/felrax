@@ -1,3 +1,5 @@
+//! UI theme definitions for reusable UI components.
+
 use eframe::egui::Color32;
 
 #[derive(Clone, Copy, Debug)]

@@ -1,3 +1,5 @@
+//! Connection handling for Android IME.
+
 use super::manager::AndroidImeContext;
 use parking_lot::Mutex;
 use std::borrow::Cow;

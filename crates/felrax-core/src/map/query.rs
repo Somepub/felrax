@@ -1,3 +1,5 @@
+//! Map object queries for the map model.
+
 use crate::map::renderer::{LayerType, MapRenderer};
 use galileo::Map;
 use galileo_types::cartesian::Point2;

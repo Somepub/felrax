@@ -1,3 +1,5 @@
+//! Geometry handling for the plugin system.
+
 use super::{
     PluginColor, PluginError, PluginFeature, PluginGeometry, PluginMapObject, PluginMapPayload,
     PluginPoint, PluginStyle, plugin_error,

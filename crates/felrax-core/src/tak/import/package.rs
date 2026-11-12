@@ -1,3 +1,5 @@
+//! Extraction and validation of TAK package files.
+
 use std::collections::BTreeMap;
 use std::io::{Cursor, Read};
 

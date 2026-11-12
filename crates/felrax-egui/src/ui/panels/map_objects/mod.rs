@@ -1,3 +1,5 @@
+//! Map object layers and previews.
+
 mod layers;
 mod preview;
 

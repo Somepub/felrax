@@ -1,3 +1,5 @@
+//! Group membership, presence, and discovery state.
+
 use std::{collections::BTreeMap, num::NonZeroU128};
 
 use serde::{Deserialize, Serialize};
@@ -220,6 +222,10 @@ impl Group {
         self.add_or_update_member(GroupMember::from_identity(identity, role));
     }
 
+    /// Revoke a member and record the authorized management action in the audit log.
+    ///
+    /// This mutates local membership only: callers must publish lifecycle/roster
+    /// updates. It does not rotate the shared key or revoke knowledge of that key.
     pub fn remove_member(
         &mut self,
         actor_device_id: &str,

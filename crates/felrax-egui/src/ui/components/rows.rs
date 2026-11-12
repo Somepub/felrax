@@ -1,3 +1,5 @@
+//! Reusable row components for reusable UI components.
+
 use super::tokens::*;
 use super::{ComponentIcons, UiIcon, UiTheme};
 use eframe::egui::{

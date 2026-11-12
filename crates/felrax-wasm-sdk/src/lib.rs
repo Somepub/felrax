@@ -1,3 +1,5 @@
+//! WebAssembly entry points for embedding the Felrax map and network runtime in a browser.
+
 #[cfg(target_arch = "wasm32")]
 pub mod hosted;
 #[cfg(target_arch = "wasm32")]

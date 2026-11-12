@@ -1,3 +1,5 @@
+//! Serial handling for GPS providers.
+
 use super::nmea::{NmeaState, parse_nmea};
 use super::{GpsSettings, LocationFixState, LocationProviderKind, LocationStatus};
 use crate::dispatcher::{DispatcherEvent, DispatcherHandle};
