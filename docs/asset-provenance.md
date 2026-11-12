@@ -20,5 +20,6 @@ The current vehicle assets are:
 - `crates/felrax-core/assets/vehicle_models/vehicles.svg` — 93 embedded WebP image elements.
 - `crates/felrax-core/assets/vehicle_models/estonian-vehicles.svg` — 20 embedded WebP image elements.
 - `scripts/vehicle_models/renders/` — source render files used by the sprite packing scripts.
+- [`Vehicle model catalog`](vehicle-models.md) — interactive preview generated from both embedded artwork packs.
 
 The SVG files are wrappers containing embedded raster renders; the pixels are not vector vehicle drawings. The repository has sprite packing/import scripts, but it does not include a manifest that maps every render to its designer, source references, creation date, and applicable license or permission.

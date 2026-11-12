@@ -25,6 +25,7 @@ Read the source links alongside each flow when changing it.
 | [Identifiers and clocks](identifiers-time.md) | Sequence/revision/cursor scopes and event versus receive time |
 | [Debugging](debugging.md) | Capture evidence at the failing stage of a delivery or rendering flow |
 | [Documentation workflow](documentation.md) | Comment conventions, link checks and diagram regeneration |
+| [Vehicle models](vehicle-models.md) | Browse the vehicle artwork used by map markers and PLI |
 
 The SVG diagrams render in GitHub and in the book. Browse the [diagram gallery](diagrams/README.md).
 Arrows show data flow; sequence diagrams show processing order. These describe
@@ -54,7 +55,8 @@ mdbook build docs --dest-dir ../felrax.app/public/docs
 
 The book configuration, navigation, theme and Markdown sources are all under
 `docs/`. Diagrams are authored in `scripts/docs/draw_diagrams.py` and exported as
-SVG before building.
+SVG before building. The vehicle artwork catalog is generated into
+`docs/vehicle-models/catalog.html` with `node scripts/docs/build-vehicle-models.mjs`.
 
 Protocol definitions live in [`proto/`](https://github.com/Somepub/felrax/tree/develop/proto/).
 Native application and SDK entry points share

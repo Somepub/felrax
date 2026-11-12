@@ -24,6 +24,7 @@ From the repository root:
 
 ```sh
 python3 scripts/docs/draw_diagrams.py
+node scripts/docs/build-vehicle-models.mjs
 python3 scripts/docs/check-docs.py
 mdbook build docs
 ```
@@ -46,6 +47,12 @@ Regenerate diagrams with:
 
 ```sh
 python3 scripts/docs/draw_diagrams.py
+```
+
+Refresh the interactive vehicle catalog from the embedded artwork packs with:
+
+```sh
+node scripts/docs/build-vehicle-models.mjs
 ```
 
 Then build the searchable HTML book with `mdbook build docs`. Preview edits with

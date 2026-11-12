@@ -35,3 +35,4 @@
 - [Asset provenance](asset-provenance.md)
 - [Debugging](debugging.md)
 - [Maintaining this guide](documentation.md)
+- [Vehicle models](vehicle-models.md)
