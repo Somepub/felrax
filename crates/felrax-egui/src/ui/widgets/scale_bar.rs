@@ -1,3 +1,5 @@
+//! Map scale display for reusable UI widgets.
+
 use crate::ui::components::UiTheme;
 use crate::ui::components::default_portrait_height_fraction;
 use crate::ui::components::tokens::*;

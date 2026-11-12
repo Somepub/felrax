@@ -1,3 +1,5 @@
+//! Camera behavior for map controller.
+
 use crate::{
     felrax_message::{CameraSignal, CameraSignalType, StreamAnnounce, StreamTransport},
     group::GroupId,

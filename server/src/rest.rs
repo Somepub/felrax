@@ -1,3 +1,5 @@
+//! HTTP REST routes for the server.
+
 use crate::{ServerConfig, relay::RelayHandle, subscriptions::SubscriptionAccess};
 use axum::{
     Json, Router,

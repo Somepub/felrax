@@ -1,3 +1,5 @@
+//! Line drawing tools for military graphic geometry.
+
 use crate::milgraphics::draw::*;
 use crate::milgraphics::{BBox, Cp, MilGraphicOptions};
 fn endpoint_labels(

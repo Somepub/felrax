@@ -1,3 +1,5 @@
+//! Registry handling for the military graphics renderer.
+
 use crate::milgraphics::graphics;
 
 use super::{BBox, Cp, MilGraphicOptions};

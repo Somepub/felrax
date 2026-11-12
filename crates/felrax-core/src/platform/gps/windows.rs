@@ -1,3 +1,5 @@
+//! Windows GPS location provider.
+
 use crate::platform;
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},

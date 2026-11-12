@@ -1,3 +1,5 @@
+//! Release version parsing and validation.
+
 use anyhow::{Context as _, Result, bail};
 use semver::Version;
 use std::{fs, path::Path, process::Command};

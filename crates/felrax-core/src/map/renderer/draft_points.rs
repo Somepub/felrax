@@ -1,3 +1,5 @@
+//! Draft points handling for map renderer.
+
 use crate::map::{
     MapSymbolSize,
     renderer::{

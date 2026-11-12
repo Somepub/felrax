@@ -1,3 +1,5 @@
+//! Runtime state types and access for the Felrax UI.
+
 use parking_lot::RwLock;
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -45,48 +47,86 @@ impl UiSessionState {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+/// A top-level panel that can be opened in the Felrax UI.
 pub enum Panel {
+    /// Symbol placement and marker tools.
     Marker,
+    /// Camera feed controls.
     Camera,
+    /// Map tile source and cache controls.
     Tiles,
+    /// Plugin selection and management.
     Plugins,
+    /// Server connections and configuration.
     Servers,
+    /// Group membership and chat.
     Groups,
+    /// Runtime notifications.
     Notifications,
+    /// Application preferences.
     Settings,
+    /// Details for the selected map object.
     ObjectInfo,
+    /// Map object layer visibility and management.
     MapObjects,
+    /// Network connection and traffic state.
     NetworkMonitor,
+    /// Runtime power and resource metrics.
     PowerProfiler,
+    /// Saved routes and track history.
     Routes,
+    /// Application information.
     About,
+    /// Built-in help and troubleshooting.
     Codex,
 }
 
+/// Visibility and unread state for the Felrax UI panels.
 #[derive(Clone, Debug)]
 pub struct UiState {
+    /// Whether the marker selection panel is open.
     pub show_marker_selection: bool,
+    /// Whether the drawing tool selection panel is open.
     pub show_draw_selection: bool,
+    /// Whether the camera feed panel is open.
     pub show_camera_feed: bool,
+    /// Whether the UI should open the image capture flow.
     pub image_capture_requested: bool,
+    /// Whether the tile source overlay is open.
     pub show_tiles_overlay: bool,
+    /// Whether the plugin panel is open.
     pub show_plugins_selection: bool,
+    /// Whether the server panel is open.
     pub show_servers_selection: bool,
+    /// Whether the groups panel is open.
     pub show_groups: bool,
+    /// Whether the notifications panel is open.
     pub show_notifications: bool,
+    /// Whether the settings panel is open.
     pub show_settings: bool,
+    /// Whether selected object details are open.
     pub show_object_info: bool,
+    /// Whether map object layer controls are open.
     pub show_map_objects: bool,
+    /// Whether the network monitor is open.
     pub show_network_monitor: bool,
+    /// Whether the power profiler is open.
     pub show_power_profiler: bool,
+    /// Whether route and track history controls are open.
     pub show_routes: bool,
+    /// Whether the application information panel is open.
     pub show_about: bool,
+    /// Whether the help and troubleshooting panel is open.
     pub show_codex: bool,
+    /// Whether closing help should return to the panel that opened it.
     pub return_to_codex_when_closed: bool,
+    /// Number of unread group notifications.
     pub unread_group_notifications: usize,
+    /// Number of unread non-group notifications.
     pub unread_notifications: usize,
 }
 
+/// Shared, lock-protected state for panels hosted by [`FelraxUi`](super::app::FelraxUi).
 pub type UiStateHandle = Arc<RwLock<UiState>>;
 
 impl Default for UiState {
@@ -96,6 +136,7 @@ impl Default for UiState {
 }
 
 impl UiState {
+    /// Create a state value with every panel closed and no unread notifications.
     pub fn new() -> Self {
         Self {
             show_marker_selection: false,
@@ -121,6 +162,7 @@ impl UiState {
         }
     }
 
+    /// Return the open panel, following the UI's fixed panel priority if flags overlap.
     pub fn active_panel(&self) -> Option<Panel> {
         if self.show_marker_selection || self.show_draw_selection {
             Some(Panel::Marker)
@@ -157,10 +199,12 @@ impl UiState {
         }
     }
 
+    /// Return whether `panel` is the active panel.
     pub fn is_open(&self, panel: Panel) -> bool {
         self.active_panel() == Some(panel)
     }
 
+    /// Toggle `panel`, closing it when active and opening it otherwise.
     pub fn toggle_panel(&mut self, panel: Panel) {
         if self.is_open(panel) {
             self.close_panel(panel);
@@ -169,6 +213,7 @@ impl UiState {
         }
     }
 
+    /// Open `panel` and close all other panels.
     pub fn open_panel(&mut self, panel: Panel) {
         self.return_to_codex_when_closed = false;
         self.close_all();
@@ -218,6 +263,7 @@ impl UiState {
         }
     }
 
+    /// Close `panel` and clear any related sub-panel flags.
     pub fn close_panel(&mut self, panel: Panel) {
         match panel {
             Panel::Marker => {
@@ -265,6 +311,7 @@ impl UiState {
         }
     }
 
+    /// Close every panel.
     pub fn close_all(&mut self) {
         self.show_marker_selection = false;
         self.show_draw_selection = false;

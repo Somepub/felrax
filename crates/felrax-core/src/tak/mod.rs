@@ -1,3 +1,5 @@
+//! Module definitions for tak components.
+
 mod cot;
 
 #[derive(Debug, Clone)]

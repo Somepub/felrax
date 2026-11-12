@@ -1,3 +1,5 @@
+//! Tauri window and renderer integration for the native Felrax UI.
+
 mod plugin;
 mod renderer;
 

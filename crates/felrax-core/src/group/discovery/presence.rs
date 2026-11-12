@@ -1,3 +1,5 @@
+//! Presence handling for group discovery.
+
 use super::*;
 
 pub(crate) fn group_presence_packets(

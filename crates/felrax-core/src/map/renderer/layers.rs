@@ -1,3 +1,5 @@
+//! Map object layer controls for map renderer.
+
 use std::sync::Arc;
 
 use galileo::{

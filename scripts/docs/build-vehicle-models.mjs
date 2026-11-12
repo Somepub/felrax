@@ -3,9 +3,9 @@ import { fileURLToPath } from "node:url";
 import path from "node:path";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const root = path.resolve(here, "../../..");
+const root = path.resolve(here, "../..");
 const atlasDirectory = path.join(root, "crates/felrax-core/assets/vehicle_models");
-const previewPath = path.resolve(here, "../public/vehicle-models.html");
+const previewPath = path.join(root, "docs/vehicle-models/catalog.html");
 const markerStart = "<!-- INLINE_VEHICLE_ART_START -->";
 const markerEnd = "<!-- INLINE_VEHICLE_ART_END -->";
 

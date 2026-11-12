@@ -1,3 +1,5 @@
+//! Outbound message processing for map controller.
+
 use super::*;
 use crate::{felrax_message, tak};
 
@@ -393,6 +395,10 @@ impl MapController {
         }
     }
 
+    /// Keep the newest pending fix for each group with location sharing enabled.
+    ///
+    /// A destination still needs its own protocol envelope/key. Suppressing an
+    /// identical pending/in-flight fix here does not merge ciphertext across groups.
     pub fn queue_pli(&mut self, gps: &GpsLocation) {
         if self.profile_store.is_hosted_view() {
             return;

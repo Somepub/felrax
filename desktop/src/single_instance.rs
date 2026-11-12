@@ -1,3 +1,5 @@
+//! Single-instance application coordination in the Felrax desktop app.
+
 use std::{
     io::{self, Read, Write},
     net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener, TcpStream},

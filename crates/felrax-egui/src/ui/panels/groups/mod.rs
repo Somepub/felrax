@@ -1,3 +1,5 @@
+//! Group chat, controls, and member management.
+
 use crate::ui::components::tokens::*;
 use crate::ui_runtime::UiRuntime;
 

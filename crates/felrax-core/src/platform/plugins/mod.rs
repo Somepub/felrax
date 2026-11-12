@@ -1,3 +1,5 @@
+//! Platform plugin host implementations.
+
 #[cfg(target_os = "android")]
 pub mod android;
 

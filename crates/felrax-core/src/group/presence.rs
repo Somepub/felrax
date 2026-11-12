@@ -1,3 +1,5 @@
+//! Presence handling for group state.
+
 use super::{GroupId, GroupMember, MemberStatus};
 use crate::profile;
 use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};

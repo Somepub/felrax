@@ -1,3 +1,5 @@
+//! Builder handling for Felrax core envelope.
+
 use crate::{
     envelope::{random_message_id, random_object_id},
     felrax_message::{

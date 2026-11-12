@@ -1,3 +1,5 @@
+//! Catalog handling for the military graphics renderer.
+
 use super::upstream;
 use std::sync::OnceLock;
 

@@ -1,3 +1,5 @@
+//! Vector tile processing for map rendering.
+
 use galileo::layer::vector_tile_layer::{
     style::VectorTileStyle,
     tile_provider::{

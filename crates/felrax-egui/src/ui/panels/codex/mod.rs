@@ -1,3 +1,5 @@
+//! Module definitions for codex components.
+
 mod felrax_server;
 mod groups;
 mod location;

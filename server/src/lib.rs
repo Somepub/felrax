@@ -1,3 +1,5 @@
+//! Felrax server services for HTTP, gRPC, message relay, and persistent storage.
+
 mod config;
 mod grpc;
 mod relay;

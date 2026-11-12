@@ -1,3 +1,5 @@
+//! Group wire protocols and key handling.
+
 mod shared_key;
 
 use serde::{Deserialize, Serialize};
@@ -18,6 +20,7 @@ impl GroupProtocol {
         }
     }
 
+    /// Return the core/protobuf protocol code; the desktop C SDK has a separate mapping.
     pub const fn code(self) -> u32 {
         match self {
             Self::StaticGroupKey => 1,

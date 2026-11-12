@@ -1,3 +1,5 @@
+//! Map rendering for Tauri window integration.
+
 use anyhow::Error;
 use egui::mutex::RwLock;
 use egui_wgpu::wgpu;

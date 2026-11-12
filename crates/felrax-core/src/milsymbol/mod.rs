@@ -1,3 +1,5 @@
+//! Military symbol data and rendering.
+
 // Ported from https://github.com/spatialillusions/milsymbol.
 // There are new libraries that weren't available when I started the project. I guess I was just too lazy to publish my own milsymbol crate lol.
 // https://github.com/luofang34/milsymbol

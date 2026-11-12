@@ -1,3 +1,5 @@
+//! Map grid overlay rendering.
+
 use crate::ui::app::FelraxUi;
 use eframe::egui::{Color32, Stroke, Ui, vec2};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};

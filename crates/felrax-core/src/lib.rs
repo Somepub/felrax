@@ -1,3 +1,5 @@
+//! Shared domain types, runtime services, map state, and platform abstractions.
+
 pub mod felrax_message {
     include!(concat!(env!("OUT_DIR"), "/felrax_message.rs"));
 }
@@ -36,13 +38,17 @@ use crate::{map::MapError, network::NetworkError, platform::PlatformError};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
+/// An error returned by the Felrax core runtime.
 pub enum Error {
+    /// A transport or network operation failed.
     #[error(transparent)]
     Network(#[from] NetworkError),
 
+    /// A map operation failed.
     #[error(transparent)]
     Map(#[from] MapError),
 
+    /// A platform service operation failed.
     #[error(transparent)]
     Platform(#[from] PlatformError),
 }

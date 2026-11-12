@@ -1,3 +1,5 @@
+//! Transport integration for TAK integration.
+
 use super::TakOutboundMessage;
 use super::groups::{
     download_mission_file, query_mission_contents, query_mission_cot, query_server_contacts,

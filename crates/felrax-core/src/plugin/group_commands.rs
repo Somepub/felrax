@@ -1,3 +1,5 @@
+//! Group commands handling for the plugin system.
+
 use super::{
     PluginError, PluginHost, PluginResult, capability, context, parse_group_id, plugin_error,
     require,

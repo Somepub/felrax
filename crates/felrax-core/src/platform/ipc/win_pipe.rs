@@ -1,3 +1,5 @@
+//! Windows named pipe framing for IPC transport.
+
 use std::io::{self, Read, Write};
 use std::ptr;
 use std::thread;

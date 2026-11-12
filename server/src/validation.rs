@@ -1,3 +1,5 @@
+//! Validation handling in the Felrax server.
+
 use felrax_network_engine::proto::{
     discovery::{DiscoveryPacket, discovery_packet},
     message::{Envelope, Version, envelope},

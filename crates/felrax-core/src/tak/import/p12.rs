@@ -1,3 +1,5 @@
+//! PKCS#12 certificate import for TAK profiles.
+
 use cbc::cipher::{BlockCipherDecrypt, BlockModeDecrypt, KeyInit, KeyIvInit, block_padding::Pkcs7};
 use cms::content_info::ContentInfo;
 use cms::encrypted_data::EncryptedData;

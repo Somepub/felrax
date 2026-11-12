@@ -1,3 +1,5 @@
+//! Browser-backed settings storage for platform services.
+
 use js_sys::{Promise, Uint8Array};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;

@@ -1,3 +1,5 @@
+//! Icon components for reusable UI components.
+
 use eframe::egui::{
     Color32, Context, FontDefinitions, FontFamily, Pos2, Rect, RichText, Stroke, StrokeKind,
     TextStyle, TextWrapMode, Ui, WidgetText, vec2,

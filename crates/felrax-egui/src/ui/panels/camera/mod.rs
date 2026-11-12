@@ -1,3 +1,5 @@
+//! Platform camera transports and the shared viewer lifecycle.
+
 pub mod receive;
 
 use crate::ui::components::tokens::*;

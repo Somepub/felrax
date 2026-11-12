@@ -1,3 +1,5 @@
+//! Helpers handling for map controller.
+
 use super::*;
 
 pub(super) fn command_publish_policy(

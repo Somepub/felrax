@@ -1,3 +1,5 @@
+//! Android JNI interface, embedded map renderer, and platform runtime integration.
+
 #![cfg(target_os = "android")]
 
 mod ime;

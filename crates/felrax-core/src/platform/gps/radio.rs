@@ -1,3 +1,5 @@
+//! Radio handling for GPS providers.
+
 use super::{LocationFixState, LocationProviderKind, LocationStatus};
 use crate::dispatcher::{DispatcherEvent, DispatcherHandle};
 use std::{

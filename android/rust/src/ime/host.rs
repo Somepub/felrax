@@ -1,3 +1,5 @@
+//! Host handling for Android IME.
+
 use super::{keyboard_editing_active, keyboard_inset_bottom_px, with_ime};
 use felrax_egui::{KeyboardHost, KeyboardState};
 use std::sync::Arc;

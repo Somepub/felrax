@@ -1,3 +1,5 @@
+//! Map sources handling for profile storage.
+
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

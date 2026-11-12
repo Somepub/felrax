@@ -1,3 +1,5 @@
+//! Map navigation controls for reusable UI widgets.
+
 use crate::ui::{
     components::{ComponentIcons, UiIcon, UiTheme},
     platform::margin::safe_insets,

@@ -1,3 +1,5 @@
+//! Track history display and controls for application panels.
+
 use crate::ui::{
     components::{
         ButtonContent, ButtonVariant, ComponentButtons, PanelShell, UiIcon, UiTheme, tokens::*,

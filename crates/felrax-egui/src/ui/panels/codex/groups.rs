@@ -1,3 +1,5 @@
+//! Group management panel for Codex application panels.
+
 use super::*;
 
 impl CodexPanel {

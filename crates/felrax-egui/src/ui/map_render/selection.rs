@@ -1,3 +1,5 @@
+//! Map selection overlay rendering.
+
 use crate::ui::app::FelraxUi;
 use crate::ui::components::{UiTheme, tokens::*};
 use eframe::egui::{FontId, Rect, Shape, Stroke, Ui, pos2, vec2};

@@ -1,3 +1,5 @@
+//! Draw handling for the military graphics renderer.
+
 use super::{BBox, Cp, MilGraphicOptions};
 use std::fmt::Write as _;
 

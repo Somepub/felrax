@@ -1,3 +1,5 @@
+//! Group panel controls for group application panels.
+
 use super::*;
 use felrax_core::group::GroupId;
 

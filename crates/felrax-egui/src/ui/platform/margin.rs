@@ -1,3 +1,5 @@
+//! Margin handling for platform-specific UI adapters.
+
 #[cfg(target_os = "android")]
 use crate::ui as ui_module;
 use eframe::egui::{Frame, Rect, pos2};

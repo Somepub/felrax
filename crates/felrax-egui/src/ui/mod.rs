@@ -1,3 +1,5 @@
+//! Module definitions for reusable UI components.
+
 mod app;
 mod camera_persistence;
 #[cfg(not(target_arch = "wasm32"))]

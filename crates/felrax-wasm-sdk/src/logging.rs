@@ -1,3 +1,5 @@
+//! Logging handling for the WebAssembly SDK.
+
 use std::sync::RwLock;
 use wasm_bindgen::prelude::*;
 

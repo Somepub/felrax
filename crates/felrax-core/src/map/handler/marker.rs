@@ -1,12 +1,15 @@
+//! Marker handling for map handler.
+
 use crate::dispatcher::DispatcherHandle;
 use crate::envelope::EnvelopeBuilder;
+use crate::map::renderer::{VehicleModelCategory, VehicleModelIdentity};
 use crate::map::web_mercator_to_lat_lon;
 use crate::milsymbol::MilSymbolBuilderState;
 use crate::{
     felrax_message::{
         Dot, ImageFeature, MilSymbol, PhosphorIcon, Rgba, Style, Text, feature::Geom,
     },
-    map::{MapSymbolSize, VehicleModelCategory, VehicleModelIdentity, controller::FeatureInput},
+    map::{MapSymbolSize, controller::FeatureInput},
     ui_profile::compact_ui,
 };
 use egui::Color32;

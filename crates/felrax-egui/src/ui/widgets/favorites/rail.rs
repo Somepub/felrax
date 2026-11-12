@@ -1,3 +1,5 @@
+//! Favorite object navigation rail.
+
 use super::*;
 
 impl SmartSidebar {

@@ -14,11 +14,11 @@ members = [
     "crates/felrax-desktop-sdk",
     "crates/felrax-tauri-plugin",
     "crates/felrax-wasm-sdk",
+    "android/rust",
     "server",
     "desktop",
     "samples/felrax-desktop-network-plugin",
     "samples/tauri-app/src-tauri",
-    "android/rust",
     "samples/felrax-android-network-plugin/rust",
 ]
 

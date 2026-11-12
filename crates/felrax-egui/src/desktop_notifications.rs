@@ -1,3 +1,5 @@
+//! Desktop notifications handling for Felrax UI.
+
 use eframe::egui::{Context, ViewportCommand};
 use felrax_core::notifications::{NotificationCenterHandle, NotificationEvent};
 use std::{

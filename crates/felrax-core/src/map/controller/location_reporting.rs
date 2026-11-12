@@ -1,3 +1,5 @@
+//! Location reporting for map controller.
+
 use super::*;
 
 impl MapController {

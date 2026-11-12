@@ -1,3 +1,5 @@
+//! Reusable input components for reusable UI components.
+
 use super::ComponentSelect;
 use super::UiTheme;
 use super::tokens::*;

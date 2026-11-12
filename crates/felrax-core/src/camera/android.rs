@@ -1,3 +1,5 @@
+//! Android handling for Felrax core camera.
+
 use crate::{
     camera::push_preview_nal,
     group::GroupId,

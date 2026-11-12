@@ -1,3 +1,5 @@
+//! Native network transport, replay cache, and history synchronization.
+
 use crate::proto::discovery::{DiscoveryPacket, discovery_packet};
 use crate::proto::message::{
     Envelope, FetchPage, FetchRequest, ReplayCache, envelope, felrax_bus_client::FelraxBusClient,

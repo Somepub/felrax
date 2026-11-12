@@ -1,3 +1,5 @@
+//! Runtime state types and access for the plugin system.
+
 use super::*;
 
 #[derive(Default)]

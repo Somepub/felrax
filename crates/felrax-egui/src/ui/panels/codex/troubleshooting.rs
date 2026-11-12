@@ -1,3 +1,5 @@
+//! Troubleshooting guidance for Codex application panels.
+
 use super::*;
 
 impl CodexPanel {

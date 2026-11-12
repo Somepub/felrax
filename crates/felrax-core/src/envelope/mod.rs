@@ -1,3 +1,5 @@
+//! Envelope builders, compact random identifiers, decoding errors, and replay filtering.
+
 pub mod builder;
 mod replay;
 

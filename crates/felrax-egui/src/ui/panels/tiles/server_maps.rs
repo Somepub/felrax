@@ -1,3 +1,5 @@
+//! Server maps handling for map tile application panels.
+
 use super::*;
 use felrax_core::profile::{OnlineMapSource, RemoteTileLayer, RemoteTileRequest};
 

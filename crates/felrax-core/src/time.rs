@@ -1,3 +1,5 @@
+//! Time utilities for Felrax core.
+
 use chrono::{DateTime, Local};
 use prost_types::Timestamp;
 use web_time::Duration;

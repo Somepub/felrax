@@ -1,3 +1,5 @@
+//! Point placement tools for feature tool application panels.
+
 use super::{FeatureToolsPanel, style_row};
 use crate::ui::components::{
     ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentInputs, ComponentMedia,

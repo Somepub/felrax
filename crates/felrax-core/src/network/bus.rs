@@ -1,3 +1,9 @@
+//! Bounded inbound/transport queues, publication policies, and delivery status tracking.
+//!
+//! Replaceable state uses coalescing and retention keys; distinct events remain
+//! separate publications. Queue acceptance and transport acknowledgements are not
+//! confirmations that every remote member has applied an application command.
+
 use crate::{
     diagnostics::short_binary_id,
     envelope::{EnvelopeError, random_message_id},
@@ -935,6 +941,9 @@ impl NetworkBus {
                 Err(TrySendError::Full(_)) => true,
                 Err(TrySendError::Disconnected(_)) => false,
             });
+        // Success here means at least one local transport queue accepted bytes.
+        // Full queues on other transports are not given independent retry entries,
+        // and no remote acknowledgement has been observed at this point.
         let disposition = if delivered > 0 {
             notify_dispatched(queued.tracking, delivered);
             PublishDisposition::Delivered {

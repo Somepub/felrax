@@ -12,6 +12,8 @@ enum Version {
   VERSION_1 = 1;
 }
 
+// Network routing container. Application commands are nested inside the selected
+// payload; LocalMapBatch below is a separate local persistence format.
 message Envelope {
   Version version = 1;
   bytes transport_uid = 2;
@@ -30,6 +32,8 @@ message DiscoveryPayload {
   bytes packet = 1;
 }
 
+// AES-128-GCM ciphertext with an Ed25519 sender signature. Retention metadata is
+// visible to routing/storage; current senders include it in the signed payload.
 message StaticGroupPayload {
   bytes key_id = 1;
   bytes sender_device_id = 2;
@@ -44,6 +48,8 @@ message StaticGroupPayload {
   bool state_metadata_signed = 11;
 }
 
+// Plaintext application content for a trusted host transport. The current codec
+// leaves signature empty; this message does not itself authenticate the sender.
 message TransportPayload {
   bytes sender_device_id = 1;
   uint64 sequence = 2;
@@ -92,6 +98,8 @@ message FetchPage {
   bool current_state_only = 6;
 }
 
+// A replay cursor belongs to store_id. It cannot be reused against a replacement
+// server store merely because the endpoint URL is unchanged.
 message ReplayCache {
   string store_id = 1;
   uint64 cursor = 2;
@@ -125,6 +133,8 @@ message TakDeliveryDestination {
   string group_name = 2;
 }
 
+// Local map journal batch. Never broadcast this as a track-history network packet;
+// clients collect track history from individual received PLI records.
 message LocalMapBatch {
   uint32 version = 1;
   repeated LocalMapObject upserts = 2;

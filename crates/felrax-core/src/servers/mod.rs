@@ -1,3 +1,5 @@
+//! Configuration types for Felrax and TAK server connections.
+
 use crate::network;
 use crate::{
     map::LocalMapCheckpointStore,

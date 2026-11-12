@@ -1,3 +1,5 @@
+//! Settings section definitions and navigation behavior.
+
 use super::*;
 use crate::ui::panels::paint_pli_symbol_preview;
 

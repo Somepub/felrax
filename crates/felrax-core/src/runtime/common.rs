@@ -1,3 +1,5 @@
+//! Shared runtime behavior used by native and WebAssembly hosts.
+
 use super::RuntimeShared;
 use crate::diagnostics::short_binary_id;
 use crate::felrax_message::{Envelope, command::Cmd, envelope::Body};
@@ -74,6 +76,8 @@ pub(crate) fn process_runtime_once(
     }
     let network_remaining = drain_network_into_dispatcher(platform);
     let mut group_results_remaining = drain_group_results_into_dispatcher(platform);
+    // A fetch-complete cursor must not outrun decoded/application work. Wait for
+    // a worker barrier and dispatcher drain before staging the local checkpoint.
     let checkpoint_ready = if platform.context.network.has_pending_server_checkpoints()
         && !platform.context.network.has_inbound()
         && platform.deferred_groups.is_empty()

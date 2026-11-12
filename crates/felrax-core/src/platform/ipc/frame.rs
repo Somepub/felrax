@@ -1,3 +1,5 @@
+//! Encoding and decoding framed IPC messages.
+
 use std::io::{self, Read, Write};
 
 pub const MAX_FRAME_BYTES: u32 = 16 * 1024 * 1024;

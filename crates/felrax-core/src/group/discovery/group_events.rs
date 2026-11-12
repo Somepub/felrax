@@ -1,3 +1,8 @@
+//! Signed, expiring join, leave, removal, deletion, and roster-request packets.
+//!
+//! Packet verification establishes the signer and validates event fields. The
+//! receiving controller separately authorizes that signer against its local roster.
+
 use super::presence::publish_packet;
 use super::{INVITE_CLOCK_SKEW_SECONDS, OUTBOUND_INVITE_TTL_SECONDS, uuid_bytes};
 use crate::{

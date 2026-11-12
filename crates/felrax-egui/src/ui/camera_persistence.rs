@@ -1,3 +1,5 @@
+//! Map camera persistence for the Felrax UI.
+
 use crate::ui::app::FelraxUi;
 use eframe::egui::Context;
 use felrax_core::{
