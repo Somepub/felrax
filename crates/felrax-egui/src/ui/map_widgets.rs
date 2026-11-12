@@ -3,11 +3,11 @@ use crate::ui::{
     format::short_object_id,
     state::Panel,
     widgets::{
-        FavoritesWidgetResult, Info, MapControlAction, MapControlSnapshot, MapControls,
+        FavoritesWidgetResult, Info, MapControlAction, MapControlSnapshot, MapControls, MapCredit,
         MenuToolbar, MovingObjectIndicator, ScaleBar, ScaleBarSnapshot,
     },
 };
-use eframe::egui::{Id, Ui};
+use eframe::egui::{Align, Color32, Id, Layout, Rect, RichText, Ui, UiBuilder, pos2, vec2};
 use felrax_core::{
     dispatcher::DispatcherHandle,
     map::{MapClickContext, MarkerStateHandle, web_mercator_to_lat_lon},
@@ -42,6 +42,7 @@ struct MapWidgetsCache {
 }
 
 const MAP_WIDGETS_CACHE_ID: &str = "map_widgets_cache";
+#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 const DESKTOP_MAP_KEYBOARD_PAN_SPEED: f32 = 600.0;
 
 impl FelraxUi {
@@ -178,7 +179,7 @@ impl FelraxUi {
         }
         self.apply_pending_map_control_actions(ui, &mut widgets_cache);
 
-        if Info::new(
+        let info_clicked = Info::new(
             current_gps.clone(),
             self.runtime.map_state().read().location_status.clone(),
             settings.location_enabled,
@@ -186,12 +187,14 @@ impl FelraxUi {
             settings.coordinate_format,
             current_gps_cached,
         )
+        .with_map_credits(self.map_source_credits())
         .show(
             ui,
             panel_open,
             settings.show_info_overlay,
             self.manual_location_placement,
-        ) {
+        );
+        if info_clicked {
             self.manual_location_placement = !self.manual_location_placement;
             self.runtime
                 .map_state()
@@ -201,9 +204,22 @@ impl FelraxUi {
             self.add_map_flow = super::app::AddMapFlow::Radial;
         }
 
-        let replay = self.runtime.context().network.replay_status();
+        let network = self.runtime.context().network.clone();
+        let replay = network.replay_status();
+        let has_connected_felrax_server = self
+            .profile_store
+            .profile()
+            .read()
+            .settings
+            .felrax_servers
+            .iter()
+            .filter(|server| server.enabled)
+            .any(|server| {
+                network.server_connection(&server.id)
+                    == Some(felrax_core::network::bus::ServerConnectionState::Connected)
+            });
         let runtime_snapshot = self.runtime.snapshot();
-        let replay_scanning = replay.active;
+        let replay_scanning = replay.active && has_connected_felrax_server;
         let (loading_text, loading_progress) = if replay_scanning {
             let text = if replay.scanned == 0 {
                 "Updating map…".to_owned()
@@ -225,6 +241,8 @@ impl FelraxUi {
                     runtime_snapshot.local_restore_total as u64,
                 )),
             )
+        } else if crate::map::map_tiles_loading() {
+            (Some("Loading map…".to_owned()), None)
         } else {
             (None, None)
         };
@@ -249,8 +267,12 @@ impl FelraxUi {
             data.insert_temp(widgets_cache_id, widgets_cache);
         });
 
+        #[cfg(not(target_arch = "wasm32"))]
+        let camera_fullscreen = self.camera_feed.receive.fullscreen_uid.is_some();
+        #[cfg(target_arch = "wasm32")]
+        let camera_fullscreen = false;
         let favorites_visible = settings.show_favorites
-            && self.camera_feed.receive.fullscreen_uid.is_none()
+            && !camera_fullscreen
             && !self.object_info.is_fullscreen_image_open()
             && !codex_open;
         if !favorites_visible && self.add_map_flow == super::app::AddMapFlow::SidebarPicker {
@@ -336,9 +358,109 @@ impl FelraxUi {
             map_interaction,
             map_redraw_count,
         );
+        if !settings.show_info_overlay {
+            self.show_map_source_credit(ui);
+        }
 
         #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
         self.apply_desktop_keyboard_pan(ui);
+    }
+
+    fn show_map_source_credit(&self, ui: &mut Ui) {
+        let credits = self.map_source_credits();
+        if credits.is_empty() {
+            return;
+        }
+        let (_, bottom_inset, _, right_inset) = crate::ui::platform::margin::safe_insets();
+        let bounds = Rect::from_min_max(
+            pos2(
+                self.map_rect.left() + 6.0,
+                self.map_rect.bottom() - bottom_inset - 21.0,
+            ),
+            self.map_rect.right_bottom() - vec2(right_inset + 6.0, bottom_inset + 3.0),
+        );
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(bounds)
+                .layout(Layout::right_to_left(Align::Center)),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 5.0;
+                let text = |label: &str| {
+                    RichText::new(label)
+                        .size(if felrax_core::ui_profile::compact_ui() {
+                            7.0
+                        } else {
+                            10.0
+                        })
+                        .color(Color32::WHITE)
+                        .background_color(Color32::from_black_alpha(155))
+                };
+                for credit in credits.iter().rev() {
+                    let label = text(&credit.label);
+                    if let Some(url) = &credit.url {
+                        ui.hyperlink_to(label, url);
+                    } else {
+                        ui.label(label);
+                    }
+                }
+            },
+        );
+    }
+
+    fn map_source_credits(&self) -> Vec<MapCredit> {
+        if self.active_local_tile.is_some() {
+            return Vec::new();
+        }
+
+        const OSM_URL: &str = "https://www.openstreetmap.org/copyright";
+        const OPENMAPTILES_URL: &str = "https://openmaptiles.org/";
+        const NASA_GIBS_URL: &str = "https://nasa-gibs.github.io/gibs-api-docs/";
+        let mut credits = Vec::new();
+
+        match self.base_tile {
+            crate::map::BaseTile::Osm => {
+                credits.push(MapCredit::link("© OpenStreetMap contributors", OSM_URL));
+            }
+            crate::map::BaseTile::OpenFreeMap => {
+                credits.push(MapCredit::link("© OpenMapTiles", OPENMAPTILES_URL));
+                credits.push(MapCredit::link("Data from OpenStreetMap", OSM_URL));
+            }
+            crate::map::BaseTile::NasaGibsTrueColor => {
+                credits.push(MapCredit::link("NASA GIBS", NASA_GIBS_URL));
+            }
+            crate::map::BaseTile::NasaGibsHybrid => {
+                credits.push(MapCredit::link("NASA GIBS", NASA_GIBS_URL));
+                credits.push(MapCredit::link("© OpenMapTiles", OPENMAPTILES_URL));
+                credits.push(MapCredit::link("Data from OpenStreetMap", OSM_URL));
+            }
+            crate::map::BaseTile::Custom(id) | crate::map::BaseTile::CustomOverlay(id) => {
+                if let Some(source) = self
+                    .profile_store
+                    .profile()
+                    .read()
+                    .settings
+                    .online_map_sources
+                    .iter()
+                    .find(|source| source.id == id)
+                {
+                    let label = if source.attribution.is_empty() {
+                        &source.name
+                    } else {
+                        &source.attribution
+                    };
+                    if source.attribution_url.is_empty() {
+                        credits.push(MapCredit::label(label));
+                    } else {
+                        credits.push(MapCredit::link(label, &source.attribution_url));
+                    }
+                    if source.overlay {
+                        credits.push(MapCredit::link("© OpenMapTiles", OPENMAPTILES_URL));
+                        credits.push(MapCredit::link("Data from OpenStreetMap", OSM_URL));
+                    }
+                }
+            }
+        }
+        credits
     }
 
     #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]

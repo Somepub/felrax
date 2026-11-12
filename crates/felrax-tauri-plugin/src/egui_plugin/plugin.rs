@@ -22,6 +22,8 @@ use crate::egui_plugin::renderer::{RenderWorker, Renderer};
 use crate::egui_plugin::{get_id_from_tao_id, get_label_from_tao_id};
 
 type EguiWindowMap = Arc<Mutex<HashMap<String, EguiWindow>>>;
+pub(crate) type EguiInitializeFn = Box<dyn FnOnce(&egui::Context, &egui_wgpu::RenderState)>;
+pub(crate) type EguiUiFn = Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>;
 
 pub struct Builder {
     app: AppHandle,
@@ -480,7 +482,7 @@ struct EguiWindow {
     render_worker: RenderWorker,
     clipboard: Option<arboard::Clipboard>,
     size: PhysicalSize<u32>,
-    ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
+    ui_fn: EguiUiFn,
     start_time: Instant,
     egui_input: egui::RawInput,
     pointer_pos: Option<egui::Pos2>,
@@ -650,32 +652,28 @@ impl EguiWindow {
         let physical_key = translate_physical_key(&event.physical_key);
         let active_key = logical_key.or(physical_key);
 
-        if pressed {
-            if let Some(key) = active_key {
-                if is_cut_command(self.modifiers, key) {
-                    self.egui_input.events.push(egui::Event::Cut);
-                    return true;
+        if pressed && let Some(key) = active_key {
+            if is_cut_command(self.modifiers, key) {
+                self.egui_input.events.push(egui::Event::Cut);
+                return true;
+            }
+            if is_copy_command(self.modifiers, key) {
+                self.egui_input.events.push(egui::Event::Copy);
+                return true;
+            }
+            if is_paste_command(self.modifiers, key) {
+                if let Some(text) = self.clipboard_text()
+                    && !text.is_empty()
+                {
+                    self.egui_input.events.push(egui::Event::Paste(text));
                 }
-                if is_copy_command(self.modifiers, key) {
-                    self.egui_input.events.push(egui::Event::Copy);
-                    return true;
-                }
-                if is_paste_command(self.modifiers, key) {
-                    if let Some(text) = self.clipboard_text() {
-                        if !text.is_empty() {
-                            self.egui_input.events.push(egui::Event::Paste(text));
-                        }
-                    }
-                    return true;
-                }
+                return true;
             }
         }
 
-        if pressed {
-            if let Some(text) = keyboard_text(event, self.modifiers) {
-                self.egui_input.events.push(egui::Event::Text(text));
-                handled = true;
-            }
+        if pressed && let Some(text) = keyboard_text(event, self.modifiers) {
+            self.egui_input.events.push(egui::Event::Text(text));
+            handled = true;
         }
 
         if let Some(key) = active_key {
@@ -724,10 +722,10 @@ impl EguiWindow {
         for command in &platform_output.commands {
             match command {
                 egui::output::OutputCommand::CopyText(text) => {
-                    if let Some(clipboard) = self.clipboard.as_mut() {
-                        if let Err(error) = clipboard.set_text(text.clone()) {
-                            log::warn!("Felrax egui clipboard copy failed: {error}");
-                        }
+                    if let Some(clipboard) = self.clipboard.as_mut()
+                        && let Err(error) = clipboard.set_text(text.clone())
+                    {
+                        log::warn!("Felrax egui clipboard copy failed: {error}");
                     }
                 }
                 egui::output::OutputCommand::TextSelectionSettled(_) => {}
@@ -1064,8 +1062,8 @@ fn keyboard_text(event: &KeyEvent, modifiers: egui::Modifiers) -> Option<String>
         return None;
     }
 
-    let text = event.text.or_else(|| match &event.logical_key {
-        Key::Character(text) => Some(text.as_ref()),
+    let text = event.text.or(match &event.logical_key {
+        Key::Character(text) => Some(*text),
         _ => None,
     })?;
     let mut text = text
@@ -1076,13 +1074,12 @@ fn keyboard_text(event: &KeyEvent, modifiers: egui::Modifiers) -> Option<String>
         return None;
     }
 
-    if modifiers.shift {
-        if let Some((plain, shifted)) = shifted_physical_text(&event.physical_key) {
-            if text == plain {
-                text.clear();
-                text.push_str(shifted);
-            }
-        }
+    if modifiers.shift
+        && let Some((plain, shifted)) = shifted_physical_text(&event.physical_key)
+        && text == plain
+    {
+        text.clear();
+        text.push_str(shifted);
     }
 
     Some(text)
@@ -1196,8 +1193,8 @@ pub trait AppHandleExt {
         label: &str,
         active: Arc<AtomicBool>,
         pointer_passthrough_top: f32,
-        initialize: Option<Box<dyn FnOnce(&egui::Context, &egui_wgpu::RenderState)>>,
-        ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
+        initialize: Option<EguiInitializeFn>,
+        ui_fn: EguiUiFn,
     ) -> Result<(), Error>;
 
     #[cfg(target_os = "linux")]
@@ -1207,8 +1204,8 @@ pub trait AppHandleExt {
         area: gtk::DrawingArea,
         active: Arc<AtomicBool>,
         render_top_inset: f32,
-        initialize: Option<Box<dyn FnOnce(&egui::Context, &egui_wgpu::RenderState)>>,
-        ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
+        initialize: Option<EguiInitializeFn>,
+        ui_fn: EguiUiFn,
     ) -> Result<(), Error>;
 
     fn request_egui_redraw(&self, label: &str) -> Result<(), Error>;
@@ -1220,8 +1217,8 @@ impl AppHandleExt for AppHandle {
         label: &str,
         active: Arc<AtomicBool>,
         pointer_passthrough_top: f32,
-        initialize: Option<Box<dyn FnOnce(&egui::Context, &egui_wgpu::RenderState)>>,
-        ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
+        initialize: Option<EguiInitializeFn>,
+        ui_fn: EguiUiFn,
     ) -> Result<(), Error> {
         #[cfg(target_os = "linux")]
         use gtk::prelude::WidgetExt;
@@ -1339,8 +1336,8 @@ impl AppHandleExt for AppHandle {
         area: gtk::DrawingArea,
         active: Arc<AtomicBool>,
         render_top_inset: f32,
-        initialize: Option<Box<dyn FnOnce(&egui::Context, &egui_wgpu::RenderState)>>,
-        ui_fn: Box<dyn FnMut(&mut egui::Ui, &egui_wgpu::RenderState)>,
+        initialize: Option<EguiInitializeFn>,
+        ui_fn: EguiUiFn,
     ) -> Result<(), Error> {
         use gtk::prelude::WidgetExt;
 

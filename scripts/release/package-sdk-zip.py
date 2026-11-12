@@ -212,6 +212,12 @@ Use `maven/` as a local Maven repository, or copy its contents into the
 `felrax` Maven hosted repository while preserving the directory layout. The
 Maven group is `ee.felrax`.
 
+## Third-party licenses
+
+`THIRD_PARTY_NOTICES.md` and `third_party_licenses/` contain the notices and
+license texts for bundled third-party software. `THIRD_PARTY_LICENSES.html`
+contains the generated Android dependency license report when available.
+
 ## Integrity
 
 `SHA256SUMS` contains checksums for every file in this bundle.
@@ -221,13 +227,23 @@ Maven group is `ee.felrax`.
 
 
 def copy_notice(root: Path, bundle_root: Path, requested: Path | None, version: str) -> None:
+    manual_notice = root / "THIRD_PARTY_NOTICES.md"
+    license_dir = root / "third_party_licenses"
+    if not manual_notice.is_file() or not license_dir.is_dir():
+        raise SystemExit("Felrax third-party notice files are missing")
+    shutil.copy2(manual_notice, bundle_root / manual_notice.name)
+    shutil.copytree(license_dir, bundle_root / license_dir.name, dirs_exist_ok=True)
+
     candidates = [requested] if requested else []
     candidates.append(root / "android" / "build" / "android-licenses.html")
     for candidate in candidates:
         if candidate and candidate.is_file():
             shutil.copy2(candidate, bundle_root / "THIRD_PARTY_LICENSES.html")
             return
-    print("warning: no third-party notice found; use --third-party-notices PATH")
+    print(
+        "warning: no generated Android dependency license report found; "
+        "use --third-party-notices PATH"
+    )
 
 
 def write_checksums(bundle_root: Path) -> None:

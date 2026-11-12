@@ -153,15 +153,11 @@ impl FelraxUi {
                     );
                 }
                 AddMapAction::MilSymbolPreset {
-                    sidc,
-                    text_fields,
-                    standard,
-                    ..
+                    sidc, text_fields, ..
                 } => {
                     let symbol = FeatureMilSymbol {
                         sidc: sidc.clone(),
                         text_fields: text_fields.clone(),
-                        standard: *standard,
                     };
                     let map = self.map_state.map();
                     if let Some(preview) = marker_cursor_texture(ui, &map, &symbol) {
@@ -245,7 +241,6 @@ impl FelraxUi {
                     FeatureGeom::Milsymbol(FeatureMilSymbol {
                         sidc,
                         text_fields: builder.text.to_map(),
-                        standard: builder.standard.wire_value(),
                     }),
                     None,
                 );
@@ -374,18 +369,11 @@ impl FelraxUi {
                 }
             }
             AddMapAction::MilSymbolPreset {
-                sidc,
-                text_fields,
-                standard,
-                ..
+                sidc, text_fields, ..
             } => {
                 let feature = EnvelopeBuilder::feature_build(
                     (context.latitude, context.longitude),
-                    FeatureGeom::Milsymbol(FeatureMilSymbol {
-                        sidc,
-                        text_fields,
-                        standard,
-                    }),
+                    FeatureGeom::Milsymbol(FeatureMilSymbol { sidc, text_fields }),
                     None,
                 );
                 dispatcher.dispatch_feature(FeatureInput::Add { feature });
@@ -444,15 +432,11 @@ impl FelraxUi {
                 feature.style = Some(quick_phosphor_icon_style(rgba, FEATURE_ICON_SIZE_POINTS));
             }
             AddMapAction::MilSymbolPreset {
-                sidc,
-                text_fields,
-                standard,
-                ..
+                sidc, text_fields, ..
             } => {
                 feature.geom = Some(FeatureGeom::Milsymbol(FeatureMilSymbol {
                     sidc,
                     text_fields,
-                    standard,
                 }));
                 feature.style = None;
             }

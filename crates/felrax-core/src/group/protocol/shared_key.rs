@@ -11,7 +11,7 @@ use aes_gcm::{
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use hmac::{Hmac, Mac};
 use prost::Message;
-use rand::RngCore;
+use rand::RngExt as _;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -28,7 +28,7 @@ pub struct SharedGroupKey([u8; KEY_LEN]);
 impl SharedGroupKey {
     pub fn generate() -> Self {
         let mut key = [0; KEY_LEN];
-        rand::rng().fill_bytes(&mut key);
+        rand::rng().fill(&mut key);
         Self(key)
     }
 
@@ -47,12 +47,13 @@ impl SharedGroupKey {
         plaintext: &[u8],
     ) -> anyhow::Result<StaticGroupPayload> {
         let mut nonce = [0; NONCE_LEN];
-        rand::rng().fill_bytes(&mut nonce);
+        rand::rng().fill(&mut nonce);
+        let nonce = Nonce::from(nonce);
         let cipher = Aes128Gcm::new_from_slice(self.as_bytes())
             .map_err(|_| anyhow::anyhow!("invalid AES-128 static group key"))?;
         let ciphertext = cipher
             .encrypt(
-                Nonce::from_slice(&nonce),
+                &nonce,
                 Payload {
                     msg: plaintext,
                     aad: &aad(group_id, &sender_device_id, sequence, self),
@@ -111,7 +112,7 @@ impl SharedGroupKey {
     }
 
     pub fn state_key(&self, group_id: GroupId, label: &[u8]) -> anyhow::Result<Vec<u8>> {
-        let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(self.as_bytes())
+        let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(self.as_bytes())
             .map_err(|_| anyhow::anyhow!("invalid state-key HMAC key"))?;
         mac.update(b"felrax-state-key-v1");
         mac.update(&group_id.to_be_bytes());
@@ -132,11 +133,12 @@ impl SharedGroupKey {
             .as_slice()
             .try_into()
             .map_err(|_| anyhow::anyhow!("invalid static group nonce"))?;
+        let nonce = Nonce::from(nonce);
         let cipher = Aes128Gcm::new_from_slice(self.as_bytes())
             .map_err(|_| anyhow::anyhow!("invalid AES-128 static group key"))?;
         cipher
             .decrypt(
-                Nonce::from_slice(&nonce),
+                &nonce,
                 Payload {
                     msg: &payload.ciphertext,
                     aad: &aad(group_id, &payload.sender_device_id, payload.sequence, self),
@@ -173,7 +175,7 @@ impl SharedGroupKey {
     ) -> anyhow::Result<StaticGroupKeyPackage> {
         let recipient_device_id = recipient_device_id.into();
         let mut ephemeral_bytes = [0; 32];
-        rand::rng().fill_bytes(&mut ephemeral_bytes);
+        rand::rng().fill(&mut ephemeral_bytes);
         let ephemeral_secret = x25519_dalek::StaticSecret::from(ephemeral_bytes);
         let ephemeral_public = x25519_dalek::PublicKey::from(&ephemeral_secret);
         let shared = ephemeral_secret.diffie_hellman(&x25519_dalek::PublicKey::from(
@@ -181,12 +183,13 @@ impl SharedGroupKey {
         ));
         let wrapping_key = wrapping_key(shared.as_bytes(), group_id, &self.id());
         let mut nonce = [0; NONCE_LEN];
-        rand::rng().fill_bytes(&mut nonce);
+        rand::rng().fill(&mut nonce);
+        let nonce = Nonce::from(nonce);
         let cipher = Aes128Gcm::new_from_slice(&wrapping_key)
             .map_err(|_| anyhow::anyhow!("invalid AES-128 wrapping key"))?;
         let ciphertext = cipher
             .encrypt(
-                Nonce::from_slice(&nonce),
+                &nonce,
                 Payload {
                     msg: self.as_bytes(),
                     aad: &recipient_device_id,
@@ -234,11 +237,12 @@ impl SharedGroupKey {
             .try_into()
             .map_err(|_| anyhow::anyhow!("invalid static group key ID"))?;
         let wrapping_key = wrapping_key(shared.as_bytes(), group_id, &key_id);
+        let nonce = Nonce::from(nonce);
         let cipher = Aes128Gcm::new_from_slice(&wrapping_key)
             .map_err(|_| anyhow::anyhow!("invalid AES-128 wrapping key"))?;
         let key = cipher
             .decrypt(
-                Nonce::from_slice(&nonce),
+                &nonce,
                 Payload {
                     msg: &package.ciphertext,
                     aad: &package.recipient_device_id,

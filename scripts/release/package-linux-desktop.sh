@@ -32,11 +32,16 @@ mkdir -p \
     "${install_root}/usr/bin" \
     "${install_root}/usr/share/applications" \
     "${install_root}/usr/share/icons/hicolor/256x256/apps" \
+    "${install_root}/usr/share/doc/felrax/third_party_licenses" \
     "${install_root}/DEBIAN"
 
 install -m 0755 "${binary}" "${install_root}/usr/bin/felrax"
 install -m 0644 "${repo_root}/desktop/assets/felrax-logo.png" \
     "${install_root}/usr/share/icons/hicolor/256x256/apps/felrax.png"
+install -m 0644 "${repo_root}/THIRD_PARTY_NOTICES.md" \
+    "${install_root}/usr/share/doc/felrax/THIRD_PARTY_NOTICES.md"
+install -m 0644 "${repo_root}"/third_party_licenses/* \
+    "${install_root}/usr/share/doc/felrax/third_party_licenses/"
 
 cat > "${install_root}/usr/share/applications/felrax.desktop" <<EOF
 [Desktop Entry]
@@ -64,7 +69,7 @@ Version: ${version}
 Section: net
 Priority: optional
 Architecture: ${deb_arch}
-Maintainer: Somepub
+Maintainer: Felrax <info@felrax.app>
 Depends: libfontconfig1, libvulkan1, libdbus-1-3
 Description: Felrax field map and position sharing
  Felrax is a field map application for position, groups, markers, and video.
@@ -111,11 +116,16 @@ mkdir -p %{buildroot}/usr/share/icons/hicolor/256x256/apps
 install -m 0755 usr/bin/felrax %{buildroot}/usr/bin/felrax
 install -m 0644 usr/share/applications/felrax.desktop %{buildroot}/usr/share/applications/felrax.desktop
 install -m 0644 usr/share/icons/hicolor/256x256/apps/felrax.png %{buildroot}/usr/share/icons/hicolor/256x256/apps/felrax.png
+mkdir -p %{buildroot}/usr/share/doc/felrax/third_party_licenses
+install -m 0644 usr/share/doc/felrax/THIRD_PARTY_NOTICES.md %{buildroot}/usr/share/doc/felrax/THIRD_PARTY_NOTICES.md
+install -m 0644 usr/share/doc/felrax/third_party_licenses/* %{buildroot}/usr/share/doc/felrax/third_party_licenses/
 
 %files
 /usr/bin/felrax
 /usr/share/applications/felrax.desktop
 /usr/share/icons/hicolor/256x256/apps/felrax.png
+%doc /usr/share/doc/felrax/THIRD_PARTY_NOTICES.md
+%doc /usr/share/doc/felrax/third_party_licenses/*
 EOF
 
 rpmbuild --define "_topdir ${rpm_root}" --target "${rpm_arch}" -bb "${rpm_root}/SPECS/felrax.spec" >/dev/null
@@ -128,6 +138,8 @@ mkdir -p "${tar_root}"
 cp "${install_root}/usr/bin/felrax" "${tar_root}/felrax"
 cp "${install_root}/usr/share/applications/felrax.desktop" "${tar_root}/felrax.desktop"
 cp "${install_root}/usr/share/icons/hicolor/256x256/apps/felrax.png" "${tar_root}/felrax.png"
+cp "${repo_root}/THIRD_PARTY_NOTICES.md" "${tar_root}/THIRD_PARTY_NOTICES.md"
+cp -R "${repo_root}/third_party_licenses" "${tar_root}/third_party_licenses"
 cat > "${tar_root}/README.txt" <<EOF
 Felrax ${version}
 

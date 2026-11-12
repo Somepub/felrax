@@ -16,7 +16,7 @@ use crate::{
             rasterize_vehicle_model_with_outline,
         },
     },
-    milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
+    milsymbol::{MilSymbol, MilSymbolOptions, TextFields},
 };
 use galileo::{Color, Map as GalileoMap, decoded_image::DecodedImage};
 use galileo_types::{
@@ -345,7 +345,6 @@ impl ShapeFeatureBuilder {
 
                 let opts = MilSymbolOptions {
                     size: size_px,
-                    standard: DStandard::from_wire_value(ms.standard),
                     text_fields: TextFields::from_map(&ms.text_fields),
                     ..Default::default()
                 };

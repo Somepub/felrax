@@ -1349,8 +1349,6 @@ fn active_location_card(
     fix: Option<&GpsLocation>,
     cached: bool,
 ) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::hover());
-    let active = location_enabled && state == LocationFixState::Fix;
     let source_error = if location_enabled
         && !manual
         && selected_mode == LocationMode::Radio
@@ -1360,6 +1358,88 @@ fn active_location_card(
     } else {
         None
     };
+    let active = location_enabled && state == LocationFixState::Fix;
+    let title = if !location_enabled {
+        "Location disabled"
+    } else if manual {
+        "Manual position"
+    } else if provider == LocationProviderKind::Unknown {
+        location_source_title(selected_mode, native_platform)
+    } else {
+        provider.label()
+    };
+    let subtitle = if let Some(error) = source_error {
+        error.to_owned()
+    } else if !location_enabled {
+        "Location reporting is disabled".to_owned()
+    } else if let Some(fix) = fix {
+        let mut value = if manual {
+            format!(
+                "Last fix: {} · Fixed map location",
+                format_device_last_report(fix.timestamp).0
+            )
+        } else {
+            format!(
+                "{}: {}",
+                if cached { "Last known" } else { "Last fix" },
+                format_device_last_report(fix.timestamp).0
+            )
+        };
+        if !manual && provider != LocationProviderKind::WindowsLocation && fix.accuracy > 0.0 {
+            value.push_str(&format!(" · accuracy {:.0} m", fix.accuracy));
+        }
+        value
+    } else {
+        format!("{} · waiting for a fix", state.label())
+    };
+    let satellite_status = matches!(
+        provider,
+        LocationProviderKind::AndroidGps | LocationProviderKind::LinuxGpsd
+    )
+    .then(|| {
+        format!(
+            "GNSS: {} visible · {} used",
+            satellites_visible, satellites_used
+        )
+    });
+    let width = ui.available_width();
+    let title_galley = ui.painter().layout(
+        title.to_owned(),
+        FontId::proportional(FM),
+        theme.text,
+        (width - 92.0).max(1.0),
+    );
+    let subtitle_galley = ui.painter().layout(
+        subtitle,
+        FontId::proportional(10.0),
+        if source_error.is_some() {
+            theme.danger
+        } else {
+            theme.text_muted
+        },
+        (width - 36.0).max(1.0),
+    );
+    let title_y = 10.0;
+    let subtitle_y = (title_y + title_galley.size().y + 4.0).max(31.0);
+    let satellite_galley = satellite_status.map(|status| {
+        ui.painter().layout(
+            status,
+            FontId::proportional(9.0),
+            theme.text_muted,
+            (width - 36.0).max(1.0),
+        )
+    });
+    let satellite_y = satellite_galley
+        .as_ref()
+        .map(|_| subtitle_y + subtitle_galley.size().y + 4.0);
+    let content_bottom = satellite_galley
+        .as_ref()
+        .zip(satellite_y)
+        .map_or(subtitle_y + subtitle_galley.size().y, |(galley, y)| {
+            y + galley.size().y
+        });
+    let height = 64.0_f32.max(content_bottom + 10.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
     let fill = if source_error.is_some() {
         theme.danger_bg
     } else if location_enabled {
@@ -1385,73 +1465,25 @@ fn active_location_card(
     };
     ui.painter()
         .circle_filled(pos2(rect.left() + 16.0, rect.top() + 16.0), 3.0, dot);
-    let title = if !location_enabled {
-        "Location disabled"
-    } else if manual {
-        "Manual position"
-    } else if provider == LocationProviderKind::Unknown {
-        location_source_title(selected_mode, native_platform)
-    } else {
-        provider.label()
-    };
-    ui.painter().text(
-        rect.left_top() + vec2(26.0, 10.0),
-        Align2::LEFT_TOP,
-        title,
-        FontId::proportional(FM),
+    ui.painter().galley(
+        rect.left_top() + vec2(26.0, title_y),
+        title_galley,
         theme.text,
     );
     ui.ctx()
         .request_repaint_after(web_time::Duration::from_secs(5));
-    let subtitle = if let Some(error) = source_error {
-        error.to_owned()
-    } else if !location_enabled {
-        "Location reporting is disabled".to_owned()
-    } else if let Some(fix) = fix {
-        let mut value = if manual {
-            format!(
-                "Last fix: {} · Fixed map location",
-                format_device_last_report(fix.timestamp).0
-            )
-        } else {
-            format!(
-                "{}: {}",
-                if cached { "Last known" } else { "Last fix" },
-                format_device_last_report(fix.timestamp).0
-            )
-        };
-        if !manual && provider != LocationProviderKind::WindowsLocation && fix.accuracy > 0.0 {
-            value.push_str(&format!(" · accuracy {:.0} m", fix.accuracy));
-        }
-        value
-    } else {
-        format!("{} · waiting for a fix", state.label())
-    };
-    ui.painter().text(
-        rect.left_top() + vec2(26.0, 31.0),
-        Align2::LEFT_TOP,
-        subtitle,
-        FontId::proportional(10.0),
+    ui.painter().galley(
+        rect.left_top() + vec2(26.0, subtitle_y),
+        subtitle_galley,
         if source_error.is_some() {
             theme.danger
         } else {
             theme.text_muted
         },
     );
-    if matches!(
-        provider,
-        LocationProviderKind::AndroidGps | LocationProviderKind::LinuxGpsd
-    ) {
-        ui.painter().text(
-            rect.left_top() + vec2(26.0, 47.0),
-            Align2::LEFT_TOP,
-            format!(
-                "GNSS: {} visible · {} used",
-                satellites_visible, satellites_used
-            ),
-            FontId::proportional(9.0),
-            theme.text_muted,
-        );
+    if let (Some(galley), Some(y)) = (satellite_galley, satellite_y) {
+        ui.painter()
+            .galley(rect.left_top() + vec2(26.0, y), galley, theme.text_muted);
     }
     let badge = if source_error.is_some() {
         "ERROR"
@@ -1505,9 +1537,47 @@ fn manual_location_card(
     device_override: bool,
     subtitle: &str,
 ) -> (bool, bool) {
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 82.0), Sense::hover());
-    let select_rect = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + 48.0));
-    let override_rect = Rect::from_min_max(pos2(rect.left(), rect.top() + 48.0), rect.max);
+    let text = if enabled {
+        if selected {
+            theme.accent_green
+        } else {
+            theme.text
+        }
+    } else {
+        theme.text_muted
+    };
+    let width = ui.available_width();
+    let title_galley = ui.painter().layout(
+        "Manual position".to_owned(),
+        FontId::proportional(FM),
+        text,
+        (width - 62.0).max(1.0),
+    );
+    let subtitle_galley = ui.painter().layout(
+        subtitle.to_owned(),
+        FontId::proportional(9.0),
+        theme.text_muted,
+        (width - 24.0).max(1.0),
+    );
+    let status = if device_override {
+        "Device fix can override"
+    } else {
+        "GNSS/network paused"
+    };
+    let status_galley = ui.painter().layout(
+        status.to_owned(),
+        FontId::proportional(9.0),
+        theme.text_muted,
+        (width - 68.0).max(1.0),
+    );
+    let title_y = 10.0;
+    let subtitle_y = (title_y + title_galley.size().y + 3.0).max(30.0);
+    let select_height = (subtitle_y + subtitle_galley.size().y + 8.0).max(48.0);
+    let bottom_height = (status_galley.size().y + 18.0).max(34.0);
+    let height = (select_height + bottom_height).max(82.0);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let select_rect = Rect::from_min_max(rect.min, pos2(rect.right(), rect.top() + select_height));
+    let override_rect = Rect::from_min_max(pos2(rect.left(), rect.top() + select_height), rect.max);
     let select = ui.interact(
         select_rect,
         ui.scope_id().with("settings_manual_location_select"),
@@ -1544,38 +1614,19 @@ fn manual_location_card(
         ),
         StrokeKind::Inside,
     );
-    let text = if enabled {
-        if selected {
-            theme.accent_green
-        } else {
-            theme.text
-        }
-    } else {
-        theme.text_muted
-    };
-    ui.painter().text(
-        rect.left_top() + vec2(12.0, 10.0),
-        Align2::LEFT_TOP,
-        "Manual position",
-        FontId::proportional(FM),
-        text,
-    );
-    ui.painter().text(
-        rect.left_top() + vec2(12.0, 30.0),
-        Align2::LEFT_TOP,
-        subtitle,
-        FontId::proportional(9.0),
+    ui.painter()
+        .galley(rect.left_top() + vec2(12.0, title_y), title_galley, text);
+    ui.painter().galley(
+        rect.left_top() + vec2(12.0, subtitle_y),
+        subtitle_galley,
         theme.text_muted,
     );
-    ui.painter().text(
-        rect.left_bottom() + vec2(12.0, -9.0),
-        Align2::LEFT_BOTTOM,
-        if device_override {
-            "Device fix can override"
-        } else {
-            "GNSS/network paused"
-        },
-        FontId::proportional(9.0),
+    ui.painter().galley(
+        pos2(
+            rect.left() + 12.0,
+            rect.top() + select_height + (bottom_height - status_galley.size().y) * 0.5,
+        ),
+        status_galley,
         theme.text_muted,
     );
     let badge_rect = Rect::from_min_size(
@@ -1601,7 +1652,10 @@ fn manual_location_card(
         text,
     );
     let switch_rect = Rect::from_center_size(
-        pos2(rect.right() - 24.0, rect.bottom() - 17.0),
+        pos2(
+            rect.right() - 24.0,
+            rect.top() + select_height + bottom_height * 0.5,
+        ),
         vec2(36.0, 20.0),
     );
     ui.painter().rect(
@@ -2071,8 +2125,42 @@ fn location_option_card(
     badge: &str,
 ) -> bool {
     let header_only = subtitle.is_empty() && badge.is_empty();
+    let title_size = if (cfg!(target_os = "android") || cfg!(target_arch = "wasm32"))
+        && title.chars().count() >= 12
+    {
+        10.0
+    } else {
+        FM
+    };
+    let title_y = if header_only { 13.0 } else { 11.0 };
+    let title_width = (width - 24.0 - if badge.is_empty() { 0.0 } else { 38.0 }).max(1.0);
+    let title_galley = ui.painter().layout(
+        title.to_owned(),
+        FontId::proportional(title_size),
+        theme.text,
+        title_width,
+    );
+    let subtitle_galley = (!subtitle.is_empty()).then(|| {
+        ui.painter().layout(
+            subtitle.to_owned(),
+            FontId::proportional(9.0),
+            theme.text_muted,
+            (width - 24.0).max(1.0),
+        )
+    });
+    let subtitle_y = subtitle_galley
+        .as_ref()
+        .map(|_| (title_y + title_galley.size().y + 4.0).max(35.0));
+    let min_height: f32 = if header_only { 42.0 } else { 64.0 };
+    let content_height = subtitle_galley
+        .as_ref()
+        .zip(subtitle_y)
+        .map_or(title_y + title_galley.size().y + 10.0, |(galley, y)| {
+            y + galley.size().y + 10.0
+        });
+    let height = min_height.max(content_height);
     let (rect, response) = ui.allocate_exact_size(
-        vec2(width, if header_only { 42.0 } else { 64.0 }),
+        vec2(width, height),
         if enabled {
             Sense::click()
         } else {
@@ -2105,27 +2193,15 @@ fn location_option_card(
     } else {
         theme.text_muted
     };
-    ui.painter().text(
-        rect.left_top() + vec2(12.0, if header_only { 13.0 } else { 11.0 }),
-        Align2::LEFT_TOP,
-        title,
-        FontId::proportional(
-            if (cfg!(target_os = "android") || cfg!(target_arch = "wasm32"))
-                && title.chars().count() >= 12
-            {
-                10.0
-            } else {
-                FM
-            },
-        ),
+    ui.painter().galley(
+        rect.left_top() + vec2(12.0, title_y),
+        title_galley,
         text_color,
     );
-    if !subtitle.is_empty() {
-        ui.painter().text(
-            rect.left_top() + vec2(12.0, 35.0),
-            Align2::LEFT_TOP,
-            subtitle,
-            FontId::proportional(9.0),
+    if let (Some(galley), Some(y)) = (subtitle_galley, subtitle_y) {
+        ui.painter().galley(
+            rect.left_top() + vec2(12.0, y),
+            galley,
             if enabled {
                 theme.text_muted
             } else {

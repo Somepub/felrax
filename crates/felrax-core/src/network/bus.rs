@@ -52,6 +52,14 @@ pub struct ServerReplayDiagnostics {
     pub decrypt_failed: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServerConnectionState {
+    Connecting,
+    Connected,
+    Reconnecting,
+    Disconnected,
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct RouteHistoryStatus {
     pub requested: bool,
@@ -139,6 +147,7 @@ struct Inner {
     monitor: NetworkMonitor,
     inbound_ids: Mutex<InboundIds>,
     server_replay: Mutex<HashMap<String, ServerReplayDiagnostics>>,
+    server_connections: Mutex<HashMap<String, ServerConnectionState>>,
     server_envelopes: Mutex<HashMap<Vec<u8>, String>>,
     pending_server_checkpoints: Mutex<HashMap<String, Vec<u8>>>,
 }
@@ -222,6 +231,7 @@ impl NetworkBus {
                 monitor: NetworkMonitor::default(),
                 inbound_ids: Mutex::new(InboundIds::default()),
                 server_replay: Mutex::new(HashMap::new()),
+                server_connections: Mutex::new(HashMap::new()),
                 server_envelopes: Mutex::new(HashMap::new()),
                 pending_server_checkpoints: Mutex::new(HashMap::new()),
             }),
@@ -577,6 +587,22 @@ impl NetworkBus {
         self.inner.server_replay.lock().get(server_id).copied()
     }
 
+    pub fn update_server_connection(
+        &self,
+        server_id: impl Into<String>,
+        state: ServerConnectionState,
+    ) {
+        self.inner
+            .server_connections
+            .lock()
+            .insert(server_id.into(), state);
+        self.wake();
+    }
+
+    pub fn server_connection(&self, server_id: &str) -> Option<ServerConnectionState> {
+        self.inner.server_connections.lock().get(server_id).copied()
+    }
+
     pub fn stage_server_checkpoint(&self, server_id: String, replay_cache: Vec<u8>) {
         if replay_cache.is_empty() {
             return;
@@ -702,7 +728,7 @@ impl NetworkBus {
     }
 
     pub(crate) fn route_history_worker_finished(&self) {
-        let remaining = match self.inner.route_history_workers.fetch_update(
+        let remaining = match self.inner.route_history_workers.try_update(
             Ordering::AcqRel,
             Ordering::Acquire,
             |count| Some(count.saturating_sub(1)),

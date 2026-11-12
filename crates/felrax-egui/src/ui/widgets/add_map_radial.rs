@@ -57,7 +57,6 @@ pub enum AddMapAction {
         sidc: String,
         label: String,
         text_fields: std::collections::HashMap<String, String>,
-        standard: u32,
     },
 }
 

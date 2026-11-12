@@ -124,9 +124,19 @@ impl FelraxUi {
             Some(MapTilePreference::Local(id)) => Some(id.clone()),
             _ => None,
         };
-        let has_profile_tile = saved_online_tile.is_some() || saved_local_tile.is_some();
+        let has_profile_tile = saved_tile_preference.is_some();
 
-        let mut base_tile = saved_online_tile.unwrap_or(BaseTile::Osm);
+        let mut base_tile = saved_online_tile.unwrap_or_default();
+        let custom = profile_store.profile().read().settings.online_map_sources.iter().find(|source| matches!(base_tile, BaseTile::Custom(id) | BaseTile::CustomOverlay(id) if id == source.id)).cloned();
+        if let Some(source) = &custom {
+            base_tile = if source.overlay {
+                BaseTile::CustomOverlay(source.id)
+            } else {
+                BaseTile::Custom(source.id)
+            };
+        } else if matches!(base_tile, BaseTile::Custom(_) | BaseTile::CustomOverlay(_)) {
+            base_tile = BaseTile::default();
+        }
         let persisted_active_local = egui_ctx.data_mut(|data| {
             data.get_temp::<Option<String>>(Id::unique(ACTIVE_LOCAL_TILE_ID))
                 .flatten()
@@ -145,14 +155,16 @@ impl FelraxUi {
             })
         });
         let tile_restore = if let Some(source) = restored_local {
-            switch_local_base_layer(&mut map_state, &source).map_err(|error| error.to_string())
+            switch_local_base_layer(&mut map_state, &source, 1).map_err(|error| error.to_string())
         } else {
             active_local_tile = None;
             switch_base_layer(
                 &mut map_state,
                 base_tile,
+                1,
                 Some(tile_cache_dir.as_path()),
                 profile_store.profile().read().settings.tile_cache_limit,
+                custom.as_ref(),
             )
             .map(|_| ())
             .map_err(|error| error.to_string())
@@ -239,6 +251,7 @@ impl FelraxUi {
             .read()
             .map_camera
             .filter(|camera| camera.is_valid());
+        let pending_initial_location = saved_camera.is_none().then(Instant::now);
 
         {
             let state = map_state_handle.read();
@@ -351,6 +364,7 @@ impl FelraxUi {
             profile_store,
             last_saved_camera: saved_camera,
             pending_camera_restore: saved_camera,
+            pending_initial_location,
             last_camera_save_at: Instant::now(),
             last_map_dpi,
             last_ui_perf_log_at: Instant::now(),

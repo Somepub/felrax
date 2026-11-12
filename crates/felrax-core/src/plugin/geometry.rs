@@ -147,15 +147,12 @@ impl PluginFeature {
                 value: value.clone(),
                 size: *size,
             }),
-            PluginGeometry::MilSymbol {
-                sidc,
-                text_fields,
-                standard,
-            } => feature::Geom::Milsymbol(MilSymbol {
-                sidc: sidc.clone(),
-                text_fields: text_fields.clone().into_iter().collect(),
-                standard: *standard,
-            }),
+            PluginGeometry::MilSymbol { sidc, text_fields } => {
+                feature::Geom::Milsymbol(MilSymbol {
+                    sidc: sidc.clone(),
+                    text_fields: text_fields.clone().into_iter().collect(),
+                })
+            }
             PluginGeometry::MilGraphic {
                 sidc,
                 control_points,
@@ -238,7 +235,6 @@ impl PluginFeature {
             feature::Geom::Milsymbol(value) => PluginGeometry::MilSymbol {
                 sidc: value.sidc.clone(),
                 text_fields: value.text_fields.clone().into_iter().collect(),
-                standard: value.standard,
             },
             feature::Geom::Milgraphic(value) => PluginGeometry::MilGraphic {
                 sidc: value.sidc.clone(),

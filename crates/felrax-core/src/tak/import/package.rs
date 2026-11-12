@@ -29,7 +29,9 @@ impl Files {
             if entry.is_dir() {
                 continue;
             }
-            let name = entry.name();
+            let Ok(name) = entry.name() else {
+                continue;
+            };
             let path = format!("{}{}", prefix, name);
             let lower = path.to_ascii_lowercase();
             let nested = lower.ends_with(".zip");

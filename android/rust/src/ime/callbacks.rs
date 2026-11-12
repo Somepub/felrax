@@ -2,9 +2,10 @@ use super::connection::{AndroidImeConnectionHandler, AndroidImeConnectionRegistr
 use super::editable::AndroidImeEditableState;
 use super::manager::with_ime;
 use super::text::*;
-use jni::JNIEnv;
+use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::*;
-use jni::sys::{JNI_FALSE, JNI_TRUE, jboolean, jint, jlong, jstring};
+use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE};
+use jni::EnvUnowned;
 use parking_lot::RwLock;
 use std::borrow::Cow;
 use std::sync::Weak;
@@ -272,7 +273,7 @@ impl AndroidImeConnectionHandler for ConnectionHandler {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeConnectionClosed<'a>(
-    _env: JNIEnv<'a>,
+    _env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
 ) {
@@ -281,7 +282,7 @@ pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeConnectionClosed<'a
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeViewportChanged<'a>(
-    _env: JNIEnv<'a>,
+    _env: EnvUnowned<'a>,
     _object: JObject<'a>,
 ) {
     with_ime(|ime| ime.viewport_changed());
@@ -289,37 +290,37 @@ pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeViewportChanged<'a>
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeSendKeyEvent<'a>(
-    _env: JNIEnv<'a>,
+    _env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
-    keyCode: jint,
+    key_code: jint,
 ) -> jboolean {
-    with_handler(id, |h| Ok(h.send_key_event(keyCode)))
+    with_handler(id, |h| Ok(h.send_key_event(key_code)))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativePerformContextMenuAction<'a>(
-    _env: JNIEnv<'a>,
+    _env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
-    actionId: jint,
+    action_id: jint,
 ) -> jboolean {
-    with_handler(id, |h| Ok(h.perform_context_menu_action(actionId)))
+    with_handler(id, |h| Ok(h.perform_context_menu_action(action_id)))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativePerformEditorAction<'a>(
-    _env: JNIEnv<'a>,
+    _env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
-    editorAction: jint,
+    editor_action: jint,
 ) -> jboolean {
-    with_handler(id, |h| Ok(h.perform_editor_action(editorAction)))
+    with_handler(id, |h| Ok(h.perform_editor_action(editor_action)))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeBeginBatchEdit<'a>(
-    _env: JNIEnv<'a>,
+    _env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
 ) -> jboolean {
@@ -328,7 +329,7 @@ pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeBeginBatchEdit<'a>(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeEndBatchEdit<'a>(
-    _env: JNIEnv<'a>,
+    _env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
 ) -> jboolean {
@@ -337,22 +338,24 @@ pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeEndBatchEdit<'a>(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeCommitText<'a>(
-    env: JNIEnv<'a>,
+    mut env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
     text: JString<'a>,
     new_cursor_position: jint,
 ) -> jboolean {
-    with_handler(id, |h| {
-        let text = unsafe { env.get_string_unchecked(&text)? };
-        let text = text.to_string_lossy();
-        Ok(h.commit_text(text.as_ref(), new_cursor_position.try_into()?))
+    env.with_env(|env| -> jni::errors::Result<jboolean> {
+        let text = text.try_to_string(env)?;
+        Ok(with_handler(id, |h| {
+            Ok(h.commit_text(&text, new_cursor_position.try_into()?))
+        }))
     })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeDeleteSurroundingText<'a>(
-    _env: JNIEnv<'a>,
+    _env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
     before: jint,
@@ -367,7 +370,7 @@ pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeDeleteSurroundingTe
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeDeleteSurroundingTextInCodePoints<
     'a,
 >(
-    _env: JNIEnv<'a>,
+    _env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
     before: jint,
@@ -383,7 +386,7 @@ pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeDeleteSurroundingTe
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeSetSelection<'a>(
-    _env: JNIEnv<'a>,
+    _env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
     start: jint,
@@ -396,7 +399,7 @@ pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeSetSelection<'a>(
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeSetComposingRegion<'a>(
-    _env: JNIEnv<'a>,
+    _env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
     start: jint,
@@ -409,22 +412,24 @@ pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeSetComposingRegion<
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeSetComposingText<'a>(
-    env: JNIEnv<'a>,
+    mut env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
     text: JString<'a>,
     new_cursor_position: jint,
 ) -> jboolean {
-    with_handler(id, |h| {
-        let text = unsafe { env.get_string_unchecked(&text)? };
-        let text = text.to_string_lossy();
-        Ok(h.set_composing_text(text.as_ref(), new_cursor_position.try_into()?))
+    env.with_env(|env| -> jni::errors::Result<jboolean> {
+        let text = text.try_to_string(env)?;
+        Ok(with_handler(id, |h| {
+            Ok(h.set_composing_text(&text, new_cursor_position.try_into()?))
+        }))
     })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeFinishComposingText<'a>(
-    _env: JNIEnv<'a>,
+    _env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
 ) -> jboolean {
@@ -433,78 +438,82 @@ pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeFinishComposingText
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeGetSelectedText<'a>(
-    env: JNIEnv<'a>,
+    mut env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
 ) -> jstring {
-    with_handler_t(id, std::ptr::null_mut(), |h| {
-        let Some(text) = h.get_selected_text() else {
-            return Ok(std::ptr::null_mut());
-        };
-        Ok(env.new_string(text)?.into_raw())
+    env.with_env(|env| -> jni::errors::Result<jstring> {
+        Ok(with_handler_t(id, std::ptr::null_mut(), |h| {
+            let Some(text) = h.get_selected_text() else {
+                return Ok(std::ptr::null_mut());
+            };
+            Ok(env.new_string(text)?.into_raw())
+        }))
     })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeGetTextAfterCursor<'a>(
-    env: JNIEnv<'a>,
+    mut env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
     n: jint,
 ) -> jstring {
-    with_handler_t(id, std::ptr::null_mut(), |h| {
-        let Some(text) = h.get_text_after_cursor(usize::try_from(n)?) else {
-            return Ok(std::ptr::null_mut());
-        };
-        Ok(env.new_string(text)?.into_raw())
+    env.with_env(|env| -> jni::errors::Result<jstring> {
+        Ok(with_handler_t(id, std::ptr::null_mut(), |h| {
+            let Some(text) = h.get_text_after_cursor(usize::try_from(n)?) else {
+                return Ok(std::ptr::null_mut());
+            };
+            Ok(env.new_string(text)?.into_raw())
+        }))
     })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeGetTextBeforeCursor<'a>(
-    env: JNIEnv<'a>,
+    mut env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
     n: jint,
 ) -> jstring {
-    with_handler_t(id, std::ptr::null_mut(), |h| {
-        let Some(text) = h.get_text_before_cursor(usize::try_from(n)?) else {
-            return Ok(std::ptr::null_mut());
-        };
-        Ok(env.new_string(text)?.into_raw())
+    env.with_env(|env| -> jni::errors::Result<jstring> {
+        Ok(with_handler_t(id, std::ptr::null_mut(), |h| {
+            let Some(text) = h.get_text_before_cursor(usize::try_from(n)?) else {
+                return Ok(std::ptr::null_mut());
+            };
+            Ok(env.new_string(text)?.into_raw())
+        }))
     })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeGetCursorCapsMode<'a>(
-    _env: JNIEnv<'a>,
+    _env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
-    reqModes: jint,
+    req_modes: jint,
 ) -> jint {
-    with_handler_t(id, 0, |h| Ok(h.get_cursor_caps_mode(reqModes)))
+    with_handler_t(id, 0, |h| Ok(h.get_cursor_caps_mode(req_modes)))
 }
 
 #[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeRequestCursorUpdates<'a>(
-    _env: JNIEnv<'a>,
+    _env: EnvUnowned<'a>,
     _object: JObject<'a>,
     id: jlong,
-    cursorUpdateMode: jint,
+    cursor_update_mode: jint,
 ) -> jboolean {
-    with_handler(id, |h| Ok(h.request_cursor_updates(cursorUpdateMode)))
+    with_handler(id, |h| Ok(h.request_cursor_updates(cursor_update_mode)))
 }
 
 fn with_handler<F>(id: jlong, f: F) -> jboolean
 where
     F: FnOnce(&dyn AndroidImeConnectionHandler) -> anyhow::Result<bool>,
 {
-    with_handler_t(id, JNI_FALSE, |h| {
-        Ok(match f(h)? {
-            true => JNI_TRUE,
-            false => JNI_FALSE,
-        })
-    })
+    with_handler_t(id, JNI_FALSE, |h| f(h))
 }
 
 fn with_handler_t<F, T>(id: jlong, fallback: T, f: F) -> T

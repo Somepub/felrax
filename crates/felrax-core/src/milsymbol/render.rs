@@ -252,6 +252,10 @@ impl<'a> SymbolBuilder<'a> {
         self.elems.push(e);
     }
 
+    fn outside_frame_color(&self) -> &str {
+        self.opts.outside_frame_color.unwrap_or(self.frame_col)
+    }
+
     pub fn outline(&mut self) -> &mut Self {
         if self.opts.frame && self.opts.outline_width > 0.0 && !self.frame_col.is_empty() {
             self.push(
@@ -308,9 +312,6 @@ impl<'a> SymbolBuilder<'a> {
         if self.meta.activity {
             decorator(activity_path(self.meta.affiliation));
         }
-        if self.meta.cyberspace {
-            decorator(cyberspace_path(self.meta.affiliation));
-        }
         self
     }
 
@@ -356,7 +357,7 @@ impl<'a> SymbolBuilder<'a> {
             _ => return self,
         };
         let x = self.geom.bbox.x2() + spacing;
-        self.push(Elem::text(x, y, letter, 35.0).with_fill_dyn(self.frame_col));
+        self.push(Elem::text(x, y, letter, 35.0).with_fill_dyn(self.outside_frame_color()));
         self.bbox.extend(None, Some(y - 25.0), Some(x + 22.0), None);
         self
     }
@@ -375,10 +376,24 @@ impl<'a> SymbolBuilder<'a> {
                 y2
             ))
             .with_fill("")
-            .with_stroke(self.frame_col)
+            .with_stroke(self.outside_frame_color())
             .with_stroke_width(self.opts.stroke_width),
         );
         self.bbox.extend(None, None, None, Some(y2));
+        self
+    }
+
+    pub fn leadership(&mut self) -> &mut Self {
+        if self.meta.leadership.is_none() || self.frame_col.is_empty() {
+            return self;
+        }
+        self.push(
+            Elem::path("M45,60 L100,35 155,60")
+                .with_fill("")
+                .with_stroke(self.outside_frame_color())
+                .with_stroke_width(self.stroke_width),
+        );
+        self.bbox.extend(None, Some(25.0), None, None);
         self
     }
 
@@ -407,7 +422,7 @@ impl<'a> SymbolBuilder<'a> {
                 self.geom.bbox.y1(),
             ))
             .with_fill("")
-            .with_stroke(self.frame_col)
+            .with_stroke(self.outside_frame_color())
             .with_stroke_width(self.opts.stroke_width),
         );
         self.bbox.extend(
@@ -442,8 +457,8 @@ impl<'a> SymbolBuilder<'a> {
                 by1 + gap - sw2,
                 by1 - self.opts.stroke_width,
             ))
-            .with_fill_dyn(self.frame_col)
-            .with_stroke(self.frame_col)
+            .with_fill_dyn(self.outside_frame_color())
+            .with_stroke(self.outside_frame_color())
             .with_stroke_width(self.opts.stroke_width),
         );
         self.bbox.extend(None, Some(by1 - 10.0), None, None);
@@ -466,7 +481,7 @@ impl<'a> SymbolBuilder<'a> {
                 self.geom.bbox.y1(),
             ))
             .with_fill("")
-            .with_stroke(self.frame_col)
+            .with_stroke(self.outside_frame_color())
             .with_stroke_width(self.opts.stroke_width)
             .with_dasharray("8,8"),
         );
@@ -507,12 +522,8 @@ impl<'a> SymbolBuilder<'a> {
             return self;
         }
         let code6 = &self.meta.function_id[0..6];
-        let Some(svg) = super::lookup_icon(
-            self.meta.number_sidc,
-            self.meta.standard,
-            &self.meta.symbol_set,
-            code6,
-        ) else {
+        let Some(svg) = super::lookup_icon(self.meta.number_sidc, &self.meta.symbol_set, code6)
+        else {
             return self;
         };
 
@@ -528,7 +539,7 @@ impl<'a> SymbolBuilder<'a> {
 
     pub fn text_fields(&mut self) -> &mut Self {
         let geom_bbox = self.geom.bbox;
-        let fc = self.frame_col.to_string();
+        let fc = self.outside_frame_color().to_string();
         let sw = self.stroke_width;
 
         let mut ctx = ModifierCtx::new(&mut self.elems, &mut self.bbox, &fc, sw);
@@ -565,14 +576,5 @@ fn activity_path(a: Affiliation) -> Option<&'static str> {
         Affiliation::Unknown => {
             "M 107.96875 31.46875 L 92.03125 31.71875 L 92.03125 46.4375 L 107.71875 46.4375 L 107.96875 31.46875 z M 47.03125 92.5 L 31.09375 92.75 L 31.09375 107.5 L 46.78125 107.5 L 47.03125 92.5 z M 168.4375 92.5 L 152.5 92.75 L 152.5 107.5 L 168.1875 107.5 L 168.4375 92.5 z M 107.96875 153.5625 L 92.03125 153.8125 L 92.03125 168.53125 L 107.71875 168.53125 L 107.96875 153.5625 z"
         }
-    })
-}
-
-fn cyberspace_path(a: Affiliation) -> Option<&'static str> {
-    Some(match a {
-        Affiliation::Friend => "m 135,150 40,-40 0,40 z",
-        Affiliation::Hostile => "m 150,78 0,44 22,-22 z",
-        Affiliation::Neutral => "m 115,155 40,-40 0,40 z",
-        Affiliation::Unknown => "M 150 65.7 L 150 134 C 176 123 176 77.2 150 65.7 z",
     })
 }

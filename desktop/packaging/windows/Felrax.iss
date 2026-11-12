@@ -15,8 +15,8 @@
 AppId={{6C9C31A8-4FC3-4F0A-A8B0-3D4D60A5A4E4}
 AppName=Felrax
 AppVersion={#AppVersion}
-AppPublisher=MallorKingsepp
-AppPublisherURL=https://github.com/Somepub/felrax
+AppPublisher=Felrax
+AppPublisherURL=https://felrax.app
 DefaultDirName={autopf}\Felrax
 DefaultGroupName=Felrax
 OutputDir={#OutputDir}
@@ -31,6 +31,8 @@ UninstallDisplayIcon={app}\felrax.ico
 
 [Files]
 Source: "{#SourceDir}\felrax-desktop.exe"; DestDir: "{app}"; DestName: "felrax.exe"; Flags: ignoreversion
+Source: "{#SourceDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#SourceDir}\third_party_licenses\*"; DestDir: "{app}\third_party_licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#IconPath}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]

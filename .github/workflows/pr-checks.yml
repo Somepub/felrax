@@ -17,7 +17,7 @@ env:
 
 jobs:
   rust:
-    name: Rust network crate checks
+    name: Felrax Rust checks
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -41,12 +41,52 @@ jobs:
       - name: Install protobuf compiler
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends protobuf-compiler libprotobuf-dev
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential \
+            libayatana-appindicator3-dev \
+            libprotobuf-dev \
+            libssl-dev \
+            libudev-dev \
+            librsvg2-dev \
+            libwebkit2gtk-4.1-dev \
+            libxdo-dev \
+            protobuf-compiler
 
       - name: Install Rust 1.96
         run: |
           rustup toolchain install 1.96.0 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.96.0
           rustup default 1.96.0
 
-      - name: Test network crates
-        run: cargo test --locked --package felrax-network-engine --package felrax-network-plugin
+      - name: Check formatting
+        run: >-
+          cargo fmt --package felrax-egui --package felrax-core
+          --package felrax-network-engine --package felrax-network-plugin
+          --package felrax --package felrax-desktop-sdk --package felrax-tauri-plugin
+          --package felrax-wasm-sdk --package felrax-server --package felrax-desktop
+          --package felrax-desktop-network-plugin --package felrax-tauri-native-egui-demo
+          --package felrax-android --package felrax-android-network-engine -- --check
+        shell: bash
+      - name: Check integration-tool formatting
+        run: |
+          cargo fmt --manifest-path tools/tak-integration/Cargo.toml -- --check
+
+      - name: Test application and server crates
+        run: >-
+          cargo test --locked
+          --package felrax-core
+          --package felrax-egui
+          --package felrax-server
+          --package felrax-network-engine
+          --package felrax-network-plugin
+
+      - name: Strictly lint all Rust workspaces
+        run: |
+          cargo clippy --locked --workspace --all-targets --all-features --no-deps -- -D clippy::correctness -D clippy::suspicious
+          cargo clippy --locked --no-deps --all-targets --package felrax-server --package felrax-network-engine --package felrax-network-plugin -- -D warnings
+          cargo clippy --locked --manifest-path tools/tak-integration/Cargo.toml --all-targets --no-deps -- -D warnings
+
+      - name: Audit Rust dependencies
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit

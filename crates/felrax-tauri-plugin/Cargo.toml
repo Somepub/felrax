@@ -12,23 +12,22 @@ transport-only = []
 remote-sdk = []
 
 [dependencies]
-anyhow = { workspace = true }
-arboard = { version = "3.6.1", default-features = false }
 egui = { workspace = true, features = ["default", "bytemuck", "default_fonts", "persistence"] }
-egui-wgpu = {
-    workspace = true,
-    features = ["default", "winit", "capture", "x11", "wayland"],
-}
+egui-wgpu = { workspace = true, features = ["default", "winit", "capture", "x11", "wayland"] }
+wgpu = { workspace = true }
+
+anyhow = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-tauri = { version = "2.11.5", features = ["unstable"] }
-tauri-runtime = "2.11.3"
-tauri-runtime-wry = "2.11.4"
 tokio = { workspace = true, features = ["time"] }
-wgpu = { workspace = true }
+
+arboard = { version = "3.7.0", default-features = false }
+tauri = { version = "2.12.5", features = ["unstable"] }
+tauri-runtime = "2.12.2"
+tauri-runtime-wry = "2.12.3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-gtk = "0.18.2"
 gdkwayland-sys = "0.18.2"
 gdkx11 = "0.18.2"
+gtk = "0.18.2"

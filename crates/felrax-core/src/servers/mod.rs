@@ -76,6 +76,8 @@ impl Drop for FelraxServerManager {
 
 struct ActiveServer {
     config: FelraxServer,
+    group_ids: Vec<Vec<u8>>,
+    device_signing_public_key: Vec<u8>,
     runtime: NetworkRuntime,
     transport_id: u64,
     outbound_stop: Arc<AtomicBool>,
@@ -93,7 +95,21 @@ async fn run_manager(
 ) {
     let mut active = HashMap::<String, ActiveServer>::new();
     while !stop.load(Ordering::SeqCst) {
-        let configured = profile.read().settings.felrax_servers.clone();
+        let (configured, group_ids, device_signing_public_key) = {
+            let profile = profile.read();
+            let mut group_ids = profile
+                .groups
+                .active_receive_groups()
+                .into_iter()
+                .map(|group_id| group_id.to_be_bytes().to_vec())
+                .collect::<Vec<_>>();
+            group_ids.sort();
+            (
+                profile.settings.felrax_servers.clone(),
+                group_ids,
+                profile.identity.signing_public_key().to_vec(),
+            )
+        };
         let configured_ids = configured
             .iter()
             .filter(|server| server.enabled)
@@ -118,20 +134,28 @@ async fn run_manager(
             {
                 continue;
             }
-            let restart = active
-                .get(&server.id)
-                .is_some_and(|current| current.config != server);
+            let restart = active.get(&server.id).is_some_and(|current| {
+                current.config != server
+                    || current.group_ids != group_ids
+                    || current.device_signing_public_key != device_signing_public_key
+            });
             if restart && let Some(current) = active.remove(&server.id) {
                 stop_server(current, &network);
             }
             if active.contains_key(&server.id) {
                 continue;
             }
+            network.update_server_connection(
+                server.id.clone(),
+                network::bus::ServerConnectionState::Connecting,
+            );
             match start_server(
                 server.clone(),
                 network.clone(),
                 checkpoint_store.clone(),
                 replay_cache_enabled,
+                group_ids.clone(),
+                device_signing_public_key.clone(),
             )
             .await
             {
@@ -139,6 +163,10 @@ async fn run_manager(
                     active.insert(server.id.clone(), worker);
                 }
                 Err(error) => {
+                    network.update_server_connection(
+                        server.id.clone(),
+                        network::bus::ServerConnectionState::Disconnected,
+                    );
                     log::warn!(
                         "Felrax server client start failed id={} endpoint={} error={error:#}",
                         server.id,
@@ -160,6 +188,8 @@ async fn start_server(
     network: Arc<NetworkBus>,
     checkpoint_store: Option<LocalMapCheckpointStore>,
     replay_cache_enabled: bool,
+    group_ids: Vec<Vec<u8>>,
+    device_signing_public_key: Vec<u8>,
 ) -> anyhow::Result<ActiveServer> {
     let transport_id = transport_id(&server.id);
     network.register_server_replay(server.id.clone());
@@ -217,8 +247,7 @@ async fn start_server(
         })
         .flatten();
     let config = TransportConfig::new(server.normalized_endpoint())
-        .with_access_token(server.access_token.clone())
-        .with_subscription_token(server.subscription_token.clone());
+        .with_group_filter(group_ids.clone(), device_signing_public_key.clone());
     let route_config = config.clone();
     let runtime = match NetworkRuntime::start_with_config_and_cache(
         config,
@@ -409,13 +438,23 @@ async fn start_server(
     let outbound_stop = Arc::new(AtomicBool::new(false));
     let thread_stop = outbound_stop.clone();
     let id = server.id.clone();
+    let outbound_groups = group_ids
+        .iter()
+        .cloned()
+        .collect::<std::collections::HashSet<_>>();
     let outbound_thread = match thread::Builder::new()
         .name(format!("felrax-server-client-out-{id}"))
         .spawn(move || {
             while !thread_stop.load(Ordering::SeqCst) {
                 match outbound.recv_timeout(Duration::from_millis(250)) {
                     Ok(bytes) => match TransportEnvelope::decode(bytes.as_slice()) {
-                        Ok(envelope) => outbound_runtime.send(envelope),
+                        Ok(envelope)
+                            if envelope.group_id.is_empty()
+                                || outbound_groups.contains(&envelope.group_id) =>
+                        {
+                            outbound_runtime.send(envelope)
+                        }
+                        Ok(_) => {}
                         Err(error) => {
                             log::warn!(
                                 "Felrax server client outbound decode failed id={id}: {error}"
@@ -445,6 +484,8 @@ async fn start_server(
     );
     Ok(ActiveServer {
         config: server,
+        group_ids,
+        device_signing_public_key,
         runtime,
         transport_id,
         outbound_stop,
@@ -531,6 +572,10 @@ impl RuntimeSink for ServerSink {
     }
 
     fn stream_connected(&self, generation: u64) {
+        self.network.update_server_connection(
+            self.id.clone(),
+            network::bus::ServerConnectionState::Connected,
+        );
         log::info!(
             "Felrax server client connected id={} generation={generation}",
             self.id
@@ -538,6 +583,10 @@ impl RuntimeSink for ServerSink {
     }
 
     fn stream_disconnected(&self, generation: u64) {
+        self.network.update_server_connection(
+            self.id.clone(),
+            network::bus::ServerConnectionState::Reconnecting,
+        );
         log::warn!(
             "Felrax server client disconnected id={} generation={generation}",
             self.id

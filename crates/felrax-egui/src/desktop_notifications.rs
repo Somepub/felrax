@@ -89,6 +89,7 @@ pub(crate) fn show_window(ctx: &Context) {
     ctx.request_repaint();
 }
 
+#[cfg(feature = "desktop-tray")]
 pub(crate) fn mark_window_hidden() {
     WINDOW_HIDDEN.store(true, Ordering::Release);
     set_notification_foreground(false);

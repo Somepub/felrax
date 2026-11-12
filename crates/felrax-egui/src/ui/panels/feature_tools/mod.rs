@@ -30,7 +30,7 @@ use felrax_core::{
         DrawMode, DrawingStateHandle, GraphicMetaHandle, GraphicMode, InteractionInput,
         MarkerLabelSize, MarkerMode, MarkerStateHandle,
     },
-    milsymbol::{Affiliation, DStandard, MilSymbol, MilSymbolBuilderState, MilSymbolTextState},
+    milsymbol::{Affiliation, MilSymbol, MilSymbolBuilderState, MilSymbolTextState},
 };
 #[cfg(feature = "milgraphics")]
 use preview::graphic_icon;
@@ -173,7 +173,6 @@ impl FeatureToolsPanel {
                     builder.echelon_mobility = clean[8..10].to_owned();
                     builder.main_icon_code6 = clean[10..16].to_owned();
                 }
-                builder.standard = DStandard::from_wire_value(symbol.standard);
                 builder.text = MilSymbolTextState::from_map(&symbol.text_fields);
                 marker.milsymbol_builder = Some(builder);
                 marker.set_sidc(symbol.sidc.clone());

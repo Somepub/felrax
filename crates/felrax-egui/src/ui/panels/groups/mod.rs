@@ -8,8 +8,8 @@ mod members;
 use crate::ui::{
     components::{
         BulkAction, ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentDisplay,
-        ComponentIcons, ComponentInputs, ComponentLayout, ComponentPanelControls,
-        EmptyStateContent, PanelControlItem, PanelShell, TextInputSpec, UiIcon, UiTheme,
+        ComponentIcons, ComponentInputs, ComponentLayout, ComponentPanelControls, PanelControlItem,
+        PanelShell, TextInputSpec, UiIcon, UiTheme,
     },
     state::UiStateHandle,
     toast::{Toast, Toasts},
@@ -158,7 +158,7 @@ impl GroupsPanel {
             }
         }
         let secure_groups = format!(
-            "{group_count} secure {}",
+            "{group_count} {}",
             if group_count == 1 { "group" } else { "groups" }
         );
         let subtitle = if tak_servers.is_empty() {
@@ -222,14 +222,7 @@ impl GroupsPanel {
                         self.delete_mode = false;
                         self.selected_for_delete.clear();
                     }
-                    self.show_body(
-                        ui,
-                        theme,
-                        toasts,
-                        runtime,
-                        tak_virtual_group_count,
-                        tak_group_lookups_pending,
-                    );
+                    self.show_body(ui, theme, toasts, runtime);
                 },
             );
 
@@ -238,15 +231,7 @@ impl GroupsPanel {
         }
     }
 
-    fn show_body(
-        &mut self,
-        ui: &mut Ui,
-        theme: UiTheme,
-        toasts: &mut Toasts,
-        runtime: &UiRuntime,
-        tak_virtual_group_count: usize,
-        tak_group_lookups_pending: usize,
-    ) {
+    fn show_body(&mut self, ui: &mut Ui, theme: UiTheme, toasts: &mut Toasts, runtime: &UiRuntime) {
         let mut changed = false;
 
         let profile_handle = self.profile_store.profile();
@@ -717,17 +702,7 @@ impl GroupsPanel {
 
         names.sort_by_key(|name| name.to_lowercase());
 
-        if names.is_empty() && tak_virtual_group_count == 0 && tak_group_lookups_pending == 0 {
-            ComponentDisplay::empty_state(
-                ui,
-                theme,
-                EmptyStateContent {
-                    icon: UiIcon::Radio,
-                    title: "Create a secure group to get started",
-                    body: "PLI, markers, and drawings are exchanged only inside shared groups.",
-                },
-            );
-        } else {
+        if !names.is_empty() {
             let mut to_delete = None;
             let group_count = groups.entries.len();
 
@@ -874,48 +849,48 @@ impl GroupsPanel {
             if let Some(name) = self.pending_delete.clone() {
                 let bulk = name == "\0bulk";
                 match (Confirmation {
-                    id: "delete_group_confirmation",
-                    title: if bulk { "Delete selected groups?" } else { "Delete group?" },
-                    message: "This removes the selected group credentials from this device. Objects already sent to the groups are not deleted.",
-                    confirm_label: if bulk { "Delete selected" } else { "Delete group" },
-                    destructive: true,
-                })
-                .show(ui.ctx())
-                {
-                    Some(ConfirmationResult::Confirmed) => {
-                        if bulk {
-                            for selected in std::mem::take(&mut self.selected_for_delete) {
-                                if hosted_groups_before.is_none()
-                                    && let Some(group) = groups.entries.get(&selected)
+                id: "delete_group_confirmation",
+                title: if bulk { "Delete selected groups?" } else { "Delete group?" },
+                message: "This removes the selected group credentials from this device. Objects already sent to the groups are not deleted.",
+                confirm_label: if bulk { "Delete selected" } else { "Delete group" },
+                destructive: true,
+            })
+            .show(ui.ctx())
+            {
+                Some(ConfirmationResult::Confirmed) => {
+                    if bulk {
+                        for selected in std::mem::take(&mut self.selected_for_delete) {
+                            if hosted_groups_before.is_none()
+                                && let Some(group) = groups.entries.get(&selected)
+                            {
+                                let event_type = if group.owner_device_id
+                                    == identity.device_id()
                                 {
-                                    let event_type = if group.owner_device_id
-                                        == identity.device_id()
-                                    {
-                                        GroupEventType::GroupDeleted
-                                    } else {
-                                        GroupEventType::GroupMemberLeft
-                                    };
-                                    group_events.push(GroupEvent::signed(
-                                        &identity,
-                                        group.id,
-                                        event_type,
-                                        None,
-                                        felrax_core::time::now_ts().seconds.max(0) as u64,
-                                        None,
-                                    ));
-                                }
-                                groups.remove(&selected);
+                                    GroupEventType::GroupDeleted
+                                } else {
+                                    GroupEventType::GroupMemberLeft
+                                };
+                                group_events.push(GroupEvent::signed(
+                                    &identity,
+                                    group.id,
+                                    event_type,
+                                    None,
+                                    felrax_core::time::now_ts().seconds.max(0) as u64,
+                                    None,
+                                ));
                             }
-                            self.delete_mode = false;
-                            changed = true;
-                        } else {
-                            to_delete = Some(name);
+                            groups.remove(&selected);
                         }
-                        self.pending_delete = None;
+                        self.delete_mode = false;
+                        changed = true;
+                    } else {
+                        to_delete = Some(name);
                     }
-                    Some(ConfirmationResult::Cancelled) => self.pending_delete = None,
-                    None => {}
+                    self.pending_delete = None;
                 }
+                Some(ConfirmationResult::Cancelled) => self.pending_delete = None,
+                None => {}
+            }
             }
             if let Some(name) = to_delete {
                 if hosted_groups_before.is_none()
@@ -938,6 +913,7 @@ impl GroupsPanel {
                 groups.remove(&name);
                 changed = true;
             }
+        } else {
         }
 
         let tak_servers_changed = show_tak_virtual_groups(ui, theme, runtime, tak_servers);

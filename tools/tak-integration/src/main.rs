@@ -622,8 +622,7 @@ fn api_client(
         Identity::from_pem(identity_pem.as_bytes()).context("parse client certificate/key")?;
     let address = resolve_address(&server.host, server.api_port)?;
     let mut builder = Client::builder()
-        .tls_built_in_root_certs(false)
-        .add_root_certificate(ca)
+        .tls_certs_only([ca])
         .identity(identity)
         .timeout(Duration::from_secs(10));
     if server.tls_server_name.parse::<std::net::IpAddr>().is_err() {

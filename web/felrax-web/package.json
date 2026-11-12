@@ -12,7 +12,7 @@
     "build:element": "node scripts/build-vehicle-models-preview.mjs && vite build --config vite.config.element.js"
   },
   "dependencies": {
-    "vite": "latest"
+    "vite": "8.3.8"
   },
   "devDependencies": {}
 }

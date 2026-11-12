@@ -146,10 +146,17 @@ pub struct VehicleModelIdentity {
 impl VehicleModelIdentity {
     /// Returns the concise default name shown beside a vehicle marker.
     pub fn map_label(&self) -> &str {
-        ["Mercedes-Benz ", "Volvo ", "MAN ", "DAF ", "SISU ", "GasGas "]
-            .into_iter()
-            .find_map(|manufacturer| self.name.strip_prefix(manufacturer))
-            .unwrap_or(&self.name)
+        [
+            "Mercedes-Benz ",
+            "Volvo ",
+            "MAN ",
+            "DAF ",
+            "SISU ",
+            "GasGas ",
+        ]
+        .into_iter()
+        .find_map(|manufacturer| self.name.strip_prefix(manufacturer))
+        .unwrap_or(&self.name)
     }
 
     pub fn from_cot(category: &str, name: &str, course_degrees: Option<f64>) -> Self {
