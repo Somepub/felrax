@@ -1,3 +1,5 @@
+//! Tiles handling for platform-specific UI adapters.
+
 use crate::map::LocalTileFormat;
 
 pub fn select_source(format: LocalTileFormat) -> Result<Option<String>, String> {

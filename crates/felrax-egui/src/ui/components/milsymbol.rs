@@ -1,3 +1,5 @@
+//! UI components for displaying and editing military symbols.
+
 use super::tokens::*;
 use crate::ui::components::{
     ComponentInputs, ComponentMedia, ComponentSelect, TextInputSpec, UiTheme,

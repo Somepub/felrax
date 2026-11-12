@@ -1,3 +1,5 @@
+//! Receive handling for camera application panels.
+
 use crate::ui::components::tokens::*;
 #[cfg(target_os = "android")]
 pub use decode::decode_loop_software;

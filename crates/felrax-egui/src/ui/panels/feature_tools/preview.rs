@@ -1,3 +1,5 @@
+//! Feature preview display for feature tool application panels.
+
 use super::*;
 use crate::ui::components::paint_contrast_outlined_galley;
 

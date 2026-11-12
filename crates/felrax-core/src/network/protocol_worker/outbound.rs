@@ -1,3 +1,5 @@
+//! Outbound message processing for the network protocol worker.
+
 use super::{
     GroupMessageProcessor, GroupMessageWorkerResult, GroupWorkerMetrics, OutboundGroupMessage,
     OutboundObjectUpdate, RuntimeWaker, independent::encode_group_envelope, processor::wake,
@@ -15,6 +17,10 @@ use web_time::Instant;
 
 const MAX_TRANSIENTS_PER_GROUP: usize = 256;
 
+/// Keep the latest replaceable update per group/slot while preserving distinct events.
+///
+/// Only messages with a coalesce key participate in replacement and the per-group
+/// transient bound. Commands without that key must not be dropped as stale state.
 pub(super) fn coalesce_outbound(messages: Vec<OutboundGroupMessage>) -> Vec<OutboundGroupMessage> {
     let mut result = Vec::<Option<OutboundGroupMessage>>::with_capacity(messages.len());
     let mut positions = HashMap::<(Vec<u8>, Vec<u8>), usize>::new();

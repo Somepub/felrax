@@ -1,3 +1,8 @@
+//! RTP/H.264 multicast receive, fragmented NAL assembly, and keyframe recovery.
+//!
+//! Media is carried directly over UDP, outside the encrypted group envelope.
+//! Packet discontinuities invalidate queued dependent frames until a new IDR.
+
 use super::transport::StreamReceiver;
 use crossbeam_channel::{Receiver, Sender};
 use socket2::{Domain, Protocol, Socket, Type};
@@ -129,6 +134,8 @@ impl StreamReceiver for RtpStream {
             }
             current_ssrc = Some(packet.ssrc);
             if expected_sequence.is_some_and(|expected| expected != packet.sequence) {
+                // A partial NAL or dependent frame after packet loss can corrupt
+                // decoder state. Recover at an IDR instead of feeding the suffix.
                 fragment_buffer.clear();
                 fragment_active = false;
                 waiting_for_keyframe = true;

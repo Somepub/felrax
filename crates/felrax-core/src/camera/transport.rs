@@ -1,3 +1,5 @@
+//! Transport integration for Felrax core camera.
+
 use crossbeam_channel::{Receiver, Sender};
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;

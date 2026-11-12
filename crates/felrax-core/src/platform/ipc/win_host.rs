@@ -1,3 +1,5 @@
+//! Win host handling for IPC transport.
+
 use crate::platform::ipc::win_pipe;
 use crate::plugin::PluginHost;
 use std::io;

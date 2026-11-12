@@ -1,3 +1,5 @@
+//! Plugin integration for Tauri window integration.
+
 use anyhow::Error;
 use std::collections::HashMap;
 #[cfg(target_os = "linux")]

@@ -1,3 +1,5 @@
+//! Desktop handling for platform plugins.
+
 use crate::{
     platform::{
         ipc::IPC_NAMESPACE_ENV,

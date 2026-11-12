@@ -1,3 +1,5 @@
+//! Iroh handling for Felrax core camera.
+
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender, TrySendError};
 use std::sync::Arc;

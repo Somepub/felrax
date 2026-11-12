@@ -1,3 +1,5 @@
+//! Tile HTTP loading for map rendering.
+
 use super::{BaseTile, BoundedTileCache, MAX_TILE_PAYLOAD_BYTES};
 use bytes::{Bytes, BytesMut};
 use felrax_core::profile::TileCacheLimit;

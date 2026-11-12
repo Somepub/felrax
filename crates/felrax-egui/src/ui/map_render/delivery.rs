@@ -1,3 +1,5 @@
+//! Delivery of map render events to UI state.
+
 use crate::ui::{
     app::FelraxUi,
     components::{ComponentIcons, UiIcon, UiTheme},

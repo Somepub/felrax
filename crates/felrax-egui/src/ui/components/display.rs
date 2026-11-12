@@ -1,3 +1,5 @@
+//! Display handling for reusable UI components.
+
 use super::tokens::*;
 use super::{UiIcon, UiTheme, phosphor_icon};
 use eframe::egui::{

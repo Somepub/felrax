@@ -1,3 +1,9 @@
+//! Protected profile persistence, backup recovery, and sender sequence reservations.
+//!
+//! An unreadable existing profile disables writes rather than overwriting its
+//! identity with defaults. Sequence blocks reduce writes while skipping reserved
+//! values after restart; save failures are logged and do not propagate to callers.
+
 use super::{
     LocalProfile, PROFILE_FORMAT_VERSION, PROFILE_SCHEMA_VERSION,
     settings::default_location_api_url,
@@ -253,6 +259,10 @@ impl ProfileStore {
         }
     }
 
+    /// Allocate a sender sequence, reserving another persisted block when needed.
+    ///
+    /// Persistence is attempted before consuming a new block. Since `save` logs
+    /// errors rather than returning them, failed storage weakens restart durability.
     pub fn next_sequence(&self) -> u64 {
         let mut state = self.sequence.lock();
         if state.next >= state.reserved_until {

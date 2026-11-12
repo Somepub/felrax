@@ -1,3 +1,5 @@
+//! Invitation import and export for platform services.
+
 use crate::platform::jni as android_jni;
 use jni::{
     Env,

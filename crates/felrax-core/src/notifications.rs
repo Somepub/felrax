@@ -1,3 +1,5 @@
+//! Notifications panel for Felrax core.
+
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};

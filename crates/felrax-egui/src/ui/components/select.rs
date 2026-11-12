@@ -1,3 +1,5 @@
+//! Selection controls for reusable UI components.
+
 use super::UiTheme;
 use super::tokens::*;
 use eframe::egui::{

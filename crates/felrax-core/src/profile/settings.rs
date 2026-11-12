@@ -1,7 +1,7 @@
+//! Persisted application preferences, location policy, server configuration, and UI choices.
+
 use crate::{
-    map::{VehicleModelCategory, VehicleModelIdentity},
-    milsymbol::MilSymbolBuilderState,
-    notifications::NotificationKind,
+    map::{VehicleModelCategory, VehicleModelIdentity}, milsymbol::MilSymbolBuilderState, notifications::NotificationKind,
 };
 use serde::{Deserialize, Serialize};
 

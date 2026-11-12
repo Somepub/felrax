@@ -1,3 +1,5 @@
+//! Relay handling in the Felrax server.
+
 use crate::{ServerConfig, store::MessageStore, subscriptions::SubscriptionAccess, validation};
 use felrax_network_engine::proto::message::{Envelope, FetchPage, FetchRequest};
 use prost::Message as _;
@@ -113,6 +115,9 @@ impl Relay {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |value| value.as_secs());
+        // Network clients do not supply trusted state-slot metadata. Keep this
+        // false even when the payload sets state_metadata_signed: that flag is
+        // not, by itself, authority to supersede stored state.
         let inserted = self
             .store
             .lock()
@@ -213,6 +218,7 @@ impl Relay {
 
 pub type RelayHandle = Arc<Relay>;
 
+/// One fanout item whose lifetime owns its subscriber/global byte-budget charge.
 pub struct QueuedEnvelope {
     envelope: Envelope,
     bytes: usize,

@@ -1,3 +1,5 @@
+//! Runtime diagnostics for Felrax core.
+
 use crate::felrax_message::{Feature, feature::Geom};
 
 pub fn short_id(value: &str) -> String {

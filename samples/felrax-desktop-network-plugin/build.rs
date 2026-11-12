@@ -1,3 +1,5 @@
+//! Build-time configuration for the desktop network plugin sample.
+
 use std::{env, path::PathBuf};
 
 #[cfg(not(target_os = "android"))]

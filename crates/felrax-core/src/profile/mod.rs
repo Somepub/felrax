@@ -1,3 +1,5 @@
+//! User profile, identity, group, and map source persistence.
+
 mod groups;
 mod identity;
 mod map_sources;

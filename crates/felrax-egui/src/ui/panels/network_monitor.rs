@@ -1,3 +1,5 @@
+//! Network monitor panel for application panels.
+
 use crate::ui::{
     components::{
         ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentIcons,

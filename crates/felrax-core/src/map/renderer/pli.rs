@@ -1,3 +1,5 @@
+//! PLI state and updates for map renderer.
+
 use crate::map;
 use crate::map::pli::PliSymbolAppearance;
 use crate::map::{

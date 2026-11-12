@@ -1,3 +1,5 @@
+//! Roster lookup, group payload verification, activity updates, and replay filtering.
+
 use super::{
     DecodedGroupApplication, GroupMessageProcessor, GroupMessageWorkerResult, GroupWorkerMetrics,
     inbound::{InboundOutcome, InboundProtocol},
@@ -54,6 +56,8 @@ impl GroupMessageProcessor {
                     wire_device_id_from_public_key(&member.signing_public_key) == sender_wire_id
                 })
                 .collect::<Vec<_>>();
+            // Compact IDs identify a roster entry, not a verification key by
+            // themselves. Ambiguous prefixes must never select an arbitrary signer.
             anyhow::ensure!(
                 matching_members.len() == 1,
                 "sender is not a unique known group member"
@@ -132,6 +136,8 @@ impl GroupMessageProcessor {
         let replayed = !self
             .replay_guard
             .accept(group_id, sender_public_key, sequence);
+        // History can revisit an authenticated message during route reconstruction.
+        // Live delivery still rejects duplicate or out-of-window sender sequences.
         if replayed && !source.is_history() {
             self.network
                 .monitor()

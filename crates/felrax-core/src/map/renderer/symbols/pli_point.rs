@@ -1,3 +1,6 @@
+//! Pli point handling for renderer symbols.
+
+use crate::map::renderer::{VehicleModelCategory, VehicleModelIdentity};
 use crate::text::usvg_fontdb;
 use crate::{
     map::renderer::{
@@ -5,7 +8,7 @@ use crate::{
         rasterize_milsymbol_with_outline_stale, rasterize_phosphor_icon_with_outline,
         rasterize_phosphor_unread_icon, rasterize_vehicle_model_with_outline,
     },
-    map::{VehicleModelCategory, VehicleModelIdentity, pli::PliSymbolAppearance},
+    map::pli::PliSymbolAppearance,
     milsymbol::{MilSymbol, MilSymbolOptions},
     profile::PliSymbolStyle,
     ui_profile::map_render_target_scale,

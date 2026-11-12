@@ -1,3 +1,5 @@
+//! Transport integration for the Tauri plugin.
+
 use crate::{ffi, last_error};
 use anyhow::{Result, anyhow, bail};
 use std::{
@@ -13,27 +15,45 @@ use std::{
     time::{Duration, Instant},
 };
 
+/// Error returned by a custom Tauri transport.
 pub type TransportError = Box<dyn Error + Send + Sync + 'static>;
+/// Result returned by custom Tauri transport operations.
 pub type TransportResult<T = ()> = std::result::Result<T, TransportError>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
+/// Describes where an inbound envelope came from.
 pub enum IngressSource {
+    /// Received from the live stream.
     Stream = 0,
+    /// Read from retained server history.
     History = 1,
+    /// Restored from the local replay cache.
     Cache = 2,
+    /// Transport or replay control data.
     Control = 3,
 }
 
+/// Transport contract used by the Tauri plugin to exchange envelopes with a server.
 pub trait Transport: Send + Sync + 'static {
+    /// Return the stable identifier for this transport instance.
     fn id(&self) -> &str;
+    /// Start the transport and retain the runtime context for callbacks.
     fn start(&self, context: TransportContext) -> TransportResult;
+    /// Send an encoded envelope to the remote transport endpoint.
+    ///
+    /// Retry scheduling may interleave other envelopes, so callers must not
+    /// assume strict FIFO ordering across failed sends.
     fn send(&self, envelope: &[u8]) -> TransportResult;
 
+    /// Decide whether a failed send should be retried. Defaults to `true`.
     fn is_retryable(&self, _error: &TransportError) -> bool {
         true
     }
 
+    /// Stop the transport and release resources acquired by [`Transport::start`].
+    ///
+    /// Unblock active sends so the host can join its worker during shutdown.
     fn stop(&self);
 }
 
@@ -43,11 +63,13 @@ unsafe impl Send for RuntimePointer {}
 unsafe impl Sync for RuntimePointer {}
 
 #[derive(Clone)]
+/// Callbacks a custom transport uses to deliver data and status to Felrax.
 pub struct TransportContext {
     runtime: Arc<RuntimePointer>,
 }
 
 impl TransportContext {
+    /// Deliver an encoded envelope to Felrax with its source metadata.
     pub fn receive(&self, envelope: &[u8], source: IngressSource) -> Result<()> {
         if envelope.is_empty() {
             bail!("inbound envelope is empty");
@@ -63,6 +85,7 @@ impl TransportContext {
         .and_then(|accepted| accepted.then_some(()).ok_or_else(|| anyhow!(last_error())))
     }
 
+    /// Update connection state and provide a human-readable status detail.
     pub fn set_connected(&self, connected: bool, detail: &str) -> Result<()> {
         let detail = CString::new(detail)?;
         self.with_runtime(|runtime| unsafe {
@@ -71,6 +94,7 @@ impl TransportContext {
         .and_then(|accepted| accepted.then_some(()).ok_or_else(|| anyhow!(last_error())))
     }
 
+    /// Report progress for retained history replay.
     pub fn report_replay(&self, active: bool, scanned: u64, total: u64) -> Result<()> {
         self.with_runtime(|runtime| unsafe {
             ffi::felrax_runtime_report_replay_status(runtime, active, scanned, total)
@@ -78,6 +102,7 @@ impl TransportContext {
         .and_then(|accepted| accepted.then_some(()).ok_or_else(|| anyhow!(last_error())))
     }
 
+    /// Register a trusted web UI and the capabilities it may request.
     pub fn register_web_ui(&self, web_ui_id: &str, capabilities: &[String]) -> Result<()> {
         let web_ui_id = CString::new(web_ui_id)?;
         let capabilities = CString::new(serde_json::to_string(capabilities)?)?;
@@ -87,6 +112,7 @@ impl TransportContext {
         .and_then(|accepted| accepted.then_some(()).ok_or_else(|| anyhow!(last_error())))
     }
 
+    /// Register a trusted plugin and the capabilities it may request.
     pub fn register_plugin(&self, plugin_id: &str, capabilities: &[String]) -> Result<()> {
         let plugin_id = CString::new(plugin_id)?;
         let capabilities = CString::new(serde_json::to_string(capabilities)?)?;
@@ -96,6 +122,7 @@ impl TransportContext {
         .and_then(|accepted| accepted.then_some(()).ok_or_else(|| anyhow!(last_error())))
     }
 
+    /// Send a JSON command to Felrax and return its JSON response.
     pub fn request(&self, request: &[u8]) -> Result<Vec<u8>> {
         let buffer = self.with_runtime(|runtime| unsafe {
             ffi::felrax_runtime_request(runtime, request.as_ptr(), request.len())
@@ -103,6 +130,7 @@ impl TransportContext {
         take_buffer(buffer)
     }
 
+    /// Wait for a plugin event for at most `timeout`.
     pub fn wait_event(&self, session_id: u64, timeout: Duration) -> Result<Option<Vec<u8>>> {
         let buffer = self.with_runtime(|runtime| unsafe {
             ffi::felrax_runtime_wait_event(
@@ -117,6 +145,7 @@ impl TransportContext {
         take_buffer(buffer).map(Some)
     }
 
+    /// Wait for a notification for at most `timeout`.
     pub fn wait_notification(&self, timeout: Duration) -> Result<Option<Vec<u8>>> {
         let buffer = self.with_runtime(|runtime| unsafe {
             ffi::felrax_runtime_wait_notification(runtime, timeout.as_millis().min(30_000) as u64)
@@ -127,6 +156,7 @@ impl TransportContext {
         take_buffer(buffer).map(Some)
     }
 
+    /// Read the group identifier from an encoded Felrax envelope.
     pub fn envelope_group_id(&self, envelope: &[u8]) -> Result<Option<Vec<u8>>> {
         const GROUP_ID_CAPACITY: usize = 32;
         let mut out = [0_u8; GROUP_ID_CAPACITY];
@@ -190,6 +220,10 @@ impl RuntimeTransport {
         }
     }
 
+    /// Read the pointer without retaining its lock guard beyond this call.
+    ///
+    /// Callers must coordinate runtime teardown themselves. Prefer context
+    /// operations that retain the read guard for the duration of the SDK call.
     pub(crate) fn raw(&self) -> Result<*mut c_void> {
         let guard = self
             .pointer

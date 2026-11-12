@@ -1,3 +1,5 @@
+//! Map source import for map rendering.
+
 use felrax_core::profile::{OnlineMapSource, RemoteTileLayer, RemoteTileRequest};
 use std::io::{Cursor, Read};
 

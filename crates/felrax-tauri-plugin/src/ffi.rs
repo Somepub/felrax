@@ -1,3 +1,5 @@
+//! C ABI boundary for the Tauri plugin.
+
 use std::ffi::{c_char, c_void};
 
 pub const OK: i32 = 0;

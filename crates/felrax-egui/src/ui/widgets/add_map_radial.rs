@@ -1,3 +1,5 @@
+//! Add map radial handling for reusable UI widgets.
+
 use super::radial_menu::{MapRadialMenu, MapRadialMode, RadialAction, RadialItem};
 use crate::ui::components::UiIcon;
 use eframe::egui::{Id, Pos2, Rect, Ui};

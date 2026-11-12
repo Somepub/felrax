@@ -1,3 +1,5 @@
+//! Map camera synchronization for the Felrax UI.
+
 use eframe::egui::Context;
 use web_time::Duration;
 

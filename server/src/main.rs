@@ -1,3 +1,5 @@
+//! Application entry point for the Felrax server.
+
 use felrax_server::{ServerConfig, run};
 
 #[tokio::main]

@@ -1,3 +1,5 @@
+//! Feature drawing and placement tools.
+
 #[cfg(target_os = "android")]
 use crate::ui as ui_module;
 use crate::ui::components::tokens::*;

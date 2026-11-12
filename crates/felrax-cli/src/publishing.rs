@@ -1,3 +1,5 @@
+//! Package publishing and release orchestration.
+
 use anyhow::{Context as _, Result, bail};
 use clap::Args;
 use std::{env, path::Path, process::Command};

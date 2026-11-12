@@ -1,3 +1,5 @@
+//! Android handling for IPC transport.
+
 use crate::group::GroupProtocol;
 use crate::notifications::{NotificationCenterHandle, NotificationEvent};
 use crate::{

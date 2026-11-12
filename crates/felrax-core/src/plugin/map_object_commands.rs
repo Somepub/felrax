@@ -1,3 +1,5 @@
+//! Map object commands handling for the plugin system.
+
 use super::{
     OwnedObject, PluginError, PluginFeature, PluginHost, PluginMapObject, PluginMapPayload,
     PluginObjectPersistence, PluginResult, PublicationOperation, capability, context,

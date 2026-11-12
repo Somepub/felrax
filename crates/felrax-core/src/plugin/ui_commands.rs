@@ -1,3 +1,5 @@
+//! Ui commands handling for the plugin system.
+
 use super::{
     PluginChatConversation, PluginError, PluginGroup, PluginGroupSnapshot, PluginHost,
     PluginManagedPlugin, PluginManagedState, PluginResult, PluginUiSnapshot, capability,

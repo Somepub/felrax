@@ -1,3 +1,5 @@
+//! Map tile source import panel.
+
 use super::server_maps::{action, field};
 use super::*;
 use crate::map::source_import::{MAX_IMPORT_BYTES, MapImportReport, import_map_sources};

@@ -1,3 +1,5 @@
+//! Hosted browser runtime setup for the WebAssembly SDK.
+
 use felrax_core::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     felrax_message::{Pli, Point},

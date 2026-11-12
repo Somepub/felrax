@@ -1,3 +1,5 @@
+//! Native host runtime integration.
+
 use super::{RuntimeCommand, RuntimeHandle, RuntimeShared, RuntimeSnapshot};
 use crate::{
     group::GroupProtocol, platform::PlatformRuntime, runtime::common::process_runtime_once,

@@ -1,3 +1,5 @@
+//! Map layers and symbols drawn from runtime state.
+
 mod draft_points;
 mod events;
 mod layers;
@@ -7,6 +9,7 @@ mod registry;
 mod self_marker;
 mod shape;
 mod symbols;
+mod vehicle_model;
 
 use crate::ui_profile::map_render_target_scale;
 use crate::{
@@ -39,6 +42,7 @@ pub use raster::{
 pub use registry::FeatureRegistry;
 pub use self_marker::SelfMarkerRenderer;
 pub use shape::{LayerType, ShapeFeature, ShapeStyle};
+pub use vehicle_model::{VEHICLE_MODEL_ASSET_PACK_BYTES, VehicleModelCategory, VehicleModelIdentity, vehicle_model_svg};
 use std::sync::Arc;
 
 pub trait RenderReceiver {

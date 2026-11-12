@@ -1,3 +1,5 @@
+//! State persistence for map controller.
+
 use super::*;
 use crate::map;
 

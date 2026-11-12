@@ -1,3 +1,5 @@
+//! Display formatting for the Felrax UI.
+
 pub(crate) fn short_object_id(value: &str) -> String {
     const HEAD: usize = 8;
     const TAIL: usize = 4;

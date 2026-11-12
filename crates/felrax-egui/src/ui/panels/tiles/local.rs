@@ -1,3 +1,5 @@
+//! Local map source handling for map tile application panels.
+
 use super::*;
 
 pub(super) enum LocalTileAction {

@@ -1,3 +1,9 @@
+//! Stateless per-message codecs for static-key and transport-only group payloads.
+//!
+//! The static-key decoder verifies the roster member's signature before GCM
+//! decryption. Transport-only payloads are plaintext and carry no signature from
+//! this encoder, so sender trust must be supplied by the host transport.
+
 use crate::{
     envelope::EnvelopeBuilder,
     felrax_message::{ApplicationContent, Envelope, TransportPayload, envelope::Body},
@@ -116,6 +122,8 @@ impl IndependentGroupCodec for TransportOnlyCodec {
                 hash.finalize()[..STATE_KEY_LEN].to_vec()
             });
         let sender_device_id = wire_device_id_from_public_key(&identity.signing_public_key());
+        // This mode intentionally delegates confidentiality and sender trust to
+        // the transport. A roster ID match below is not a cryptographic signature.
         Ok(EnvelopeBuilder::transport(
             group_id,
             TransportPayload {

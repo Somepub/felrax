@@ -1,3 +1,10 @@
+//! Adapters that connect Felrax network transports to a host runtime.
+//!
+//! History work is tagged with both host and stream generations so results
+//! from a disconnected transport cannot overwrite the active replay state. A
+//! replay cursor is persisted only after the host accepts the completed sync;
+//! rejected delivery leaves the prior cursor available for retry.
+
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_task(future: impl std::future::Future<Output = ()> + Send + 'static) {
     tokio::spawn(future);
@@ -21,20 +28,26 @@ async fn wait_history_retry() {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+/// Receives network events and forwards them to the host runtime.
 pub trait RuntimeSink: Send + Sync + 'static {
+    /// Deliver one decoded envelope. Return `true` when the host accepted it.
     fn deliver(
         &self,
         envelope: felrax_network_engine::proto::message::Envelope,
         source: DeliverySource,
     ) -> bool;
+    /// Report that a new transport stream generation is connected.
     fn stream_connected(&self, generation: u64);
+    /// Report that the specified transport stream generation disconnected.
     fn stream_disconnected(&self, generation: u64);
+    /// Report completion of retained history synchronization.
     fn history_sync_complete(
         &self,
         _stats: HistorySyncStats,
         _cache: felrax_network_engine::proto::message::ReplayCache,
     ) {
     }
+    /// Deliver a group of envelopes; returns `true` only if every envelope was accepted.
     fn deliver_batch(
         &self,
         envelopes: Vec<felrax_network_engine::proto::message::Envelope>,
@@ -49,20 +62,26 @@ pub trait RuntimeSink: Send + Sync + 'static {
 }
 
 #[cfg(target_arch = "wasm32")]
+/// Receives network events and forwards them to the browser host runtime.
 pub trait RuntimeSink: 'static {
+    /// Deliver one decoded envelope. Return `true` when the host accepted it.
     fn deliver(
         &self,
         envelope: felrax_network_engine::proto::message::Envelope,
         source: DeliverySource,
     ) -> bool;
+    /// Report that a new transport stream generation is connected.
     fn stream_connected(&self, generation: u64);
+    /// Report that the specified transport stream generation disconnected.
     fn stream_disconnected(&self, generation: u64);
+    /// Report completion of retained history synchronization.
     fn history_sync_complete(
         &self,
         _stats: HistorySyncStats,
         _cache: felrax_network_engine::proto::message::ReplayCache,
     ) {
     }
+    /// Deliver a group of envelopes; returns `true` only if every envelope was accepted.
     fn deliver_batch(
         &self,
         envelopes: Vec<felrax_network_engine::proto::message::Envelope>,
@@ -77,29 +96,46 @@ pub trait RuntimeSink: 'static {
 }
 
 #[derive(Debug, Clone, Copy, Default)]
+/// Counts the records processed during one retained-history synchronization.
 pub struct HistorySyncStats {
+    /// Number of records scanned from the server.
     pub scanned: u64,
+    /// Total records reported by the server for the synchronization.
     pub total: u64,
+    /// Cursor reached after processing this synchronization.
     pub cursor: u64,
+    /// Records delivered from the local replay cache.
     pub cached_delivered: u64,
+    /// Records delivered directly from server history.
     pub replay_delivered: u64,
+    /// Records skipped because they were filtered.
     pub filtered: u64,
+    /// Server-reported total across available history.
     pub server_total: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(i32)]
+/// Identifies how an envelope reached the host runtime.
 pub enum DeliverySource {
+    /// Received from the live transport stream.
     Stream = 0,
+    /// Read from retained server history.
     History = 1,
+    /// Restored from the local replay cache.
     Cache = 2,
+    /// Sent as transport or synchronization control data.
     Control = 3,
+    /// Read from route history.
     RouteHistory = 4,
+    /// Included in a state snapshot.
     Snapshot = 5,
+    /// Read from an archive.
     Archive = 6,
 }
 
 impl DeliverySource {
+    /// Return the stable string identifier used by host-side event metadata.
     pub fn wire_name(self) -> &'static str {
         match self {
             Self::Stream => "stream",
@@ -123,6 +159,7 @@ mod native_runtime {
     use std::{collections::VecDeque, sync::Arc};
     use tokio::sync::mpsc;
 
+    /// Drives stream connection, history replay, and live delivery for a native host.
     #[derive(Clone)]
     pub struct NetworkRuntime {
         commands: mpsc::UnboundedSender<Command>,
@@ -166,6 +203,7 @@ mod native_runtime {
     }
 
     impl NetworkRuntime {
+        /// Start a native network runtime for the given server address.
         pub async fn start(
             address: impl Into<String>,
             replay_cache_store: Option<ReplayCacheStore>,
@@ -179,6 +217,7 @@ mod native_runtime {
             .await
         }
 
+        /// Start with explicit filters and transport settings.
         pub async fn start_with_config(
             config: TransportConfig,
             replay_cache_store: Option<ReplayCacheStore>,
@@ -187,6 +226,7 @@ mod native_runtime {
             Self::start_with_config_and_cache(config, replay_cache_store, None, sink).await
         }
 
+        /// Start with explicit settings and an optional previously saved replay cache.
         pub async fn start_with_config_and_cache(
             config: TransportConfig,
             replay_cache_store: Option<ReplayCacheStore>,
@@ -436,18 +476,22 @@ mod native_runtime {
             Ok(Self { commands })
         }
 
+        /// Notify the runtime that its host is ready to receive network events.
         pub fn host_available(&self) {
             let _ = self.commands.send(Command::HostAvailable);
         }
 
+        /// Notify the runtime that its host can no longer receive network events.
         pub fn host_unavailable(&self) {
             let _ = self.commands.send(Command::HostUnavailable);
         }
 
+        /// Queue an envelope for delivery through the active transport.
         pub fn send(&self, envelope: Envelope) {
             let _ = self.commands.send(Command::Outbound(envelope));
         }
 
+        /// Stop the network worker and its active transport.
         pub fn stop(&self) {
             let _ = self.commands.send(Command::Stop);
         }
@@ -550,6 +594,7 @@ mod wasm_runtime {
     use tokio::sync::mpsc;
     use wasm_bindgen::JsValue;
 
+    /// Drives stream connection, history replay, and live delivery in a browser.
     #[derive(Clone)]
     pub struct NetworkRuntime {
         commands: mpsc::UnboundedSender<Command>,
@@ -593,6 +638,7 @@ mod wasm_runtime {
     }
 
     impl NetworkRuntime {
+        /// Start the browser network runtime with an optional saved replay cache.
         pub async fn start(
             transport: JsValue,
             replay_cache_store: Option<ReplayCacheStore>,
@@ -601,6 +647,7 @@ mod wasm_runtime {
             Self::start_with_cache(transport, replay_cache_store, None, sink).await
         }
 
+        /// Start with an optional replay cache already loaded by the host.
         pub async fn start_with_cache(
             transport: JsValue,
             replay_cache_store: Option<ReplayCacheStore>,

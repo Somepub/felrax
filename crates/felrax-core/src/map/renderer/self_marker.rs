@@ -1,3 +1,5 @@
+//! Self marker handling for map renderer.
+
 use crate::map;
 use crate::map::{
     MapSymbolSize,

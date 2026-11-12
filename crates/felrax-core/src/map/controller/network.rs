@@ -1,3 +1,5 @@
+//! Network event handling for map controller.
+
 use crate::map;
 use crate::{
     diagnostics::{feature_kind, short_binary_id, short_id},
@@ -499,6 +501,8 @@ impl GroupApplicationReceiver for MapController {
                 )?;
 
                 let pli_uid = location.uid.clone();
+                // Historical arrival is not a new fix. Keep sender event time
+                // for the object while received_at above records local observation.
                 let created_at = location.ts;
                 let info = MapObjectInfo::pli(
                     location,

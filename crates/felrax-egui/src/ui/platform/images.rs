@@ -1,3 +1,5 @@
+//! Images handling for platform-specific UI adapters.
+
 use eframe::egui::{ColorImage, Id, TextureHandle, TextureOptions, Ui};
 use felrax_core::{
     felrax_message::ImageFeature,

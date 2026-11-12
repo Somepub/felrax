@@ -1,3 +1,5 @@
+//! Store handling in the Felrax server.
+
 use crate::subscriptions::SubscriptionAccess;
 use felrax_network_engine::proto::{
     discovery::{DiscoveryPacket, discovery_packet},
@@ -130,6 +132,10 @@ impl MessageStore {
         self.add_with_state_trust(envelope, received_at, true)
     }
 
+    /// Store a unique envelope, optionally applying externally trusted state-slot metadata.
+    ///
+    /// Production relay ingress passes `false`; the test helper passes `true`.
+    /// The caller owns this trust decision, independently of flags in the payload.
     pub fn add_with_state_trust(
         &mut self,
         envelope: &Envelope,

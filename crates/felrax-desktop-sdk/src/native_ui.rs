@@ -1,3 +1,5 @@
+//! Native UI creation, rendering, and destruction across the desktop SDK boundary.
+
 use crate::{DesktopRuntime, runtime::set_last_error};
 use eframe::{egui, egui_wgpu};
 use felrax_core::{
@@ -23,6 +25,7 @@ const NATIVE_UI_ABI_FINGERPRINT: &[u8] = if cfg!(debug_assertions) {
     b"felrax-native-ui-v1;assertions=off;egui=0.37.0;egui-wgpu=0.37.0;wgpu=30.0.0;wgpu-core=30.0.1;wgpu-hal=30.0.1;wgpu-types=30.0.1\0"
 };
 
+/// Native egui view state owned by the host renderer.
 pub struct FelraxNativeUi {
     ui: FelraxUi,
     top_inset: f32,

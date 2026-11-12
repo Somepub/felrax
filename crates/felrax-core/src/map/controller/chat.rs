@@ -1,3 +1,5 @@
+//! Group chat panel for map controller.
+
 use crate::{
     felrax_message::ChatMessage as ProtoChatMessage,
     group::{GroupId, display_group_id},

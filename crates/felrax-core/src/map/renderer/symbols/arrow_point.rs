@@ -1,3 +1,5 @@
+//! Arrow point handling for renderer symbols.
+
 use galileo::Color;
 use galileo::layer::feature_layer::symbol::Symbol;
 use galileo::render::render_bundle::RenderBundle;

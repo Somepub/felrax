@@ -1,3 +1,5 @@
+//! Tauri integration that connects an application window to the Felrax desktop SDK.
+
 mod egui_plugin;
 mod ffi;
 #[cfg(target_os = "linux")]
@@ -34,19 +36,24 @@ const NATIVE_UI_ABI_FINGERPRINT: &str = if cfg!(debug_assertions) {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
+/// Group encryption and delivery mode used by the embedded Felrax runtime.
 pub enum GroupProtocol {
+    /// Encrypt group messages with the group's shared key.
     StaticGroupKey,
+    /// Rely on the configured transport for confidentiality.
     TransportOnly,
 }
 
 impl GroupProtocol {
     const fn code(self) -> u32 {
+        // Match desktop SDK protocol_from_code, not the core/protobuf enum values.
         match self {
             Self::StaticGroupKey => 2,
             Self::TransportOnly => 3,
         }
     }
 
+    /// Return whether the selected protocol was included in this plugin build.
     pub const fn is_available(self) -> bool {
         match self {
             Self::StaticGroupKey => true,
@@ -61,6 +68,7 @@ enum TransportSelection {
     Disabled,
 }
 
+/// Configures and installs the Felrax UI and runtime in a Tauri application.
 pub struct Builder {
     data_dir: Option<PathBuf>,
     namespace: Option<String>,
@@ -94,80 +102,98 @@ impl Default for Builder {
 }
 
 impl Builder {
+    /// Create a builder with default data storage, GPS, protocol, and visibility settings.
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Set the directory used for Felrax profile and cache data.
     pub fn data_dir(mut self, data_dir: impl Into<PathBuf>) -> Self {
         self.data_dir = Some(data_dir.into());
         self
     }
 
+    /// Set the namespace used to isolate Felrax IPC endpoints.
     pub fn namespace(mut self, namespace: impl Into<String>) -> Self {
         self.namespace = Some(namespace.into());
         self
     }
 
+    /// Select the Tauri window that hosts the Felrax UI.
     pub fn window(mut self, label: impl Into<String>) -> Self {
         self.window_label = label.into();
         self
     }
 
+    /// Set the top inset in logical points reserved above the embedded UI.
     pub fn top_inset(mut self, points: f32) -> Self {
         self.top_inset = points.max(0.0);
         self
     }
 
+    /// Enable or disable GPS startup for this runtime.
     pub fn gps(mut self, enabled: bool) -> Self {
         self.gps = enabled;
         self
     }
 
+    /// Select the default group protocol. The matching Cargo feature must be enabled.
     pub fn default_protocol(mut self, protocol: GroupProtocol) -> Self {
         self.default_protocol = protocol;
         self
     }
 
+    /// Set the initial visibility of the Felrax surface.
     pub fn initially_visible(mut self, visible: bool) -> Self {
         self.visible = visible;
         self
     }
 
+    /// Use a second Tauri window as the host for the Felrax overlay.
     pub fn overlay_window(mut self, host_label: impl Into<String>) -> Self {
         self.overlay_host_label = Some(host_label.into());
         self
     }
 
     #[cfg(target_os = "linux")]
+    /// Embed the native GTK view into the host window on Linux.
     pub fn embedded_in_host(mut self) -> Self {
         self.embedded_in_host = true;
         self
     }
 
+    /// Connect the runtime to its built-in REST transport at `endpoint`.
     pub fn rest_transport(mut self, endpoint: impl Into<String>) -> Self {
         self.transport = TransportSelection::Rest(endpoint.into());
         self
     }
 
+    /// Use a transport implementation owned by the Felrax runtime.
     pub fn custom_transport<T: Transport>(mut self, transport: T) -> Self {
         self.transport = TransportSelection::Custom(Arc::new(transport));
         self
     }
 
+    /// Alias for [`Builder::custom_transport`].
     pub fn transport<T: Transport>(self, transport: T) -> Self {
         self.custom_transport(transport)
     }
 
+    /// Share a transport implementation with the application.
     pub fn shared_transport(mut self, transport: Arc<dyn Transport>) -> Self {
         self.transport = TransportSelection::Custom(transport);
         self
     }
 
+    /// Disable transport startup until the application attaches one later.
     pub fn without_transport(mut self) -> Self {
         self.transport = TransportSelection::Disabled;
         self
     }
 
+    /// Start the Felrax runtime and install its UI into the Tauri application.
+    ///
+    /// Returns an error if the runtime, transport, or native UI cannot be started.
     pub fn install(self, app: &mut App<Wry>) -> Result<FelraxHandle> {
         if app.try_state::<FelraxHandle>().is_some() {
             bail!("felrax-tauri-plugin is already installed");
@@ -227,34 +253,42 @@ impl Builder {
 }
 
 #[derive(Clone)]
+/// Handle for controlling the Felrax UI and runtime after plugin setup.
 pub struct FelraxHandle {
     runtime: Arc<FelraxRuntime>,
     surface: FelraxSurface,
 }
 
 impl FelraxHandle {
+    /// Show or hide the embedded Felrax surface.
     pub fn set_visible(&self, visible: bool) {
         self.surface.set_visible(visible);
     }
 
+    /// Return whether the Felrax surface is currently visible.
     pub fn is_visible(&self) -> bool {
         self.surface.is_visible()
     }
 
+    /// Read the current platform power state snapshot.
     pub fn power_snapshot(&self) -> Result<serde_json::Value> {
         self.runtime.power_snapshot()
     }
 
+    /// Wait for a notification, returning `None` when `timeout` expires.
     pub fn wait_notification(&self, timeout: Duration) -> Result<Option<serde_json::Value>> {
         self.runtime.wait_notification(timeout)
     }
 
+    /// Deliver a TAK CoT message to the runtime and return the number of accepted recipients.
     pub fn receive_tak_cot(&self, cot: &str) -> Result<usize> {
         self.runtime.receive_tak_cot(cot)
     }
 }
 
+/// Extension trait for retrieving the Felrax handle from a configured Tauri app.
 pub trait FelraxAppExt {
+    /// Return the Felrax handle or an error if the plugin was not installed.
     fn felrax(&self) -> Result<FelraxHandle>;
 }
 

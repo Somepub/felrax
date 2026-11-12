@@ -1,3 +1,5 @@
+//! GPS sources and location provider coordination.
+
 #[cfg(target_os = "android")]
 mod android;
 

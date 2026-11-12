@@ -1,3 +1,5 @@
+//! Codex overview panel for Codex application panels.
+
 use super::*;
 
 impl CodexPanel {

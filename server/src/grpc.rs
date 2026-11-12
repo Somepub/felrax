@@ -1,3 +1,5 @@
+//! GRPC service routes for the server.
+
 use crate::{relay::RelayHandle, subscriptions::SubscriptionAccess, validation};
 use felrax_network_engine::proto::message::{
     Ack, Envelope, FetchPage, FetchRequest,

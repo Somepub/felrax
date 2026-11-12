@@ -1,3 +1,5 @@
+//! Panel controls handling for reusable UI components.
+
 use super::tokens::*;
 use super::{
     ButtonContent, ButtonVariant, ComponentButtons, ComponentDisplay, ComponentIcons, UiIcon,

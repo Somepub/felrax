@@ -1,3 +1,5 @@
+//! Egui-based map interface, rendering, and application panels for Felrax.
+
 mod map;
 mod ui;
 mod ui_runtime;
@@ -33,6 +35,10 @@ static MEMORY_TRIM_REQUEST: AtomicU8 = AtomicU8::new(0);
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 static SHOW_WINDOW_REQUESTED: AtomicBool = AtomicBool::new(false);
 
+/// Ask the UI runtime to release cached memory and schedule a redraw.
+///
+/// Repeated requests are coalesced until the UI handles them. `aggressive` asks
+/// platform caches to release more data when memory pressure is high.
 pub fn request_memory_trim(aggressive: bool) {
     MEMORY_TRIM_REQUEST.fetch_max(if aggressive { 2 } else { 1 }, Ordering::AcqRel);
     request_repaint();
@@ -42,6 +48,7 @@ pub(crate) fn take_memory_trim_request() -> u8 {
     MEMORY_TRIM_REQUEST.swap(0, Ordering::AcqRel)
 }
 
+/// Ask the active Felrax UI to close and stop its runtime.
 pub fn request_shutdown() {
     SHUTDOWN_REQUESTED.store(true, Ordering::Release);
     if let Some(context) = SHUTDOWN_CONTEXT.get() {
@@ -51,6 +58,7 @@ pub fn request_shutdown() {
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+/// Show the desktop Felrax window, including when the request arrives before UI startup.
 pub fn request_show_main_window() {
     if let Some(context) = SHUTDOWN_CONTEXT.get() {
         desktop_notifications::show_window(context);
@@ -65,6 +73,7 @@ pub fn request_show_main_window() {
     }
 }
 
+/// Schedule a repaint of the active Felrax UI, if it has started.
 pub fn request_repaint() {
     if let Some(context) = SHUTDOWN_CONTEXT.get() {
         context.request_repaint();
@@ -84,13 +93,17 @@ pub(crate) fn register_shutdown_context(context: eframe::egui::Context) {
 }
 
 #[derive(Debug, Error)]
+/// Errors returned while constructing or updating the Felrax UI.
 pub enum UiError {
+    /// A Galileo map or rendering operation failed.
     #[error(transparent)]
     Galileo(#[from] GalileoError),
 
+    /// A required map or UI configuration value was absent.
     #[error("Missing required field: {0}")]
     MissingField(&'static str),
 
+    /// The requested geometry cannot be represented by the UI.
     #[error("Unsupported geometry: {0}")]
     UnsupportedGeom(String),
 }

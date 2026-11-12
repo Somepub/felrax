@@ -1,3 +1,5 @@
+//! Main content shown in the selected map object panel.
+
 use super::*;
 
 pub(super) fn show_object_info(

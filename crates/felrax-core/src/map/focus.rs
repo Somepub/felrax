@@ -1,3 +1,5 @@
+//! Map focus and camera targeting for the map model.
+
 use super::{MapObjectInfo, web_mercator_resolution_for_zoom, web_mercator_to_lat_lon};
 use crate::ui_profile::compact_ui;
 use galileo::Map;

@@ -1,3 +1,5 @@
+//! Object info handling for the map model.
+
 use crate::felrax_message::{Feature, Pli, drawing, feature::Geom};
 use crate::group::GroupId;
 use crate::map::{image_world_corners, lat_lon_to_web_mercator, web_mercator_to_lat_lon};

@@ -1,3 +1,5 @@
+//! Application entry point for the Tauri app sample.
+
 use felrax_tauri_plugin::{Builder as FelraxPlugin, FelraxAppExt, GroupProtocol};
 use std::{sync::Mutex, time::Instant};
 use tauri::{AppHandle, Manager, State};

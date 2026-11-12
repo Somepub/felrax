@@ -1,3 +1,5 @@
+//! Network event handling for GPS providers.
+
 use super::{GpsLocation, GpsOrigin, LocationProviderKind};
 use std::time::Duration;
 

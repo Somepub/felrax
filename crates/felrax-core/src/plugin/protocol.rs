@@ -1,3 +1,5 @@
+//! Protocol handling for the plugin system.
+
 use crate::{
     group::{
         Group, GroupAuditEntry, GroupMember, GroupProtocol, MemberRole, MemberStatus,

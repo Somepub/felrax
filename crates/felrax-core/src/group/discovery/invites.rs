@@ -1,3 +1,5 @@
+//! Invites handling for group discovery.
+
 use super::presence::publish_packet;
 use super::*;
 use crate::felrax_discovery;

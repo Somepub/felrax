@@ -1,3 +1,5 @@
+//! Service handling for group discovery.
+
 use super::*;
 use crate::platform;
 
@@ -124,6 +126,8 @@ impl DiscoveryService {
         let key = (group_id, sender_key, epoch);
         let previous = state.received_roster_revisions.get(&key).copied();
         if full_roster {
+            // A full snapshot establishes the baseline. A delta below is useful
+            // only when it follows the last accepted revision without a gap.
             if previous.is_some_and(|previous| revision < previous) {
                 return RosterRevisionStatus::Duplicate;
             }

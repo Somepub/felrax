@@ -1,3 +1,5 @@
+//! Route state and geometry for the map model.
+
 use super::pli::PliLocationUpdate;
 use crate::platform::gps::LocationProviderKind;
 use parking_lot::RwLock;

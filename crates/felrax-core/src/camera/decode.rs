@@ -1,3 +1,5 @@
+//! Decode handling for Felrax core camera.
+
 use crate::camera::RgbaFrame;
 use crossbeam_channel::{Receiver, Sender};
 use std::borrow::Cow;

@@ -1,3 +1,5 @@
+//! GPU platform setup for platform services.
+
 #[cfg(target_os = "linux")]
 pub fn gpu_percent() -> Option<f32> {
     use std::fs;

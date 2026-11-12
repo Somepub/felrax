@@ -1,3 +1,5 @@
+//! Monitor handling for the core network layer.
+
 use crate::felrax_message;
 use crate::{
     diagnostics::short_binary_id,

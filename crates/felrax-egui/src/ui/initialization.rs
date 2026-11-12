@@ -1,3 +1,5 @@
+//! Application initialization for the Felrax UI.
+
 use super::{
     app::{AddMapFlow, FelraxUi},
     tiles::{decode_base_tile, encode_base_tile},
@@ -38,12 +40,14 @@ use crate::ui::panels::CameraFeedPanel;
 use crate::ui::panels::NotificationsPanel;
 
 impl FelraxUi {
+    /// Prepare the initial map and create its shared panel state.
     pub fn create_initial_map_with_layers(map: Map) -> (Map, UiStateHandle) {
         let menu_state: UiStateHandle = Arc::new(RwLock::new(UiState::new()));
 
         (map, menu_state)
     }
 
+    /// Create a Felrax UI hosted by an eframe application.
     pub fn new(
         map_state: EguiMapState,
         runtime: UiRuntime,
@@ -63,6 +67,7 @@ impl FelraxUi {
         )
     }
 
+    /// Create a Felrax UI inside an existing egui host and runtime.
     pub fn new_hosted(
         map_state: EguiMapState,
         runtime: UiRuntime,

@@ -1,3 +1,5 @@
+//! Transport integration for the desktop SDK.
+
 use felrax_core::{
     felrax_message::{Envelope, envelope::Body},
     network::{bus::NetworkBus, monitor::NetworkIngressSource},
@@ -15,6 +17,7 @@ use std::{
 static NEXT_TRANSPORT_ID: AtomicU64 = AtomicU64::new(10_000);
 
 #[derive(Clone)]
+/// Callbacks and state shared with one running desktop transport.
 pub struct DesktopTransportSession {
     network: Arc<NetworkBus>,
     connected: Arc<AtomicBool>,
@@ -22,6 +25,7 @@ pub struct DesktopTransportSession {
 }
 
 impl DesktopTransportSession {
+    /// Deliver an encoded inbound envelope. Returns whether the runtime accepted it.
     pub fn receive(&self, envelope: &[u8], source: NetworkIngressSource) -> bool {
         let ack = self.network.receive_bytes(envelope, source);
         Envelope::decode(ack.as_slice())
@@ -30,10 +34,12 @@ impl DesktopTransportSession {
             .is_some_and(|body| matches!(body, Body::Ack(ack) if ack.ok))
     }
 
+    /// Report retained-history replay progress to the runtime.
     pub fn report_replay_status(&self, active: bool, scanned: u64, total: u64) {
         self.network.report_replay_status(active, scanned, total);
     }
 
+    /// Report replay progress with the server's total history count.
     pub fn report_replay_status_with_server_total(
         &self,
         active: bool,
@@ -45,6 +51,7 @@ impl DesktopTransportSession {
             .report_replay_status_with_server_total(active, scanned, total, server_total);
     }
 
+    /// Mark the transport connected and advance its connection generation when needed.
     pub fn connected(&self) {
         if !self.connected.swap(true, Ordering::SeqCst) {
             let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
@@ -52,6 +59,7 @@ impl DesktopTransportSession {
         }
     }
 
+    /// Mark the transport disconnected and record the reason in the host log.
     pub fn disconnected(&self, detail: &str) {
         if self.connected.swap(false, Ordering::SeqCst) {
             log::warn!("Host transport disconnected: {detail}");
@@ -60,20 +68,29 @@ impl DesktopTransportSession {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Current connection state of a desktop transport.
 pub struct DesktopTransportStatus {
+    /// Whether the transport currently has a live connection.
     pub connected: bool,
+    /// Increments each time the transport establishes a new connection.
     pub generation: u64,
 }
 
+/// Interface implemented by a transport supplied by the desktop host.
 pub trait DesktopTransport: Send + Sync + 'static {
+    /// Return a stable identifier used in logs and transport status.
     fn id(&self) -> &str;
+    /// Start the transport and retain the session for inbound callbacks.
     fn start(self: Arc<Self>, session: DesktopTransportSession) -> Result<(), String>;
+    /// Send one encoded outbound envelope.
     fn send(&self, envelope: &[u8]) -> Result<(), String>;
+    /// Stop the transport and release its resources.
     fn stop(&self);
 }
 
 const HOST_OUTBOUND_CAPACITY: usize = 1_024;
 
+/// A transport implementation that queues outbound messages for its host.
 pub struct HostTransport {
     id: String,
     state: Arc<HostTransportState>,
@@ -86,11 +103,13 @@ struct HostTransportState {
 }
 
 #[derive(Clone)]
+/// Host-side receiver and connection status handle for [`HostTransport`].
 pub struct HostTransportHandle {
     state: Arc<HostTransportState>,
 }
 
 impl HostTransport {
+    /// Create a host transport and the handle used to receive its outbound messages.
     pub fn new(id: impl Into<String>) -> (Self, HostTransportHandle) {
         let (outbound_tx, outbound_rx) = crossbeam_channel::bounded(HOST_OUTBOUND_CAPACITY);
         let state = Arc::new(HostTransportState {
@@ -109,10 +128,12 @@ impl HostTransport {
 }
 
 impl HostTransportHandle {
+    /// Wait for an outbound envelope until `timeout` expires.
     pub fn wait_outbound(&self, timeout: std::time::Duration) -> Option<Vec<u8>> {
         self.state.outbound_rx.recv_timeout(timeout).ok()
     }
 
+    /// Report the connection state of the host-managed transport.
     pub fn set_connected(&self, connected: bool, detail: &str) {
         let Some(session) = self.state.session.lock().as_ref().cloned() else {
             return;

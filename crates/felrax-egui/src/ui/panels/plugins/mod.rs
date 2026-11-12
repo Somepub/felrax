@@ -1,3 +1,5 @@
+//! Platform plugin host implementations.
+
 use super::servers::servers_tabs;
 use crate::ui::components::tokens::*;
 use crate::ui::{

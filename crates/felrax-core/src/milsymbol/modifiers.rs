@@ -1,3 +1,5 @@
+//! Military symbol modifiers for the military symbol renderer.
+
 use crate::bbox::BBox;
 
 use super::render::Elem;

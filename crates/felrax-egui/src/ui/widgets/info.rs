@@ -1,3 +1,5 @@
+//! Info handling for reusable UI widgets.
+
 use crate::ui::components::{
     ComponentIcons, UiIcon, UiTheme, default_portrait_height_fraction, landscape_panel_width,
 };

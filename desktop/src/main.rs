@@ -1,3 +1,5 @@
+//! Desktop application startup and event-loop coordination.
+
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use eframe::{

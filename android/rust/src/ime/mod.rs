@@ -1,3 +1,5 @@
+//! Android input method integration for editable Felrax fields.
+
 mod callbacks;
 mod connection;
 mod editable;

@@ -1,7 +1,7 @@
+//! PLI state and updates for the map model.
+
 use crate::{
-    felrax_message::PliSymbolKind,
-    map::{VehicleModelCategory, VehicleModelIdentity},
-    profile::{PliSymbolSettings, PliSymbolStyle},
+    felrax_message::PliSymbolKind, map::renderer::{VehicleModelCategory, VehicleModelIdentity}, profile::{PliSymbolSettings, PliSymbolStyle},
 };
 use parking_lot::RwLock;
 use std::{collections::HashMap, sync::Arc};

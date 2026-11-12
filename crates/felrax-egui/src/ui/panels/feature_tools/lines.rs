@@ -1,3 +1,5 @@
+//! Line drawing tools for feature tool application panels.
+
 use super::{FeatureToolsPanel, style_row};
 use crate::ui::components::{UiIcon, UiTheme};
 use crate::ui::widgets::{AddMapAction, AddMapDrawing};

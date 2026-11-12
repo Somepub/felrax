@@ -1,3 +1,5 @@
+//! Linux handling for GPS providers.
+
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     platform::gps::{

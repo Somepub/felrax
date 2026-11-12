@@ -1,3 +1,5 @@
+//! Ui profile handling for platform services.
+
 use std::sync::atomic::{AtomicU8, Ordering};
 
 const UNSET: u8 = 0;

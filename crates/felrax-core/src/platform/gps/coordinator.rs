@@ -1,3 +1,8 @@
+//! Select satellite/network provider channels using fix age and signal stability.
+//!
+//! Automatic fallback and recovery use local monotonic time. Explicit provider
+//! preferences do not inherit every automatic fallback transition.
+
 use web_time::{Duration, Instant};
 
 const SATELLITE_RECOVERY_STABILITY: Duration = Duration::from_secs(2);
@@ -206,6 +211,8 @@ impl LocationCoordinator {
                     && now.duration_since(self.satellite_signal_since)
                         >= SATELLITE_RECOVERY_STABILITY =>
             {
+                // Require a stable satellite signal before switching back, so
+                // intermittent acquisition does not repeatedly restart providers.
                 return self.select_at(Some(ProviderChannel::Satellite), now);
             }
             None => return self.select_at(self.preferred_provider(), now),

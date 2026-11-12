@@ -1,3 +1,5 @@
+//! Application shell layout for reusable UI components.
+
 use super::tokens::*;
 use super::{ComponentButtons, UiIcon, UiTheme, phosphor_icon};
 use crate::ui::platform::margin::panel_screen_geometry;

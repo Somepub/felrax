@@ -1,3 +1,5 @@
+//! Protocol message processing for the network protocol worker.
+
 use super::{
     GroupMessageWorkerResult, GroupWorkerJob, GroupWorkerMetrics, RuntimeWaker,
     inbound::InboundOutcome,
