@@ -77,6 +77,19 @@ felrax server
 
 `felrax start` launches the native desktop app. Use `--webview` to run the desktop WebView app or `--android` to build, install, and launch the Android app. `felrax server` runs the server locally.
 
+Run the standalone WASM web app through Vite so CSS imports and WASM assets are
+served correctly:
+
+```sh
+felrax build wasm --fast
+cd web/felrax-web
+yarn install --frozen-lockfile
+yarn dev --host 0.0.0.0 --port 7090
+```
+
+Do not serve the source directory with `python -m http.server`; the browser
+cannot load the app's CSS import as a JavaScript module from a plain file server.
+
 ### Build SDK artifacts
 
 These commands build SDK outputs:
