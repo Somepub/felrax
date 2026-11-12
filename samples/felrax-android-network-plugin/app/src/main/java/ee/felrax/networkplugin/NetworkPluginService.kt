@@ -45,11 +45,9 @@ class NetworkPluginService : Service() {
         val legacyHost = networkSettings.getString("network.host", SERVER_HOST) ?: SERVER_HOST
         val legacyPort = networkSettings.getInt("network.port", SERVER_PORT)
         val endpoint = networkSettings.getString("network.endpoint", null) ?: "$legacyHost:$legacyPort"
-        val accessToken = networkSettings.getString("network.accessToken", "").orEmpty()
         Log.i(TAG, "Native network transport starting protocol=gRPC endpoint=$endpoint")
         client = GrpcClient(
             endpoint = endpoint,
-            accessToken = accessToken,
             cachePath = File(filesDir, REPLAY_CACHE_FILE).absolutePath,
             listener = ::handleInbound,
             onStreamConnected = { generation ->

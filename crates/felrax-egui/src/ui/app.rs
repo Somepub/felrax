@@ -61,6 +61,7 @@ pub struct FelraxUi {
     pub(super) profile_store: ProfileStoreHandle,
     pub(super) last_saved_camera: Option<MapCamera>,
     pub(super) pending_camera_restore: Option<MapCamera>,
+    pub(super) pending_initial_location: Option<Instant>,
     pub(super) last_camera_save_at: Instant,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) camera_save_tx: std::sync::mpsc::Sender<MapCamera>,
@@ -249,7 +250,7 @@ impl FelraxUi {
                 map_widget_duration = map_started_at.elapsed();
                 map_widget_ms = map_widget_duration.as_millis();
                 let overlays_started_at = Instant::now();
-                self.restore_saved_camera();
+                self.restore_saved_camera(ui.ctx());
                 if show_map_grid {
                     self.paint_map_grid(ui);
                 }
@@ -437,7 +438,29 @@ mod tests {
 
     #[test]
     fn base_tile_profile_key_round_trips() {
-        let tile = BaseTile::GoogleHybrid;
+        let tile = BaseTile::NasaGibsHybrid;
         assert_eq!(decode_base_tile(&encode_base_tile(tile)), Some(tile));
+    }
+
+    #[test]
+    fn custom_base_and_overlay_preferences_round_trip() {
+        let id = uuid::Uuid::new_v4();
+        for tile in [BaseTile::Custom(id), BaseTile::CustomOverlay(id)] {
+            assert_eq!(decode_base_tile(&encode_base_tile(tile)), Some(tile));
+        }
+    }
+
+    #[test]
+    fn removed_tile_sources_cannot_be_restored() {
+        for source in [
+            "GoogleHybrid",
+            "GoogleSatelliteOnly",
+            "BingMaps",
+            "BingHybrid",
+            "OpenAerialMap",
+        ] {
+            assert_eq!(decode_base_tile(source), None);
+        }
+        assert_eq!(BaseTile::default(), BaseTile::Osm);
     }
 }

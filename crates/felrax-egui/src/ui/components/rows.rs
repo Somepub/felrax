@@ -183,7 +183,33 @@ impl ComponentRows {
         height: f32,
         active_border: bool,
     ) -> bool {
-        let (_, rect) = ui.allocate_space(vec2(ui.available_width(), height));
+        let width = ui.available_width();
+        let text_width = (width - 73.0).max(1.0);
+        let label_galley = ui.painter().layout(
+            label.to_owned(),
+            FontId::proportional(FM),
+            theme.text,
+            text_width,
+        );
+        let description_galley = (!description.is_empty()).then(|| {
+            ui.painter().layout(
+                description.to_owned(),
+                FontId::proportional(10.0),
+                theme.text_muted,
+                text_width,
+            )
+        });
+        let description_y = description_galley
+            .as_ref()
+            .map(|_| (10.0 + label_galley.size().y + 4.0).max(32.0));
+        let content_height = description_galley
+            .as_ref()
+            .zip(description_y)
+            .map_or(10.0 + label_galley.size().y + 10.0, |(galley, y)| {
+                y + galley.size().y + 10.0
+            });
+        let card_height = height.max(content_height);
+        let (_, rect) = ui.allocate_space(vec2(width, card_height));
         let response = ui.interact(
             rect,
             ui.scope_id().with(Id::unique(("toggle_card", label))),
@@ -208,20 +234,12 @@ impl ComponentRows {
             ),
             eframe::egui::StrokeKind::Inside,
         );
-        ui.painter().text(
-            rect.left_top() + vec2(12.0, 10.0),
-            Align2::LEFT_TOP,
-            label,
-            FontId::proportional(FM),
-            theme.text,
-        );
-        ui.painter().text(
-            rect.left_top() + vec2(12.0, 32.0),
-            Align2::LEFT_TOP,
-            description,
-            FontId::proportional(10.0),
-            theme.text_muted,
-        );
+        ui.painter()
+            .galley(rect.left_top() + vec2(12.0, 10.0), label_galley, theme.text);
+        if let (Some(galley), Some(y)) = (description_galley, description_y) {
+            ui.painter()
+                .galley(rect.left_top() + vec2(12.0, y), galley, theme.text_muted);
+        }
         let switch_rect =
             Rect::from_center_size(pos2(rect.right() - 28.0, rect.center().y), vec2(42.0, 24.0));
         ui.painter().rect(

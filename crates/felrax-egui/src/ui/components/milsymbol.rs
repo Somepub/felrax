@@ -11,10 +11,10 @@ use felrax_core::ui_profile;
 use felrax_core::{
     map::{MarkerStateHandle, rasterize_symbol_rgba, rasterize_symbol_rgba_contained},
     milsymbol::{
-        CONTEXT_VALUES, DStandard, ECHELON_VALUES, HQ_TF_DUMMY_VALUES, LEADERSHIP_VALUES,
-        MOBILITY_VALUES, MainIconRow, MainIconThumbKey, MilSymbol, MilSymbolBuilderState,
-        MilSymbolOptions, MilSymbolTextState, SID_VALUES, STATUS_VALUES, TOWED_ARRAY_VALUES,
-        TextFields, ValueText, main_icons,
+        MainIconRow, MainIconThumbKey, MilSymbol, MilSymbolBuilderState, MilSymbolOptions,
+        MilSymbolTextState, TextFields, ValueText, amplifier_allowed_in_symbolset, amplifiers,
+        first_selectable_main_icon, main_icon_is_selectable, main_icons, selectable_main_icon,
+        symbol_set, symbol_sets, text_inputs, value_table,
     },
 };
 
@@ -31,7 +31,6 @@ pub struct MilSymbolDragPayload {
     pub sidc: String,
     pub label: String,
     pub text_fields: std::collections::HashMap<String, String>,
-    pub standard: u32,
 }
 
 #[derive(Clone, Copy)]
@@ -120,7 +119,7 @@ impl MilSymbolBuilder {
         });
 
         let colors = BuilderColors::v0();
-        let mut changed = false;
+        let mut changed = normalize_main_icon_selection(state);
 
         changed |= self.show_symbol_definition_card(ui, state, colors);
 
@@ -132,7 +131,7 @@ impl MilSymbolBuilder {
 
         let sidc = state.to_sidc();
         let label = selected_main_icon_label(state);
-        self.show_preview_card(ui, &sidc, &state.text, state.standard, &label, colors);
+        self.show_preview_card(ui, &sidc, &state.text, &label, colors);
         changed
     }
 
@@ -148,44 +147,9 @@ impl MilSymbolBuilder {
             section_title(ui, "SYMBOL DEFINITION", colors);
             ui.add_space(14.0);
 
-            changed |= self.show_standard(ui, state, colors);
             changed |= self.show_symbol_fields(ui, state, colors);
+            changed |= normalize_main_icon_selection(state);
             changed |= self.show_main_icon_picker(ui, state, colors);
-        });
-
-        changed
-    }
-
-    fn show_standard(
-        &self,
-        ui: &mut Ui,
-        state: &mut MilSymbolBuilderState,
-        colors: BuilderColors,
-    ) -> bool {
-        let mut changed = false;
-
-        field_row(ui, "Standard", colors, |ui| {
-            styled_combo(
-                ui,
-                "ms_standard",
-                selected_standard_text(state.standard),
-                colors,
-                |ui| {
-                    let sidc = state.to_sidc();
-
-                    for (standard, label) in [
-                        (DStandard::App6D, "APP-6D"),
-                        (DStandard::MilStd2525D, "2525D"),
-                    ] {
-                        if symbol_option_row(ui, state.standard == standard, label, &sidc, standard)
-                        {
-                            state.standard = standard;
-                            changed = true;
-                            ui.close();
-                        }
-                    }
-                },
-            );
         });
 
         changed
@@ -205,7 +169,7 @@ impl MilSymbolBuilder {
             "ms_context",
             "Context",
             &mut state.context,
-            CONTEXT_VALUES,
+            value_table("context"),
             colors,
             base.clone(),
             |state, value| state.context = value,
@@ -216,26 +180,20 @@ impl MilSymbolBuilder {
             "ms_sid",
             "Standard identity",
             &mut state.sid,
-            SID_VALUES,
+            value_table("standard_identity"),
             colors,
             base.clone(),
             |state, value| state.sid = value,
         );
 
-        changed |= symbol_set_combo(
-            ui,
-            &mut state.symbol_set,
-            state.standard,
-            colors,
-            base.clone(),
-        );
+        changed |= symbol_set_combo(ui, &mut state.symbol_set, colors, base.clone());
 
         changed |= value_combo_char(
             ui,
             "ms_status",
             "Status",
             &mut state.status,
-            STATUS_VALUES,
+            value_table("status"),
             colors,
             base.clone(),
             |state, value| state.status = value,
@@ -246,7 +204,7 @@ impl MilSymbolBuilder {
             "ms_hqtf",
             "HQ / TF / Dummy",
             &mut state.hq_tf_dummy,
-            HQ_TF_DUMMY_VALUES,
+            value_table("hq_tf_dummy"),
             colors,
             base.clone(),
             |state, value| state.hq_tf_dummy = value,
@@ -277,9 +235,11 @@ impl MilSymbolBuilder {
 
         field_row(ui, "Main icon", colors, |ui| {
             styled_combo(ui, "ms_main_icon", &selected_text, colors, |ui| {
-                let rows = main_icons(state.standard)
+                let rows = main_icons()
                     .iter()
-                    .filter(|row| row.symbol_set == state.symbol_set)
+                    .filter(|row| {
+                        row.symbol_set == state.symbol_set && main_icon_is_selectable(row)
+                    })
                     .collect::<Vec<_>>();
 
                 if rows.is_empty() {
@@ -359,9 +319,9 @@ impl MilSymbolBuilder {
         let label_clicked = ui
             .add_sized(
                 [label_width, MAIN_ICON_THUMB_H],
-                egui::Button::selectable(selected, row.path).truncate(),
+                egui::Button::selectable(selected, row.path.as_str()).truncate(),
             )
-            .on_hover_text(row.path)
+            .on_hover_text(row.path.as_str())
             .clicked();
 
         image_response.clicked() || label_clicked
@@ -373,11 +333,11 @@ impl MilSymbolBuilder {
         state: &mut MilSymbolBuilderState,
         colors: BuilderColors,
     ) -> bool {
-        let mut changed = false;
         let open_id = Id::unique("ms_text_amplifiers_open");
         let mut open = ui
             .ctx()
             .data(|data| data.get_temp(open_id).unwrap_or(false));
+        let mut changed = false;
 
         card(ui, colors, |ui| {
             let header_height = 24.0;
@@ -406,175 +366,7 @@ impl MilSymbolBuilder {
 
             if open {
                 ui.add_space(14.0);
-
-                let text_state = &mut state.text;
-
-                changed |= text_field_pair(
-                    ui,
-                    "ms_text_quantity",
-                    "Quantity",
-                    &mut text_state.quantity,
-                    "ms_text_reinforced_reduced",
-                    "Reinforced / Reduced",
-                    &mut text_state.reinforced_reduced,
-                    colors,
-                );
-
-                ui.add_space(10.0);
-
-                changed |= text_field_pair(
-                    ui,
-                    "ms_text_staff_comments",
-                    "Staff comments",
-                    &mut text_state.staff_comments,
-                    "ms_text_additional_information",
-                    "Additional information",
-                    &mut text_state.additional_information,
-                    colors,
-                );
-
-                ui.add_space(10.0);
-
-                changed |= text_field_pair(
-                    ui,
-                    "ms_text_evaluation_rating",
-                    "Evaluation rating",
-                    &mut text_state.evaluation_rating,
-                    "ms_text_combat_effectiveness",
-                    "Combat effectiveness",
-                    &mut text_state.combat_effectiveness,
-                    colors,
-                );
-
-                ui.add_space(10.0);
-
-                changed |= text_field_pair(
-                    ui,
-                    "ms_text_signature_equipment",
-                    "Signature equipment",
-                    &mut text_state.signature_equipment,
-                    "ms_text_higher_formation",
-                    "Higher formation",
-                    &mut text_state.higher_formation,
-                    colors,
-                );
-
-                ui.add_space(10.0);
-
-                changed |= text_field_pair(
-                    ui,
-                    "ms_text_hostile",
-                    "Hostile",
-                    &mut text_state.hostile,
-                    "ms_text_iff_sif",
-                    "IFF / SIF",
-                    &mut text_state.iff_sif,
-                    colors,
-                );
-
-                ui.add_space(10.0);
-
-                changed |= text_field_pair(
-                    ui,
-                    "ms_text_sigint",
-                    "SIGINT",
-                    &mut text_state.sigint,
-                    "ms_text_unique_designation",
-                    "Unique designation",
-                    &mut text_state.unique_designation,
-                    colors,
-                );
-
-                ui.add_space(10.0);
-
-                changed |= text_field_pair(
-                    ui,
-                    "ms_text_type",
-                    "Type",
-                    &mut text_state.type_,
-                    "ms_text_dtg",
-                    "Date-time group",
-                    &mut text_state.dtg,
-                    colors,
-                );
-
-                ui.add_space(10.0);
-
-                changed |= text_field_pair(
-                    ui,
-                    "ms_text_altitude_depth",
-                    "Altitude / Depth",
-                    &mut text_state.altitude_depth,
-                    "ms_text_location",
-                    "Location",
-                    &mut text_state.location,
-                    colors,
-                );
-
-                ui.add_space(10.0);
-
-                changed |= text_field_pair(
-                    ui,
-                    "ms_text_speed",
-                    "Speed",
-                    &mut text_state.speed,
-                    "ms_text_special_headquarters",
-                    "Special headquarters",
-                    &mut text_state.special_headquarters,
-                    colors,
-                );
-
-                ui.add_space(10.0);
-
-                changed |= text_field_pair(
-                    ui,
-                    "ms_text_platform_type",
-                    "Platform type",
-                    &mut text_state.platform_type,
-                    "ms_text_equipment_teardown_time",
-                    "Equipment teardown time",
-                    &mut text_state.equipment_teardown_time,
-                    colors,
-                );
-
-                ui.add_space(10.0);
-
-                changed |= text_field_pair(
-                    ui,
-                    "ms_text_common_identifier",
-                    "Common identifier",
-                    &mut text_state.common_identifier,
-                    "ms_text_auxiliary_equipment_indicator",
-                    "Auxiliary equipment indicator",
-                    &mut text_state.auxiliary_equipment_indicator,
-                    colors,
-                );
-
-                ui.add_space(10.0);
-
-                changed |= text_field_pair(
-                    ui,
-                    "ms_text_headquarters_element",
-                    "Headquarters element",
-                    &mut text_state.headquarters_element,
-                    "ms_text_installation_composition",
-                    "Installation composition",
-                    &mut text_state.installation_composition,
-                    colors,
-                );
-
-                ui.add_space(10.0);
-
-                changed |= text_field_pair(
-                    ui,
-                    "ms_text_guarded_unit",
-                    "Guarded unit",
-                    &mut text_state.guarded_unit,
-                    "ms_text_special_designator",
-                    "Special designator",
-                    &mut text_state.special_designator,
-                    colors,
-                );
+                changed |= show_text_inputs(ui, &mut state.text, &state.symbol_set, colors);
             }
         });
 
@@ -586,7 +378,6 @@ impl MilSymbolBuilder {
         ui: &mut Ui,
         sidc: &str,
         text_state: &MilSymbolTextState,
-        standard: DStandard,
         label: &str,
         colors: BuilderColors,
     ) {
@@ -610,7 +401,7 @@ impl MilSymbolBuilder {
 
                     ui.painter().rect_filled(box_rect, 8.0, colors.preview_blue);
 
-                    self.paint_preview_symbol(ui, box_rect, sidc, text_state, standard);
+                    self.paint_preview_symbol(ui, box_rect, sidc, text_state);
 
                     ui.add_space(18.0);
 
@@ -642,11 +433,9 @@ impl MilSymbolBuilder {
         box_rect: Rect,
         sidc: &str,
         text_state: &MilSymbolTextState,
-        standard: DStandard,
     ) {
         let opts = MilSymbolOptions {
             size: 64.0,
-            standard,
             font_color: "black".to_string(),
             text_fields: TextFields::from(text_state),
             ..Default::default()
@@ -730,22 +519,16 @@ fn styled_combo(
     );
 }
 
-fn symbol_option_row(
-    ui: &mut Ui,
-    selected: bool,
-    label: &str,
-    sidc: &str,
-    standard: DStandard,
-) -> bool {
+fn symbol_option_row(ui: &mut Ui, selected: bool, label: &str, sidc: &str) -> bool {
     ComponentSelect::option_row(
         ui,
-        ("milsymbol_option", sidc, standard.wire_value()),
+        ("milsymbol_option", sidc),
         selected,
         label,
         |ui, image_rect| {
             let texture = ui
                 .is_rect_visible(image_rect)
-                .then(|| symbol_thumbnail(ui, sidc, standard))
+                .then(|| symbol_thumbnail(ui, sidc))
                 .flatten();
             if let Some(texture) = texture {
                 ui.put(
@@ -762,8 +545,9 @@ fn symbol_option_row(
     )
 }
 
-fn symbol_thumbnail(ui: &mut Ui, sidc: &str, standard: DStandard) -> Option<TextureHandle> {
-    let cache_id = Id::unique(("ms_symbol_thumb", standard, sidc));
+fn symbol_thumbnail(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
+    let dark_mode = ui.visuals().dark_mode;
+    let cache_id = Id::unique(("ms_symbol_thumb", sidc, dark_mode));
 
     if let Some(texture) = ui
         .ctx()
@@ -784,7 +568,7 @@ fn symbol_thumbnail(ui: &mut Ui, sidc: &str, standard: DStandard) -> Option<Text
 
     let options = MilSymbolOptions {
         size: MAIN_ICON_THUMB_H as f64,
-        standard,
+        outside_frame_color: dark_mode.then_some("white"),
         text_fields: TextFields::default(),
         ..Default::default()
     };
@@ -797,7 +581,7 @@ fn symbol_thumbnail(ui: &mut Ui, sidc: &str, standard: DStandard) -> Option<Text
     )?;
     let image =
         ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba);
-    let texture_name = format!("ms_symbol_thumb:{standard:?}:{sidc}");
+    let texture_name = format!("ms_symbol_thumb:{sidc}:{dark_mode}");
     let texture = ui
         .ctx()
         .load_texture(texture_name, image, TextureOptions::LINEAR);
@@ -816,8 +600,9 @@ fn main_icon_texture(
     state: &MilSymbolBuilderState,
     row: &MainIconRow,
 ) -> Option<TextureHandle> {
-    let key = MainIconThumbKey::from_state_and_row(state, row.code6)?;
-    let texture_id = Id::unique(key.texture_name());
+    let key = MainIconThumbKey::from_state_and_row(state, &row.code6)?;
+    let dark_mode = ui.visuals().dark_mode;
+    let texture_id = Id::unique((key.texture_name(), dark_mode));
 
     if let Some(texture) = ui
         .ctx()
@@ -838,7 +623,7 @@ fn main_icon_texture(
 
     let options = MilSymbolOptions {
         size: MAIN_ICON_THUMB_H as f64,
-        standard: key.get_standard(),
+        outside_frame_color: dark_mode.then_some("white"),
         text_fields: TextFields::default(),
         ..Default::default()
     };
@@ -851,9 +636,10 @@ fn main_icon_texture(
     )?;
     let image =
         ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba);
+    let texture_name = format!("{}:{dark_mode}", key.texture_name());
     let texture = ui
         .ctx()
-        .load_texture(key.texture_name(), image, TextureOptions::LINEAR);
+        .load_texture(texture_name, image, TextureOptions::LINEAR);
 
     ui.ctx().data_mut(|data| {
         data.insert_temp(texture_id, texture.clone());
@@ -870,6 +656,7 @@ fn text_field(
     label: &str,
     value: &mut String,
     colors: BuilderColors,
+    max_chars: Option<usize>,
 ) -> bool {
     let mut changed = false;
 
@@ -877,34 +664,59 @@ fn text_field(
         ui.label(RichText::new(label).size(FS).color(colors.muted));
         ui.add_space(4.0);
 
-        changed =
-            ComponentInputs::text_input(ui, colors.theme(), TextInputSpec::text(id, ""), value);
+        let spec = TextInputSpec::text(id, "");
+        let spec = max_chars.map_or(spec, |max_chars| spec.max_chars(max_chars));
+        changed = ComponentInputs::text_input(ui, colors.theme(), spec, value);
     });
 
     changed
 }
 
-fn text_field_pair(
+fn show_text_inputs(
     ui: &mut Ui,
-    left_id: &'static str,
-    left_label: &str,
-    left_value: &mut String,
-    right_id: &'static str,
-    right_label: &str,
-    right_value: &mut String,
+    text_state: &mut MilSymbolTextState,
+    symbol_set: &str,
     colors: BuilderColors,
 ) -> bool {
     let mut changed = false;
+    let visible = text_inputs()
+        .iter()
+        .filter(|row| amplifier_allowed_in_symbolset(symbol_set, &row.field))
+        .collect::<Vec<_>>();
 
     if ui_profile::compact_ui() {
-        changed |= text_field(ui, left_id, left_label, left_value, colors);
-        ui.add_space(10.0);
-        changed |= text_field(ui, right_id, right_label, right_value, colors);
+        for row in visible {
+            if let Some(value) = text_state.value_mut(&row.key) {
+                let max_chars = amplifiers()
+                    .iter()
+                    .find(|amplifier| amplifier.field == row.field)
+                    .and_then(|amplifier| amplifier.max_length);
+                changed |= text_field(ui, row.key.as_str(), &row.label, value, colors, max_chars);
+                ui.add_space(10.0);
+            }
+        }
     } else {
-        ui.columns(2, |columns| {
-            changed |= text_field(&mut columns[0], left_id, left_label, left_value, colors);
-            changed |= text_field(&mut columns[1], right_id, right_label, right_value, colors);
-        });
+        for pair in visible.chunks(2) {
+            ui.columns(2, |columns| {
+                for (column, row) in pair.iter().enumerate() {
+                    if let Some(value) = text_state.value_mut(&row.key) {
+                        let max_chars = amplifiers()
+                            .iter()
+                            .find(|amplifier| amplifier.field == row.field)
+                            .and_then(|amplifier| amplifier.max_length);
+                        changed |= text_field(
+                            &mut columns[column],
+                            row.key.as_str(),
+                            &row.label,
+                            value,
+                            colors,
+                            max_chars,
+                        );
+                    }
+                }
+            });
+            ui.add_space(10.0);
+        }
     }
 
     changed
@@ -949,13 +761,6 @@ fn paint_chevron(ui: &mut Ui, center: egui::Pos2, open: bool, color: Color32) {
     }
 }
 
-fn selected_standard_text(standard: DStandard) -> &'static str {
-    match standard {
-        DStandard::App6D => "APP-6D",
-        DStandard::MilStd2525D => "2525D",
-    }
-}
-
 fn value_combo_char(
     ui: &mut Ui,
     id_salt: &str,
@@ -971,7 +776,7 @@ fn value_combo_char(
     let selected_text = variants
         .iter()
         .find(|value| value.value.chars().next() == Some(*current))
-        .map(|value| value.text)
+        .map(|value| value.text.as_str())
         .unwrap_or("Unknown");
 
     field_row(ui, label, colors, |ui| {
@@ -983,13 +788,7 @@ fn value_combo_char(
 
                 let mut preview = base.clone();
                 set_value(&mut preview, ch);
-                if symbol_option_row(
-                    ui,
-                    *current == ch,
-                    value.text,
-                    &preview.to_sidc(),
-                    preview.standard,
-                ) {
+                if symbol_option_row(ui, *current == ch, &value.text, &preview.to_sidc()) {
                     *current = ch;
                     changed = true;
                     ui.close();
@@ -1004,68 +803,30 @@ fn value_combo_char(
 fn symbol_set_combo(
     ui: &mut Ui,
     symbol_set: &mut String,
-    standard: DStandard,
     colors: BuilderColors,
     base: MilSymbolBuilderState,
 ) -> bool {
     let mut changed = false;
-
-    let app6d: &[(&str, &str)] = &[
-        ("01", "Air"),
-        ("02", "Air missile"),
-        ("05", "Space"),
-        ("10", "Land unit"),
-        ("11", "Land civilian unit"),
-        ("15", "Land equipment"),
-        ("20", "Land installations"),
-        ("25", "Control measure"),
-        ("27", "Dismounted individual"),
-        ("30", "Sea surface"),
-        ("35", "Sea subsurface"),
-        ("36", "Mine warfare"),
-        ("40", "Activity/Event"),
-    ];
-
-    let m2525d: &[(&str, &str)] = &[
-        ("01", "Air"),
-        ("02", "Air missile"),
-        ("05", "Space"),
-        ("06", "Space missile"),
-        ("10", "Land unit"),
-        ("11", "Land civilian unit"),
-        ("15", "Land equipment"),
-        ("20", "Land installations"),
-        ("25", "Control measure"),
-        ("30", "Sea surface"),
-        ("35", "Sea subsurface"),
-        ("36", "Mine warfare"),
-        ("40", "Activity/Event"),
-        ("50", "SIGINT Space"),
-        ("51", "SIGINT Air"),
-        ("52", "SIGINT Land"),
-        ("53", "SIGINT Surface"),
-        ("54", "SIGINT Subsurface"),
-        ("60", "Cyberspace"),
-    ];
-
-    let values = match standard {
-        DStandard::App6D => app6d,
-        DStandard::MilStd2525D => m2525d,
-    };
-
+    let values = symbol_sets()
+        .iter()
+        .filter(|row| row.main_icon_selectable)
+        .collect::<Vec<_>>();
     let selected_text = values
         .iter()
-        .find(|(code, _)| *code == symbol_set.as_str())
-        .map(|(_, name)| (*name).to_string())
+        .find(|row| row.code == *symbol_set)
+        .map(|row| row.label.clone())
         .unwrap_or_else(|| symbol_set.clone());
 
     field_row(ui, "Symbol set", colors, |ui| {
         styled_combo(ui, "ms_symbolset", &selected_text, colors, |ui| {
-            for (code, name) in values {
+            for row in values {
                 let mut preview = base.clone();
-                preview.symbol_set = (*code).to_string();
-                if symbol_option_row(ui, symbol_set == code, name, &preview.to_sidc(), standard) {
-                    *symbol_set = (*code).to_string();
+                preview.symbol_set = row.code.clone();
+                preview.main_icon_code6 = first_selectable_main_icon(&row.code)
+                    .map(|icon| icon.code6.clone())
+                    .unwrap_or_default();
+                if symbol_option_row(ui, *symbol_set == row.code, &row.label, &preview.to_sidc()) {
+                    *symbol_set = row.code.clone();
                     changed = true;
                     ui.close();
                 }
@@ -1079,30 +840,33 @@ fn symbol_set_combo(
 fn echelon_mobility_combo(
     ui: &mut Ui,
     echelon_mobility: &mut String,
-    symbol_set: &str,
+    symbol_set_code: &str,
     colors: BuilderColors,
     base: MilSymbolBuilderState,
 ) -> bool {
-    let (label, variants): (&str, &[ValueText]) = match symbol_set {
-        "10" | "11" => ("Echelon", ECHELON_VALUES),
-        "15" => ("Mobility", MOBILITY_VALUES),
-        "27" => ("Leadership", LEADERSHIP_VALUES),
-        "30" | "35" => ("Towed array", TOWED_ARRAY_VALUES),
-        _ => {
-            if echelon_mobility != "00" {
-                *echelon_mobility = "00".to_string();
-            }
-
-            return false;
+    let Some(table_name) =
+        symbol_set(symbol_set_code).and_then(|row| row.modifier_table.as_deref())
+    else {
+        if echelon_mobility != "00" {
+            *echelon_mobility = "00".to_string();
         }
+        return false;
     };
+    let label = match table_name {
+        "echelon" => "Echelon",
+        "mobility" => "Mobility",
+        "leadership" => "Leadership",
+        "towed_array" => "Towed array",
+        _ => return false,
+    };
+    let variants = value_table(table_name);
 
     let mut changed = false;
 
     let selected_text = variants
         .iter()
         .find(|value| value.value == echelon_mobility.as_str())
-        .map(|value| value.text)
+        .map(|value| value.text.as_str())
         .unwrap_or("Unspecified");
 
     field_row(ui, label, colors, |ui| {
@@ -1112,10 +876,9 @@ fn echelon_mobility_combo(
                 preview.echelon_mobility = value.value.to_string();
                 if symbol_option_row(
                     ui,
-                    echelon_mobility == value.value,
-                    value.text,
+                    echelon_mobility.as_str() == value.value,
+                    &value.text,
                     &preview.to_sidc(),
-                    preview.standard,
                 ) {
                     *echelon_mobility = value.value.to_string();
                     changed = true;
@@ -1129,13 +892,21 @@ fn echelon_mobility_combo(
 }
 
 fn selected_main_icon_label(state: &MilSymbolBuilderState) -> String {
-    for row in main_icons(state.standard) {
-        if row.symbol_set == state.symbol_set && row.code6 == state.main_icon_code6 {
-            return row.path.to_string();
-        }
-    }
+    selectable_main_icon(&state.symbol_set, &state.main_icon_code6)
+        .or_else(|| first_selectable_main_icon(&state.symbol_set))
+        .map(|row| row.path.clone())
+        .unwrap_or_else(|| "Select icon".to_string())
+}
 
-    state.main_icon_code6.clone()
+fn normalize_main_icon_selection(state: &mut MilSymbolBuilderState) -> bool {
+    if selectable_main_icon(&state.symbol_set, &state.main_icon_code6).is_some() {
+        return false;
+    }
+    let Some(row) = first_selectable_main_icon(&state.symbol_set) else {
+        return false;
+    };
+    state.main_icon_code6 = row.code6.clone();
+    true
 }
 
 fn shorten(text: &str, max: usize) -> String {

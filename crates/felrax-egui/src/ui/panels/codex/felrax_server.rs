@@ -17,13 +17,13 @@ impl CodexPanel {
         bullet(
             ui,
             theme,
-            "Your group updates are encrypted before they leave your device. The server can see which group an update is for, but it cannot read the contents.",
+            "Secure groups encrypt their updates before sending. The relay can see routing metadata. Transport Only groups deliberately send unencrypted content.",
         );
         heading(ui, theme, "Use a server from your team");
         bullet(
             ui,
             theme,
-            "If your team gave you a server address, add it under Felrax Servers. Enter the access token if they gave you one, then switch the server on. Ask your team for an invitation to its group.",
+            "If your team gave you a server address, add it under Felrax Servers and switch it on. The public Felrax relay does not require an access token. Join your team’s groups to receive their traffic.",
         );
         codex_link(
             ui,

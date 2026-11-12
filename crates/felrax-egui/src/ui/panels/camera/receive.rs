@@ -6,6 +6,7 @@ use eframe::egui::{
     TextureOptions, Ui,
 };
 pub use felrax_core::camera::RgbaFrame;
+#[cfg(target_os = "android")]
 pub use felrax_core::camera::decode;
 use felrax_core::camera::iroh::IrohStream;
 use felrax_core::camera::rtp::RtpStream;

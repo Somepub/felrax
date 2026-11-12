@@ -1,6 +1,8 @@
 use jni::{
-    JNIEnv,
+    Env,
     objects::{JObject, JObjectArray, JString, JValue},
+    signature::RuntimeMethodSignature,
+    strings::JNIString,
 };
 
 use crate::platform::{
@@ -14,23 +16,24 @@ pub fn init() -> Result<(), String> {
     platform_jni::with_env(|_| Ok(()))
 }
 
-fn with_env<R>(
-    f: impl for<'a> FnOnce(&mut JNIEnv<'a>, JObject<'a>) -> JniResult<R>,
-) -> JniResult<R> {
+fn with_env<R>(f: impl for<'a> FnOnce(&mut Env<'a>, JObject<'a>) -> JniResult<R>) -> JniResult<R> {
     platform_jni::with_context(f)
 }
 
-fn call_get_string(env: &mut JNIEnv<'_>, object: &JObject<'_>, getter: &str) -> JniResult<String> {
+fn call_get_string(env: &mut Env<'_>, object: &JObject<'_>, getter: &str) -> JniResult<String> {
+    let method = JNIString::from(getter);
     let value = env
-        .call_method(object, getter, "()Ljava/lang/String;", &[])
+        .call_method(object, &method, jni::jni_sig!("()Ljava/lang/String;"), &[])
         .map_err(|e| format!("{getter}() failed: {e:?}"))?
         .l()
         .map_err(|e| format!("{getter}() returned invalid object: {e:?}"))?;
 
-    let string = JString::from(value);
+    let string = env
+        .cast_local::<JString>(value)
+        .map_err(|e| format!("{getter}() returned a non-string object: {e:?}"))?;
 
-    env.get_string(&string)
-        .map(|s| s.to_string_lossy().to_string())
+    string
+        .try_to_string(env)
         .map_err(|e| format!("get_string({getter}) failed: {e:?}"))
 }
 
@@ -41,25 +44,27 @@ pub fn discover() -> Vec<InstalledPlugin> {
         let array_object = env
             .call_static_method(
                 class,
-                "discover",
-                "(Landroid/content/Context;)[Lee/felrax/runtime/DiscoveredPlugin;",
+                jni::jni_str!("discover"),
+                jni::jni_sig!("(Landroid/content/Context;)[Lee/felrax/runtime/DiscoveredPlugin;"),
                 &[JValue::Object(&context)],
             )
             .map_err(|e| format!("PluginDiscovery.discover failed: {e:?}"))?
             .l()
             .map_err(|e| format!("PluginDiscovery.discover returned invalid object: {e:?}"))?;
 
-        let array = JObjectArray::from(array_object);
+        let array = env
+            .cast_local::<JObjectArray>(array_object)
+            .map_err(|e| format!("PluginDiscovery.discover returned a non-array object: {e:?}"))?;
 
-        let len = env
-            .get_array_length(&array)
+        let len = array
+            .len(env)
             .map_err(|e| format!("get_array_length failed: {e:?}"))?;
 
         let mut out = Vec::with_capacity(len as usize);
 
         for i in 0..len {
-            let object = env
-                .get_object_array_element(&array, i)
+            let object = array
+                .get_element(env, i)
                 .map_err(|e| format!("get_object_array_element({i}) failed: {e:?}"))?;
 
             out.push(InstalledPlugin {
@@ -69,7 +74,12 @@ pub fn discover() -> Vec<InstalledPlugin> {
                 name: call_get_string(env, &object, "getName")?,
                 version: call_get_string(env, &object, "getVersion")?,
                 api_version: env
-                    .call_method(&object, "getApiVersion", "()I", &[])
+                    .call_method(
+                        &object,
+                        jni::jni_str!("getApiVersion"),
+                        jni::jni_sig!("()I"),
+                        &[],
+                    )
                     .map_err(|e| format!("getApiVersion() failed: {e:?}"))?
                     .i()
                     .map_err(|e| format!("getApiVersion() returned invalid int: {e:?}"))?
@@ -82,7 +92,12 @@ pub fn discover() -> Vec<InstalledPlugin> {
                     .collect(),
                 development: cfg!(debug_assertions)
                     && env
-                        .call_method(&object, "getDevelopment", "()Z", &[])
+                        .call_method(
+                            &object,
+                            jni::jni_str!("getDevelopment"),
+                            jni::jni_sig!("()Z"),
+                            &[],
+                        )
                         .map_err(|e| format!("getDevelopment() failed: {e:?}"))?
                         .z()
                         .map_err(|e| format!("getDevelopment() returned invalid boolean: {e:?}"))?,
@@ -130,8 +145,8 @@ pub(crate) fn status(plugin_id: &str) -> BackendPluginStatus {
         let plugin_id = JObject::from(plugin_id);
         env.call_static_method(
             class,
-            "status",
-            "(Ljava/lang/String;)I",
+            jni::jni_str!("status"),
+            jni::jni_sig!("(Ljava/lang/String;)I"),
             &[JValue::Object(&plugin_id)],
         )
         .map_err(|e| format!("PluginDiscovery.status failed: {e:?}"))?
@@ -156,8 +171,8 @@ pub(crate) fn uninstall(plugin: &InstalledPlugin) -> Result<(), String> {
         let package_name = JObject::from(package_name);
         env.call_static_method(
             class,
-            "uninstall",
-            "(Landroid/content/Context;Ljava/lang/String;)Z",
+            jni::jni_str!("uninstall"),
+            jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Z"),
             &[JValue::Object(&context), JValue::Object(&package_name)],
         )
         .map_err(|e| format!("PluginDiscovery.uninstall failed: {e:?}"))?
@@ -213,7 +228,10 @@ fn call_bool_static(
             args.push(JValue::Object(&plugin_id_object));
             args.push(JValue::Object(&token_object));
         }
-        env.call_static_method(class, method, signature, &args)
+        let method_name = JNIString::from(method);
+        let signature = RuntimeMethodSignature::from_str(signature)
+            .map_err(|error| format!("PluginDiscovery.{method} signature invalid: {error:?}"))?;
+        env.call_static_method(class, &method_name, signature.method_signature(), &args)
             .map_err(|e| format!("PluginDiscovery.{method} failed: {e:?}"))?
             .z()
             .map_err(|e| format!("PluginDiscovery.{method} returned invalid bool: {e:?}"))

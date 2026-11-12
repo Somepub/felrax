@@ -2,6 +2,7 @@ mod plugin;
 mod renderer;
 
 pub use plugin::{AppHandleExt, Builder};
+pub(crate) use plugin::{EguiInitializeFn, EguiUiFn};
 use tauri_runtime::UserEvent;
 use tauri_runtime::window::WindowId;
 use tauri_runtime_wry::EventLoopIterationContext;

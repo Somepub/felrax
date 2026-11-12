@@ -1,5 +1,7 @@
 mod app;
 mod camera_persistence;
+#[cfg(not(target_arch = "wasm32"))]
+mod camera_polling;
 mod components;
 mod format;
 mod initialization;

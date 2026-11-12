@@ -39,7 +39,7 @@ impl CodexPanel {
         bullet(
             ui,
             theme,
-            "Map Tiles selects Public or Local sources. Tile cache limits downloaded online tiles. To download a region, use a local tile source.",
+            "Map Tiles selects Online or Offline sources. Online includes built-in maps and imported maps. Tile cache limits cached online tiles. Import a local map file for reliable offline coverage.",
         );
         heading(ui, theme, "Notifications");
         bullet(
@@ -50,7 +50,7 @@ impl CodexPanel {
         bullet(
             ui,
             theme,
-            "Desktop alerts appear while Felrax is minimized or in the tray. On Android, the runtime forwards alerts to Android notifications.",
+            "Alerts are intended for background activity. Your own outgoing messages do not generate alerts. If notifications are missing, check their category switches and your system’s notification permissions.",
         );
         #[cfg(target_os = "android")]
         bullet(
@@ -79,6 +79,20 @@ impl CodexPanel {
             theme,
             "These storage actions require confirmation. Read the prompt before confirming, especially before deleting the profile or all local data.",
         );
+        #[cfg(not(target_os = "android"))]
+        {
+            heading(ui, theme, "Copy, paste, and app windows");
+            bullet(
+                ui,
+                theme,
+                "Select text and press Ctrl+C, or use a panel’s Copy action. Focus an input before pressing Ctrl+V. Website and email links open through your system’s default applications.",
+            );
+            bullet(
+                ui,
+                theme,
+                "Launching Felrax again brings its existing window forward. If the app is still running in the tray, open it there; use Exit in the tray menu to quit completely.",
+            );
+        }
         heading(ui, theme, "Find connection problems");
         bullet(
             ui,

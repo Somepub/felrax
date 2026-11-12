@@ -8,9 +8,10 @@ use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::SharedMap;
 use galileo_egui::{EguiMapOptions, EguiMapState};
 use jni::{
-    objects::{GlobalRef, JObject, JString},
+    errors::ThrowRuntimeExAndDefault,
+    objects::{Global, JObject, JString},
     sys::jint,
-    JNIEnv,
+    EnvUnowned,
 };
 use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle};
 use std::{
@@ -672,7 +673,7 @@ fn run_view(
     runtime: RuntimeHandle,
     data_dir: PathBuf,
     pixels_per_point: f32,
-    activity: Option<GlobalRef>,
+    activity: Option<Global<JObject<'static>>>,
     status: Arc<AtomicU8>,
 ) {
     let mut renderer = None;
@@ -840,7 +841,7 @@ fn apply_command(
     active_touches: &mut HashMap<i32, egui::Pos2>,
     size: &mut [u32; 2],
     pixels_per_point: f32,
-    activity: Option<&GlobalRef>,
+    activity: Option<&Global<JObject<'static>>>,
     repaint_sender: mpsc::Sender<Command>,
     status: &Arc<AtomicU8>,
     diagnostics: &mut FrameDiagnostics,
@@ -1075,7 +1076,11 @@ fn release_primary_touch(
     }
 }
 
-pub fn create(data_dir: PathBuf, pixels_per_point: f32, activity: Option<GlobalRef>) -> usize {
+pub fn create(
+    data_dir: PathBuf,
+    pixels_per_point: f32,
+    activity: Option<Global<JObject<'static>>>,
+) -> usize {
     let runtime = match android_state()
         .lock()
         .ok()
@@ -1206,42 +1211,42 @@ pub unsafe fn destroy(value: usize) {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeCreate(
-    mut env: JNIEnv,
+    mut env: EnvUnowned<'_>,
     _view: JObject,
     data_dir: JString,
     pixels_per_point: jni::sys::jfloat,
     activity: JObject,
 ) -> jni::sys::jlong {
-    let data_dir = match env.get_string(&data_dir) {
-        Ok(value) => PathBuf::from(value.to_string_lossy().as_ref()),
-        Err(error) => {
-            log::error!("Unable to read Felrax map data directory: {error:?}");
-            return 0;
-        }
-    };
-    let activity = match env.new_global_ref(activity) {
-        Ok(activity) => Some(activity),
-        Err(error) => {
-            log::error!("Unable to retain Android Activity for IME: {error:?}");
-            None
-        }
-    };
-    create(data_dir, pixels_per_point.max(1.0), activity) as jni::sys::jlong
+    env.with_env(|env| -> jni::errors::Result<jni::sys::jlong> {
+        let data_dir = match data_dir.try_to_string(env) {
+            Ok(value) => PathBuf::from(value),
+            Err(error) => {
+                log::error!("Unable to read Felrax map data directory: {error:?}");
+                return Ok(0);
+            }
+        };
+        let activity = match env.new_global_ref(activity) {
+            Ok(activity) => Some(activity),
+            Err(error) => {
+                log::error!("Unable to retain Android Activity for IME: {error:?}");
+                None
+            }
+        };
+        Ok(create(data_dir, pixels_per_point.max(1.0), activity) as jni::sys::jlong)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceCreated(
-    env: JNIEnv,
+    env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
     surface: JObject,
 ) {
-    let window = unsafe {
-        ndk_sys::ANativeWindow_fromSurface(
-            env.get_native_interface(),
-            surface.as_raw() as jni::sys::jobject,
-        )
-    };
+    let raw_env = env.as_raw();
+    let window =
+        unsafe { ndk_sys::ANativeWindow_fromSurface(raw_env as *mut _, surface.as_raw() as _) };
     if !window.is_null() {
         surface_created(handle_value as usize, window as usize);
     }
@@ -1249,7 +1254,7 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceCreated
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceChanged(
-    _env: JNIEnv,
+    _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
     width: jint,
@@ -1264,7 +1269,7 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceChanged
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceDestroyed(
-    _env: JNIEnv,
+    _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
 ) {
@@ -1273,33 +1278,25 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceDestroy
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceReady(
-    _env: JNIEnv,
+    _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
 ) -> jni::sys::jboolean {
-    if surface_ready(handle_value as usize) {
-        1
-    } else {
-        0
-    }
+    surface_ready(handle_value as usize)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceFailed(
-    _env: JNIEnv,
+    _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
 ) -> jni::sys::jboolean {
-    if surface_failed(handle_value as usize) {
-        1
-    } else {
-        0
-    }
+    surface_failed(handle_value as usize)
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeTouch(
-    _env: JNIEnv,
+    _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
     action: jint,
@@ -1312,17 +1309,17 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeTouch(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeMemoryTrim(
-    _env: JNIEnv,
+    _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
     aggressive: jni::sys::jboolean,
 ) {
-    trim_memory(handle_value as usize, aggressive != 0);
+    trim_memory(handle_value as usize, aggressive);
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeDestroy(
-    _env: JNIEnv,
+    _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
 ) {

@@ -2,6 +2,7 @@
 name = "felrax-wasm-sdk"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -12,20 +13,33 @@ transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
 milgraphics = ["felrax-core/milgraphics", "felrax-egui/milgraphics"]
 
 [dependencies]
-galileo = { workspace = true }
-galileo-egui = { workspace = true }
-eframe = { workspace = true }
-
 felrax-core = { workspace = true }
 felrax-egui = { workspace = true }
-felrax-network-engine = { path = "../felrax-network-engine", version = "0.1.0-rc1" }
-felrax-network-plugin = { path = "../felrax-network-plugin", version = "0.1.0-rc1" }
+felrax-network-engine = { workspace = true }
+felrax-network-plugin = { workspace = true }
+
+galileo = { workspace = true }
+galileo-egui = { workspace = true }
+
+eframe = { workspace = true }
 
 log = { workspace = true }
 prost = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+web-time = { workspace = true }
 
-wasm-bindgen = "0.2.114"
-web-sys = { version = "0.3", features = [
+base64 = "0.23.0"
+console_error_panic_hook = "0.1.0"
+console_log = "1.1.0"
+crossbeam-channel = "0.5.0"
+getrandom = { version = "0.4.3", features = ["wasm_js"] }
+gloo-timers = { version = "0.4.0", features = ["futures"] }
+js-sys = "0.3.0"
+serde-wasm-bindgen = "0.6.0"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.0"
+web-sys = { version = "0.3.0", features = [
     "Window",
     "Document",
     "Location",
@@ -42,15 +56,6 @@ web-sys = { version = "0.3", features = [
     "CanvasRenderingContext2d",
     "console",
 ] }
-js-sys = "0.3"
-wasm-bindgen-futures = "0.4"
-serde = { workspace = true, features = ["derive"] }
-serde_json = { workspace = true }
-serde-wasm-bindgen = "0.6"
-console_error_panic_hook = "0.1"
-console_log = "1.0"
-getrandom = { version = "0.2", features = ["js"] }
-web-time = { workspace = true }
-base64 = "0.22"
-gloo-timers = { version = "0.3", features = ["futures"] }
-crossbeam-channel = "0.5"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom03 = { package = "getrandom", version = "0.3.0", features = ["wasm_js"] }

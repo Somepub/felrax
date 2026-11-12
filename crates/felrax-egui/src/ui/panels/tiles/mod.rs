@@ -2,8 +2,12 @@ use crate::map;
 use crate::ui::components::tokens::*;
 
 mod form;
+#[cfg(not(target_arch = "wasm32"))]
+mod import;
 mod local;
 mod online;
+#[cfg(not(target_arch = "wasm32"))]
+mod server_maps;
 
 use crate::{
     map::{BaseTile, LocalTileFormat, LocalTileSource},
@@ -35,73 +39,37 @@ pub(crate) const LOCAL_TILES_ID: &str = "tiles_panel_local_tiles";
 pub(crate) const ACTIVE_LOCAL_TILE_ID: &str = "tiles_panel_active_local";
 
 #[derive(Clone, Copy, Debug)]
-struct OnlineTile {
+struct OnlineTile<'a> {
     tile: BaseTile,
-    label: &'static str,
-    description: &'static str,
-    attribution: &'static str,
+    label: &'a str,
+    description: &'a str,
+    attribution: &'a str,
 }
 
 const ONLINE_TILES: &[OnlineTile] = &[
     OnlineTile {
         tile: BaseTile::Osm,
         label: "OSM",
-        description: "Default OpenStreetMap basemap",
-        attribution: "© OpenStreetMap",
+        description: "OpenStreetMap street map",
+        attribution: "© OpenStreetMap contributors",
     },
     OnlineTile {
-        tile: BaseTile::GoogleRoadmapStandard,
-        label: "Google Road",
-        description: "Roadmap standard",
-        attribution: "Google tiles",
+        tile: BaseTile::OpenFreeMap,
+        label: "OpenFreeMap",
+        description: "Worldwide vector street map",
+        attribution: "© OpenMapTiles / OpenStreetMap",
     },
     OnlineTile {
-        tile: BaseTile::GoogleRoadmapAlt,
-        label: "Google Road Alt",
-        description: "Alternate roadmap",
-        attribution: "Google tiles",
+        tile: BaseTile::NasaGibsTrueColor,
+        label: "NASA Satellite",
+        description: "Global overview imagery; 250 m source data",
+        attribution: "NASA GIBS / ESDIS",
     },
     OnlineTile {
-        tile: BaseTile::GoogleRoadmapNoPoi,
-        label: "Google No POI",
-        description: "Roadmap without POI labels",
-        attribution: "Google tiles",
-    },
-    OnlineTile {
-        tile: BaseTile::GoogleSatelliteOnly,
-        label: "Google Sat",
-        description: "Satellite imagery only",
-        attribution: "Google imagery",
-    },
-    OnlineTile {
-        tile: BaseTile::GoogleHybrid,
-        label: "Google Hybrid",
-        description: "Satellite with labels",
-        attribution: "Google imagery",
-    },
-    OnlineTile {
-        tile: BaseTile::GoogleTerrain,
-        label: "Google Terrain",
-        description: "Terrain basemap",
-        attribution: "Google terrain",
-    },
-    OnlineTile {
-        tile: BaseTile::BingMaps,
-        label: "Bing Street",
-        description: "Road map via quadkey",
-        attribution: "Bing / Microsoft",
-    },
-    OnlineTile {
-        tile: BaseTile::BingSatellite,
-        label: "Bing Sat",
-        description: "Satellite imagery via quadkey",
-        attribution: "Bing / Microsoft",
-    },
-    OnlineTile {
-        tile: BaseTile::BingHybrid,
-        label: "Bing Hybrid",
-        description: "Hybrid imagery via quadkey",
-        attribution: "Bing / Microsoft",
+        tile: BaseTile::NasaGibsHybrid,
+        label: "NASA Hybrid",
+        description: "Overview imagery with roads and place names",
+        attribution: "NASA GIBS / OpenMapTiles / OpenStreetMap",
     },
 ];
 
@@ -155,6 +123,14 @@ where
             ui.ctx()
                 .data(|data| data.get_temp(source_id).unwrap_or(TileSource::Online)),
         );
+        let custom_name = self.profile_store.profile().read().settings.online_map_sources.iter().find(|s| matches!(current, BaseTile::Custom(id) | BaseTile::CustomOverlay(id) if id == s.id)).map(|s| s.name.clone());
+        ui.ctx().data_mut(|data| {
+            if let Some(name) = custom_name {
+                data.insert_temp(Id::unique("active_server_map_name"), name);
+            } else {
+                data.remove::<String>(Id::unique("active_server_map_name"));
+            }
+        });
         let (selected_name, _) = active_tile_info(ui, current, current_local.as_deref());
         let response = PanelShell::new("tiles_panel")
             .title("Map Tiles")
@@ -318,12 +294,21 @@ where
                 *tile,
                 selected_tile == Some(tile.tile),
                 cache_label,
-            ) {
+                false,
+            )
+            .0
+            {
                 selected = Some(tile.tile);
             }
             ui.add_space(S8);
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(tile) = self.show_saved_maps(ui, theme, selected_tile, cache_label) {
+            selected = Some(tile);
+        }
+        #[cfg(target_arch = "wasm32")]
+        ui.label("Server map imports are available in the desktop and Android apps.");
         selected
     }
 
@@ -438,7 +423,7 @@ fn tile_source_tabs(ui: &mut Ui, theme: UiTheme, selected: &mut TileSource) {
                         ui,
                         public_rect,
                         theme,
-                        "Public tiles",
+                        "Online",
                         Id::unique("tiles_panel_source_public"),
                         if *selected == TileSource::Online {
                             ButtonVariant::Accent
@@ -455,7 +440,7 @@ fn tile_source_tabs(ui: &mut Ui, theme: UiTheme, selected: &mut TileSource) {
                         ui,
                         local_rect,
                         theme,
-                        "Local tiles",
+                        "Offline",
                         Id::unique("tiles_panel_source_local"),
                         if *selected == TileSource::Local {
                             ButtonVariant::Accent

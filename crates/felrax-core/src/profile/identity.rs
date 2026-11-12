@@ -1,5 +1,5 @@
 use ed25519_dalek::{Signer as _, SigningKey};
-use rand::RngCore as _;
+use rand::RngExt as _;
 use serde::{Deserialize, Serialize};
 use web_time::{SystemTime, UNIX_EPOCH};
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -94,13 +94,13 @@ fn generate_callsign(uid: &str) -> String {
 
 fn generate_signing_secret() -> [u8; 32] {
     let mut secret = [0u8; 32];
-    rand::rng().fill_bytes(&mut secret);
+    rand::rng().fill(&mut secret);
     secret
 }
 
 fn generate_encryption_secret() -> [u8; 32] {
     let mut secret = [0u8; 32];
-    rand::rng().fill_bytes(&mut secret);
+    rand::rng().fill(&mut secret);
     secret
 }
 

@@ -54,7 +54,14 @@ def main() -> None:
     source_group = args.artifact_root / "maven/ee/felrax"
     target_group = args.repository / "ee/felrax"
     notice = args.artifact_root / "THIRD_PARTY_LICENSES.html"
-    if not notice.is_file() or not args.license.is_file():
+    manual_notice = args.artifact_root / "THIRD_PARTY_NOTICES.md"
+    license_dir = args.artifact_root / "third_party_licenses"
+    if (
+        not notice.is_file()
+        or not manual_notice.is_file()
+        or not license_dir.is_dir()
+        or not args.license.is_file()
+    ):
         parser.error("license or third-party notice file is missing")
     for module in MODULES:
         source = source_group / module / args.version
@@ -78,6 +85,10 @@ def main() -> None:
     notices = args.repository / "notices"
     notices.mkdir(exist_ok=True)
     shutil.copy2(notice, notices / f"{args.version}.html")
+    version_notices = notices / args.version
+    version_notices.mkdir()
+    shutil.copy2(manual_notice, version_notices / manual_notice.name)
+    shutil.copytree(license_dir, version_notices / license_dir.name)
     shutil.copy2(notice, args.repository / "THIRD_PARTY_LICENSES.html")
     print(f"Staged {args.version} in {args.repository}")
 

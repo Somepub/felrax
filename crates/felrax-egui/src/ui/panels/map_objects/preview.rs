@@ -400,7 +400,6 @@ pub(super) fn feature_color(
 pub(crate) fn milsymbol_texture(ui: &Ui, symbol: &FeatureMilSymbol) -> Option<TextureHandle> {
     let options = MilSymbolOptions {
         size: 72.0,
-        standard: DStandard::from_wire_value(symbol.standard),
         text_fields: TextFields::from_map(&symbol.text_fields),
         ..Default::default()
     };

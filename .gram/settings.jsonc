@@ -1,0 +1,18 @@
+{
+  "lsp": {
+    "rust-analyzer": {
+      "initialization_options": {
+        "cargo": {
+          "target": "x86_64-unknown-linux-gnu",
+          "allTargets": false,
+          "buildScripts": {
+            "enable": true,
+          },
+        },
+        "procMacro": {
+          "enable": true,
+        },
+      },
+    },
+  },
+}

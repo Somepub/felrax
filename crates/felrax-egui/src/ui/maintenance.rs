@@ -4,7 +4,7 @@ use eframe::egui;
 use web_time::{Duration, Instant};
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::util::polling;
+use super::camera_polling;
 #[cfg(not(target_arch = "wasm32"))]
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
@@ -12,7 +12,9 @@ const INVITE_POLL_INTERVAL: Duration = Duration::from_millis(500);
 
 #[cfg(not(target_arch = "wasm32"))]
 fn process_memory_label() -> String {
-    let mut system = System::new();
+    let Ok(mut system) = System::new() else {
+        return "n/a".to_owned();
+    };
     let pid = Pid::from_u32(std::process::id());
     system.refresh_processes(ProcessesToUpdate::Some(&[pid]), false);
     system
@@ -70,7 +72,7 @@ impl FelraxUi {
         }
 
         #[cfg(not(target_arch = "wasm32"))]
-        polling::poll_and_schedule(ctx, &mut self.camera_feed);
+        camera_polling::poll_and_schedule(ctx, &mut self.camera_feed);
 
         if self.last_invite_poll_at.elapsed() >= INVITE_POLL_INTERVAL {
             self.last_invite_poll_at = Instant::now();

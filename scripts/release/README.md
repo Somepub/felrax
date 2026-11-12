@@ -66,7 +66,7 @@ which places the library under `assets/common/felrax/lib/<target>/`.
 
 ## GitHub Actions desktop and Android releases
 
-The `Felrax desktop products` workflow builds Linux `.deb`, `.rpm`, and `.tar.gz`
+The `Felrax release artifacts` workflow builds Linux `.deb`, `.rpm`, and `.tar.gz`
 packages, a Windows installer, and a signed Android APK and AAB. Linux tagged
 releases include a GPG-signed checksum manifest, a public release key, and a
 GPG signature embedded in the RPM. Beta and RC Windows installers can be
@@ -79,7 +79,7 @@ the GPG secrets are not configured; every version tag requires Linux signing.
 Beta and RC tags create GitHub prereleases. Product builds do not run on
 ordinary branch pushes.
 
-Use `0.1.0-beta13` tags from a commit on a `beta/*` branch and `0.1.0-rc1`
+Use `0.1.0-beta1` tags from a commit on a `beta/*` branch and `0.1.0-rc1`
 tags from a commit on an `rc/*` branch. Stable tags such as `0.1.0` must point
 to `main`. The tag must match `workspace.package.version` in `Cargo.toml`.
 Pull requests continue to run the lightweight network crate checks.

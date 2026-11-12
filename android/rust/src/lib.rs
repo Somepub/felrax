@@ -25,14 +25,15 @@ use galileo::{
 };
 use galileo_egui::InitBuilder;
 use jni::{
-    objects::{GlobalRef, JClass, JObject, JString},
-    sys::{jboolean, jint, JNI_FALSE, JNI_TRUE},
-    JNIEnv,
+    errors::ThrowRuntimeExAndDefault,
+    objects::{Global, JClass, JObject, JString},
+    sys::{jboolean, jint},
+    Env, EnvUnowned,
 };
 use log::LevelFilter;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::sync::{Mutex as StdMutex, OnceLock};
 use wgpu::Backends;
 
@@ -72,7 +73,7 @@ fn reset_android_state(clear_runtime: bool) {
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeRequestRedraw(
-    _env: ::jni::JNIEnv,
+    _env: ::jni::EnvUnowned<'_>,
     _activity: ::jni::objects::JObject,
 ) {
     if let Ok(state) = android_state().lock() {
@@ -90,31 +91,30 @@ pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeRequestRedraw
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeRequestMemoryTrim(
-    _env: ::jni::JNIEnv,
+    _env: ::jni::EnvUnowned<'_>,
     _activity: ::jni::objects::JObject,
     aggressive: jboolean,
 ) {
-    felrax_egui::request_memory_trim(aggressive == JNI_TRUE);
+    felrax_egui::request_memory_trim(aggressive);
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeSetRenderingActive(
-    _env: ::jni::JNIEnv,
+    _env: ::jni::EnvUnowned<'_>,
     _activity: ::jni::objects::JObject,
     active: jboolean,
 ) {
     if let Ok(mut state) = android_state().lock() {
-        state.rendering_active = active == JNI_TRUE;
+        state.rendering_active = active;
     }
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeSetAppForeground(
-    _env: ::jni::JNIEnv,
+    _env: ::jni::EnvUnowned<'_>,
     _activity: ::jni::objects::JObject,
     foreground: jboolean,
 ) {
-    let foreground = foreground == JNI_TRUE;
     APP_FOREGROUND.store(foreground, Ordering::Release);
     if let Some(context) = felrax_core::platform::try_get_platform_context() {
         context.notifications.set_app_foreground(foreground);
@@ -123,7 +123,7 @@ pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeSetAppForegro
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeResetUiState(
-    _env: ::jni::JNIEnv,
+    _env: ::jni::EnvUnowned<'_>,
     _activity: ::jni::objects::JObject,
 ) {
     reset_android_state(false);
@@ -204,8 +204,13 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     if already_started {
         log::warn!("Native UI recreation requested in retained process; restarting cleanly");
         if let Err(err) = platform_jni::with_activity(|env, activity| {
-            env.call_method(activity, "recoverNativeRecreation", "()V", &[])
-                .map_err(|e| format!("FelraxActivity.recoverNativeRecreation failed: {e:?}"))?;
+            env.call_method(
+                activity,
+                jni::jni_str!("recoverNativeRecreation"),
+                jni::jni_sig!("()V"),
+                &[],
+            )
+            .map_err(|e| format!("FelraxActivity.recoverNativeRecreation failed: {e:?}"))?;
             Ok(())
         }) {
             log::error!("Unable to schedule native recreation recovery: {err}");
@@ -322,8 +327,13 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
                 menu_state.clone(),
             );
             if let Err(err) = platform_jni::with_activity(|env, activity| {
-                env.call_method(activity, "markNativeUiReady", "()V", &[])
-                    .map_err(|e| format!("FelraxActivity.markNativeUiReady failed: {e:?}"))?;
+                env.call_method(
+                    activity,
+                    jni::jni_str!("markNativeUiReady"),
+                    jni::jni_sig!("()V"),
+                    &[],
+                )
+                .map_err(|e| format!("FelraxActivity.markNativeUiReady failed: {e:?}"))?;
                 Ok(())
             }) {
                 log::warn!("Unable to mark Android UI ready: {err}");
@@ -343,10 +353,13 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     ) {
         log::warn!("Android native event loop cannot be reused; requesting a fresh UI process");
         if let Err(error) = platform_jni::with_activity(|env, activity| {
-            env.call_method(activity, "recoverNativeRecreation", "()V", &[])
-                .map_err(|error| {
-                    format!("FelraxActivity.recoverNativeRecreation failed: {error:?}")
-                })?;
+            env.call_method(
+                activity,
+                jni::jni_str!("recoverNativeRecreation"),
+                jni::jni_sig!("()V"),
+                &[],
+            )
+            .map_err(|error| format!("FelraxActivity.recoverNativeRecreation failed: {error:?}"))?;
             Ok(())
         }) {
             log::error!("Unable to request Android native UI recovery: {error}");
@@ -403,43 +416,49 @@ fn ensure_android_runtime(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_startRuntime(
-    mut env: JNIEnv,
-    _class: JClass,
-    context: JObject,
-    data_dir: JString,
+    mut env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    context: JObject<'_>,
+    data_dir: JString<'_>,
     activate_embedded_transport: jboolean,
 ) -> jboolean {
-    start_runtime_internal(
-        &mut env,
-        context,
-        data_dir,
-        activate_embedded_transport,
-        felrax_core::group::GroupProtocol::StaticGroupKey.code(),
-    )
+    env.with_env(|env| -> jni::errors::Result<jboolean> {
+        Ok(start_runtime_internal(
+            env,
+            context,
+            data_dir,
+            activate_embedded_transport,
+            felrax_core::group::GroupProtocol::StaticGroupKey.code(),
+        ))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_startRuntimeWithProtocol(
-    mut env: JNIEnv,
-    _class: JClass,
-    context: JObject,
-    data_dir: JString,
+    mut env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    context: JObject<'_>,
+    data_dir: JString<'_>,
     activate_embedded_transport: jboolean,
     protocol: jint,
 ) -> jboolean {
-    start_runtime_internal(
-        &mut env,
-        context,
-        data_dir,
-        activate_embedded_transport,
-        protocol as u32,
-    )
+    env.with_env(|env| -> jni::errors::Result<jboolean> {
+        Ok(start_runtime_internal(
+            env,
+            context,
+            data_dir,
+            activate_embedded_transport,
+            protocol as u32,
+        ))
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 fn start_runtime_internal(
-    env: &mut JNIEnv,
-    context: JObject,
-    data_dir: JString,
+    env: &mut Env<'_>,
+    context: JObject<'_>,
+    data_dir: JString<'_>,
     activate_embedded_transport: jboolean,
     protocol: u32,
 ) -> jboolean {
@@ -447,15 +466,15 @@ fn start_runtime_internal(
         init_android_logger();
         platform_jni::init_from_context(env, context)?;
         android_plugins::init()?;
-        let data_dir = env
-            .get_string(&data_dir)
+        let data_dir = data_dir
+            .try_to_string(env)
             .map_err(|error| format!("unable to read runtime data directory: {error:?}"))?;
-        let data_dir = PathBuf::from(data_dir.to_string_lossy().as_ref());
+        let data_dir = PathBuf::from(data_dir);
         std::fs::create_dir_all(&data_dir)
             .map_err(|error| format!("unable to create runtime data directory: {error}"))?;
         let settings = HostRuntimeSettings::from_code(protocol)?;
         ensure_android_runtime(data_dir, settings)?;
-        if activate_embedded_transport == JNI_TRUE {
+        if activate_embedded_transport {
             for plugin in PluginManager::discover()
                 .into_iter()
                 .filter(|plugin| plugin.development)
@@ -468,14 +487,14 @@ fn start_runtime_internal(
         Ok::<_, String>(())
     }));
     match started {
-        Ok(Ok(())) => JNI_TRUE,
+        Ok(Ok(())) => true,
         Ok(Err(error)) => {
             log::error!("Unable to start embedded Felrax runtime: {error}");
-            JNI_FALSE
+            false
         }
         Err(_) => {
             log::error!("Embedded Felrax runtime panicked during startup");
-            JNI_FALSE
+            false
         }
     }
 }
@@ -505,8 +524,8 @@ fn create_map(tile_cache_dir: std::path::PathBuf) -> Result<Map, String> {
     raster_layer.set_fade_in_duration(web_time::Duration::ZERO);
 
     Ok(MapBuilder::default()
-        .with_latlon(59.437, 24.7536)
-        .with_z_level(8)
+        .with_latlon(20.0, 0.0)
+        .with_z_level(2)
         .with_layer(raster_layer)
         .build())
 }
@@ -548,7 +567,7 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
 
 pub(crate) fn init_ime_for_embedded_activity(
     egui_ctx: eframe::egui::Context,
-    activity: &GlobalRef,
+    activity: &Global<JObject<'static>>,
 ) -> Result<(), String> {
     platform_jni::with_env(|env| {
         let activity = env

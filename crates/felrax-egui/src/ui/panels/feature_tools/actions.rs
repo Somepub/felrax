@@ -176,7 +176,6 @@ impl FeatureToolsPanel {
                 sidc: marker.sidc.clone().unwrap_or_else(|| builder.to_sidc()),
                 label: label.to_owned(),
                 text_fields: builder.text.to_map(),
-                standard: builder.standard.wire_value(),
             }
         } else {
             drag_action
@@ -474,7 +473,6 @@ impl FeatureToolsPanel {
                     sidc: marker.sidc.clone().unwrap_or_else(|| builder.to_sidc()),
                     label: "MilSymbol".to_owned(),
                     text_fields: builder.text.to_map(),
-                    standard: builder.standard.wire_value(),
                 })
             }
             MarkerMode::PhosphorIcon => Some(AddMapAction::PhosphorIconPreset {

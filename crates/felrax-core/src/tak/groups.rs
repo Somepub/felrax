@@ -143,8 +143,7 @@ fn api_client(server: &TakServer) -> Result<(Client, String), String> {
         .ok_or_else(|| "TAK Server API address resolved to no IPs".to_owned())?;
 
     let mut builder = Client::builder()
-        .use_rustls_tls()
-        .tls_built_in_root_certs(false)
+        .tls_backend_rustls()
         .timeout(REQUEST_TIMEOUT);
     if verify_name.parse::<std::net::IpAddr>().is_err() {
         builder = builder.resolve(verify_name, address);
@@ -161,9 +160,7 @@ fn api_client(server: &TakServer) -> Result<(Client, String), String> {
     if roots.is_empty() {
         return Err("TAK Server CA bundle contains no certificates".to_owned());
     }
-    for root in roots {
-        builder = builder.add_root_certificate(root);
-    }
+    builder = builder.tls_certs_only(roots);
 
     let certificate = server
         .client_certificate_pem

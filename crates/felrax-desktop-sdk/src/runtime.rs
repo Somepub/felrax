@@ -27,7 +27,7 @@ use std::{
 };
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
-static POWER_SYSTEM: std::sync::OnceLock<Mutex<System>> = std::sync::OnceLock::new();
+static POWER_SYSTEM: std::sync::OnceLock<Mutex<Option<System>>> = std::sync::OnceLock::new();
 
 fn protocol_from_code(code: u32) -> Result<GroupProtocol, String> {
     match code {
@@ -100,8 +100,8 @@ impl DesktopRuntime {
             .build()
             .map_err(|error| format!("failed to create map tile layer: {error}"))?;
         let map = MapBuilder::default()
-            .with_latlon(59.437, 24.7536)
-            .with_z_level(8)
+            .with_latlon(20.0, 0.0)
+            .with_z_level(2)
             .with_layer(tile_layer)
             .build();
         let runtime = RuntimeHost::start(RuntimeOptions::desktop(), platform, map)?;
@@ -186,10 +186,10 @@ impl DesktopRuntime {
     }
 
     pub fn attach_rest_transport(&self, endpoint: impl Into<String>) -> Result<(), String> {
-        self.attach_transport(Box::new(RestTransport::with_replay_cache(
-            endpoint,
-            self.data_dir.join("rest-replay.pb"),
-        )?))
+        self.attach_transport(Box::new(
+            RestTransport::with_replay_cache(endpoint, self.data_dir.join("rest-replay.pb"))?
+                .with_profile(self.runtime.profile()),
+        ))
     }
 
     pub fn attach_host_transport(&self, transport_id: impl Into<String>) -> Result<(), String> {
@@ -272,16 +272,22 @@ impl DesktopRuntime {
     }
 
     pub fn power_snapshot(&self) -> serde_json::Value {
-        let system = POWER_SYSTEM.get_or_init(|| Mutex::new(System::new()));
+        let system = POWER_SYSTEM.get_or_init(|| Mutex::new(System::new().ok()));
         let mut system = system.lock();
         let pid = Pid::from_u32(std::process::id());
-        system.refresh_cpu_usage();
-        system.refresh_memory();
-        system.refresh_processes(ProcessesToUpdate::Some(&[pid]), false);
-        let cpu = system
-            .process(pid)
-            .map(|process| process.cpu_usage().clamp(0.0, 100.0));
-        let memory = system.process(pid).map(|process| process.memory());
+        let (cpu, memory) = if let Some(system) = system.as_mut() {
+            system.refresh_cpu_usage();
+            system.refresh_memory();
+            system.refresh_processes(ProcessesToUpdate::Some(&[pid]), false);
+            (
+                system
+                    .process(pid)
+                    .map(|process| process.cpu_usage().clamp(0.0, 100.0)),
+                system.process(pid).map(|process| process.memory()),
+            )
+        } else {
+            (None, None)
+        };
         serde_json::json!({
             "cpuPercent": cpu,
             "memoryBytes": memory,

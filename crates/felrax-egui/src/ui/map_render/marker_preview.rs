@@ -12,7 +12,7 @@ use felrax_core::{
         FEATURE_ICON_SIZE_POINTS, MapSymbolSize, image_world_corners, rasterize_symbol_rgba,
         rasterize_symbol_rgba_with_outline,
     },
-    milsymbol::{DStandard, MilSymbol, MilSymbolOptions, TextFields},
+    milsymbol::{MilSymbol, MilSymbolOptions, TextFields},
 };
 use galileo::Map;
 
@@ -110,7 +110,6 @@ impl FelraxUi {
                 let symbol = FeatureMilSymbol {
                     sidc: meta.sidc.unwrap_or_else(|| builder.to_sidc()),
                     text_fields: builder.text.to_map(),
-                    standard: builder.standard.wire_value(),
                 };
                 let map = self.map_state.map();
                 if let Some(preview) = marker_cursor_texture(ui, &map, &symbol) {
@@ -296,7 +295,6 @@ pub(crate) fn marker_cursor_texture(
         * map.view().dpi_scale_factor() as f64;
     let options = MilSymbolOptions {
         size: symbol_size,
-        standard: DStandard::from_wire_value(symbol.standard),
         text_fields: TextFields::from_map(&symbol.text_fields),
         ..Default::default()
     };

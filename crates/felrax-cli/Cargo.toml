@@ -2,6 +2,7 @@
 name = "felrax"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 default-run = "felrax"
 
 [[bin]]
@@ -9,12 +10,13 @@ name = "felrax"
 path = "src/main.rs"
 
 [dependencies]
-anyhow = { workspace = true }
-clap = { version = "4.5", features = ["derive"] }
-ctrlc = "3.4"
 felrax-core = { workspace = true }
-serde_json = { workspace = true }
-semver = "1.0"
-sysinfo = "0.37"
-toml_edit = "0.22"
 
+anyhow = { workspace = true }
+serde_json = { workspace = true }
+
+clap = { version = "4.6.0", features = ["derive"] }
+ctrlc = "3.5.0"
+semver = "1.0.0"
+sysinfo = "0.40.0"
+toml_edit = "0.25.0"

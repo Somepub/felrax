@@ -1,19 +1,40 @@
 # Felrax
 
-## Prerequisites
+Felrax is a cross-platform tactical mapping and team coordination application for Android, Windows, Linux and Web. iOS and MacOS not yet supported
 
-Initialize the submodules:
+![Felrax running on Android](docs/images/felrax-mobile.jpg) ![Felrax running on desktop](docs/images/felrax-desktop.jpg)
 
-```shell
-git submodule update --init
+## Overview
+
+- Share position and course with group members.
+- Send encrypted group messages and manage group members.
+- Add map markers, drawings, and military symbology.
+- Use online and offline map sources.
+- Connect clients through a Felrax server or TAK server or a specific network plugin.
+
+## Downloads
+
+Tagged releases are published on the [GitHub Releases page](https://github.com/Somepub/felrax/releases).
+
+## Development
+
+### Prerequisites
+
+```sh
+rustup toolchain install 1.96.0 --profile minimal
+rustup default 1.96.0
 ```
 
-## Windows
-- LLVM ([releases](https://github.com/llvm/llvm-project/releases)) or:
-  `winget install --id LLVM.LLVM -e`
-- protobuf-compiler ([releases](https://github.com/protocolbuffers/protobuf/releases)); add it to `PATH`
+```sh
+git clone --recurse-submodules https://github.com/Somepub/felrax.git
+cd felrax
+```
 
-## Debian
+#### Windows
+- LLVM [https://github.com/llvm/llvm-project/releases] (or `winget install --id LLVM.LLVM -e `)
+- protobuf-compiler [https://github.com/protocolbuffers/protobuf/releases] (NB! add env Path)
+
+#### Debian/Ubuntu
 ```shell
 sudo apt update
 sudo apt install \
@@ -25,22 +46,38 @@ sudo apt install \
   libprotobuf-dev \
   clang \
   libclang-dev \
+  gpsd \ # optional
+  gpsd-clients # optional
 ```
 
-## Develop
+- Android development also needs Android Studio with Android SDK Platform 37, JDK 21, and a connected device or emulator for installation.
 
-Install the local CLI first:
+- The WebView workflow needs Node.js and npm/yarn/pnpm.
 
-```shell
+### Install the development CLI
+
+From the Felrax repository root:
+
+```sh
 cargo install --path crates/felrax-cli --locked --force
 ```
 
-```shell
+### Run Felrax
+
+```sh
 felrax start
 felrax start --webview
 felrax start --android
 felrax server
+```
 
+`felrax start` launches the native desktop app. Use `--webview` to run the desktop WebView app or `--android` to build, install, and launch the Android app. `felrax server` runs the server locally.
+
+### Build SDK artifacts
+
+These commands build SDK outputs:
+
+```sh
 felrax build wasm --fast
 felrax build npm --fast
 felrax build android --debug --full
@@ -50,105 +87,65 @@ felrax build android --debug --all
 felrax build desktop --debug
 felrax build desktop --release
 felrax build desktop --release --webview
+```
+
+### Build applications and installers directly
+
+Build the native desktop application:
+
+```sh
+cargo run --manifest-path desktop/Cargo.toml
+cargo build --locked --release -p felrax-desktop
+```
+
+Build and install the Android app from the repository root:
+
+```sh
+cd android
+./gradlew :app:installDebug
+```
+
+On Windows, run `gradlew.bat :app:installDebug`.
+
+Build the felrax server:
+
+```sh
+cargo build --locked --release -p felrax-server
+```
+
+Build desktop installers on their target operating system:
+
+```sh
 felrax build desktop-products
 felrax build desktop-products --windows
 felrax build desktop-products --linux
 ```
 
-Build the native desktop product directly:
+Windows packaging requires Inno Setup. Linux packaging requires `dpkg-deb`, `rpmbuild`, and Bash. Release packages are written to `target/desktop-products` by default.
 
-```shell
-cargo build --locked --release -p felrax-desktop
-```
+### Version and release helpers
 
-Release packages are built by `.github/workflows/desktop-products.yml` from a `v*` tag:
-
-- Windows: `felrax-<version>-windows-x86_64-installer.exe`
-- Linux: `.deb`, `.rpm`, and `.tar.gz` for `x86_64`
-
-On Linux, the tarball is suitable for Arch and other distributions. A Linux desktop session with D-Bus is required for the tray icon. The desktop app stays in the system tray when its window is closed; use `Open Felrax` or `Exit Felrax` from the tray menu.
-
-`felrax build desktop-products` builds every product format for the current operating system by default. Use `--windows` or `--linux` to select a platform explicitly. Windows packaging requires Inno Setup; Linux packaging requires `dpkg-deb`, `rpmbuild`, and `bash`.
-
-```shell
+```sh
 felrax version show
 felrax version check
 felrax version set 1.0.0 --dry-run
 felrax release prepare 1.0.0 --dry-run
 ```
 
-Without the CLI:
+Production server deployment configuration is maintained separately and is not included in this repository.
 
-```shell
-cargo run --manifest-path desktop/Cargo.toml
-cd android
-.\gradlew.bat :app:installDebug
+## License and asset notices
+
+Felrax is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party component notices.
+
+## Contributing
+
+Bug reports, feature requests, questions, and pull requests are welcome. Use the [bug report form](https://github.com/Somepub/felrax/issues/new?template=bug_report.yml) or [feature request form](https://github.com/Somepub/felrax/issues/new?template=feature_request.yml). Open application pull requests against `develop`.
+
+Before pushing a change, run the checks used in CI:
+
+```sh
+cargo fmt --all -- --check
+cargo fmt --manifest-path tools/tak-integration/Cargo.toml -- --check
+cargo test --locked --package felrax-core --package felrax-egui --package felrax-server --package felrax-network-engine --package felrax-network-plugin
 ```
-
-Start the desktop WebView directly:
-
-```shell
-cd desktop/tauri-app
-yarn install
-yarn dev
-```
-
-Build the WASM bundle directly:
-
-```shell
-bash crates/felrax-wasm-sdk/build-wasm.sh
-```
-
-## Server
-
-```shell
-cd server
-docker compose up --build
-```
-
-## Samples
-
-Desktop network plugin:
-
-```shell
-cargo run --manifest-path samples/felrax-desktop-network-plugin/Cargo.toml
-```
-
-Android network plugin:
-
-```shell
-cd samples/felrax-android-network-plugin
-.\gradlew.bat :app:installDebug
-```
-
-Tauri:
-
-```shell
-cd samples/tauri-app
-yarn install
-yarn dev
-```
-
-Python WebView sample:
-
-```shell
-cd samples/python-webview
-python -m http.server
-```
-
-## Features
-
-- Live position sharing (PLI)
-- Groups and member management
-- Encrypted messaging
-- Markers, drawings, and milsymbols
-- Map tiles with online and offline sources
-- Chat
-- Camera/video streaming
-- Network monitor and delivery status
-- Persistent map and chat history
-- GPS: Android GNSS/network, Windows Location, Linux GPSD, WebView location
-- Desktop and Android applications
-- WebView and native SDKs
-- Plugin support
-- Public/private Felrax server support

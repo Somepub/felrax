@@ -18,13 +18,13 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        classpath("org.ow2.asm:asm:9.10.1")
+        classpath("org.ow2.asm:asm:9.11.1")
     }
 }
 
 plugins {
-    id("com.android.library") version "9.2.1" apply false
-    id("com.android.application") version "9.2.1" apply false
+    id("com.android.library") version "9.5.1" apply false
+    id("com.android.application") version "9.5.1" apply false
     id("com.google.protobuf") version "0.10.0" apply false
 }
 
@@ -113,8 +113,8 @@ subprojects {
                     url.set("https://github.com/Somepub/felrax")
                     licenses {
                         license {
-                            name.set("Felrax Proprietary SDK License")
-                            url.set("https://github.com/Somepub/felrax-maven/blob/main/LICENSE")
+                            name.set("Apache License, Version 2.0")
+                            url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
                             distribution.set("repo")
                         }
                     }

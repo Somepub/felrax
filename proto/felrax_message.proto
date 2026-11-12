@@ -99,17 +99,6 @@ message ReplayCache {
   uint32 discovery_schema_version = 4;
 }
 
-message GroupMembershipGrant {
-  bytes group_id = 1;
-  string device_id = 2;
-  bytes owner_signing_public_key = 3;
-  uint64 issued_at = 4;
-  uint64 expires_at = 5;
-  bytes signature = 6;
-  bytes device_signing_public_key = 7;
-  bytes device_signature = 8;
-}
-
 message LocalMapObject {
   string object_id = 1;
   uint64 created_at = 2;
@@ -120,14 +109,15 @@ message LocalMapObject {
   uint64 encoded_size = 7;
   string owner_plugin_id = 8;
   bool plugin_persistent = 9;
-  repeated string tak_server_id = 12;
-  string sender_callsign = 13;
-  repeated TakDeliveryDestination tak_destination = 14;
 
   oneof payload {
     Feature feature = 10;
     Pli pli = 11;
   }
+
+  repeated string tak_server_id = 12;
+  string sender_callsign = 13;
+  repeated TakDeliveryDestination tak_destination = 14;
 }
 
 message TakDeliveryDestination {

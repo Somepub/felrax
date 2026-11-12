@@ -240,19 +240,19 @@ impl RuntimeTransport {
     }
 
     pub(crate) fn stop(&self) {
-        if let Ok(mut slot) = self.binding.lock() {
-            if let Some(binding) = slot.take() {
-                binding.stop();
-            }
+        if let Ok(mut slot) = self.binding.lock()
+            && let Some(binding) = slot.take()
+        {
+            binding.stop();
         }
-        if let Ok(mut pointer) = self.pointer.0.write() {
-            if !pointer.is_null() {
-                unsafe {
-                    ffi::felrax_runtime_detach_host_transport(*pointer);
-                    ffi::felrax_runtime_stop(*pointer);
-                }
-                *pointer = ptr::null_mut();
+        if let Ok(mut pointer) = self.pointer.0.write()
+            && !pointer.is_null()
+        {
+            unsafe {
+                ffi::felrax_runtime_detach_host_transport(*pointer);
+                ffi::felrax_runtime_stop(*pointer);
             }
+            *pointer = ptr::null_mut();
         }
     }
 }

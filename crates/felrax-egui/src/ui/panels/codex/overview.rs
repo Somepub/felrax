@@ -83,6 +83,21 @@ impl CodexPanel {
             "Share a marker or drawing",
             "Place it using Add to Map. To share it, choose Send to group and select who should receive it. You can also keep it on your own map.",
         );
+        step(
+            ui,
+            theme,
+            5,
+            "Choose your map",
+            "Open Map Tiles. Use a built-in online map, import an ATAK XML/ZIP or raster TileJSON source, connect your team’s tile server, or choose an offline map file.",
+        );
+        codex_link(
+            ui,
+            theme,
+            "Open Map Tiles",
+            UiIcon::Map,
+            Panel::Tiles,
+            &self.menu_state,
+        );
         codex_link(
             ui,
             theme,

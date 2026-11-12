@@ -346,7 +346,7 @@ mod android_gps {
         gps::{GpsLocation, GpsOrigin, LocationFixState, LocationProviderKind, LocationStatus},
     };
     use jni::{
-        JNIEnv,
+        EnvUnowned,
         objects::{JClass, JValue},
         sys::{jdouble, jlong},
     };
@@ -355,8 +355,8 @@ mod android_gps {
             let class = platform::jni::find_app_class(env, "ee.felrax.runtime.LocationProvider")?;
             env.call_static_method(
                 class,
-                "startFromContext",
-                "(Landroid/content/Context;)V",
+                jni::jni_str!("startFromContext"),
+                jni::jni_sig!("(Landroid/content/Context;)V"),
                 &[JValue::Object(&context)],
             )
             .map_err(|e| format!("LocationProvider.startFromContext failed: {e:?}"))?;
@@ -367,7 +367,7 @@ mod android_gps {
     pub fn stop_location_updates() -> Result<(), String> {
         platform::jni::with_env(|env| {
             let class = platform::jni::find_app_class(env, "ee.felrax.runtime.LocationProvider")?;
-            env.call_static_method(class, "stop", "()V", &[])
+            env.call_static_method(class, jni::jni_str!("stop"), jni::jni_sig!("()V"), &[])
                 .map_err(|e| format!("LocationProvider.stop failed: {e:?}"))?;
             Ok(())
         })
@@ -384,14 +384,14 @@ mod android_gps {
             let class = platform::jni::find_app_class(env, "ee.felrax.runtime.LocationProvider")?;
             env.call_static_method(
                 class,
-                "configure",
-                "(ZJIIZ)V",
+                jni::jni_str!("configure"),
+                jni::jni_sig!("(ZJIIZ)V"),
                 &[
-                    JValue::Bool(enabled as u8),
+                    JValue::Bool(enabled),
                     JValue::Long(interval_ms),
                     JValue::Int(provider_code(selected)),
                     JValue::Int(power_mode),
-                    JValue::Bool(automatic as u8),
+                    JValue::Bool(automatic),
                 ],
             )
             .map_err(|e| format!("LocationProvider.configure failed: {e:?}"))?;
@@ -405,8 +405,8 @@ mod android_gps {
             let class = platform::jni::find_app_class(env, "ee.felrax.runtime.LocationProvider")?;
             env.call_static_method(
                 class,
-                "selectProvider",
-                "(I)V",
+                jni::jni_str!("selectProvider"),
+                jni::jni_sig!("(I)V"),
                 &[JValue::Int(provider_code(provider))],
             )
             .map_err(|e| format!("LocationProvider.selectProvider failed: {e:?}"))?;
@@ -424,8 +424,8 @@ mod android_gps {
 
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_ee_felrax_runtime_LocationProvider_nativeOnLocationChanged(
-        _env: JNIEnv,
-        _class: JClass,
+        _env: EnvUnowned<'_>,
+        _class: JClass<'_>,
         latitude: jdouble,
         longitude: jdouble,
         accuracy: jdouble,
@@ -482,8 +482,8 @@ mod android_gps {
 
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_ee_felrax_runtime_LocationProvider_nativeOnHeadingChanged(
-        _env: JNIEnv,
-        _class: JClass,
+        _env: EnvUnowned<'_>,
+        _class: JClass<'_>,
         heading_deg: jdouble,
     ) {
         if !heading_deg.is_finite() {
@@ -498,8 +498,8 @@ mod android_gps {
 
     #[unsafe(no_mangle)]
     pub extern "system" fn Java_ee_felrax_runtime_LocationProvider_nativeOnGnssStatus(
-        _env: JNIEnv,
-        _class: JClass,
+        _env: EnvUnowned<'_>,
+        _class: JClass<'_>,
         provider: i32,
         state: i32,
         used_in_fix: i32,
@@ -521,7 +521,7 @@ mod android_gps {
                 3 => LocationFixState::Disabled,
                 _ => LocationFixState::Searching,
             },
-            provider_enabled != 0,
+            provider_enabled,
         );
         status.satellites_used = used_in_fix.clamp(0, u16::MAX as i32) as u16;
         status.satellites_visible = satellite_count.clamp(0, u16::MAX as i32) as u16;
@@ -531,10 +531,10 @@ mod android_gps {
                     manager.dispatch_status(status);
                 }
                 if provider == 1 {
-                    manager.coordinator.lock().observe_signal(
-                        ProviderChannel::Satellite,
-                        provider_enabled != 0 && state == 2,
-                    );
+                    manager
+                        .coordinator
+                        .lock()
+                        .observe_signal(ProviderChannel::Satellite, provider_enabled && state == 2);
                 }
                 let action = {
                     let mut coordinator = manager.coordinator.lock();
@@ -542,7 +542,7 @@ mod android_gps {
                         None
                     } else {
                         coordinator
-                            .observe_availability(provider_channel(provider), provider_enabled != 0)
+                            .observe_availability(provider_channel(provider), provider_enabled)
                     };
                     availability_action.or_else(|| coordinator.tick())
                 };
