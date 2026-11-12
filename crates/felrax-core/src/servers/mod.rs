@@ -145,6 +145,10 @@ async fn run_manager(
             if active.contains_key(&server.id) {
                 continue;
             }
+            network.update_server_connection(
+                server.id.clone(),
+                network::bus::ServerConnectionState::Connecting,
+            );
             match start_server(
                 server.clone(),
                 network.clone(),
@@ -159,6 +163,10 @@ async fn run_manager(
                     active.insert(server.id.clone(), worker);
                 }
                 Err(error) => {
+                    network.update_server_connection(
+                        server.id.clone(),
+                        network::bus::ServerConnectionState::Disconnected,
+                    );
                     log::warn!(
                         "Felrax server client start failed id={} endpoint={} error={error:#}",
                         server.id,
@@ -564,6 +572,10 @@ impl RuntimeSink for ServerSink {
     }
 
     fn stream_connected(&self, generation: u64) {
+        self.network.update_server_connection(
+            self.id.clone(),
+            network::bus::ServerConnectionState::Connected,
+        );
         log::info!(
             "Felrax server client connected id={} generation={generation}",
             self.id
@@ -571,6 +583,10 @@ impl RuntimeSink for ServerSink {
     }
 
     fn stream_disconnected(&self, generation: u64) {
+        self.network.update_server_connection(
+            self.id.clone(),
+            network::bus::ServerConnectionState::Reconnecting,
+        );
         log::warn!(
             "Felrax server client disconnected id={} generation={generation}",
             self.id

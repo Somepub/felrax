@@ -1,11 +1,8 @@
 use crate::ui::{
-    components::{
-        ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentLayout, PanelShell,
-        UiIcon, UiTheme,
-    },
+    components::{ComponentLayout, PanelShell, UiIcon, UiTheme},
     state::UiStateHandle,
 };
-use eframe::egui::{Id, RichText, Ui};
+use eframe::egui::{RichText, Ui};
 
 pub struct AboutPanel {
     menu_state: UiStateHandle,
@@ -20,7 +17,6 @@ impl AboutPanel {
         if !self.menu_state.read().show_about {
             return;
         }
-        let mut open_guide = false;
         let response = PanelShell::new("about_panel")
             .title("About Felrax")
             .subtitle("Version, credits, and contact")
@@ -78,11 +74,6 @@ impl AboutPanel {
                     contact_link(ui, theme, "Website", "felrax.app", "https://felrax.app");
                 });
             });
-        if open_guide {
-            let mut menu = self.menu_state.write();
-            menu.show_about = false;
-            menu.show_codex = true;
-        }
         if response.close_clicked {
             self.menu_state.write().show_about = false;
         }

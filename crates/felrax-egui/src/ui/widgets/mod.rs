@@ -21,6 +21,7 @@ pub use favorites::{FavoritesWidget, FavoritesWidgetResult};
 pub use fps_counter::FpsCounter;
 pub use group_send::GroupSendWidget;
 pub use info::Info;
+pub(crate) use info::MapCredit;
 pub use loading::LoadingIndicator;
 pub use map_controls::MapControls;
 pub(crate) use map_controls::{MapControlAction, MapControlSnapshot};

@@ -1,4 +1,4 @@
-name: Felrax desktop products
+name: Felrax release artifacts
 
 on:
   workflow_dispatch:
@@ -12,7 +12,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: desktop-products-${{ github.ref }}
+  group: release-artifacts-${{ github.ref }}
   cancel-in-progress: true
 
 env:

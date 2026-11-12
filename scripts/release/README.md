@@ -66,7 +66,7 @@ which places the library under `assets/common/felrax/lib/<target>/`.
 
 ## GitHub Actions desktop and Android releases
 
-The `Felrax desktop products` workflow builds Linux `.deb`, `.rpm`, and `.tar.gz`
+The `Felrax release artifacts` workflow builds Linux `.deb`, `.rpm`, and `.tar.gz`
 packages, a Windows installer, and a signed Android APK and AAB. Linux tagged
 releases include a GPG-signed checksum manifest, a public release key, and a
 GPG signature embedded in the RPM. Beta and RC Windows installers can be

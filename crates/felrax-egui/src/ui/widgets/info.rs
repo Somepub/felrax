@@ -36,6 +36,28 @@ pub struct Info {
     callsign: String,
     coordinate_format: CoordinateFormat,
     cached: bool,
+    map_credits: Vec<MapCredit>,
+}
+
+pub(crate) struct MapCredit {
+    pub(crate) label: String,
+    pub(crate) url: Option<String>,
+}
+
+impl MapCredit {
+    pub(crate) fn label(label: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            url: None,
+        }
+    }
+
+    pub(crate) fn link(label: impl Into<String>, url: impl Into<String>) -> Self {
+        Self {
+            label: label.into(),
+            url: Some(url.into()),
+        }
+    }
 }
 
 impl Info {
@@ -54,7 +76,13 @@ impl Info {
             callsign: callsign.into(),
             coordinate_format,
             cached,
+            map_credits: Vec::new(),
         }
+    }
+
+    pub(crate) fn with_map_credits(mut self, credits: Vec<MapCredit>) -> Self {
+        self.map_credits = credits;
+        self
     }
 
     pub fn show(
@@ -118,7 +146,7 @@ impl Info {
                     -(bottom_gap + bottom_inset + panel_bottom),
                 ],
             )
-            .interactable(can_set_manual)
+            .interactable(can_set_manual || !self.map_credits.is_empty())
             .show(ui.ctx(), |ui| {
                 Frame::new()
                     .fill(theme.toolbar_bg)
@@ -158,6 +186,7 @@ impl Info {
                             self.data_row(ui, theme, "SPD", &values.2, compact);
                             self.data_row(ui, theme, "ALT", &values.3, compact);
                         });
+                        self.show_map_credits(ui, theme, compact);
                         if !compact {
                             ui.add_space(5.0);
                         }
@@ -313,6 +342,31 @@ impl Info {
                         })
                         .size(if compact { 8.0 } else { 10.0 }),
                 );
+            });
+        });
+    }
+
+    fn show_map_credits(&self, ui: &mut Ui, theme: UiTheme, compact: bool) {
+        if self.map_credits.is_empty() {
+            return;
+        }
+        ui.add_space(if compact { 3.0 } else { 5.0 });
+        ui.separator();
+        ui.add_space(if compact { 2.0 } else { 3.0 });
+        ui.horizontal(|ui| {
+            ui.add_space(if compact { 8.0 } else { 10.0 });
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = if compact { 0.0 } else { 1.0 };
+                for credit in &self.map_credits {
+                    let label = RichText::new(&credit.label)
+                        .size(if compact { 7.0 } else { 10.0 })
+                        .color(theme.text_muted);
+                    if let Some(url) = &credit.url {
+                        ui.hyperlink_to(label, url);
+                    } else {
+                        ui.label(label);
+                    }
+                }
             });
         });
     }
