@@ -524,8 +524,8 @@ fn create_map(tile_cache_dir: std::path::PathBuf) -> Result<Map, String> {
     raster_layer.set_fade_in_duration(web_time::Duration::ZERO);
 
     Ok(MapBuilder::default()
-        .with_latlon(59.437, 24.7536)
-        .with_z_level(8)
+        .with_latlon(20.0, 0.0)
+        .with_z_level(2)
         .with_layer(raster_layer)
         .build())
 }

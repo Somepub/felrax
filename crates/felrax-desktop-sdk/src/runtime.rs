@@ -100,8 +100,8 @@ impl DesktopRuntime {
             .build()
             .map_err(|error| format!("failed to create map tile layer: {error}"))?;
         let map = MapBuilder::default()
-            .with_latlon(59.437, 24.7536)
-            .with_z_level(8)
+            .with_latlon(20.0, 0.0)
+            .with_z_level(2)
             .with_layer(tile_layer)
             .build();
         let runtime = RuntimeHost::start(RuntimeOptions::desktop(), platform, map)?;

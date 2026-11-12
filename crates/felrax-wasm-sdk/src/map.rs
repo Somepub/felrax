@@ -183,8 +183,8 @@ async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(
     tile.set_fade_in_duration(web_time::Duration::ZERO);
 
     let map = MapBuilder::default()
-        .with_latlon(59.437, 24.7536)
-        .with_z_level(8)
+        .with_latlon(20.0, 0.0)
+        .with_z_level(2)
         .with_layer(tile)
         .build();
 
