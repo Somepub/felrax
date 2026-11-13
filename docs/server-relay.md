@@ -65,6 +65,11 @@ Validation checks envelope version, size, body, IDs, discovery packet structure,
 and state metadata consistency. gRPC streams have per-connection rate/byte limits;
 `Relay` also applies global ingress limits. REST bounds concurrent requests with
 a semaphore and caps request bodies. CORS controls browser access, not membership.
+The server binary defaults `FELRAX_ALLOWED_ORIGINS` to `https://felrax.app`;
+set it to an exact comma-separated origin list when hosting another browser app.
+Local browser development also needs its exact origin (for example,
+`http://localhost:7090`) added to that list. A browser WASM client uses the REST
+API and cannot connect if the deployed server omits `Access-Control-Allow-Origin`.
 
 Queue entries charge both subscriber and global byte budgets. Removing/delivering
 an entry releases those charges through `QueuedEnvelope::drop`. A queue that is

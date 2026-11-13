@@ -1,5 +1,10 @@
 //! Receive handling for camera application panels.
 
+use felrax_core::camera::rtp::multicast_group_for;
+
+use felrax_core::felrax_message::StreamAnnounce;
+use felrax_core::group::GroupId;
+
 use crate::ui::components::tokens::*;
 #[cfg(target_os = "android")]
 pub use decode::decode_loop_software;
@@ -53,7 +58,7 @@ pub struct StreamPanel {
     start_failed: HashMap<String, String>,
     callsigns: HashMap<String, String>,
     pending_removal: HashMap<String, Instant>,
-    stream_groups: HashMap<String, HashSet<felrax_core::group::GroupId>>,
+    stream_groups: HashMap<String, HashSet<GroupId>>,
     active_tickets: HashMap<String, Vec<u8>>,
     pub fullscreen_uid: Option<String>,
 }
@@ -171,11 +176,7 @@ impl StreamPanel {
         !self.tiles.is_empty()
     }
 
-    pub fn upsert_stream(
-        &mut self,
-        group_id: felrax_core::group::GroupId,
-        stream: &felrax_core::felrax_message::StreamAnnounce,
-    ) {
+    pub fn upsert_stream(&mut self, group_id: GroupId, stream: &StreamAnnounce) {
         if stream.active {
             self.stream_groups
                 .entry(stream.stream_uid.clone())
@@ -313,7 +314,7 @@ impl StreamPanel {
         }
     }
 
-    fn upsert_active_stream(&mut self, stream: &felrax_core::felrax_message::StreamAnnounce) {
+    fn upsert_active_stream(&mut self, stream: &StreamAnnounce) {
         self.pending_removal.remove(&stream.stream_uid);
 
         use felrax_core::felrax_message::StreamTransport;
@@ -321,7 +322,7 @@ impl StreamPanel {
         let is_rtp = stream.transport == StreamTransport::RtpUdp as i32;
 
         let multicast_group = if stream.multicast_group.is_empty() {
-            felrax_core::camera::rtp::multicast_group_for(&stream.stream_uid)
+            multicast_group_for(&stream.stream_uid)
         } else {
             stream.multicast_group.clone()
         };

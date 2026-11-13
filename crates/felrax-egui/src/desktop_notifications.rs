@@ -1,5 +1,7 @@
 //! Desktop notifications handling for Felrax UI.
 
+use felrax_core::platform::try_get_platform_context;
+
 use eframe::egui::{Context, ViewportCommand};
 use felrax_core::notifications::{NotificationCenterHandle, NotificationEvent};
 use std::{
@@ -98,7 +100,7 @@ pub(crate) fn mark_window_hidden() {
 }
 
 fn set_notification_foreground(foreground: bool) {
-    if let Some(context) = felrax_core::platform::try_get_platform_context() {
+    if let Some(context) = try_get_platform_context() {
         context.notifications.set_app_foreground(foreground);
     }
 }

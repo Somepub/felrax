@@ -101,6 +101,7 @@ impl CodexPanel {
             theme,
             "Open More > Network monitor for server connection, replay, queue, and delivery details.",
         );
+        #[cfg(not(target_arch = "wasm32"))]
         bullet(
             ui,
             theme,
@@ -114,6 +115,7 @@ impl CodexPanel {
             Panel::NetworkMonitor,
             &self.menu_state,
         );
+        #[cfg(not(target_arch = "wasm32"))]
         codex_link(
             ui,
             theme,

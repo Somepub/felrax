@@ -92,7 +92,7 @@ fn generate_callsign(uid: &str) -> String {
 
     let prefix = PREFIXES[(uid.as_bytes()[0] as usize) % PREFIXES.len()];
 
-    let suffix = &uid[..2].to_uppercase();
+    let suffix = uid.get(2..6).unwrap_or("0000").to_uppercase();
 
     format!("{prefix}{suffix}")
 }

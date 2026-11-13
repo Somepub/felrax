@@ -165,38 +165,39 @@ impl UiState {
     /// Return the open panel, following the UI's fixed panel priority if flags overlap.
     pub fn active_panel(&self) -> Option<Panel> {
         if self.show_marker_selection || self.show_draw_selection {
-            Some(Panel::Marker)
+            return Some(Panel::Marker);
         } else if self.show_camera_feed {
-            Some(Panel::Camera)
+            return Some(Panel::Camera);
         } else if self.show_tiles_overlay {
-            Some(Panel::Tiles)
+            return Some(Panel::Tiles);
         } else if self.show_plugins_selection {
-            Some(Panel::Plugins)
+            return Some(Panel::Plugins);
         } else if self.show_servers_selection {
-            Some(Panel::Servers)
+            return Some(Panel::Servers);
         } else if self.show_groups {
-            Some(Panel::Groups)
+            return Some(Panel::Groups);
         } else if self.show_notifications {
-            Some(Panel::Notifications)
+            return Some(Panel::Notifications);
         } else if self.show_settings {
-            Some(Panel::Settings)
+            return Some(Panel::Settings);
         } else if self.show_object_info {
-            Some(Panel::ObjectInfo)
+            return Some(Panel::ObjectInfo);
         } else if self.show_map_objects {
-            Some(Panel::MapObjects)
+            return Some(Panel::MapObjects);
         } else if self.show_network_monitor {
-            Some(Panel::NetworkMonitor)
-        } else if self.show_power_profiler {
-            Some(Panel::PowerProfiler)
-        } else if self.show_routes {
-            Some(Panel::Routes)
-        } else if self.show_about {
-            Some(Panel::About)
-        } else if self.show_codex {
-            Some(Panel::Codex)
-        } else {
-            None
+            return Some(Panel::NetworkMonitor);
         }
+        if self.show_power_profiler {
+            return Some(Panel::PowerProfiler);
+        }
+        if self.show_routes {
+            return Some(Panel::Routes);
+        } else if self.show_about {
+            return Some(Panel::About);
+        } else if self.show_codex {
+            return Some(Panel::Codex);
+        }
+        None
     }
 
     /// Return whether `panel` is the active panel.

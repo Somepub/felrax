@@ -53,8 +53,8 @@ pub async fn load_checked(id: &str) -> Result<Option<Vec<u8>>, String> {
     };
 
     if !(backend.encryption_available)() {
-        log::warn!(
-            "WebCrypto is unavailable (insecure origin?); the stored profile is kept unencrypted"
+        return Err(
+            "encrypted browser storage requires WebCrypto; use HTTPS or localhost".to_owned(),
         );
     }
 
@@ -73,6 +73,17 @@ pub async fn load_checked(id: &str) -> Result<Option<Vec<u8>>, String> {
         Ok(bytes) => Ok(Some(bytes.to_vec())),
         Err(_) => Err(format!("stored record {id} is not a byte array")),
     }
+}
+
+pub async fn save_checked(id: &str, payload: Vec<u8>) -> Result<(), String> {
+    let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {
+        return Err("browser record-store backend is not installed".to_owned());
+    };
+    let bytes = Uint8Array::from(payload.as_slice());
+    JsFuture::from((backend.save)(id, &bytes))
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("unable to persist {id} to IndexedDB: {error:?}"))
 }
 
 pub fn queue_save(id: &str, json: String) {

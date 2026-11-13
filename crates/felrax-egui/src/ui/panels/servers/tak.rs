@@ -1,5 +1,13 @@
 //! TAK server controls.
 
+#[cfg(target_os = "android")]
+use felrax_core::platform::invite_io::{open_tak_file, poll_tak_file_selection};
+use felrax_core::tak::import_tak_file;
+use felrax_core::time::now_ts;
+
+use felrax_core::profile::TakServerConnectionState;
+use felrax_core::tak::TakServerImport;
+
 use crate::ui::panels::plugins::{PluginsPanel, PluginsPanelTab, plugin_section_label};
 use crate::ui::{
     components::{
@@ -31,9 +39,45 @@ impl PluginsPanel {
             return;
         };
 
+        #[cfg(target_arch = "wasm32")]
+        ui.colored_label(
+            theme.text_muted,
+            "TAK package import and saved settings are available here, but live TAK connections are disabled in browsers because they require raw TCP/UDP sockets. Use the native app to connect.",
+        );
+
+        #[cfg(target_arch = "wasm32")]
+        if let Some(result) = self
+            .tak_browser_import_result
+            .as_ref()
+            .map(crossbeam_channel::Receiver::try_recv)
+        {
+            match result {
+                Ok(result) => {
+                    self.tak_browser_import_result = None;
+                    match result {
+                        Ok(Some(import)) => self.accept_tak_import(import, toasts),
+                        Ok(None) => {}
+                        Err(error) => {
+                            toasts.add(Toast::error(format!("TAK import failed: {error}")));
+                        }
+                    }
+                }
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    self.tak_browser_import_result = None;
+                    toasts.add(Toast::error(
+                        "TAK import failed while reading the selected file",
+                    ));
+                }
+                Err(crossbeam_channel::TryRecvError::Empty) => {
+                    ui.ctx()
+                        .request_repaint_after(std::time::Duration::from_millis(33));
+                }
+            }
+        }
+
         #[cfg(target_os = "android")]
         if self.tak_import_pending
-            && let Some(result) = felrax_core::platform::invite_io::poll_tak_file_selection()
+            && let Some(result) = poll_tak_file_selection()
         {
             self.tak_import_pending = false;
             match result {
@@ -111,7 +155,6 @@ impl PluginsPanel {
                 input_theme.input = theme.bg;
                 input_theme.input_hover = theme.card_hover;
                 plugin_section_label(ui, theme, "Add TAK server");
-                #[cfg(not(target_arch = "wasm32"))]
                 if self.tak_server_imports.len() > 1 {
                     let selected_name = self
                         .tak_server_imports
@@ -234,7 +277,6 @@ impl PluginsPanel {
                     );
                 }
                 ui.add_space(S8);
-                #[cfg(not(target_arch = "wasm32"))]
                 if matches!(
                     self.tak_server_protocol,
                     TakServerProtocol::Ssl | TakServerProtocol::Quic
@@ -264,7 +306,7 @@ impl PluginsPanel {
                 ) {
                     #[cfg(target_os = "android")]
                     {
-                        match felrax_core::platform::invite_io::open_tak_file() {
+                        match open_tak_file() {
                             Ok(()) => self.tak_import_pending = true,
                             Err(error) => {
                                 toasts.add(Toast::error(format!("TAK import failed: {error}")));
@@ -280,9 +322,12 @@ impl PluginsPanel {
                         }
                     }
                     #[cfg(target_arch = "wasm32")]
-                    toasts.add(Toast::error(
-                        "TAK file import is unavailable in the web build",
-                    ));
+                    match start_browser_tak_import(&self.tak_server_package_password) {
+                        Ok(receiver) => self.tak_browser_import_result = Some(receiver),
+                        Err(error) => {
+                            toasts.add(Toast::error(format!("TAK import failed: {error}")));
+                        }
+                    }
                 }
                 if let Some(name) = &self.tak_server_certificate_package_name {
                     ui.label(
@@ -540,10 +585,9 @@ impl PluginsPanel {
             });
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn accept_tak_import(
         &mut self,
-        (name, imports): (String, Vec<felrax_core::tak::TakServerImport>),
+        (name, imports): (String, Vec<TakServerImport>),
         toasts: &mut Toasts,
     ) {
         self.tak_server_certificate_package_name = Some(name);
@@ -562,7 +606,6 @@ impl PluginsPanel {
         toasts.add(Toast::success(message));
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn apply_selected_tak_import(&mut self) {
         let Some(imported) = self.tak_server_imports.get(self.tak_server_import_index) else {
             return;
@@ -600,11 +643,8 @@ impl PluginsPanel {
         self.tak_server_ca_certificate_pem = None;
         self.tak_server_callsign.clear();
         self.tak_server_certificate_package_name = None;
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            self.tak_server_imports.clear();
-            self.tak_server_import_index = 0;
-        }
+        self.tak_server_imports.clear();
+        self.tak_server_import_index = 0;
     }
 }
 
@@ -649,7 +689,11 @@ pub(crate) fn servers_tabs(
                     ui,
                     servers_rect,
                     theme,
-                    &format!("TAK Servers  {server_count}"),
+                    &if cfg!(target_arch = "wasm32") {
+                        "TAK Servers".to_owned()
+                    } else {
+                        format!("TAK Servers  {server_count}")
+                    },
                     Id::unique("plugins_servers_tab_servers"),
                     if selected.get() == PluginsPanelTab::TakServers {
                         ButtonVariant::Accent
@@ -657,7 +701,7 @@ pub(crate) fn servers_tabs(
                         ButtonVariant::Ghost
                     },
                     ButtonContent::IconLeading(UiIcon::NetworkWeb),
-                    true,
+                    !cfg!(target_arch = "wasm32"),
                 ) {
                     selected.set(PluginsPanelTab::TakServers);
                 }
@@ -682,6 +726,11 @@ pub(crate) fn servers_tabs(
                 }
             });
         });
+    #[cfg(target_arch = "wasm32")]
+    ui.colored_label(
+        theme.text_muted,
+        "TAK server connections require the native app. Browsers cannot open TAK TCP/UDP sockets.",
+    );
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -874,16 +923,10 @@ fn show_tak_server_details(
         return;
     };
     let (connection_label, connection_color) = match status.connection {
-        felrax_core::profile::TakServerConnectionState::Disabled => ("Disabled", theme.text_muted),
-        felrax_core::profile::TakServerConnectionState::Connecting => {
-            ("Connecting", theme.text_muted)
-        }
-        felrax_core::profile::TakServerConnectionState::Connected => {
-            ("Connected", theme.accent_green)
-        }
-        felrax_core::profile::TakServerConnectionState::Reconnecting => {
-            ("Reconnecting", theme.danger)
-        }
+        TakServerConnectionState::Disabled => ("Disabled", theme.text_muted),
+        TakServerConnectionState::Connecting => ("Connecting", theme.text_muted),
+        TakServerConnectionState::Connected => ("Connected", theme.accent_green),
+        TakServerConnectionState::Reconnecting => ("Reconnecting", theme.danger),
     };
     ui.label(
         RichText::new(format!("Connection: {connection_label}"))
@@ -912,7 +955,7 @@ fn show_tak_server_details(
         );
     }
     if status.last_received_at.is_some() || status.last_sent_at.is_some() {
-        let now = felrax_core::time::now_ts().seconds.max(0) as u64;
+        let now = now_ts().seconds.max(0) as u64;
         let received = status
             .last_received_at
             .map(|timestamp| format!("RX {}s ago", now.saturating_sub(timestamp)))
@@ -1088,7 +1131,7 @@ fn update_tak_server(
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 fn import_tak_certificate_package(
     password: &str,
-) -> Result<Option<(String, Vec<felrax_core::tak::TakServerImport>)>, String> {
+) -> Result<Option<(String, Vec<TakServerImport>)>, String> {
     let Some(path) = rfd::FileDialog::new()
         .add_filter(
             "TAK ZIP package or certificate",
@@ -1105,13 +1148,45 @@ fn import_tak_certificate_package(
 fn load_tak_file(
     path: &std::path::Path,
     password: &str,
-) -> Result<(String, Vec<felrax_core::tak::TakServerImport>), String> {
+) -> Result<(String, Vec<TakServerImport>), String> {
     let name = path
         .file_name()
         .and_then(|value| value.to_str())
         .unwrap_or("TAK certificate package")
         .to_owned();
     let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
-    let imports = felrax_core::tak::import_tak_file(&bytes, &name, password)?;
+    load_tak_bytes(name, bytes, password)
+}
+
+fn load_tak_bytes(
+    name: String,
+    bytes: Vec<u8>,
+    password: &str,
+) -> Result<(String, Vec<TakServerImport>), String> {
+    let imports = import_tak_file(&bytes, &name, password)?;
     Ok((name, imports))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn start_browser_tak_import(
+    password: &str,
+) -> Result<
+    crossbeam_channel::Receiver<Result<Option<(String, Vec<TakServerImport>)>, String>>,
+    String,
+> {
+    let file = crate::ui::platform::browser_file::pick_file(
+        ".zip,.p12,.pfx,.pem,.crt,.cer,.key,application/zip,application/x-pkcs12,text/plain",
+        64 * 1024 * 1024,
+    )?;
+    let password = password.to_owned();
+    let (sender, receiver) = crossbeam_channel::bounded(1);
+    wasm_bindgen_futures::spawn_local(async move {
+        let result = match file.await {
+            Ok(Some(file)) => load_tak_bytes(file.name, file.bytes, &password).map(Some),
+            Ok(None) => Ok(None),
+            Err(error) => Err(error),
+        };
+        let _ = sender.send(result);
+    });
+    Ok(receiver)
 }

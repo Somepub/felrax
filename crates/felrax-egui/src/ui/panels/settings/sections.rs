@@ -1,5 +1,12 @@
 //! Settings section definitions and navigation behavior.
 
+use felrax_core::group::discovery::publish_group_roster;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use felrax_core::platform::gps::available_serial_ports;
+use felrax_core::time::now_ts;
+
+use felrax_core::profile::{NativeLocationPlatform, PliSymbolSettings, Settings};
+
 use super::*;
 use crate::ui::panels::paint_pli_symbol_preview;
 
@@ -890,13 +897,9 @@ impl SettingsPanel {
                     .then_some(location_settings.tile_cache_limit);
             }
             if callsign_saved {
-                let now = felrax_core::time::now_ts().seconds.max(0) as u64;
+                let now = now_ts().seconds.max(0) as u64;
                 for group_id in callsign_group_ids {
-                    if let Err(error) = felrax_core::group::discovery::publish_group_roster(
-                        &self.profile_store,
-                        group_id,
-                        now,
-                    ) {
+                    if let Err(error) = publish_group_roster(&self.profile_store, group_id, now) {
                         log::warn!(
                             "Unable to publish group roster after callsign change group={group_id}: {error}"
                         );
@@ -933,7 +936,7 @@ fn setting_toggle_card(
 fn pli_symbol_settings(
     ui: &mut Ui,
     theme: UiTheme,
-    settings: &mut felrax_core::profile::PliSymbolSettings,
+    settings: &mut PliSymbolSettings,
     icon_search: &mut String,
     vehicle_search: &mut String,
 ) -> bool {
@@ -1144,7 +1147,7 @@ fn pli_symbol_settings(
 fn pli_vehicle_model_settings(
     ui: &mut Ui,
     theme: UiTheme,
-    settings: &mut felrax_core::profile::PliSymbolSettings,
+    settings: &mut PliSymbolSettings,
     search: &mut String,
 ) -> bool {
     let selected = VehicleModelIdentity::from_icon_identifier(&settings.vehicle_model)
@@ -1342,7 +1345,7 @@ fn active_location_card(
     location_enabled: bool,
     manual: bool,
     selected_mode: LocationMode,
-    native_platform: felrax_core::profile::NativeLocationPlatform,
+    native_platform: NativeLocationPlatform,
     provider: LocationProviderKind,
     state: LocationFixState,
     status_error: Option<&str>,
@@ -1353,8 +1356,9 @@ fn active_location_card(
 ) {
     let source_error = if location_enabled
         && !manual
-        && selected_mode == LocationMode::Radio
-        && provider == LocationProviderKind::Nmea
+        && ((selected_mode == LocationMode::Radio && provider == LocationProviderKind::Nmea)
+            || (provider == LocationProviderKind::Browser
+                && matches!(selected_mode, LocationMode::Auto | LocationMode::WebNetwork)))
     {
         status_error
     } else {
@@ -1705,7 +1709,7 @@ fn manual_resume_mode(mode: LocationMode) -> LocationMode {
 }
 
 fn select_location_source(
-    settings: &mut felrax_core::profile::Settings,
+    settings: &mut Settings,
     map_state: &MapStateHandle,
     gps_state: &GpsStateHandle,
     gps_fix: Option<&GpsLocation>,
@@ -1931,7 +1935,7 @@ fn serial_location_card(
     }
 
     let mut changed = false;
-    let ports = felrax_core::platform::gps::available_serial_ports();
+    let ports = available_serial_ports();
     let port_label = if port.is_empty() {
         "Select serial port".to_owned()
     } else {
@@ -2238,28 +2242,13 @@ fn location_option_card(
     response.clicked()
 }
 
-fn location_source_title(
-    mode: LocationMode,
-    platform: felrax_core::profile::NativeLocationPlatform,
-) -> &'static str {
+fn location_source_title(mode: LocationMode, platform: NativeLocationPlatform) -> &'static str {
     match mode {
         LocationMode::Auto => "Automatic",
-        LocationMode::Native
-            if platform == felrax_core::profile::NativeLocationPlatform::Windows =>
-        {
-            "Windows location"
-        }
-        LocationMode::Gnss if platform == felrax_core::profile::NativeLocationPlatform::Android => {
-            "Android GNSS"
-        }
-        LocationMode::Network
-            if platform == felrax_core::profile::NativeLocationPlatform::Android =>
-        {
-            "Android Network"
-        }
-        LocationMode::Gnss if platform == felrax_core::profile::NativeLocationPlatform::Linux => {
-            "Linux GPSD"
-        }
+        LocationMode::Native if platform == NativeLocationPlatform::Windows => "Windows location",
+        LocationMode::Gnss if platform == NativeLocationPlatform::Android => "Android GNSS",
+        LocationMode::Network if platform == NativeLocationPlatform::Android => "Android Network",
+        LocationMode::Gnss if platform == NativeLocationPlatform::Linux => "Linux GPSD",
         LocationMode::Serial => "Serial GPS",
         LocationMode::Radio => "Radio GNSS",
         LocationMode::Native | LocationMode::Gnss => "Native location",
@@ -2271,21 +2260,17 @@ fn location_source_title(
 
 fn location_source_description(
     mode: LocationMode,
-    platform: felrax_core::profile::NativeLocationPlatform,
+    platform: NativeLocationPlatform,
 ) -> &'static str {
     match mode {
         LocationMode::Auto => "Uses the best available signal",
-        LocationMode::Native
-            if platform == felrax_core::profile::NativeLocationPlatform::Windows =>
-        {
+        LocationMode::Native if platform == NativeLocationPlatform::Windows => {
             "Windows location services"
         }
-        LocationMode::Gnss if platform == felrax_core::profile::NativeLocationPlatform::Android => {
+        LocationMode::Gnss if platform == NativeLocationPlatform::Android => {
             "Prefers GNSS, with network fallback until a GNSS fix returns"
         }
-        LocationMode::Gnss if platform == felrax_core::profile::NativeLocationPlatform::Linux => {
-            "GPSD satellite feed"
-        }
+        LocationMode::Gnss if platform == NativeLocationPlatform::Linux => "GPSD satellite feed",
         LocationMode::Serial => "Direct NMEA receiver",
         LocationMode::Radio => "NMEA over UDP",
         LocationMode::Native | LocationMode::Gnss => "System location services",
@@ -2331,7 +2316,7 @@ fn reporting_rate_description(rate: ReportingRate) -> &'static str {
     }
 }
 
-fn reporting_rate_badge(rate: ReportingRate, settings: &felrax_core::profile::Settings) -> String {
+fn reporting_rate_badge(rate: ReportingRate, settings: &Settings) -> String {
     match rate {
         ReportingRate::Realtime => "1s".to_owned(),
         ReportingRate::VeryFast => "30s".to_owned(),

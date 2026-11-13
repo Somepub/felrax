@@ -1,5 +1,8 @@
 //! Group send handling for reusable UI widgets.
 
+use felrax_core::tak::is_tak_broadcast_chatroom;
+use felrax_core::text::ellipsize;
+
 use crate::ui::{
     components::{
         ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentDisplay,
@@ -95,7 +98,7 @@ impl GroupSendWidget {
                     .filter(|group| {
                         group.outbound
                             && group.active_outbound
-                            && !felrax_core::tak::is_tak_broadcast_chatroom(&group.name)
+                            && !is_tak_broadcast_chatroom(&group.name)
                     })
                     .map(|group| {
                         (
@@ -513,8 +516,7 @@ fn destination_row(
         rect.left_top() + vec2(40.0, 0.0),
         rect.right_bottom() - vec2(12.0, 0.0),
     );
-    let display_name =
-        felrax_core::text::ellipsize(name, ((name_rect.width() / 7.5).floor() as usize).max(2));
+    let display_name = ellipsize(name, ((name_rect.width() / 7.5).floor() as usize).max(2));
     ui.painter().with_clip_rect(name_rect).text(
         rect.left_center() + vec2(40.0, 0.0),
         Align2::LEFT_CENTER,

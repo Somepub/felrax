@@ -6,8 +6,8 @@
   "packageManager": "yarn@1.22.22",
   "scripts": {
     "dev": "node scripts/prepare-wasm-dev.mjs && vite",
-    "build": "vite build && vite build --config vite.config.element.js && node scripts/copy-wasm.mjs",
-    "build:hosted": "vite build && vite build --config vite.config.element.js && node scripts/copy-wasm.mjs",
+    "build": "vite build && node scripts/copy-wasm.mjs",
+    "build:hosted": "vite build --mode hosted && vite build --config vite.config.element.js && node scripts/copy-wasm.mjs --hosted",
     "preview": "vite preview",
     "build:element": "vite build --config vite.config.element.js"
   },

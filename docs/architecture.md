@@ -42,6 +42,17 @@ Plugin sessions communicate through capability-checked commands and events.
 Local IPC client/host implementations are platform adapters for that interface;
 they do not replace the group protocol sent over a server transport.
 
+Standalone browser mode has no registered Felrax plugins. The WASM network
+runtime connects its transport queue directly to the platform `NetworkBus`,
+while JavaScript fetch calls use the REST API on the configured Felrax server.
+The embedded hosted mode is separate: it uses the host's plugin command/event
+interface to communicate with the native companion.
+
+The standalone web app defaults to `https://public.felrax.app`. A `serverUrl`
+query parameter, `FELRAX_CONFIG.serverUrl`, or the `felrax.serverUrl` local
+storage value can select another server. The server must allow the page's exact
+origin through CORS for the browser transport to connect.
+
 ## Navigation in the source
 
 - [Runtime types and handles](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/runtime/mod.rs)

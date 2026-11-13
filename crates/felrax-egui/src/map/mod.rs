@@ -2,6 +2,8 @@
 
 mod tiles;
 
+#[cfg(target_arch = "wasm32")]
+pub(crate) use tiles::validate_browser_tile_archive;
 pub use tiles::{
     BaseTile, LocalTileFormat, LocalTileSource, switch_base_layer, switch_local_base_layer,
 };

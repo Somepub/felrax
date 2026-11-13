@@ -1,9 +1,15 @@
 //! Application initialization for the Felrax UI.
 
+use felrax_core::platform::try_get_platform_context;
+
+use felrax_core::map::MaintenanceInput;
+
 use super::{
     app::{AddMapFlow, FelraxUi},
     tiles::{decode_base_tile, encode_base_tile},
 };
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::panels::PowerProfilerPanel;
 use crate::ui_runtime::UiRuntime;
 use crate::{
     map::{BaseTile, LocalTileSource, switch_base_layer, switch_local_base_layer},
@@ -13,7 +19,7 @@ use crate::{
         panels::{
             ACTIVE_LOCAL_TILE_ID, AboutPanel, CodexPanel, FeatureToolsPanel, GroupsPanel,
             LOCAL_TILES_ID, MapObjectsPanel, NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel,
-            PowerProfilerPanel, SettingsPanel, TrackHistoryPanel,
+            SettingsPanel, TrackHistoryPanel,
         },
         state::{UiSessionState, UiState, UiStateHandle},
         toast::{Toast, Toasts},
@@ -229,7 +235,7 @@ impl FelraxUi {
         }
 
         for plugin_id in storage.disabled_plugin_ids() {
-            if let Some(context) = felrax_core::platform::try_get_platform_context() {
+            if let Some(context) = try_get_platform_context() {
                 context.plugins.set_plugin_enabled(&plugin_id, false);
             }
         }
@@ -314,6 +320,7 @@ impl FelraxUi {
             platform.profile_store.clone(),
             platform.protocol_worker.clone(),
         );
+        #[cfg(not(target_arch = "wasm32"))]
         let power_profiler = PowerProfilerPanel::new(
             menu_state.clone(),
             runtime.clone(),
@@ -343,7 +350,7 @@ impl FelraxUi {
         );
 
         let last_map_dpi = 0.0;
-        dispatcher.dispatch_maintenance(felrax_core::map::MaintenanceInput::RefreshDisplayScale);
+        dispatcher.dispatch_maintenance(MaintenanceInput::RefreshDisplayScale);
 
         log::info!("UI initialized");
 
@@ -383,6 +390,7 @@ impl FelraxUi {
             object_info,
             map_objects,
             network_monitor,
+            #[cfg(not(target_arch = "wasm32"))]
             power_profiler,
             routes,
             about,

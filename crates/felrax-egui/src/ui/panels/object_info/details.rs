@@ -1,5 +1,11 @@
 //! Detail rows and metadata shown for the selected map object.
 
+use felrax_core::coordinates::format_coordinates;
+use felrax_core::text::ellipsize;
+
+use felrax_core::map::VehicleModelIdentity;
+use felrax_core::profile::CoordinateFormat;
+
 use super::*;
 
 pub(super) fn detail_row(
@@ -136,10 +142,7 @@ pub(super) fn group_chips(
                 eframe::egui::StrokeKind::Inside,
             );
             let text_rect = rect.shrink2(vec2(8.0, 0.0));
-            let display = felrax_core::text::ellipsize(
-                &name,
-                ((text_rect.width() / 6.5).floor() as usize).max(2),
-            );
+            let display = ellipsize(&name, ((text_rect.width() / 6.5).floor() as usize).max(2));
             ui.painter().with_clip_rect(text_rect).text(
                 text_rect.left_center(),
                 Align2::LEFT_CENTER,
@@ -210,7 +213,7 @@ pub(super) fn coordinate_actions(
     lat: f64,
     lon: f64,
     uid: &str,
-    format: felrax_core::profile::CoordinateFormat,
+    format: CoordinateFormat,
 ) {
     let available_width = ui.available_width();
     let copy_id = Id::unique(("copy_coordinates", uid));
@@ -226,10 +229,7 @@ pub(super) fn coordinate_actions(
         ButtonContent::IconLeading(if copied { UiIcon::Check } else { UiIcon::Copy }),
         true,
     ) {
-        ui.ctx()
-            .copy_text(felrax_core::coordinates::format_coordinates(
-                format, lat, lon,
-            ));
+        ui.ctx().copy_text(format_coordinates(format, lat, lon));
         mark_copied(ui, copy_id);
     }
 }
@@ -292,7 +292,7 @@ pub(super) fn object_type(payload: &MapObjectPayload) -> &'static str {
             if pli
                 .symbol_icon
                 .as_deref()
-                .is_some_and(felrax_core::map::VehicleModelIdentity::is_icon_identifier) =>
+                .is_some_and(VehicleModelIdentity::is_icon_identifier) =>
         {
             "Vehicle"
         }

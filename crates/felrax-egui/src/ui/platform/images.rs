@@ -1,15 +1,26 @@
 //! Images handling for platform-specific UI adapters.
 
-use eframe::egui::{ColorImage, Id, TextureHandle, TextureOptions, Ui};
+use felrax_core::map::cache_image_feature_rgba;
+#[cfg(target_os = "android")]
+use felrax_core::platform::invite_io::{open_image_file, poll_image_file_selection};
+
+#[cfg(not(target_arch = "wasm32"))]
+use eframe::egui::Id;
+use eframe::egui::{ColorImage, TextureHandle, TextureOptions, Ui};
 use felrax_core::{
     felrax_message::ImageFeature,
     map::{MAX_IMAGE_FEATURE_BYTES, MAX_IMAGE_FEATURE_DIMENSION},
 };
 use image::{ImageEncoder, ImageReader, Limits};
+#[cfg(target_arch = "wasm32")]
+use std::future::Future;
+#[cfg(not(target_arch = "wasm32"))]
 use std::hash::{Hash, Hasher};
+use std::io::Cursor;
+#[cfg(not(target_arch = "wasm32"))]
+use std::path::Path;
 #[cfg(target_os = "android")]
 use std::path::PathBuf;
-use std::{io::Cursor, path::Path};
 
 #[derive(Clone)]
 pub enum FeatureImagePreview {
@@ -19,6 +30,7 @@ pub enum FeatureImagePreview {
 }
 
 #[derive(Clone)]
+#[cfg(not(target_arch = "wasm32"))]
 struct FeatureImageTextureCache {
     receiver: Option<crossbeam_channel::Receiver<Result<ColorImage, String>>>,
     texture: Option<TextureHandle>,
@@ -32,10 +44,11 @@ const MAX_IMAGE_IMPORT_DIMENSION: u32 = 8192;
 const MAX_IMAGE_IMPORT_PIXELS: u64 = 12_000_000;
 const IMAGE_MAX_EDGE: u32 = 1024;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn choose_image() -> Result<Option<ImageFeature>, String> {
     #[cfg(target_os = "android")]
     {
-        felrax_core::platform::invite_io::open_image_file()?;
+        open_image_file()?;
         return Ok(None);
     }
 
@@ -46,16 +59,25 @@ pub fn choose_image() -> Result<Option<ImageFeature>, String> {
             .pick_file();
         return path.map_or(Ok(None), |path| import_path(&path).map(Some));
     }
+}
 
-    #[cfg(target_arch = "wasm32")]
-    {
-        Err("Image selection is unavailable in the web build.".to_owned())
-    }
+#[cfg(target_arch = "wasm32")]
+pub fn begin_browser_image_selection()
+-> Result<impl Future<Output = Result<Option<ImageFeature>, String>> + 'static, String> {
+    let selected = super::browser_file::pick_file(
+        "image/avif,image/jpeg,image/png,image/webp,.avif,.jpg,.jpeg,.png,.webp",
+        MAX_IMAGE_IMPORT_BYTES,
+    )?;
+    Ok(async move {
+        selected.await?.map_or(Ok(None), |file| {
+            prepare_image(file.name, file.bytes).map(Some)
+        })
+    })
 }
 
 #[cfg(target_os = "android")]
 pub fn poll_image_selection() -> Option<Result<Option<PathBuf>, String>> {
-    felrax_core::platform::invite_io::poll_image_file_selection().map(|result| {
+    poll_image_file_selection().map(|result| {
         result.and_then(|path| {
             if path == "cancelled" {
                 return Ok(None);
@@ -95,7 +117,7 @@ pub fn decode_feature_image(image: &ImageFeature) -> Result<ColorImage, String> 
     if decoded.width() != image.width || decoded.height() != image.height {
         return Err("Image dimensions do not match the encoded image.".to_owned());
     }
-    felrax_core::map::cache_image_feature_rgba(image, decoded.as_raw())
+    cache_image_feature_rgba(image, decoded.as_raw())
         .map_err(|_| "Could not prepare image for map display.".to_owned())?;
     Ok(ColorImage::from_rgba_unmultiplied(
         [image.width as usize, image.height as usize],
@@ -176,6 +198,7 @@ pub fn feature_image_preview(ui: &Ui, image: &ImageFeature) -> FeatureImagePrevi
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn import_path(path: &Path) -> Result<ImageFeature, String> {
     let result = (|| {
         let metadata = std::fs::metadata(path).map_err(|error| error.to_string())?;

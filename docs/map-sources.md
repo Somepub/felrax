@@ -33,4 +33,4 @@ LAN services can use HTTP, for example `http://192.168.1.10:8080/{z}/{x}/{y}.png
 
 Viewed raster tiles are cached within the configured cache limit. Saved copies can be used if a refresh fails. Standard OpenStreetMap tiles retain the seven-day minimum cache period. Server maps are refreshed according to their configured cache duration.
 
-A cache is not a downloaded region. Use **Map Tiles → Offline** for MBTiles, raster PMTiles, or an XYZ folder when you need dependable offline coverage.
+A cache is not a downloaded region. Use **Map Tiles → Offline** for MBTiles, PMTiles, or an XYZ folder when you need dependable offline coverage. Native builds support raster tiles and MVT vector tiles in MBTiles and PMTiles archives, including gzip-compressed vector data. OpenMapTiles layers use the street-map style; custom vector layers use fallback polygon, line, and point styling. Archives only provide their stored region and zoom levels. Browser archive support is limited to raster tiles.

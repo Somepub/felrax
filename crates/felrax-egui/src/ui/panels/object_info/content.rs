@@ -1,5 +1,12 @@
 //! Main content shown in the selected map object panel.
 
+use felrax_core::coordinates::format_coordinates;
+
+use felrax_core::felrax_message::Feature;
+use felrax_core::felrax_message::drawing::Kind;
+use felrax_core::map::VehicleModelIdentity;
+use felrax_core::profile::CoordinateFormat;
+
 use super::*;
 
 pub(super) fn show_object_info(
@@ -9,7 +16,7 @@ pub(super) fn show_object_info(
     group_names: &[(GroupId, String)],
     tak_delivery: &[String],
     theme: UiTheme,
-    coordinate_format: felrax_core::profile::CoordinateFormat,
+    coordinate_format: CoordinateFormat,
 ) {
     let (updated_age, repaint_after) = format_device_last_report(info.last_report_at());
     ui.ctx().request_repaint_after(repaint_after);
@@ -154,7 +161,7 @@ pub(super) fn show_object_info(
                 if let Some(model) = pli
                     .symbol_icon
                     .as_deref()
-                    .and_then(felrax_core::map::VehicleModelIdentity::from_icon_identifier)
+                    .and_then(VehicleModelIdentity::from_icon_identifier)
                 {
                     value_row(
                         ui,
@@ -170,11 +177,7 @@ pub(super) fn show_object_info(
                         ui,
                         theme,
                         "Coordinates",
-                        &felrax_core::coordinates::format_coordinates(
-                            coordinate_format,
-                            pos.lat,
-                            pos.lon,
-                        ),
+                        &format_coordinates(coordinate_format, pos.lat, pos.lon),
                         true,
                     );
                     value_row(
@@ -221,9 +224,9 @@ pub(super) fn show_object_info(
 
 pub(super) fn show_feature_card(
     ui: &mut Ui,
-    feature: &felrax_core::felrax_message::Feature,
+    feature: &Feature,
     theme: UiTheme,
-    coordinate_format: felrax_core::profile::CoordinateFormat,
+    coordinate_format: CoordinateFormat,
 ) {
     ComponentLayout::card(ui, theme, |ui| {
         ComponentLayout::section_header(
@@ -243,7 +246,7 @@ pub(super) fn show_feature_card(
                 ui,
                 theme,
                 "Coordinates",
-                &felrax_core::coordinates::format_coordinates(coordinate_format, pos.lat, pos.lon),
+                &format_coordinates(coordinate_format, pos.lat, pos.lon),
                 true,
             );
         } else {
@@ -274,16 +277,16 @@ pub(super) fn show_feature_card(
                 value_row(ui, theme, "Radius", &format!("{} m", circle.radius_m), true);
             }
             Some(Geom::Drawing(drawing)) => {
-                let kind = felrax_core::felrax_message::drawing::Kind::try_from(drawing.kind).ok();
+                let kind = Kind::try_from(drawing.kind).ok();
                 let label = match kind {
-                    Some(felrax_core::felrax_message::drawing::Kind::Ellipse) => "Ellipse",
-                    Some(felrax_core::felrax_message::drawing::Kind::Shape) => "Shape",
-                    Some(felrax_core::felrax_message::drawing::Kind::Freehand) => "Freehand",
-                    Some(felrax_core::felrax_message::drawing::Kind::Line) => "Line",
+                    Some(Kind::Ellipse) => "Ellipse",
+                    Some(Kind::Shape) => "Shape",
+                    Some(Kind::Freehand) => "Freehand",
+                    Some(Kind::Line) => "Line",
                     _ => "Drawing",
                 };
                 value_row(ui, theme, "Geometry", label, false);
-                if kind == Some(felrax_core::felrax_message::drawing::Kind::Ellipse) {
+                if kind == Some(Kind::Ellipse) {
                     value_row(ui, theme, "Width", &format!("{} m", drawing.width_m), true);
                     value_row(
                         ui,
@@ -305,9 +308,7 @@ pub(super) fn show_feature_card(
                 copy_row(ui, theme, "SIDC", &format_sidc(&symbol.sidc), true);
             }
             Some(Geom::PhosphorIcon(icon)) => {
-                if let Some(model) =
-                    felrax_core::map::VehicleModelIdentity::from_icon_identifier(&icon.name)
-                {
+                if let Some(model) = VehicleModelIdentity::from_icon_identifier(&icon.name) {
                     value_row(ui, theme, "Geometry", "Vehicle model", false);
                     value_row(ui, theme, "Class", model.category.display_name(), false);
                     value_row(ui, theme, "Model", &model.name, false);
@@ -348,11 +349,7 @@ pub(super) fn show_feature_card(
                         ui,
                         theme,
                         &format!("Point {}", index + 1),
-                        &felrax_core::coordinates::format_coordinates(
-                            coordinate_format,
-                            point.lat,
-                            point.lon,
-                        ),
+                        &format_coordinates(coordinate_format, point.lat, point.lon),
                         true,
                     );
                 }

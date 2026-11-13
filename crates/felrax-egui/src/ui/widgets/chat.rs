@@ -1,5 +1,9 @@
 //! Group chat panel for reusable UI widgets.
 
+use felrax_core::tak::{
+    is_tak_broadcast_chatroom, parse_tak_server_contact_chat_id, parse_tak_server_group_chat_id,
+};
+
 use crate::ui::components::tokens::*;
 use crate::ui::components::{
     ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, ComponentWindows,
@@ -62,8 +66,8 @@ impl Chat {
             };
 
             let uid = uid.clone();
-            let server_group = felrax_core::tak::parse_tak_server_group_chat_id(&uid);
-            let server_contact = felrax_core::tak::parse_tak_server_contact_chat_id(&uid);
+            let server_group = parse_tak_server_group_chat_id(&uid);
+            let server_contact = parse_tak_server_contact_chat_id(&uid);
             let is_group = server_group.is_some() || uid.starts_with("takgroup:");
             let target_uid = server_group
                 .map(|(_, room)| room)
@@ -279,7 +283,7 @@ impl Chat {
 }
 
 fn tak_chat_send_enabled(uid: &str, runtime: &UiRuntime) -> bool {
-    if let Some((server_id, room)) = felrax_core::tak::parse_tak_server_group_chat_id(uid) {
+    if let Some((server_id, room)) = parse_tak_server_group_chat_id(uid) {
         let server = {
             let profile = runtime.profile();
             let profile = profile.read();
@@ -293,7 +297,7 @@ fn tak_chat_send_enabled(uid: &str, runtime: &UiRuntime) -> bool {
         let Some(server) = server.filter(|server| server.enabled) else {
             return false;
         };
-        if felrax_core::tak::is_tak_broadcast_chatroom(room) {
+        if is_tak_broadcast_chatroom(room) {
             return server.tak_broadcast_chat_enabled;
         }
         return runtime
@@ -304,7 +308,7 @@ fn tak_chat_send_enabled(uid: &str, runtime: &UiRuntime) -> bool {
                 })
             });
     }
-    if let Some((server_id, _)) = felrax_core::tak::parse_tak_server_contact_chat_id(uid) {
+    if let Some((server_id, _)) = parse_tak_server_contact_chat_id(uid) {
         let profile = runtime.profile();
         let profile = profile.read();
         return profile

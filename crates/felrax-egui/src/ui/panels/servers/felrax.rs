@@ -10,108 +10,150 @@ use crate::ui::{
 };
 use eframe::egui::{Align, Frame, Id, Layout, Margin, RichText, Sense, Stroke, Ui, vec2};
 use felrax_core::{
+    network::bus::{ServerConnectionState, ServerReplayDiagnostics},
     platform::try_get_platform_context,
     profile::{FelraxServer, ProfileStoreHandle},
 };
 
 impl PluginsPanel {
     pub(crate) fn show_felrax_servers(&mut self, ui: &mut Ui, theme: UiTheme, toasts: &mut Toasts) {
-        let Some(context) = try_get_platform_context() else {
-            ui.label("Felrax servers require an initialized runtime.");
-            return;
-        };
-        let servers = context.profile.read().settings.felrax_servers.clone();
-        plugin_section_label(ui, theme, "Configured servers");
-        if servers.is_empty() {
-            empty_servers_card(ui, theme);
-        } else {
-            for server in servers {
-                if self.editing_felrax_server_id.as_deref() == Some(server.id.as_str()) {
-                    self.show_felrax_server_editor(ui, theme, &server, toasts);
-                } else {
-                    let diagnostics = context.network.server_replay_diagnostics(&server.id);
-                    let connection = server.enabled.then(|| {
-                        context
-                            .network
-                            .server_connection(&server.id)
-                            .unwrap_or(felrax_core::network::bus::ServerConnectionState::Connecting)
-                    });
-                    match server_card(ui, theme, &server, connection, diagnostics) {
-                        ServerAction::Toggle => {
-                            update_server(&context.profile_store, &server.id, |entry| {
-                                entry.enabled = !entry.enabled;
-                            });
-                        }
-                        ServerAction::Edit => self.begin_felrax_server_edit(&server),
-                        ServerAction::Remove => {
-                            let id = server.id.clone();
-                            context.profile_store.edit(|profile| {
-                                profile
-                                    .settings
-                                    .felrax_servers
-                                    .retain(|entry| entry.id != id);
-                            });
-                            toasts.add(Toast::success("Felrax server removed"));
-                        }
-                        ServerAction::None => {}
-                    }
-                }
-                ui.add_space(S10);
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = toasts;
+            let Some(context) = try_get_platform_context() else {
+                ui.label("Felrax servers require an initialized runtime.");
+                return;
+            };
+            let server = context
+                .profile
+                .read()
+                .settings
+                .felrax_servers
+                .iter()
+                .find(|server| server.is_public_server())
+                .cloned()
+                .unwrap_or_else(FelraxServer::public_default);
+            let connection = server.enabled.then(|| {
+                context
+                    .network
+                    .server_connection("felrax-wasm-server")
+                    .unwrap_or(ServerConnectionState::Connecting)
+            });
+            plugin_section_label(ui, theme, "Configured servers");
+            if matches!(
+                server_card(ui, theme, &server, connection, None),
+                ServerAction::Toggle
+            ) {
+                update_server(&context.profile_store, &server.id, |entry| {
+                    entry.enabled = !entry.enabled
+                });
             }
+            ui.add_space(S8);
+            ui.colored_label(theme.text_muted,
+                "The browser uses the public Felrax server over REST. Other server connections require the native app.");
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(500));
         }
 
-        ui.add_space(S8);
-        Frame::new()
-            .fill(theme.card)
-            .stroke(Stroke::new(SW, theme.border))
-            .corner_radius(R8)
-            .inner_margin(Margin::same(12))
-            .show(ui, |ui| {
-                let input_theme = input_theme(theme);
-                plugin_section_label(ui, theme, "Add Felrax server");
-                field_label(ui, theme, "Server name");
-                ComponentInputs::text_input(
-                    ui,
-                    input_theme,
-                    TextInputSpec::text("felrax_server_name", "Operations server"),
-                    &mut self.felrax_server_name,
-                );
-                ui.add_space(S10);
-                field_label(ui, theme, "Endpoint");
-                ComponentInputs::text_input(
-                    ui,
-                    input_theme,
-                    TextInputSpec::text(
-                        "felrax_server_endpoint",
-                        "https://relay.example.com:50051",
-                    ),
-                    &mut self.felrax_server_endpoint,
-                );
-                ui.add_space(S10);
-                let valid = !self.felrax_server_name.trim().is_empty()
-                    && valid_endpoint(&self.felrax_server_endpoint);
-                if full_width_button(
-                    ui,
-                    theme,
-                    "Add server",
-                    Id::unique("felrax_server_add"),
-                    ButtonVariant::Accent,
-                    ButtonContent::IconLeading(UiIcon::Plus),
-                    valid,
-                ) {
-                    context.profile_store.edit(|profile| {
-                        profile.settings.felrax_servers.push(FelraxServer {
-                            id: uuid::Uuid::new_v4().to_string(),
-                            name: self.felrax_server_name.trim().to_owned(),
-                            endpoint: self.felrax_server_endpoint.trim().to_owned(),
-                            enabled: true,
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(context) = try_get_platform_context() else {
+                ui.label("Felrax servers require an initialized runtime.");
+                return;
+            };
+            let servers = context.profile.read().settings.felrax_servers.clone();
+            plugin_section_label(ui, theme, "Configured servers");
+            if servers.is_empty() {
+                empty_servers_card(ui, theme);
+            } else {
+                for server in servers {
+                    if self.editing_felrax_server_id.as_deref() == Some(server.id.as_str()) {
+                        self.show_felrax_server_editor(ui, theme, &server, toasts);
+                    } else {
+                        let diagnostics = context.network.server_replay_diagnostics(&server.id);
+                        let connection = server.enabled.then(|| {
+                            context
+                                .network
+                                .server_connection(&server.id)
+                                .unwrap_or(ServerConnectionState::Connecting)
                         });
-                    });
-                    self.felrax_server_name.clear();
-                    self.felrax_server_endpoint.clear();
-                    toasts.add(Toast::success("Felrax server added"));
+                        match server_card(ui, theme, &server, connection, diagnostics) {
+                            ServerAction::Toggle => {
+                                update_server(&context.profile_store, &server.id, |entry| {
+                                    entry.enabled = !entry.enabled;
+                                });
+                            }
+                            ServerAction::Edit => self.begin_felrax_server_edit(&server),
+                            ServerAction::Remove => {
+                                let id = server.id.clone();
+                                context.profile_store.edit(|profile| {
+                                    profile
+                                        .settings
+                                        .felrax_servers
+                                        .retain(|entry| entry.id != id);
+                                });
+                                toasts.add(Toast::success("Felrax server removed"));
+                            }
+                            ServerAction::None => {}
+                        }
+                    }
+                    ui.add_space(S10);
                 }
-            });
+            }
+
+            ui.add_space(S8);
+            Frame::new()
+                .fill(theme.card)
+                .stroke(Stroke::new(SW, theme.border))
+                .corner_radius(R8)
+                .inner_margin(Margin::same(12))
+                .show(ui, |ui| {
+                    let input_theme = input_theme(theme);
+                    plugin_section_label(ui, theme, "Add Felrax server");
+                    field_label(ui, theme, "Server name");
+                    ComponentInputs::text_input(
+                        ui,
+                        input_theme,
+                        TextInputSpec::text("felrax_server_name", "Operations server"),
+                        &mut self.felrax_server_name,
+                    );
+                    ui.add_space(S10);
+                    field_label(ui, theme, "Endpoint");
+                    ComponentInputs::text_input(
+                        ui,
+                        input_theme,
+                        TextInputSpec::text(
+                            "felrax_server_endpoint",
+                            "https://relay.example.com:50051",
+                        ),
+                        &mut self.felrax_server_endpoint,
+                    );
+                    ui.add_space(S10);
+                    let valid = !self.felrax_server_name.trim().is_empty()
+                        && valid_endpoint(&self.felrax_server_endpoint);
+                    if full_width_button(
+                        ui,
+                        theme,
+                        "Add server",
+                        Id::unique("felrax_server_add"),
+                        ButtonVariant::Accent,
+                        ButtonContent::IconLeading(UiIcon::Plus),
+                        valid,
+                    ) {
+                        context.profile_store.edit(|profile| {
+                            profile.settings.felrax_servers.push(FelraxServer {
+                                id: uuid::Uuid::new_v4().to_string(),
+                                name: self.felrax_server_name.trim().to_owned(),
+                                endpoint: self.felrax_server_endpoint.trim().to_owned(),
+                                enabled: true,
+                            });
+                        });
+                        self.felrax_server_name.clear();
+                        self.felrax_server_endpoint.clear();
+                        toasts.add(Toast::success("Felrax server added"));
+                    }
+                });
+        }
     }
 
     fn begin_felrax_server_edit(&mut self, server: &FelraxServer) {
@@ -208,24 +250,16 @@ fn server_card(
     ui: &mut Ui,
     theme: UiTheme,
     server: &FelraxServer,
-    connection: Option<felrax_core::network::bus::ServerConnectionState>,
-    diagnostics: Option<felrax_core::network::bus::ServerReplayDiagnostics>,
+    connection: Option<ServerConnectionState>,
+    diagnostics: Option<ServerReplayDiagnostics>,
 ) -> ServerAction {
     let mut action = ServerAction::None;
     let (connection_label, connection_color) = match connection {
         None => ("Disabled", theme.text_muted),
-        Some(felrax_core::network::bus::ServerConnectionState::Connecting) => {
-            ("Connecting…", theme.primary)
-        }
-        Some(felrax_core::network::bus::ServerConnectionState::Connected) => {
-            ("Connected", theme.accent_green)
-        }
-        Some(felrax_core::network::bus::ServerConnectionState::Reconnecting) => {
-            ("Disconnected · retrying", theme.danger)
-        }
-        Some(felrax_core::network::bus::ServerConnectionState::Disconnected) => {
-            ("Disconnected", theme.danger)
-        }
+        Some(ServerConnectionState::Connecting) => ("Connecting…", theme.primary),
+        Some(ServerConnectionState::Connected) => ("Connected", theme.accent_green),
+        Some(ServerConnectionState::Reconnecting) => ("Disconnected · retrying", theme.danger),
+        Some(ServerConnectionState::Disconnected) => ("Disconnected", theme.danger),
     };
     let stroke = Stroke::new(
         SW,
@@ -280,33 +314,36 @@ fn server_card(
                     }
                 });
             });
-            ui.add_space(S8);
-            ui.horizontal(|ui| {
-                if ComponentButtons::action_button(
-                    ui,
-                    theme,
-                    "Edit",
-                    Id::unique(("felrax_server_edit", &server.id)),
-                    ButtonVariant::Secondary,
-                    ButtonContent::IconLeading(UiIcon::Pencil),
-                    ButtonSize::Compact,
-                    true,
-                ) {
-                    action = ServerAction::Edit;
-                }
-                if ComponentButtons::action_button(
-                    ui,
-                    theme,
-                    "Remove",
-                    Id::unique(("felrax_server_remove", &server.id)),
-                    ButtonVariant::Danger,
-                    ButtonContent::IconLeading(UiIcon::Trash),
-                    ButtonSize::Compact,
-                    true,
-                ) {
-                    action = ServerAction::Remove;
-                }
-            });
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                ui.add_space(S8);
+                ui.horizontal(|ui| {
+                    if ComponentButtons::action_button(
+                        ui,
+                        theme,
+                        "Edit",
+                        Id::unique(("felrax_server_edit", &server.id)),
+                        ButtonVariant::Secondary,
+                        ButtonContent::IconLeading(UiIcon::Pencil),
+                        ButtonSize::Compact,
+                        true,
+                    ) {
+                        action = ServerAction::Edit;
+                    }
+                    if ComponentButtons::action_button(
+                        ui,
+                        theme,
+                        "Remove",
+                        Id::unique(("felrax_server_remove", &server.id)),
+                        ButtonVariant::Danger,
+                        ButtonContent::IconLeading(UiIcon::Trash),
+                        ButtonSize::Compact,
+                        true,
+                    ) {
+                        action = ServerAction::Remove;
+                    }
+                });
+            }
             if let Some(diagnostics) = diagnostics {
                 ui.add_space(S6);
                 ui.label(
