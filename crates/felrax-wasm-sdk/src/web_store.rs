@@ -1,5 +1,8 @@
 //! Browser-backed settings storage for the WebAssembly SDK.
 
+#[cfg(target_arch = "wasm32")]
+use felrax_core::platform::web_store::install as install_web_store;
+
 use felrax_core::platform::web_store::WebRecordStoreBackend;
 use js_sys::{Promise, Uint8Array};
 use wasm_bindgen::prelude::*;
@@ -17,7 +20,7 @@ extern "C" {
 }
 
 pub fn install() {
-    felrax_core::platform::web_store::install(WebRecordStoreBackend::new(
+    install_web_store(WebRecordStoreBackend::new(
         load_record,
         save_record,
         encryption_available,

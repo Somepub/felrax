@@ -24,6 +24,7 @@
 # Integrations
 
 - [Server relay](server-relay.md)
+- [Browser support](browser.md)
 - [Plugin API](plugins.md)
 - [TAK interoperability](tak.md)
 - [Camera media](camera.md)

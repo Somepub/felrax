@@ -1,5 +1,7 @@
 //! Tiles handling for the Felrax UI.
 
+use felrax_core::profile::TileCacheLimit;
+
 use super::app::FelraxUi;
 use crate::map::{BaseTile, LocalTileSource, switch_base_layer, switch_local_base_layer};
 use crate::ui::panels::{ACTIVE_LOCAL_TILE_ID, TileSwitch};
@@ -108,6 +110,7 @@ impl FelraxUi {
             };
             match switch_local_base_layer(&mut self.map_state, &source, previous_layer_count) {
                 Ok(()) => {
+                    ctx.data_mut(|data| data.remove::<String>(Id::unique("tiles_local_error")));
                     self.active_local_tile = Some(source.id.clone());
                     ctx.data_mut(|data| {
                         data.insert_temp(Id::unique(ACTIVE_LOCAL_TILE_ID), Some(source.id.clone()));
@@ -117,7 +120,16 @@ impl FelraxUi {
                             Some(MapTilePreference::Local(source.id));
                     });
                 }
-                Err(error) => log::error!("Failed to switch local base layer: {error}"),
+                Err(error) => {
+                    log::error!("Failed to switch local base layer: {error}");
+                    ctx.data_mut(|data| {
+                        data.insert_temp(Id::unique("tiles_local_error"), error.to_string());
+                        data.insert_temp(
+                            Id::unique(ACTIVE_LOCAL_TILE_ID),
+                            self.active_local_tile.clone(),
+                        );
+                    });
+                }
             }
         }
         if self.active_local_tile.is_none() {
@@ -145,7 +157,7 @@ impl FelraxUi {
         }
     }
 
-    pub(crate) fn apply_tile_cache_limit(&mut self, limit: felrax_core::profile::TileCacheLimit) {
+    pub(crate) fn apply_tile_cache_limit(&mut self, limit: TileCacheLimit) {
         if self.active_local_tile.is_some() {
             return;
         }

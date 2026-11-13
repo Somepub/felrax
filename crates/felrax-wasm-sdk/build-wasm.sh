@@ -24,8 +24,12 @@ while [[ $# -gt 0 ]]; do
         --no-bundle)
             bundle_js=0
             ;;
+        --standalone)
+            out_dir_name="pkg-browser"
+            bundle_js=0
+            ;;
         *)
-            echo "usage: $(basename "$0") [--fast] [--opt] [--no-bundle]" >&2
+            echo "usage: $(basename "$0") [--fast] [--opt] [--no-bundle] [--standalone]" >&2
             exit 2
             ;;
     esac

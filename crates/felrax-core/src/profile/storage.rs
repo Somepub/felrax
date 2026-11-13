@@ -149,52 +149,21 @@ impl ProfileStore {
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub async fn load_wasm(key: impl Into<String>, storage: WasmProfileStorage) -> Self {
+    pub async fn load_wasm(
+        key: impl Into<String>,
+        storage: WasmProfileStorage,
+    ) -> Result<Self, String> {
         let key = key.into();
-
-        let mut writable = true;
         let stored = if storage == WasmProfileStorage::Memory {
             None
         } else {
-            match platform::web_store::load_checked(&key).await {
-                Ok(Some(bytes)) => match serde_json::from_slice::<LocalProfile>(&bytes) {
-                    Ok(profile) => {
-                        log::info!("loaded profile from IndexedDB ({} bytes)", bytes.len());
-                        Some(profile)
-                    }
-                    Err(error) => {
-                        log::error!("stored profile is invalid; refusing to use it: {error}");
-                        writable = false;
-                        None
-                    }
-                },
-                Ok(None) => None,
-                Err(error) => {
-                    log::error!(
-                        "unable to inspect stored profile; persistence is disabled: {error}"
-                    );
-                    writable = false;
-                    None
-                }
-            }
-        };
-
-        let stored = if stored.is_some() {
-            stored
-        } else {
-            match read_wasm_profile(&key, storage) {
-                Ok(profile) => {
-                    if profile.is_some() {
-                        log::info!("migrating profile out of web storage into IndexedDB");
-                    }
-                    profile
-                }
-                Err(error) => {
-                    log::error!("stored browser profile is invalid; preserving it: {error}");
-                    writable = false;
-                    None
-                }
-            }
+            platform::web_store::load_checked(&key)
+                .await?
+                .map(|bytes| {
+                    serde_json::from_slice::<LocalProfile>(&bytes)
+                        .map_err(|error| format!("stored browser profile is invalid: {error}"))
+                })
+                .transpose()?
         };
 
         let mut profile = stored.unwrap_or_else(|| {
@@ -209,12 +178,20 @@ impl ProfileStore {
         if profile.identity.normalize_uid() {
             log::warn!("Repaired profile UID to match its signing public key");
         }
+        log::debug!(
+            "Loaded browser profile callsign={:?} uid={}",
+            profile.identity.callsign,
+            profile.identity.uid.chars().take(8).collect::<String>(),
+        );
         let sequence = reserve_sequence_block(&mut profile);
 
         let backend = if storage == WasmProfileStorage::Memory {
             ProfileStoreBackend::Memory
         } else {
-            ProfileStoreBackend::Web { key, writable }
+            ProfileStoreBackend::Web {
+                key,
+                writable: true,
+            }
         };
         let store = Self {
             backend,
@@ -225,11 +202,13 @@ impl ProfileStore {
             hosted_ready: AtomicBool::new(false),
         };
 
-        if writable {
-            store.save();
+        if let ProfileStoreBackend::Web { key, .. } = &store.backend {
+            let payload = serde_json::to_vec(&*store.profile.read())
+                .map_err(|error| format!("unable to encode browser profile: {error}"))?;
+            platform::web_store::save_checked(key, payload).await?;
         }
 
-        store
+        Ok(store)
     }
 
     pub fn profile(&self) -> ProfileHandle {
@@ -523,40 +502,8 @@ pub fn load_profile_store(dir: impl AsRef<Path>) -> ProfileStoreHandle {
 pub async fn load_profile_store_wasm(
     key: impl Into<String>,
     storage: WasmProfileStorage,
-) -> ProfileStoreHandle {
-    Arc::new(ProfileStore::load_wasm(key, storage).await)
-}
-
-#[cfg(target_arch = "wasm32")]
-fn read_wasm_profile(
-    key: &str,
-    storage: WasmProfileStorage,
-) -> Result<Option<LocalProfile>, String> {
-    if storage == WasmProfileStorage::Memory {
-        return Ok(None);
-    }
-    let Some(storage) = wasm_storage(storage) else {
-        return Ok(None);
-    };
-    let json = storage
-        .get_item(key)
-        .map_err(|error| format!("unable to read browser storage: {error:?}"))?;
-    json.map(|json| {
-        serde_json::from_str::<LocalProfile>(&json)
-            .map_err(|error| format!("invalid profile JSON: {error}"))
-    })
-    .transpose()
-}
-
-#[cfg(target_arch = "wasm32")]
-fn wasm_storage(kind: WasmProfileStorage) -> Option<web_sys::Storage> {
-    let window = web_sys::window()?;
-
-    match kind {
-        WasmProfileStorage::Memory => None,
-        WasmProfileStorage::LocalStorage => window.local_storage().ok().flatten(),
-        WasmProfileStorage::SessionStorage => window.session_storage().ok().flatten(),
-    }
+) -> Result<ProfileStoreHandle, String> {
+    Ok(Arc::new(ProfileStore::load_wasm(key, storage).await?))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

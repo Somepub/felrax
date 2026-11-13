@@ -1,5 +1,10 @@
 //! Map selection overlay rendering.
 
+use felrax_core::text::ellipsize;
+
+use felrax_core::map::PliSymbolAppearance;
+use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
+
 use crate::ui::app::FelraxUi;
 use crate::ui::components::{UiTheme, tokens::*};
 use eframe::egui::{FontId, Rect, Shape, Stroke, Ui, pos2, vec2};
@@ -90,7 +95,7 @@ impl FelraxUi {
                     if let Some(pos) = &pli.pos
                         && let Some(center) = lat_lon_to_screen(pos.lat, pos.lon)
                     {
-                        let style = felrax_core::map::PliSymbolAppearance::from_wire(
+                        let style = PliSymbolAppearance::from_wire(
                             pli.symbol_style,
                             pli.symbol_sidc.clone(),
                             pli.symbol_icon.clone(),
@@ -307,10 +312,7 @@ impl FelraxUi {
                         if let Some((lat, lon)) = info.position()
                             && let Some(center) = lat_lon_to_screen(lat, lon)
                         {
-                            let display = felrax_core::text::ellipsize(
-                                &text.value,
-                                felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
-                            );
+                            let display = ellipsize(&text.value, MAP_TEXT_DISPLAY_MAX_CHARS);
                             let galley = ui.painter().layout_no_wrap(
                                 display,
                                 FontId::proportional(

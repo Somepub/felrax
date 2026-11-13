@@ -47,10 +47,10 @@ pub(super) async fn worker_permit() -> Result<OwnedSemaphorePermit, TileProcessi
         .map_err(|_| TileProcessingError::Internal)
 }
 
-pub(super) struct MapTileProcessor(ThreadVtProcessor);
+pub(super) struct MapTileProcessor(Arc<ThreadVtProcessor>);
 impl MapTileProcessor {
     pub(super) fn new(schema: galileo::TileSchema) -> Self {
-        Self(ThreadVtProcessor::new(schema))
+        Self(Arc::new(ThreadVtProcessor::new(schema)))
     }
 }
 
@@ -75,8 +75,16 @@ impl VectorTileProcessor for MapTileProcessor {
         id: VtStyleId,
     ) -> Result<RenderBundle, TileProcessingError> {
         let _work = TileWork::new();
-        let _permit = worker_permit().await?;
-        self.0.process_tile(tile, index, id).await
+        let permit = worker_permit().await?;
+        let processor = self.0.clone();
+        // Keep the CPU permit until the blocking processor finishes, even if its
+        // viewport request is cancelled while that work is already running.
+        tokio::spawn(async move {
+            let _permit = permit;
+            processor.process_tile(tile, index, id).await
+        })
+        .await
+        .map_err(|_| TileProcessingError::Internal)?
     }
 }
 

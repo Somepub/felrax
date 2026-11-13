@@ -32,6 +32,7 @@ const CONTROL_INBOUND_CAPACITY: usize = 512;
 const TRANSPORT_CAPACITY: usize = 4_096;
 const OUTBOX_CAPACITY: usize = 4_096;
 const INBOUND_DEDUP_CAPACITY: usize = 65_536;
+#[cfg(not(target_arch = "wasm32"))]
 const HISTORY_QUEUE_WAIT: std::time::Duration = std::time::Duration::from_millis(100);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -278,6 +279,28 @@ impl NetworkBus {
         .unwrap_or_default()
     }
 
+    fn enqueue_history(
+        sender: &Sender<InboundEnvelope>,
+        inbound: InboundEnvelope,
+    ) -> Result<(), &'static str> {
+        #[cfg(target_arch = "wasm32")]
+        {
+            sender.try_send(inbound).map_err(|error| match error {
+                TrySendError::Full(_) => "full",
+                TrySendError::Disconnected(_) => "disconnected",
+            })
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            sender
+                .send_timeout(inbound, HISTORY_QUEUE_WAIT)
+                .map_err(|error| match error {
+                    crossbeam_channel::SendTimeoutError::Timeout(_) => "timeout",
+                    crossbeam_channel::SendTimeoutError::Disconnected(_) => "disconnected",
+                })
+        }
+    }
+
     fn queue_control_inbound(&self, env: Envelope, source: NetworkIngressSource) -> bool {
         let message_id = short_binary_id(&env.transport_uid);
         let transport_uid = env.transport_uid.clone();
@@ -291,13 +314,7 @@ impl NetworkBus {
                 | NetworkIngressSource::Snapshot
                 | NetworkIngressSource::Archive
         ) {
-            self.inner
-                .tx_control_inbound
-                .send_timeout(inbound, HISTORY_QUEUE_WAIT)
-                .map_err(|error| match error {
-                    crossbeam_channel::SendTimeoutError::Timeout(_) => "timeout",
-                    crossbeam_channel::SendTimeoutError::Disconnected(_) => "disconnected",
-                })
+            Self::enqueue_history(&self.inner.tx_control_inbound, inbound)
         } else {
             self.inner
                 .tx_control_inbound
@@ -443,11 +460,7 @@ impl NetworkBus {
                 envelope: env.clone(),
                 source: source.clone(),
             };
-            match self
-                .inner
-                .tx_inbound
-                .send_timeout(inbound, HISTORY_QUEUE_WAIT)
-            {
+            match Self::enqueue_history(&self.inner.tx_inbound, inbound) {
                 Ok(()) => {
                     self.wake();
                     return self.encode_ack(&env.transport_uid, true);
@@ -460,10 +473,7 @@ impl NetworkBus {
                     log::warn!(
                         "Failed to queue route history message={} reason={}",
                         short_binary_id(&env.transport_uid),
-                        match error {
-                            crossbeam_channel::SendTimeoutError::Timeout(_) => "timeout",
-                            crossbeam_channel::SendTimeoutError::Disconnected(_) => "disconnected",
-                        }
+                        error
                     );
                     return self.encode_ack(&env.transport_uid, false);
                 }
@@ -479,11 +489,7 @@ impl NetworkBus {
                 envelope: env.clone(),
                 source,
             };
-            match self
-                .inner
-                .tx_inbound
-                .send_timeout(inbound, HISTORY_QUEUE_WAIT)
-            {
+            match Self::enqueue_history(&self.inner.tx_inbound, inbound) {
                 Ok(()) => {
                     self.wake();
                     return self.encode_ack(&env.transport_uid, true);
@@ -496,10 +502,7 @@ impl NetworkBus {
                     log::warn!(
                         "Failed to queue history message={} reason={}",
                         short_binary_id(&env.transport_uid),
-                        match error {
-                            crossbeam_channel::SendTimeoutError::Timeout(_) => "timeout",
-                            crossbeam_channel::SendTimeoutError::Disconnected(_) => "disconnected",
-                        }
+                        error
                     );
                     return self.encode_ack(&env.transport_uid, false);
                 }

@@ -3253,6 +3253,7 @@ dependencies = [
  "galileo-egui",
  "galileo-types",
  "geoconvert",
+ "getrandom 0.3.4",
  "getrandom 0.4.3",
  "hmac 0.12.1",
  "hmac 0.13.0",
@@ -3399,6 +3400,8 @@ dependencies = [
  "egui_extras",
  "egui_phosphor_icons",
  "felrax-core",
+ "flate2",
+ "futures",
  "galileo",
  "galileo-egui",
  "galileo-mvt",
@@ -3421,6 +3424,7 @@ dependencies = [
  "serde",
  "serde_json",
  "short-uuid",
+ "sqlite-wasm-rs",
  "subsecond",
  "sysinfo",
  "thiserror 2.0.21",
@@ -3429,6 +3433,8 @@ dependencies = [
  "tray-icon 0.26.1",
  "uuid",
  "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "web-sys",
  "web-time",
  "zeroize",
  "zip",
@@ -10326,7 +10332,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
 dependencies = [
  "cc",
+ "js-sys",
  "rsqlite-vfs",
+ "wasm-bindgen",
 ]
 
 [[package]]

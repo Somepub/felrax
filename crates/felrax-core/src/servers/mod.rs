@@ -1,9 +1,11 @@
 //! Configuration types for Felrax and TAK server connections.
 
-use crate::network;
 use crate::{
     map::LocalMapCheckpointStore,
-    network::{bus::NetworkBus, monitor::NetworkIngressSource},
+    network::{
+        bus::{NetworkBus, ServerConnectionState, ServerReplayDiagnostics},
+        monitor::NetworkIngressSource,
+    },
     profile::{FelraxServer, ProfileHandle},
 };
 use felrax_network_engine::{
@@ -147,10 +149,7 @@ async fn run_manager(
             if active.contains_key(&server.id) {
                 continue;
             }
-            network.update_server_connection(
-                server.id.clone(),
-                network::bus::ServerConnectionState::Connecting,
-            );
+            network.update_server_connection(server.id.clone(), ServerConnectionState::Connecting);
             match start_server(
                 server.clone(),
                 network.clone(),
@@ -167,7 +166,7 @@ async fn run_manager(
                 Err(error) => {
                     network.update_server_connection(
                         server.id.clone(),
-                        network::bus::ServerConnectionState::Disconnected,
+                        ServerConnectionState::Disconnected,
                     );
                     log::warn!(
                         "Felrax server client start failed id={} endpoint={} error={error:#}",
@@ -396,7 +395,7 @@ async fn start_server(
                 Ok(sync) => {
                     route_network.update_server_replay(
                         route_server_id.clone(),
-                        network::bus::ServerReplayDiagnostics {
+                        ServerReplayDiagnostics {
                             scanned: sync.scanned as u64,
                             total: sync.total,
                             server_total: sync.server_total,
@@ -541,7 +540,7 @@ impl RuntimeSink for ServerSink {
             self.network
                 .stage_server_checkpoint(self.id.clone(), cache.encode_to_vec());
         }
-        let diagnostics = network::bus::ServerReplayDiagnostics {
+        let diagnostics = ServerReplayDiagnostics {
             scanned: stats.scanned,
             total: stats.total,
             server_total: stats.server_total,
@@ -574,10 +573,8 @@ impl RuntimeSink for ServerSink {
     }
 
     fn stream_connected(&self, generation: u64) {
-        self.network.update_server_connection(
-            self.id.clone(),
-            network::bus::ServerConnectionState::Connected,
-        );
+        self.network
+            .update_server_connection(self.id.clone(), ServerConnectionState::Connected);
         log::info!(
             "Felrax server client connected id={} generation={generation}",
             self.id
@@ -585,10 +582,8 @@ impl RuntimeSink for ServerSink {
     }
 
     fn stream_disconnected(&self, generation: u64) {
-        self.network.update_server_connection(
-            self.id.clone(),
-            network::bus::ServerConnectionState::Reconnecting,
-        );
+        self.network
+            .update_server_connection(self.id.clone(), ServerConnectionState::Reconnecting);
         log::warn!(
             "Felrax server client disconnected id={} generation={generation}",
             self.id

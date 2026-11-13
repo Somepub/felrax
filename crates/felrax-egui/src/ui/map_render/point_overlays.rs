@@ -1,5 +1,10 @@
 //! Point and coordinate overlay rendering.
 
+use felrax_core::text::ellipsize;
+
+use felrax_core::felrax_message::Rgba;
+use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
+
 use crate::ui::{
     app::FelraxUi,
     components::{UiTheme, paint_contrast_outlined_galley},
@@ -121,10 +126,7 @@ impl FelraxUi {
             if !self.map_rect.contains(center) {
                 continue;
             }
-            let display = felrax_core::text::ellipsize(
-                overlay.value(),
-                felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
-            );
+            let display = ellipsize(overlay.value(), MAP_TEXT_DISPLAY_MAX_CHARS);
             let font = FontId::proportional(overlay.size().points());
             let galley =
                 ui.painter()
@@ -297,6 +299,6 @@ fn distance_to_rect(center: Pos2, rect: eframe::egui::Rect) -> f32 {
     center.distance(nearest)
 }
 
-fn rgba_color(rgba: &felrax_core::felrax_message::Rgba) -> Color32 {
+fn rgba_color(rgba: &Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(rgba.r as u8, rgba.g as u8, rgba.b as u8, rgba.a as u8)
 }

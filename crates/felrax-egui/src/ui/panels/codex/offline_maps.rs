@@ -8,7 +8,7 @@ impl CodexPanel {
             ui,
             theme,
             "Get a map file",
-            "Ask your team or map provider for an MBTiles or PMTiles file, or an XYZ map folder.",
+            "Use an MBTiles or PMTiles file containing raster or vector tiles, or an XYZ raster map folder. The file must cover your area. Custom vector datasets use basic feature styling.",
         );
         heading(ui, theme, "Add a local map");
         step(

@@ -39,6 +39,7 @@ fn merge_group_roster<'a>(
 }
 
 impl MapController {
+    // TODO:: refactor this
     pub(super) fn receive_discovery(
         &mut self,
         payload: &DiscoveryPayload,

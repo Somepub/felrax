@@ -1,5 +1,7 @@
 //! Application settings controls and sections.
 
+use felrax_core::profile::Settings;
+
 use crate::request_shutdown;
 use crate::ui::components::tokens::*;
 
@@ -31,8 +33,8 @@ use felrax_core::platform::gps::{
 };
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{
-    CoordinateFormat, LocationMode, LocationPowerMode, ManualIntervalUnit, NativeLocationPlatform,
-    PliSymbolStyle, ProfileStoreHandle, ReportingRate, TileCacheLimit,
+    CoordinateFormat, LocationMode, LocationPowerMode, ManualIntervalUnit, PliSymbolStyle,
+    ProfileStoreHandle, ReportingRate, TileCacheLimit,
 };
 use felrax_core::time::format_device_last_report;
 use std::sync::{Arc, OnceLock};
@@ -370,7 +372,7 @@ impl SettingsPanel {
         }
     }
 
-    fn apply_location_settings(&self, settings: &felrax_core::profile::Settings) {
+    fn apply_location_settings(&self, settings: &Settings) {
         let Some(gps) = &self.gps else {
             return;
         };

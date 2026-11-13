@@ -75,6 +75,12 @@ codegen-units = 1
 debug = 0
 strip = "symbols"
 
+[profile.dev.package.galileo]
+opt-level = 2
+
+[profile.dev.package.galileo-mvt]
+opt-level = 2
+
 [profile.android-dev]
 inherits = "dev"
 debug = 0

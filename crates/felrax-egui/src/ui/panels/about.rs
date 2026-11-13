@@ -5,6 +5,7 @@ use crate::ui::{
     state::UiStateHandle,
 };
 use eframe::egui::{RichText, Ui};
+use std::env::consts::{ARCH, OS};
 
 pub struct AboutPanel {
     menu_state: UiStateHandle,
@@ -28,8 +29,8 @@ impl AboutPanel {
                     ui.label(RichText::new("Felrax").size(24.0).strong().color(theme.text));
                     ui.add_space(8.0);
                     detail(ui, theme, "Version", env!("CARGO_PKG_VERSION"));
-                    detail(ui, theme, "Platform", std::env::consts::OS);
-                    detail(ui, theme, "Architecture", std::env::consts::ARCH);
+                    detail(ui, theme, "Platform", if cfg!(target_arch = "wasm32") { "Web" } else { OS });
+                    detail(ui, theme, "Architecture", ARCH);
                 });
                 ui.add_space(16.0);
 

@@ -1,16 +1,28 @@
 //! Module definitions for codex components.
 
+#[cfg(target_arch = "wasm32")]
+mod browser;
+#[cfg(not(target_arch = "wasm32"))]
 mod felrax_server;
 mod groups;
+#[cfg(not(target_arch = "wasm32"))]
 mod location;
 mod markers;
+#[cfg(not(target_arch = "wasm32"))]
 mod offline_maps;
+#[cfg(not(target_arch = "wasm32"))]
 mod overview;
+#[cfg(not(target_arch = "wasm32"))]
 mod plugins;
+#[cfg(not(target_arch = "wasm32"))]
 mod settings;
+#[cfg(not(target_arch = "wasm32"))]
 mod tak_server;
+#[cfg(not(target_arch = "wasm32"))]
 mod track_history;
+#[cfg(not(target_arch = "wasm32"))]
 mod troubleshooting;
+#[cfg(not(target_arch = "wasm32"))]
 mod video;
 
 use crate::ui::components::tokens::*;
@@ -32,30 +44,38 @@ use felrax_core::ui_profile;
 enum CodexTopic {
     Overview,
     FelraxServer,
+    #[cfg(not(target_arch = "wasm32"))]
     TakServer,
     Groups,
     Location,
     Markers,
     OfflineMaps,
+    #[cfg(not(target_arch = "wasm32"))]
     TrackHistory,
+    #[cfg(not(target_arch = "wasm32"))]
     Plugins,
     Settings,
+    #[cfg(not(target_arch = "wasm32"))]
     Video,
     Troubleshooting,
 }
 
 impl CodexTopic {
-    const ALL: [Self; 12] = [
+    const ALL: &'static [Self] = &[
         Self::Overview,
         Self::FelraxServer,
+        #[cfg(not(target_arch = "wasm32"))]
         Self::TakServer,
+        #[cfg(not(target_arch = "wasm32"))]
         Self::Plugins,
         Self::Groups,
         Self::Location,
         Self::Markers,
         Self::OfflineMaps,
+        #[cfg(not(target_arch = "wasm32"))]
         Self::TrackHistory,
         Self::Settings,
+        #[cfg(not(target_arch = "wasm32"))]
         Self::Video,
         Self::Troubleshooting,
     ];
@@ -64,14 +84,18 @@ impl CodexTopic {
         match self {
             Self::Overview => "Team setup",
             Self::FelraxServer => "Felrax server",
+            #[cfg(not(target_arch = "wasm32"))]
             Self::TakServer => "TAK server",
             Self::Groups => "Groups",
             Self::Location => "Location and PLI",
             Self::Markers => "Markers, drawings and images",
             Self::OfflineMaps => "Maps and tiles",
+            #[cfg(not(target_arch = "wasm32"))]
             Self::TrackHistory => "Track history",
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Plugins => "Plugins",
             Self::Settings => "Settings and diagnostics",
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Video => "Video stream",
             Self::Troubleshooting => "Troubleshooting",
         }
@@ -80,7 +104,14 @@ impl CodexTopic {
     fn summary(self) -> &'static str {
         match self {
             Self::Overview => "Connect to your team, share your location, and send map items.",
-            Self::FelraxServer => "Use the public server or one your team provides.",
+            Self::FelraxServer => {
+                if cfg!(target_arch = "wasm32") {
+                    "Check the browser connection to the public Felrax server."
+                } else {
+                    "Use the public server or one your team provides."
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
             Self::TakServer => "Import your certificate, connect, and select TAK channels.",
             Self::Groups => "Create a group and choose who receives updates.",
             Self::Location => "Choose a position source and set the update interval.",
@@ -88,9 +119,12 @@ impl CodexTopic {
                 "Add points, photos, or drawings to the map and choose who receives them."
             }
             Self::OfflineMaps => "Import ATAK maps, connect tile servers, or open offline maps.",
+            #[cfg(not(target_arch = "wasm32"))]
             Self::TrackHistory => "Review server history of reported positions.",
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Plugins => "Enable an add-on, check whether it is connected, or remove it.",
             Self::Settings => "Change profile, map, storage, and network options.",
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Video => "Start or watch a camera stream.",
             Self::Troubleshooting => {
                 "Fix blank maps, missing positions, connection issues, or clipboard problems."
@@ -101,14 +135,19 @@ impl CodexTopic {
     fn icon(self) -> UiIcon {
         match self {
             Self::Overview => UiIcon::Guide,
-            Self::FelraxServer | Self::TakServer => UiIcon::NetworkWeb,
+            Self::FelraxServer => UiIcon::NetworkWeb,
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::TakServer => UiIcon::NetworkWeb,
             Self::Groups => UiIcon::Users,
             Self::Location => UiIcon::Crosshair,
             Self::Markers => UiIcon::MapPin,
             Self::OfflineMaps => UiIcon::Local,
+            #[cfg(not(target_arch = "wasm32"))]
             Self::TrackHistory => UiIcon::Navigation,
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Plugins => UiIcon::Puzzle,
             Self::Settings => UiIcon::Settings,
+            #[cfg(not(target_arch = "wasm32"))]
             Self::Video => UiIcon::Camera,
             Self::Troubleshooting => UiIcon::Info,
         }
@@ -293,7 +332,7 @@ impl CodexPanel {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                for topic in CodexTopic::ALL {
+                for &topic in CodexTopic::ALL {
                     let (rect, _) =
                         ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::hover());
                     if ComponentButtons::button(
@@ -347,7 +386,7 @@ impl CodexPanel {
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.set_width(inner.width());
-                    for topic in CodexTopic::ALL {
+                    for &topic in CodexTopic::ALL {
                         let active = self.selected == topic;
                         let (rect, _) = ui.allocate_exact_size(
                             vec2(
@@ -397,14 +436,18 @@ impl CodexPanel {
         match topic {
             CodexTopic::Overview => self.show_overview(ui, theme),
             CodexTopic::FelraxServer => self.show_felrax_server(ui, theme),
+            #[cfg(not(target_arch = "wasm32"))]
             CodexTopic::TakServer => self.show_tak_server(ui, theme),
             CodexTopic::Groups => self.show_groups(ui, theme),
             CodexTopic::Location => self.show_location(ui, theme),
             CodexTopic::Markers => self.show_markers(ui, theme),
             CodexTopic::OfflineMaps => self.show_offline_maps(ui, theme),
+            #[cfg(not(target_arch = "wasm32"))]
             CodexTopic::TrackHistory => self.show_track_history(ui, theme),
+            #[cfg(not(target_arch = "wasm32"))]
             CodexTopic::Plugins => self.show_plugins(ui, theme),
             CodexTopic::Settings => self.show_settings(ui, theme),
+            #[cfg(not(target_arch = "wasm32"))]
             CodexTopic::Video => self.show_video(ui, theme),
             CodexTopic::Troubleshooting => self.show_troubleshooting(ui, theme),
         }
@@ -450,7 +493,11 @@ pub(crate) fn show_first_launch_prompt(
                         });
                     });
                     ui.add_space(S14);
-                    ui.add(Label::new(RichText::new("Learn how to connect servers, create groups, share your position, place map objects, use settings, stream video, and manage plugins.").size(FM).color(theme.text)).wrap());
+                    ui.add(Label::new(RichText::new(if cfg!(target_arch = "wasm32") {
+                        "Learn how to use the public server, create groups, share your position, place map objects, and manage browser settings."
+                    } else {
+                        "Learn how to connect servers, create groups, share your position, place map objects, use settings, stream video, and manage plugins."
+                    }).size(FM).color(theme.text)).wrap());
                     ui.add_space(S16);
                     let width = ui.available_width();
                     let gap = S8;
@@ -617,6 +664,7 @@ fn flow_diagram(ui: &mut Ui, theme: UiTheme, title: &str, nodes: &[&str]) {
     ui.add_space(S8);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn external_codex_link(ui: &mut Ui, theme: UiTheme, label: &str, url: &str) {
     ui.hyperlink_to(RichText::new(label).size(FS).color(theme.primary), url);
 }
@@ -655,7 +703,7 @@ fn codex_platform_label() -> &'static str {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        "Browser"
+        "Web"
     }
     #[cfg(all(
         not(target_os = "android"),

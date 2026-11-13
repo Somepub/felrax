@@ -1,5 +1,7 @@
 //! Group panel controls for group application panels.
 
+use felrax_core::text::ellipsize;
+
 use super::*;
 use felrax_core::group::GroupId;
 
@@ -69,8 +71,7 @@ pub(super) fn group_row(
         ui.scope_id().with(("group_name", group_id)),
         Sense::hover(),
     );
-    let display_name =
-        felrax_core::text::ellipsize(name, ((name_rect.width() / 7.5).floor() as usize).max(2));
+    let display_name = ellipsize(name, ((name_rect.width() / 7.5).floor() as usize).max(2));
     ui.painter().with_clip_rect(name_rect).text(
         pos2(name_rect.left(), name_rect.top() + 12.0),
         Align2::LEFT_CENTER,
@@ -301,7 +302,7 @@ pub(super) fn invitation_card(
         ui.scope_id().with(("invite_name", request_id)),
         Sense::hover(),
     );
-    let display_group_name = felrax_core::text::ellipsize(
+    let display_group_name = ellipsize(
         group_name,
         ((text_clip.width() / 7.5).floor() as usize).max(2),
     );

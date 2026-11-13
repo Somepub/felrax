@@ -10,6 +10,7 @@ mod network_monitor;
 mod notifications;
 mod object_info;
 mod plugins;
+#[cfg(not(target_arch = "wasm32"))]
 mod power_profiler;
 mod servers;
 mod settings;
@@ -35,6 +36,7 @@ pub use network_monitor::NetworkMonitorPanel;
 pub use notifications::NotificationsPanel;
 pub use object_info::ObjectInfoPanel;
 pub use plugins::PluginsPanel;
+#[cfg(not(target_arch = "wasm32"))]
 pub use power_profiler::PowerProfilerPanel;
 pub use settings::SettingsPanel;
 pub use tiles::TileSwitch;

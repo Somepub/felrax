@@ -1,4 +1,3 @@
-import { FelraxPlugin } from "./felrax-plugin.js";
 import { detectFelraxHost } from "./felrax-host.js";
 import { createFelraxRestTransport } from "./felrax-rest-transport.js";
 
@@ -27,6 +26,7 @@ export async function startFelraxRuntime(options = {}) {
   const host = options.host ?? detectFelraxHost();
   const manifest = options.manifest ?? DEFAULT_MANIFEST;
   if (host) {
+    const { FelraxPlugin } = await import("./felrax-plugin.js");
     const plugin = await FelraxPlugin.connect(manifest, host);
     const wasm = options.wasm;
     if (wasm && options.startMap !== false) {
@@ -96,6 +96,10 @@ export async function startFelraxRuntime(options = {}) {
     return runtimeHandle("hosted", host.kind ?? "native", true, plugin);
   }
 
+  return startFelraxStandaloneRuntime(options);
+}
+
+export async function startFelraxStandaloneRuntime(options = {}) {
   if (!options.wasm) {
     throw new Error("Standalone browser mode requires the initialized Felrax WASM module");
   }
@@ -103,20 +107,62 @@ export async function startFelraxRuntime(options = {}) {
   if (options.startMap !== false) await options.wasm.start_map();
   let network = null;
   let transport = null;
-  if (options.serverUrl) {
-    transport = createFelraxRestTransport(options.serverUrl, {
+  let closed = false;
+  let starting = false;
+  let startFailed = false;
+  let connectionTimer = null;
+
+  function disconnect() {
+    transport?.stop();
+    network?.stop();
+    transport = null;
+    network = null;
+  }
+
+  async function syncConnection() {
+    if (closed || !options.wasm.isPublicServerEnabled()) {
+      disconnect();
+      startFailed = false;
+      return;
+    }
+    if (network || starting || startFailed) return;
+    starting = true;
+    const nextTransport = createFelraxRestTransport(options.serverUrl, {
       ...options.transport,
       groupFilter: () => JSON.parse(options.wasm.getServerGroupFilter()),
     });
-    network = await options.wasm.startNetwork(transport);
-    void transport.startLive(network);
+    try {
+      const nextNetwork = await options.wasm.startNetwork(nextTransport);
+      if (closed || !options.wasm.isPublicServerEnabled()) {
+        nextTransport.stop();
+        nextNetwork.stop();
+        return;
+      }
+      transport = nextTransport;
+      network = nextNetwork;
+      void transport.startLive(network);
+    } catch (error) {
+      nextTransport.stop();
+      startFailed = true;
+      throw error;
+    } finally {
+      starting = false;
+    }
   }
-  const plugin = await FelraxPlugin.connect(manifest, null, options.wasm.FelraxPluginClient);
-  const handle = runtimeHandle("standalone", "browser", false, plugin);
+
+  if (options.serverUrl) {
+    await syncConnection();
+    connectionTimer = setInterval(() => {
+      void syncConnection().catch(error => {
+        console.error("Unable to start Felrax server connection", error);
+      });
+    }, 250);
+  }
+  const handle = runtimeHandle("standalone", "browser", false, null);
   handle.close = () => {
-    plugin.close();
-    network?.stop();
-    transport?.stop();
+    closed = true;
+    if (connectionTimer !== null) clearInterval(connectionTimer);
+    disconnect();
   };
   return handle;
 }
@@ -141,7 +187,7 @@ function runtimeHandle(mode, platform, persistent, plugin) {
     persistent,
     plugin,
     close() {
-      plugin.close();
+      plugin?.close();
     },
   };
 }

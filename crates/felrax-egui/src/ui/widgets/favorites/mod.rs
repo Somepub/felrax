@@ -1,5 +1,7 @@
 //! Favorite object previews and navigation.
 
+use felrax_core::map::VehicleModelIdentity;
+
 mod preview;
 mod rail;
 
@@ -273,9 +275,7 @@ impl FavoritesWidget {
                             } => {
                                 let mut meta = marker_meta.write();
                                 let is_vehicle_model =
-                                    felrax_core::map::VehicleModelIdentity::is_icon_identifier(
-                                        &name,
-                                    );
+                                    VehicleModelIdentity::is_icon_identifier(&name);
                                 if is_vehicle_model {
                                     meta.phosphor_icon = Some(name);
                                     meta.select_vehicle_model();
