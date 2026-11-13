@@ -2,7 +2,7 @@
 
 use super::{BaseTile, BoundedTileCache, MAX_TILE_PAYLOAD_BYTES};
 use bytes::{Bytes, BytesMut};
-use felrax_core::profile::TileCacheLimit;
+use felrax_core::profile::{OnlineMapSource, RemoteTileRequest, TileCacheLimit};
 use galileo::{
     decoded_image::DecodedImage,
     error::GalileoError,
@@ -27,7 +27,7 @@ const FELRAX_MAP_USER_AGENT: &str = concat!(
 
 pub(super) struct HttpTileLoader {
     tile: BaseTile,
-    custom: Option<felrax_core::profile::OnlineMapSource>,
+    custom: Option<OnlineMapSource>,
     client: reqwest::Client,
     cache: Option<BoundedTileCache>,
 }
@@ -55,7 +55,7 @@ impl HttpTileLoader {
     }
 
     pub(super) fn custom(
-        source: felrax_core::profile::OnlineMapSource,
+        source: OnlineMapSource,
         cache_dir: Option<&Path>,
         limit: TileCacheLimit,
     ) -> Result<Self, GalileoError> {
@@ -88,7 +88,7 @@ impl HttpTileLoader {
 
     async fn composite(
         &self,
-        source: &felrax_core::profile::OnlineMapSource,
+        source: &OnlineMapSource,
         index: TileIndex,
     ) -> Result<DecodedImage, GalileoError> {
         let mut images = Vec::new();
@@ -111,7 +111,8 @@ impl HttpTileLoader {
                     "Composite tile exceeds 16 MB.".into(),
                 ));
             }
-            let geographic = matches!(&layer.request, felrax_core::profile::RemoteTileRequest::Wms { crs, .. } if crs != "EPSG:3857");
+            let geographic =
+                matches!(&layer.request, RemoteTileRequest::Wms { crs, .. } if crs != "EPSG:3857");
             images.push((bytes, layer.opacity, geographic));
             urls.push(url);
         }
@@ -316,6 +317,7 @@ impl VectorTileLoader for HttpTileLoader {
             .await
             .map_err(|_| TileLoadError::Decoding)?;
         let decoded = tokio::task::spawn_blocking(move || {
+            let _permit = _permit;
             let mut tile = MvtTile::decode(bytes, false)?;
             super::super::vector_tiles::prepare_map_data(&mut tile, index.z);
             Ok::<_, galileo_mvt::error::GalileoMvtError>(tile)
@@ -333,6 +335,7 @@ impl VectorTileLoader for HttpTileLoader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use felrax_core::text::init_fonts;
 
     #[test]
     fn geographic_wms_rows_are_warped_to_web_mercator() {
@@ -444,7 +447,7 @@ mod tests {
             };
             use galileo::platform::native::vt_processor::ThreadVtProcessor;
             use std::sync::Arc;
-            felrax_core::text::init_fonts();
+            init_fonts();
             let schema = galileo::tile_schema::TileSchemaBuilder::web_mercator(0..=14)
                 .rect_tile_size(512)
                 .build()

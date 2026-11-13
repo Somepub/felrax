@@ -1,5 +1,7 @@
 //! C ABI client for communicating with registered Felrax plugins.
 
+use felrax_core::felrax_message::Envelope;
+
 use felrax_core::{
     platform::ipc::ClientInner,
     plugin::{
@@ -74,7 +76,7 @@ impl Client {
 }
 
 pub fn envelope_group_id(envelope: &[u8]) -> Result<Vec<u8>, String> {
-    felrax_core::felrax_message::Envelope::decode(envelope)
+    Envelope::decode(envelope)
         .map(|decoded| decoded.group_id)
         .map_err(|error| format!("unable to decode envelope: {error}"))
 }

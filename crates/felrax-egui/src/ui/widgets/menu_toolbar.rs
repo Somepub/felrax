@@ -1,5 +1,7 @@
 //! Menu toolbar handling for reusable UI widgets.
 
+use felrax_core::group::discovery::pending_inbound_invites;
+
 use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, UiIcon, UiTheme},
@@ -72,6 +74,7 @@ const MORE_MENU: &[ToolbarItem] = &[
         icon: UiIcon::Bell,
         label: "Notifications",
     },
+    #[cfg(not(target_arch = "wasm32"))]
     ToolbarItem {
         panel: Panel::Plugins,
         icon: UiIcon::Puzzle,
@@ -82,11 +85,13 @@ const MORE_MENU: &[ToolbarItem] = &[
         icon: UiIcon::Pulse,
         label: "Network monitor",
     },
+    #[cfg(not(target_arch = "wasm32"))]
     ToolbarItem {
         panel: Panel::Routes,
         icon: UiIcon::Navigation,
         label: "Track History",
     },
+    #[cfg(not(target_arch = "wasm32"))]
     ToolbarItem {
         panel: Panel::PowerProfiler,
         icon: UiIcon::Power,
@@ -162,7 +167,7 @@ impl MenuToolbar {
     pub fn show(&self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         let active_panel = self.ui_state.read().active_panel();
-        let pending_group_invites = felrax_core::group::discovery::pending_inbound_invites().len();
+        let pending_group_invites = pending_inbound_invites().len();
         let unread_group_notifications = self.ui_state.read().unread_group_notifications;
         let unread_notifications = self.ui_state.read().unread_notifications;
         let unread_group_messages = {

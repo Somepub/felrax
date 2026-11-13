@@ -1,5 +1,10 @@
 //! Point placement tools for feature tool application panels.
 
+use felrax_core::map::{rasterize_symbol_rgba_with_outline, vehicle_model_svg};
+
+use felrax_core::map::MapSymbolSize;
+use felrax_core::text::FEATURE_TEXT_MAX_CHARS;
+
 use super::{FeatureToolsPanel, style_row};
 use crate::ui::components::{
     ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentInputs, ComponentMedia,
@@ -404,9 +409,7 @@ impl FeatureToolsPanel {
                 if show_on_map {
                     ui.add_space(6.0);
                     let mut display_width =
-                        felrax_core::map::MapSymbolSize::resolve_image_display_width_m(
-                            image.display_width_m,
-                        );
+                        MapSymbolSize::resolve_image_display_width_m(image.display_width_m);
                     style_row(ui, theme, "Size", |ui| {
                         image_display_size_combo(ui, theme, &mut display_width);
                     });
@@ -464,7 +467,7 @@ impl FeatureToolsPanel {
                     ui,
                     theme,
                     TextInputSpec::text("feature_tools.text_value", "Text on map…")
-                        .max_chars(felrax_core::text::FEATURE_TEXT_MAX_CHARS),
+                        .max_chars(FEATURE_TEXT_MAX_CHARS),
                     &mut value,
                 ) {
                     this.marker_meta.write().text_value = value;
@@ -493,7 +496,7 @@ impl FeatureToolsPanel {
                     ui,
                     theme,
                     TextInputSpec::text("feature_tools.phosphor_label", "Label above icon…")
-                        .max_chars(felrax_core::text::FEATURE_TEXT_MAX_CHARS),
+                        .max_chars(FEATURE_TEXT_MAX_CHARS),
                     &mut label,
                 ) {
                     this.marker_meta.write().phosphor_label = label;
@@ -710,15 +713,9 @@ fn paint_vehicle_model_preview(
         .ctx()
         .data(|data| data.get_temp::<TextureHandle>(cache_id))
         .or_else(|| {
-            let svg = felrax_core::map::vehicle_model_svg(&preview_model, galileo::Color::WHITE);
-            let image = felrax_core::map::rasterize_symbol_rgba_with_outline(
-                &svg,
-                72,
-                72,
-                1.0,
-                1.0,
-                [255, 255, 255, 230],
-            )?;
+            let svg = vehicle_model_svg(&preview_model, galileo::Color::WHITE);
+            let image =
+                rasterize_symbol_rgba_with_outline(&svg, 72, 72, 1.0, 1.0, [255, 255, 255, 230])?;
             let color_image =
                 ComponentMedia::color_image_from_rgba(image.width, image.height, &image.rgba);
             let texture = ui.ctx().load_texture(
@@ -811,7 +808,7 @@ fn image_display_size_combo(ui: &mut Ui, theme: UiTheme, value: &mut f64) {
         InputWidth::Fill,
         theme,
         |ui: &mut Ui| {
-            for (size, label) in felrax_core::map::MapSymbolSize::IMAGE_DISPLAY_SIZE_METERS
+            for (size, label) in MapSymbolSize::IMAGE_DISPLAY_SIZE_METERS
                 .into_iter()
                 .zip(["Small", "Medium", "Large", "Huge"])
             {
@@ -826,7 +823,7 @@ fn image_display_size_combo(ui: &mut Ui, theme: UiTheme, value: &mut f64) {
 }
 
 fn image_display_size_label(value: f64) -> String {
-    let value = felrax_core::map::MapSymbolSize::resolve_image_display_width_m(value);
+    let value = MapSymbolSize::resolve_image_display_width_m(value);
     let label = match value {
         250.0 => "Small",
         500.0 => "Medium",

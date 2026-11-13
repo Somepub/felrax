@@ -81,7 +81,7 @@ Run the standalone WASM web app through Vite so CSS imports and WASM assets are
 served correctly:
 
 ```sh
-felrax build wasm --fast
+felrax build wasm --fast --standalone
 cd web/felrax-web
 yarn install --frozen-lockfile
 yarn dev --host 0.0.0.0 --port 7090

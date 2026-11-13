@@ -1,5 +1,7 @@
 //! Favorite object preview.
 
+use felrax_core::map::VehicleModelIdentity;
+
 use super::*;
 
 pub(super) fn action_label(action: &AddMapAction) -> &str {
@@ -10,7 +12,7 @@ pub(super) fn action_label(action: &AddMapAction) -> &str {
         AddMapAction::ImagePreset => "Image",
         AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => "MilSymbol",
         AddMapAction::PhosphorIconPreset { name, .. }
-            if felrax_core::map::VehicleModelIdentity::is_icon_identifier(name) =>
+            if VehicleModelIdentity::is_icon_identifier(name) =>
         {
             "Vehicles"
         }
@@ -56,7 +58,7 @@ pub(super) fn paint_sidebar_action_preview(
             ComponentIcons::paint(ui, rect.center(), UiIcon::Image, color, 20.0);
         }
         AddMapAction::PhosphorIconPreset { name, .. }
-            if felrax_core::map::VehicleModelIdentity::is_icon_identifier(name) =>
+            if VehicleModelIdentity::is_icon_identifier(name) =>
         {
             ComponentIcons::paint(ui, rect.center(), UiIcon::Cube, color, 20.0);
         }

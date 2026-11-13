@@ -27,7 +27,11 @@ impl CodexPanel {
             theme,
             1,
             "Open Groups > Add",
-            "Enter a name. Devices connected to the same server or network plugin will appear in the list. Select the devices you want to invite, then create the group.",
+            if cfg!(target_arch = "wasm32") {
+                "Enter a name. Devices connected to the same Felrax server appear in the list. Select the devices you want to invite, then create the group."
+            } else {
+                "Enter a name. Devices connected to the same server or network plugin will appear in the list. Select the devices you want to invite, then create the group."
+            },
         );
         step(
             ui,

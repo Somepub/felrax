@@ -1,5 +1,8 @@
 //! Runtime lifecycle and access for the desktop SDK.
 
+use felrax_core::platform::{activity_state, battery_percent};
+use felrax_core::time::now_ts;
+
 use crate::rest_transport::RestTransport;
 use crate::{
     DesktopTransport, DesktopTransportStatus, FELRAX_ERR, FELRAX_NO_MSG, FELRAX_OK, HostTransport,
@@ -263,11 +266,7 @@ impl DesktopRuntime {
     }
 
     /// Deliver an encoded inbound envelope from a host-managed transport.
-    pub fn receive_transport_envelope(
-        &self,
-        envelope: &[u8],
-        source: felrax_core::network::monitor::NetworkIngressSource,
-    ) {
+    pub fn receive_transport_envelope(&self, envelope: &[u8], source: NetworkIngressSource) {
         self.runtime
             .context()
             .network
@@ -278,7 +277,7 @@ impl DesktopRuntime {
     pub fn receive_tak_cot(&self, xml: &str) -> Result<usize, String> {
         self.runtime
             .dispatcher()
-            .dispatch_tak_cot(xml, felrax_core::time::now_ts().seconds.max(0) as u64)
+            .dispatch_tak_cot(xml, now_ts().seconds.max(0) as u64)
     }
 
     /// Report retained-history replay progress to the runtime.
@@ -324,8 +323,8 @@ impl DesktopRuntime {
         serde_json::json!({
             "cpuPercent": cpu,
             "memoryBytes": memory,
-            "batteryPercent": felrax_core::platform::battery_percent(),
-            "activity": felrax_core::platform::activity_state().label(),
+            "batteryPercent": battery_percent(),
+            "activity": activity_state().label(),
         })
     }
 }

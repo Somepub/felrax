@@ -1,5 +1,9 @@
 //! UI runtime coordination for Felrax UI.
 
+use felrax_core::profile::{
+    TakServerGroup, TakServerGroupStatus, TakServerMissionContent, TakServerStatus,
+};
+
 use felrax_core::{
     dispatcher::DispatcherHandle,
     map::{MapStateHandle, RendererHandle},
@@ -49,24 +53,18 @@ impl UiRuntime {
         self.inner.context()
     }
 
-    pub(crate) fn tak_server_status(
-        &self,
-        server_id: &str,
-    ) -> Option<felrax_core::profile::TakServerStatus> {
+    pub(crate) fn tak_server_status(&self, server_id: &str) -> Option<TakServerStatus> {
         self.inner.tak_server_status(server_id)
     }
 
-    pub(crate) fn tak_server_group_status(
-        &self,
-        server_id: &str,
-    ) -> Option<felrax_core::profile::TakServerGroupStatus> {
+    pub(crate) fn tak_server_group_status(&self, server_id: &str) -> Option<TakServerGroupStatus> {
         self.inner.tak_server_group_status(server_id)
     }
 
     pub(crate) fn set_tak_server_groups(
         &self,
         server_id: &str,
-        groups: Vec<felrax_core::profile::TakServerGroup>,
+        groups: Vec<TakServerGroup>,
     ) -> bool {
         self.inner.set_tak_server_groups(server_id, groups)
     }
@@ -83,7 +81,7 @@ impl UiRuntime {
         &self,
         server_id: &str,
         mission_name: String,
-        content: felrax_core::profile::TakServerMissionContent,
+        content: TakServerMissionContent,
     ) -> bool {
         self.inner
             .download_tak_mission_file(server_id, mission_name, content)

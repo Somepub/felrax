@@ -1,19 +1,28 @@
 //! Preview rendering for map objects in the layer panel.
 
+use felrax_core::map::vehicle_model_svg;
+
+use felrax_core::felrax_message::Feature;
+#[cfg(feature = "milgraphics")]
+use felrax_core::felrax_message::MilGraphic;
+use felrax_core::felrax_message::drawing::Kind;
+use felrax_core::map::{PliSymbolAppearance, VehicleModelCategory, VehicleModelIdentity};
+use felrax_core::profile::PliSymbolStyle;
+
 use super::*;
 
 pub(crate) fn paint_pli_symbol_preview(
     ui: &mut Ui,
     theme: UiTheme,
     rect: Rect,
-    style: felrax_core::profile::PliSymbolStyle,
+    style: PliSymbolStyle,
     sidc: &str,
     phosphor_icon: &str,
 ) {
     let center = rect.center();
     let radius = rect.width().min(rect.height()) * 0.24;
     match style {
-        felrax_core::profile::PliSymbolStyle::Hexagon => {
+        PliSymbolStyle::Hexagon => {
             let points = (0..6)
                 .map(|index| {
                     let angle = index as f32 * std::f32::consts::TAU / 6.0;
@@ -26,7 +35,7 @@ pub(crate) fn paint_pli_symbol_preview(
                 Stroke::new(1.5, Color32::from_rgb(205, 244, 255)),
             ));
         }
-        felrax_core::profile::PliSymbolStyle::Dot => {
+        PliSymbolStyle::Dot => {
             ui.painter()
                 .circle_filled(center, radius * 0.65, theme.primary);
             ui.painter().circle_stroke(
@@ -35,7 +44,7 @@ pub(crate) fn paint_pli_symbol_preview(
                 Stroke::new(1.5, Color32::from_rgb(205, 244, 255)),
             );
         }
-        felrax_core::profile::PliSymbolStyle::Milsymbol => {
+        PliSymbolStyle::Milsymbol => {
             let symbol = MilSymbol::with_options(
                 sidc,
                 MilSymbolOptions {
@@ -84,24 +93,19 @@ pub(crate) fn paint_pli_symbol_preview(
                 );
             }
         }
-        felrax_core::profile::PliSymbolStyle::PhosphorIcon
-        | felrax_core::profile::PliSymbolStyle::VehicleModel => {
-            let model = felrax_core::map::VehicleModelIdentity::from_icon_identifier(phosphor_icon)
-                .or_else(|| {
-                    (style == felrax_core::profile::PliSymbolStyle::VehicleModel).then(|| {
-                        felrax_core::map::VehicleModelIdentity::catalogued(
-                            felrax_core::map::VehicleModelCategory::Aircraft,
-                            "A-10",
-                        )
-                    })
-                });
+        PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => {
+            let model = VehicleModelIdentity::from_icon_identifier(phosphor_icon).or_else(|| {
+                (style == PliSymbolStyle::VehicleModel).then(|| {
+                    VehicleModelIdentity::catalogued(VehicleModelCategory::Aircraft, "A-10")
+                })
+            });
             if let Some(model) = model {
                 let cache_id = Id::unique(("vehicle_model_preview", phosphor_icon));
                 let texture = ui
                     .ctx()
                     .data(|data| data.get_temp::<TextureHandle>(cache_id));
                 let texture = texture.or_else(|| {
-                    let svg = felrax_core::map::vehicle_model_svg(
+                    let svg = vehicle_model_svg(
                         &model,
                         galileo::Color::rgba(
                             theme.primary.r(),
@@ -206,7 +210,7 @@ pub(crate) fn paint_object_preview(
             }
         }
         MapObjectPayload::Pli(pli) => {
-            let appearance = felrax_core::map::PliSymbolAppearance::from_wire(
+            let appearance = PliSymbolAppearance::from_wire(
                 pli.symbol_style,
                 pli.symbol_sidc.clone(),
                 pli.symbol_icon.clone(),
@@ -252,22 +256,13 @@ pub(crate) fn paint_object_preview(
                         .circle_stroke(rect.center(), radius, Stroke::new(1.8, outline));
                 }
                 Some(Geom::Drawing(drawing)) => {
-                    let icon =
-                        match felrax_core::felrax_message::drawing::Kind::try_from(drawing.kind)
-                            .ok()
-                        {
-                            Some(felrax_core::felrax_message::drawing::Kind::Ellipse) => {
-                                UiIcon::Circle
-                            }
-                            Some(felrax_core::felrax_message::drawing::Kind::Shape) => {
-                                UiIcon::Hexagon
-                            }
-                            Some(felrax_core::felrax_message::drawing::Kind::Freehand) => {
-                                UiIcon::Pencil
-                            }
-                            Some(felrax_core::felrax_message::drawing::Kind::Line) => UiIcon::Line,
-                            _ => UiIcon::Line,
-                        };
+                    let icon = match Kind::try_from(drawing.kind).ok() {
+                        Some(Kind::Ellipse) => UiIcon::Circle,
+                        Some(Kind::Shape) => UiIcon::Hexagon,
+                        Some(Kind::Freehand) => UiIcon::Pencil,
+                        Some(Kind::Line) => UiIcon::Line,
+                        _ => UiIcon::Line,
+                    };
                     ComponentIcons::paint(ui, rect.center(), icon, outline, 36.0);
                 }
                 Some(Geom::Rectangle(rectangle)) => {
@@ -303,12 +298,12 @@ pub(crate) fn paint_object_preview(
                     );
                 }
                 Some(Geom::PhosphorIcon(icon)) => {
-                    if felrax_core::map::VehicleModelIdentity::is_icon_identifier(&icon.name) {
+                    if VehicleModelIdentity::is_icon_identifier(&icon.name) {
                         paint_pli_symbol_preview(
                             ui,
                             theme,
                             rect,
-                            felrax_core::profile::PliSymbolStyle::PhosphorIcon,
+                            PliSymbolStyle::PhosphorIcon,
                             "",
                             &icon.name,
                         );
@@ -376,11 +371,7 @@ pub(crate) fn paint_object_preview(
     }
 }
 
-pub(super) fn feature_color(
-    feature: &felrax_core::felrax_message::Feature,
-    fallback: Color32,
-    fill: bool,
-) -> Color32 {
+pub(super) fn feature_color(feature: &Feature, fallback: Color32, fill: bool) -> Color32 {
     let rgba = feature.style.as_ref().and_then(|style| {
         if fill && style.fill {
             style.fill_rgba.as_ref().or(style.rgba.as_ref())
@@ -430,12 +421,7 @@ pub(crate) fn milsymbol_texture(ui: &Ui, symbol: &FeatureMilSymbol) -> Option<Te
 }
 
 #[cfg(feature = "milgraphics")]
-pub(super) fn paint_milgraphic_preview(
-    ui: &Ui,
-    rect: Rect,
-    graphic: &felrax_core::felrax_message::MilGraphic,
-    color: Color32,
-) {
+pub(super) fn paint_milgraphic_preview(ui: &Ui, rect: Rect, graphic: &MilGraphic, color: Color32) {
     let points = &graphic.control_points;
     let preview = if points.len() >= 2 {
         let min_lat = points
@@ -475,7 +461,7 @@ pub(super) fn paint_milgraphic_preview(
 #[cfg(feature = "milgraphics")]
 pub(super) fn milgraphic_texture(
     ui: &Ui,
-    graphic: &felrax_core::felrax_message::MilGraphic,
+    graphic: &MilGraphic,
     color: Color32,
 ) -> Option<TextureHandle> {
     let control_points = graphic

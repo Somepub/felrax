@@ -59,22 +59,34 @@ export function createFelraxRestTransport(serverUrl, options = {}) {
 
   async function startLive(networkHandle) {
     if (liveTask) return liveTask;
-    if (liveCursor === null) {
-      const response = await fetchImpl(`${baseUrl}/v1/envelopes?${query({
-        limit: 1,
-        newestFirst: true,
-        maxBytes: options.maxBytes,
-      })}`, { headers: requestHeaders(), signal: abort.signal });
-      if (!response.ok) throw new Error(`Felrax live bootstrap failed: HTTP ${response.status}`);
-      const page = await response.json();
-      liveCursor = page.highWatermark;
-    }
-    liveGeneration += 1;
-    console.info(`Felrax REST transport connected to ${baseUrl} at cursor ${liveCursor}`);
-    networkHandle.setConnected(liveGeneration);
     liveTask = (async () => {
+      let connected = false;
+      const initialRetryDelay = options.retryMs ?? 1000;
+      let retryDelay = initialRetryDelay;
+      const markConnected = () => {
+        if (connected) return;
+        liveGeneration += 1;
+        connected = true;
+        networkHandle.setConnected(liveGeneration);
+        console.info(`Felrax REST transport connected to ${baseUrl} at cursor ${liveCursor}`);
+      };
+
       while (!abort.signal.aborted) {
         try {
+          if (liveCursor === null) {
+            const bootstrap = await fetchImpl(`${baseUrl}/v1/envelopes?${query({
+              limit: 1,
+              newestFirst: true,
+              maxBytes: options.maxBytes,
+            })}`, { headers: requestHeaders(), signal: abort.signal });
+            if (!bootstrap.ok) {
+              throw new Error(`Felrax live bootstrap failed: HTTP ${bootstrap.status}`);
+            }
+            const page = await bootstrap.json();
+            liveCursor = page.highWatermark;
+            markConnected();
+          }
+
           const response = await fetchImpl(`${baseUrl}/v1/live?${query({
             afterCursor: liveCursor,
             limit: options.liveLimit ?? 1000,
@@ -83,6 +95,8 @@ export function createFelraxRestTransport(serverUrl, options = {}) {
           })}`, { headers: requestHeaders(), signal: abort.signal });
           if (!response.ok) throw new Error(`Felrax live receive failed: HTTP ${response.status}`);
           const page = await response.json();
+          markConnected();
+          retryDelay = initialRetryDelay;
           for (const item of page.items) {
             networkHandle.deliverEnvelope(decodeBase64(item.bytes));
             liveCursor = Math.max(liveCursor, item.cursor);
@@ -90,10 +104,28 @@ export function createFelraxRestTransport(serverUrl, options = {}) {
           if (!page.hasMore) liveCursor = Math.max(liveCursor, page.highWatermark);
         } catch (error) {
           if (abort.signal.aborted) break;
-          networkHandle.setDisconnected(liveGeneration);
-          await new Promise(resolve => setTimeout(resolve, options.retryMs ?? 1000));
-          liveGeneration += 1;
-          networkHandle.setConnected(liveGeneration);
+          if (connected) networkHandle.setDisconnected(liveGeneration);
+          else networkHandle.setRetrying();
+          connected = false;
+          console.error(
+            `Felrax REST transport failed for ${baseUrl}; retrying in ${retryDelay}ms`,
+            error,
+          );
+          await new Promise(resolve => {
+            let timer;
+            const finish = () => {
+              abort.signal.removeEventListener("abort", stopWaiting);
+              resolve();
+            };
+            const stopWaiting = () => {
+              clearTimeout(timer);
+              finish();
+            };
+            timer = setTimeout(finish, retryDelay);
+            if (abort.signal.aborted) stopWaiting();
+            else abort.signal.addEventListener("abort", stopWaiting, { once: true });
+          });
+          retryDelay = Math.min(retryDelay * 2, options.maxRetryMs ?? 30000);
         }
       }
     })();

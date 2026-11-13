@@ -35,6 +35,10 @@ pub(super) fn add_local_form(
 
     if let Some(result) = platform_tiles::poll_selection() {
         match result {
+            Ok(selected_path) if selected_path == "cancelled" => {
+                ui.ctx()
+                    .data_mut(|data| data.remove::<LocalTileFormat>(pending_format_id));
+            }
             Ok(selected_path) => {
                 path = selected_path;
                 if name.trim().is_empty() {
@@ -89,13 +93,30 @@ pub(super) fn add_local_form(
                 match format {
                     LocalTileFormat::Mbtiles => "Choose .mbtiles file",
                     LocalTileFormat::Pmtiles => "Choose .pmtiles file",
-                    LocalTileFormat::Directory => "Choose XYZ tile folder",
+                    LocalTileFormat::Directory => {
+                        if cfg!(target_arch = "wasm32") {
+                            "Choose XYZ tile ZIP"
+                        } else {
+                            "Choose XYZ tile folder"
+                        }
+                    }
                 }
             } else {
                 &path
             };
             if source_picker_button(ui, theme, source_label) {
                 begin_source_selection(ui, format, pending_format_id, picker_error_id, path_id);
+            }
+
+            #[cfg(target_arch = "wasm32")]
+            if ui
+                .ctx()
+                .data(|data| data.get_temp::<LocalTileFormat>(pending_format_id))
+                .is_some()
+            {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(33));
+                ui.colored_label(theme.text_muted, "Waiting for browser file selection…");
             }
 
             ui.add_space(S12);
@@ -108,12 +129,12 @@ pub(super) fn add_local_form(
             ComponentInputs::combo(
                 ui,
                 "tiles_local_format_combo",
-                format.label(),
+                local_format_label(format),
                 InputWidth::Fill,
                 theme,
                 |ui| {
                     for item in LocalTileFormat::ALL {
-                        ui.selectable_value(&mut format, item, item.label());
+                        ui.selectable_value(&mut format, item, local_format_label(item));
                     }
                 },
             );
@@ -260,6 +281,20 @@ pub(super) fn begin_source_selection(
 }
 
 pub(super) fn source_name(path: &str) -> String {
+    if let Some(encoded) = path.strip_prefix("felrax-idb://").and_then(|path| {
+        path.split_once('/')
+            .map(|(_, name)| name.split('?').next().unwrap_or_default())
+    }) && let Ok(bytes) =
+        base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, encoded)
+        && let Ok(name) = String::from_utf8(bytes)
+    {
+        return std::path::Path::new(&name)
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Offline tiles")
+            .to_owned();
+    }
     if path.starts_with("content://") {
         return "Offline XYZ tiles".to_owned();
     }
@@ -271,7 +306,22 @@ pub(super) fn source_name(path: &str) -> String {
         .to_owned()
 }
 
+fn local_format_label(format: LocalTileFormat) -> &'static str {
+    if cfg!(target_arch = "wasm32") && format == LocalTileFormat::Directory {
+        "XYZ tile ZIP"
+    } else {
+        format.label()
+    }
+}
+
 pub(super) fn source_size_mb(path: &str, format: LocalTileFormat) -> u64 {
+    if let Some(size) = path
+        .strip_prefix("felrax-idb://")
+        .and_then(|path| path.split_once("?size=").map(|(_, size)| size))
+        .and_then(|size| size.parse::<u64>().ok())
+    {
+        return size.div_ceil(1024 * 1024);
+    }
     if format == LocalTileFormat::Directory || path.starts_with("content://") {
         return 0;
     }

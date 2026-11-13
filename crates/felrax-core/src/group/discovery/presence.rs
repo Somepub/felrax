@@ -11,7 +11,7 @@ pub(crate) fn group_presence_packets(
     group_ids.sort_unstable();
     group_ids.dedup();
     group_ids
-        .chunks(1)
+        .chunks(PRESENCE_GROUPS_PER_PACKET)
         .map(|group_ids| {
             let mut presence = WireGroupPresence {
                 group_ids: group_ids

@@ -1,5 +1,9 @@
 //! Platform plugin host implementations.
 
+use felrax_core::text::ellipsize;
+
+use felrax_core::tak::TakServerImport;
+
 use super::servers::servers_tabs;
 use crate::ui::components::tokens::*;
 use crate::ui::{
@@ -57,11 +61,8 @@ pub struct PluginsPanel {
     pub(super) tak_server_client_private_key_pem: Option<String>,
     pub(super) tak_server_ca_certificate_pem: Option<String>,
     pub(super) tak_server_callsign: String,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) tak_server_package_password: String,
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(super) tak_server_imports: Vec<felrax_core::tak::TakServerImport>,
-    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) tak_server_imports: Vec<TakServerImport>,
     pub(super) tak_server_import_index: usize,
     pub(super) editing_server_id: Option<String>,
     pub(super) edit_tak_server_name: String,
@@ -73,6 +74,9 @@ pub struct PluginsPanel {
     pub(super) edit_tak_server_callsign: String,
     #[cfg(target_os = "android")]
     pub(super) tak_import_pending: bool,
+    #[cfg(target_arch = "wasm32")]
+    pub(super) tak_browser_import_result:
+        Option<crossbeam_channel::Receiver<Result<Option<(String, Vec<TakServerImport>)>, String>>>,
 }
 
 impl PluginsPanel {
@@ -119,11 +123,8 @@ impl PluginsPanel {
             tak_server_client_private_key_pem: None,
             tak_server_ca_certificate_pem: None,
             tak_server_callsign: String::new(),
-            #[cfg(not(target_arch = "wasm32"))]
             tak_server_package_password: "atakatak".to_owned(),
-            #[cfg(not(target_arch = "wasm32"))]
             tak_server_imports: Vec::new(),
-            #[cfg(not(target_arch = "wasm32"))]
             tak_server_import_index: 0,
             editing_server_id: None,
             edit_tak_server_name: String::new(),
@@ -135,6 +136,8 @@ impl PluginsPanel {
             edit_tak_server_callsign: String::new(),
             #[cfg(target_os = "android")]
             tak_import_pending: false,
+            #[cfg(target_arch = "wasm32")]
+            tak_browser_import_result: None,
         }
     }
 
@@ -716,7 +719,7 @@ fn managed_plugin_row(
     ui.painter().with_clip_rect(title_rect).text(
         pos2(text_left, rect.top() + S20),
         Align2::LEFT_CENTER,
-        felrax_core::text::ellipsize(
+        ellipsize(
             &plugin.name,
             ((title_rect.width() / 7.5).floor() as usize).max(2),
         ),
@@ -910,7 +913,7 @@ fn plugin_row(
         ui.scope_id().with(("plugin_name", plugin.id.clone())),
         Sense::hover(),
     );
-    let display_name = felrax_core::text::ellipsize(
+    let display_name = ellipsize(
         &plugin.name,
         ((title_clip.width() / 7.5).floor() as usize).max(2),
     );

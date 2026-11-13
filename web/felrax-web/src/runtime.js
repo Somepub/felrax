@@ -1,6 +1,8 @@
 import { detectFelraxHost } from "../../../crates/felrax-wasm-sdk/felrax-host.js";
 import { startFelraxRuntime } from "../../../crates/felrax-wasm-sdk/felrax-runtime.js";
 
+const SERVER_URL = "/api";
+
 export async function connectRuntime(options = {}) {
   const config = globalThis.FELRAX_CONFIG ?? {};
   const query = new URLSearchParams(globalThis.location?.search ?? "");
@@ -17,7 +19,6 @@ export async function connectRuntime(options = {}) {
 
   return startFelraxRuntime({
     wasm,
-    serverUrl: query.get("serverUrl") ?? config.serverUrl ??
-      localStorage.getItem("felrax.serverUrl") ?? null,
+    serverUrl: SERVER_URL,
   });
 }

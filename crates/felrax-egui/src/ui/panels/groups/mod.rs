@@ -1,5 +1,20 @@
 //! Group chat, controls, and member management.
 
+use felrax_core::group::discovery::{
+    begin_static_invite, complete_outbound_invite, publish_group_roster, retry_outbound_invite,
+    visible,
+};
+use felrax_core::platform::try_get_platform_context;
+use felrax_core::tak::{
+    is_tak_broadcast_chatroom, tak_server_contact_chat_id, tak_server_group_chat_id,
+};
+use felrax_core::time::now_ts;
+
+use felrax_core::group::MemberStatus;
+use felrax_core::group::discovery::OutboundInviteRetry;
+use felrax_core::profile::TakServerContact;
+use felrax_core::tak::TAK_BROADCAST_CHATROOM;
+
 use crate::ui::components::tokens::*;
 use crate::ui_runtime::UiRuntime;
 
@@ -150,7 +165,7 @@ impl GroupsPanel {
                     tak_virtual_group_count += status
                         .groups
                         .iter()
-                        .filter(|group| !felrax_core::tak::is_tak_broadcast_chatroom(&group.name))
+                        .filter(|group| !is_tak_broadcast_chatroom(&group.name))
                         .count();
                 } else {
                     tak_group_lookups_pending += 1;
@@ -275,17 +290,13 @@ impl GroupsPanel {
                         let pending_invite = group
                             .members
                             .get(&device_id)
-                            .filter(|member| {
-                                member.status == felrax_core::group::MemberStatus::Pending
-                            })
+                            .filter(|member| member.status == MemberStatus::Pending)
                             .and_then(|member| member.invite_id.clone());
                         if pending_invite.is_some() {
                             match group.remove_pending_member(&local_device_id, &device_id) {
                                 Ok(_) => {
                                     if let Some(invite_id) = pending_invite {
-                                        felrax_core::group::discovery::complete_outbound_invite(
-                                            &invite_id,
-                                        );
+                                        complete_outbound_invite(&invite_id);
                                     }
                                     profile_changed = true;
                                 }
@@ -332,30 +343,23 @@ impl GroupsPanel {
                                 },
                             );
                         } else {
-                            match felrax_core::group::discovery::retry_outbound_invite(
-                                &invite_id,
-                                felrax_core::time::now_ts().seconds.max(0) as u64,
-                            ) {
-                                felrax_core::group::discovery::OutboundInviteRetry::Sent => {
+                            match retry_outbound_invite(&invite_id, now_ts().seconds.max(0) as u64)
+                            {
+                                OutboundInviteRetry::Sent => {
                                     toasts.add(Toast::success("Invite resent"));
                                 }
-                                felrax_core::group::discovery::OutboundInviteRetry::Waiting {
-                                    retry_at,
-                                } => {
+                                OutboundInviteRetry::Waiting { retry_at } => {
                                     toasts.add(Toast::info(format!(
                                         "Invite can be resent in {}s",
-                                        retry_at.saturating_sub(
-                                            felrax_core::time::now_ts().seconds.max(0) as u64,
-                                        )
+                                        retry_at.saturating_sub(now_ts().seconds.max(0) as u64,)
                                     )));
                                 }
-                                felrax_core::group::discovery::OutboundInviteRetry::Expired
-                                | felrax_core::group::discovery::OutboundInviteRetry::Missing => {
+                                OutboundInviteRetry::Expired | OutboundInviteRetry::Missing => {
                                     toasts.add(Toast::error(
                                         "Invite expired; remove the pending member before inviting again",
                                     ));
                                 }
-                                felrax_core::group::discovery::OutboundInviteRetry::Failed => {
+                                OutboundInviteRetry::Failed => {
                                     toasts.add(Toast::error("Invite could not be sent; try again"));
                                 }
                             }
@@ -387,11 +391,11 @@ impl GroupsPanel {
                 let changed_group_id = group.id;
                 drop(profile);
                 if let Some((device, invite_group_id, _invite_protocol)) = pending_invite {
-                    match felrax_core::group::discovery::begin_static_invite(
+                    match begin_static_invite(
                         &self.profile_store,
                         device.clone(),
                         invite_group_id,
-                        felrax_core::time::now_ts().seconds.max(0) as u64,
+                        now_ts().seconds.max(0) as u64,
                     ) {
                         Ok(()) => {
                             toasts.add(Toast::success(format!(
@@ -406,12 +410,10 @@ impl GroupsPanel {
                     }
                 }
                 if profile_changed {
-                    let now = felrax_core::time::now_ts().seconds.max(0) as u64;
-                    if let Err(error) = felrax_core::group::discovery::publish_group_roster(
-                        &self.profile_store,
-                        changed_group_id,
-                        now,
-                    ) {
+                    let now = now_ts().seconds.max(0) as u64;
+                    if let Err(error) =
+                        publish_group_roster(&self.profile_store, changed_group_id, now)
+                    {
                         log::warn!("Unable to publish group roster after member change: {error}");
                     }
                     if let Some(removed_device_id) = removed_member
@@ -513,7 +515,7 @@ impl GroupsPanel {
                             &invite.invite_id,
                             invite.group_id,
                             false,
-                            felrax_core::time::now_ts().seconds.max(0) as u64,
+                            now_ts().seconds.max(0) as u64,
                         );
                         discovery::take_inbound_invite(&invite.request_id);
                     }
@@ -595,8 +597,8 @@ impl GroupsPanel {
             ComponentLayout::section_title(ui, theme, "INVITE MEMBERS");
             ui.add_space(S8);
 
-            let now = felrax_core::time::now_ts().seconds.max(0) as u64;
-            let available_devices = felrax_core::group::discovery::visible(now)
+            let now = now_ts().seconds.max(0) as u64;
+            let available_devices = visible(now)
                 .into_iter()
                 .filter(|device| device.device_id != identity.device_id())
                 .collect::<Vec<_>>();
@@ -629,7 +631,7 @@ impl GroupsPanel {
 
             ui.add_space(S10);
 
-            let protocol = felrax_core::platform::try_get_platform_context()
+            let protocol = try_get_platform_context()
                 .map(|context| context.plugins.default_group_protocol())
                 .unwrap_or(GroupProtocol::StaticGroupKey);
             let can_add = name_valid && protocol.is_available();
@@ -671,11 +673,11 @@ impl GroupsPanel {
 
                 drop(profile);
                 for device in selected_devices {
-                    if let Err(error) = felrax_core::group::discovery::begin_static_invite(
+                    if let Err(error) = begin_static_invite(
                         &self.profile_store,
                         device,
                         group_id,
-                        felrax_core::time::now_ts().seconds.max(0) as u64,
+                        now_ts().seconds.max(0) as u64,
                     ) {
                         self.join_error = Some(format!("Unable to invite member: {error}"));
                     }
@@ -767,7 +769,7 @@ impl GroupsPanel {
                     &name,
                     is_public,
                     {
-                        let now = felrax_core::time::now_ts().seconds.max(0) as u64;
+                        let now = now_ts().seconds.max(0) as u64;
                         let online = discovery::visible(now)
                             .into_iter()
                             .map(|device| device.device_id)
@@ -778,7 +780,7 @@ impl GroupsPanel {
                             .members
                             .values()
                             .filter(|member| {
-                                member.status == felrax_core::group::MemberStatus::Active
+                                member.status == MemberStatus::Active
                                     && online.contains(&member.device_id)
                             })
                             .count()
@@ -786,7 +788,7 @@ impl GroupsPanel {
                     group
                         .members
                         .values()
-                        .filter(|member| member.status == felrax_core::group::MemberStatus::Active)
+                        .filter(|member| member.status == MemberStatus::Active)
                         .count(),
                     group.enabled,
                     group.auto_send,
@@ -877,7 +879,7 @@ impl GroupsPanel {
                                     group.id,
                                     event_type,
                                     None,
-                                    felrax_core::time::now_ts().seconds.max(0) as u64,
+                                    now_ts().seconds.max(0) as u64,
                                     None,
                                 ));
                             }
@@ -908,7 +910,7 @@ impl GroupsPanel {
                         group.id,
                         event_type,
                         None,
-                        felrax_core::time::now_ts().seconds.max(0) as u64,
+                        now_ts().seconds.max(0) as u64,
                         None,
                     ));
                 }
@@ -980,7 +982,7 @@ fn show_tak_virtual_groups(
             let mut groups = status.groups.groups.clone();
             let mut groups_changed = false;
             for group in &mut groups {
-                if felrax_core::tak::is_tak_broadcast_chatroom(&group.name) {
+                if is_tak_broadcast_chatroom(&group.name) {
                     continue;
                 }
                 let members = &group.members;
@@ -1028,7 +1030,7 @@ fn show_tak_virtual_groups(
                 .groups
                 .groups
                 .iter()
-                .find(|group| felrax_core::tak::is_tak_broadcast_chatroom(&group.name))
+                .find(|group| is_tak_broadcast_chatroom(&group.name))
                 .map(|group| {
                     (
                         group.members.as_slice(),
@@ -1051,7 +1053,7 @@ fn show_tak_virtual_groups(
             theme,
             &server.id,
             &server.name,
-            felrax_core::tak::TAK_BROADCAST_CHATROOM,
+            TAK_BROADCAST_CHATROOM,
             &mut server.tak_broadcast_chat_enabled,
             true,
             members_label,
@@ -1076,7 +1078,7 @@ fn show_tak_group_card(
     enabled: &mut bool,
     toggle_available: bool,
     members_label: &str,
-    members: &[felrax_core::profile::TakServerContact],
+    members: &[TakServerContact],
     members_checked: bool,
     members_error: Option<&str>,
     runtime: &UiRuntime,
@@ -1171,7 +1173,7 @@ fn show_tak_group_card(
                     .clicked()
                     {
                         let _ = runtime.dispatcher().dispatch_chat(ChatInput::Open {
-                            uid: felrax_core::tak::tak_server_group_chat_id(server_id, group_name),
+                            uid: tak_server_group_chat_id(server_id, group_name),
                         });
                     }
                     ui.add_space(S4);
@@ -1218,10 +1220,7 @@ fn show_tak_group_card(
                                 true,
                             ) {
                                 let _ = runtime.dispatcher().dispatch_chat(ChatInput::Open {
-                                    uid: felrax_core::tak::tak_server_contact_chat_id(
-                                        server_id,
-                                        &contact.uid,
-                                    ),
+                                    uid: tak_server_contact_chat_id(server_id, &contact.uid),
                                 });
                             }
                         });

@@ -1,5 +1,10 @@
 //! Feature tool actions for feature tool application panels.
 
+#[cfg(target_os = "android")]
+use felrax_core::platform::invite_io::capture_image_file;
+
+use felrax_core::map::{FEATURE_ICON_SIZE_POINTS, VehicleModelIdentity};
+
 use super::*;
 use felrax_core::ui_profile;
 
@@ -254,7 +259,7 @@ impl FeatureToolsPanel {
             .read()
             .phosphor_icon
             .clone()
-            .filter(|name| !felrax_core::map::VehicleModelIdentity::is_icon_identifier(name))
+            .filter(|name| !VehicleModelIdentity::is_icon_identifier(name))
             .unwrap_or_else(|| "map-pin".to_owned());
         self.marker_meta.write().select_phosphor_icon(name);
         self.options_scroll_requested = true;
@@ -304,7 +309,18 @@ impl FeatureToolsPanel {
         self.start_image_load(crate::ui::platform::images::choose_image);
 
         #[cfg(target_arch = "wasm32")]
-        self.complete_image_picker(crate::ui::platform::images::choose_image());
+        match crate::ui::platform::images::begin_browser_image_selection() {
+            Ok(load) => {
+                let (sender, receiver) = crossbeam_channel::bounded(1);
+                self.image_picker_result = Some(receiver);
+                self.image_picker_pending = true;
+                self.image_picker_error = None;
+                wasm_bindgen_futures::spawn_local(async move {
+                    let _ = sender.send(load.await);
+                });
+            }
+            Err(error) => self.complete_image_picker(Err(error)),
+        }
     }
 
     pub(super) fn capture_image(&mut self) {
@@ -313,7 +329,7 @@ impl FeatureToolsPanel {
 
         #[cfg(target_os = "android")]
         {
-            match felrax_core::platform::invite_io::capture_image_file() {
+            match capture_image_file() {
                 Ok(()) => {
                     self.marker_meta.write().image_capture_active = true;
                     self.image_picker_from_camera = true;
@@ -485,7 +501,7 @@ impl FeatureToolsPanel {
                 label: marker.phosphor_label.clone(),
                 label_rgba: Some(marker.phosphor_label_color.to_array()),
                 label_size: marker.phosphor_label_size.wire_value(),
-                size_points: felrax_core::map::FEATURE_ICON_SIZE_POINTS,
+                size_points: FEATURE_ICON_SIZE_POINTS,
                 rgba: marker.style.color.to_array(),
             }),
             MarkerMode::VehicleModel => Some(AddMapAction::PhosphorIconPreset {
@@ -496,12 +512,12 @@ impl FeatureToolsPanel {
                 label: marker
                     .phosphor_icon
                     .as_deref()
-                    .and_then(felrax_core::map::VehicleModelIdentity::from_icon_identifier)
+                    .and_then(VehicleModelIdentity::from_icon_identifier)
                     .map(|model| model.map_label().to_owned())
                     .unwrap_or_else(|| marker.phosphor_label.clone()),
                 label_rgba: Some(marker.phosphor_label_color.to_array()),
                 label_size: marker.phosphor_label_size.wire_value(),
-                size_points: felrax_core::map::FEATURE_ICON_SIZE_POINTS,
+                size_points: FEATURE_ICON_SIZE_POINTS,
                 rgba: marker.style.color.to_array(),
             }),
             MarkerMode::Image => marker.image.as_ref().map(|_| AddMapAction::ImagePreset),

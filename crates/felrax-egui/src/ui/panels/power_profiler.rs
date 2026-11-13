@@ -1,5 +1,12 @@
 //! Power and resource monitor panel.
 
+use felrax_core::platform::{activity_state, battery_percent, gpu_percent};
+
+use felrax_core::network::monitor::NetworkIngressSource;
+use felrax_core::platform::PowerActivityState;
+use felrax_core::platform::gps::LocationProviderKind;
+use felrax_core::profile::LocationMode;
+
 use crate::ui::{
     components::{ComponentIcons, PanelShell, UiIcon, UiTheme, tokens::*},
     state::{Panel, UiStateHandle},
@@ -163,7 +170,7 @@ impl ResourceSampler {
 
         if self.last_battery_sample.elapsed() >= BATTERY_SAMPLE_INTERVAL {
             self.last_battery_sample = Instant::now();
-            if let Some(value) = felrax_core::platform::battery_percent() {
+            if let Some(value) = battery_percent() {
                 self.sample.battery_percent = Some(value);
             }
         }
@@ -181,7 +188,7 @@ impl ResourceSampler {
 
         #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
         {
-            self.sample.gpu_percent = felrax_core::platform::gpu_percent();
+            self.sample.gpu_percent = gpu_percent();
             if let Some(system) = self.system.as_mut() {
                 system.refresh_cpu_usage();
                 system.refresh_memory();
@@ -206,7 +213,7 @@ struct ProfilerSnapshot {
     active_drain_per_hour: Option<f32>,
     background_drain_per_hour: Option<f32>,
     battery_calibration_remaining_seconds: Option<u64>,
-    activity_state: felrax_core::platform::PowerActivityState,
+    activity_state: PowerActivityState,
     network_rate_bytes: u64,
     location: LocationStatus,
     runtime_work_ms: u64,
@@ -234,14 +241,7 @@ pub struct PowerProfilerPanel {
     previous_protocol: Mutex<Option<(Instant, u64)>>,
     last_profiler_log: Mutex<Option<Instant>>,
     battery_calibrations: Mutex<[BatteryCalibration; 2]>,
-    battery_calibration_key: Mutex<
-        Option<(
-            bool,
-            u32,
-            felrax_core::profile::LocationMode,
-            felrax_core::platform::gps::LocationProviderKind,
-        )>,
-    >,
+    battery_calibration_key: Mutex<Option<(bool, u32, LocationMode, LocationProviderKind)>>,
 }
 
 impl PowerProfilerPanel {
@@ -401,9 +401,7 @@ impl PowerProfilerPanel {
             .events
             .iter()
             .filter(|event| event.observed_at_ms >= cutoff_ms)
-            .filter(|event| {
-                event.source == felrax_core::network::monitor::NetworkIngressSource::Stream
-            })
+            .filter(|event| event.source == NetworkIngressSource::Stream)
             .count();
         let (protocol_activity_percent, protocol_recent) = {
             let mut previous = self.previous_protocol.lock();
@@ -425,7 +423,7 @@ impl PowerProfilerPanel {
             }
         };
         let resources = self.resources.lock().sample();
-        let activity_state = felrax_core::platform::activity_state();
+        let activity_state = activity_state();
         let (_calibration_measured_drain, battery_calibration_remaining_seconds) =
             resources.battery_percent.map_or((None, None), |level| {
                 let mut calibrations = self.battery_calibrations.lock();
@@ -654,7 +652,7 @@ fn activity_drain_label(
 
 fn reported_drain(
     measured_rate: Option<f32>,
-    provider: felrax_core::platform::gps::LocationProviderKind,
+    provider: LocationProviderKind,
     interval_seconds: u32,
     background: bool,
 ) -> Option<f32> {
@@ -668,11 +666,11 @@ fn reported_drain(
 
 #[cfg(target_os = "android")]
 fn android_gnss_drain_floor(
-    provider: felrax_core::platform::gps::LocationProviderKind,
+    provider: LocationProviderKind,
     interval_seconds: u32,
     background: bool,
 ) -> Option<f32> {
-    if provider != felrax_core::platform::gps::LocationProviderKind::AndroidGps {
+    if provider != LocationProviderKind::AndroidGps {
         return None;
     }
     let active_floor: f32 = match interval_seconds {
@@ -692,7 +690,7 @@ fn android_gnss_drain_floor(
 
 #[cfg(not(target_os = "android"))]
 fn android_gnss_drain_floor(
-    _provider: felrax_core::platform::gps::LocationProviderKind,
+    _provider: LocationProviderKind,
     _interval_seconds: u32,
     _background: bool,
 ) -> Option<f32> {
@@ -1046,15 +1044,15 @@ fn calibration_estimate(snapshot: &ProfilerSnapshot) -> f32 {
         }
     };
     let provider_factor = match snapshot.location.provider {
-        felrax_core::platform::gps::LocationProviderKind::AndroidGps => 1.0,
-        felrax_core::platform::gps::LocationProviderKind::AndroidNetwork => 0.55,
-        felrax_core::platform::gps::LocationProviderKind::WindowsLocation
-        | felrax_core::platform::gps::LocationProviderKind::LinuxGpsd
-        | felrax_core::platform::gps::LocationProviderKind::LinuxLocationApi
-        | felrax_core::platform::gps::LocationProviderKind::NetworkLocation
-        | felrax_core::platform::gps::LocationProviderKind::SerialGps => 0.55,
-        felrax_core::platform::gps::LocationProviderKind::Nmea => 0.55,
-        felrax_core::platform::gps::LocationProviderKind::Browser => 0.4,
+        LocationProviderKind::AndroidGps => 1.0,
+        LocationProviderKind::AndroidNetwork => 0.55,
+        LocationProviderKind::WindowsLocation
+        | LocationProviderKind::LinuxGpsd
+        | LocationProviderKind::LinuxLocationApi
+        | LocationProviderKind::NetworkLocation
+        | LocationProviderKind::SerialGps => 0.55,
+        LocationProviderKind::Nmea => 0.55,
+        LocationProviderKind::Browser => 0.4,
         _ => 0.3,
     };
     let cpu = snapshot.resources.cpu_percent.unwrap_or_default() * 0.02;

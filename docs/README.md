@@ -16,6 +16,7 @@ Read the source links alongside each flow when changing it.
 | [Message delivery](message-delivery.md) | Queues, retained state, reconnect and history replay |
 | [Platforms and profiles](platform-profile.md) | Android/desktop/browser integration, storage, identity |
 | [Server routing and trust](server-relay.md) | REST/gRPC, subscription headers, limits and production retention |
+| [Browser support](browser.md) | Browser storage, file imports, local maps, location and CORS |
 | [Plugin API](plugins.md) | Capability grants, sessions, object ownership and overflow recovery |
 | [Persistence and recovery](persistence.md) | Journal loading, compaction and replay checkpoint barriers |
 | [Location and presence](location-presence.md) | Provider switching, per-group PLI, activity and track timestamps |
