@@ -121,9 +121,25 @@ x509-cert = { version = "0.2.0", default-features = false }
 zip = { version = "9.0.0", default-features = false, features = ["deflate"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "=0.4.3", features = ["wasm_js"] }
+getrandom_legacy = { package = "getrandom", version = "0.3.4", features = ["wasm_js"] }
 js-sys = "0.3.0"
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.0"
+cbc = { version = "0.2.0", features = ["alloc", "block-padding"] }
+cms = "0.2.0"
+der = { version = "0.7.0", features = ["std"] }
+der08 = { package = "der", version = "0.8.0", features = ["std"] }
+des = "0.9.0"
+hmac_legacy = { package = "hmac", version = "0.12.0" }
+pem = "4.0.0"
+pkcs12 = { version = "0.1.0", features = ["kdf"] }
+pkcs5 = { version = "0.8.0", features = ["alloc", "pbes2", "3des"] }
+rc2 = "0.9.0"
+roxmltree = "0.21.0"
+sha1_legacy = { package = "sha1", version = "0.10.0" }
+sha2_legacy = { package = "sha2", version = "0.10.0" }
+x509-cert = { version = "0.2.0", default-features = false }
+zip = { version = "9.0.0", default-features = false, features = ["deflate"] }
 web-sys = { version = "0.3.0", features = [
     "Window",
     "Location",

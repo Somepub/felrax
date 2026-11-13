@@ -72,7 +72,11 @@ impl CodexPanel {
         bullet(
             ui,
             theme,
-            "Take a photo or select an image in the image tool. Its preview appears in the tool. The map uses a camera icon for a captured photo and a gallery icon for a selected image.",
+            if cfg!(target_arch = "wasm32") {
+                "Select an image file in the image tool. Its preview appears before you place it on the map."
+            } else {
+                "Take a photo or select an image in the image tool. Its preview appears in the tool. The map uses a camera icon for a captured photo and a gallery icon for a selected image."
+            },
         );
         bullet(
             ui,
@@ -83,7 +87,7 @@ impl CodexPanel {
         bullet(
             ui,
             theme,
-            "On desktop, move the pointer to preview text or the next drawing point before clicking. The preview updates as you move.",
+            "Move the pointer to preview text or the next drawing point before clicking. The preview updates as you move.",
         );
         step(ui, theme, 4, "Find it again", open_object_info);
         codex_link(

@@ -1,5 +1,7 @@
 //! Feature drawing and placement tools.
 
+use felrax_core::map::VehicleModelIdentity;
+
 #[cfg(target_os = "android")]
 use crate::ui as ui_module;
 use crate::ui::components::tokens::*;
@@ -143,8 +145,7 @@ impl FeatureToolsPanel {
                 marker.text_size = MarkerLabelSize::from_wire_value(text.size);
             }
             Geom::PhosphorIcon(icon) => {
-                let is_vehicle_model =
-                    felrax_core::map::VehicleModelIdentity::is_icon_identifier(&icon.name);
+                let is_vehicle_model = VehicleModelIdentity::is_icon_identifier(&icon.name);
                 if is_vehicle_model {
                     marker.phosphor_icon = Some(icon.name.clone());
                     marker.select_vehicle_model();
@@ -316,6 +317,7 @@ impl FeatureToolsPanel {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn start_image_load(
         &mut self,
         load: impl FnOnce() -> Result<Option<ImageFeature>, String> + Send + 'static,

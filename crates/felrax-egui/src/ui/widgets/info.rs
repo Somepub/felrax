@@ -14,7 +14,7 @@ use felrax_core::{
     coordinates::{format_coordinates, format_mgrs},
     platform::gps::{
         GpsLocation, GpsOrigin, GpsStateHandle, LocationFixState, LocationProviderKind,
-        LocationStatusHandle, MAX_ALTITUDE_METERS, MAX_SPEED_METERS_PER_SECOND,
+        LocationStatus, LocationStatusHandle, MAX_ALTITUDE_METERS, MAX_SPEED_METERS_PER_SECOND,
         MIN_ALTITUDE_METERS, MIN_SPEED_METERS_PER_SECOND, within,
     },
     profile::CoordinateFormat,
@@ -233,7 +233,7 @@ impl Info {
         &self,
         ui: &mut Ui,
         theme: UiTheme,
-        status: &felrax_core::platform::gps::LocationStatus,
+        status: &LocationStatus,
         fix: GpsFix,
         source: &str,
         source_color: Color32,

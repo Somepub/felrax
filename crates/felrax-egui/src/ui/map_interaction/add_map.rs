@@ -1,5 +1,11 @@
 //! Map source selection and insertion for map interaction.
 
+#[cfg(feature = "milgraphics")]
+use felrax_core::envelope::random_object_id;
+
+use felrax_core::felrax_message::Text;
+use felrax_core::map::MapObjectPayload;
+
 use crate::ui::{
     app::{AddMapFlow, FelraxUi},
     components::{UiTheme, tokens::*},
@@ -228,7 +234,7 @@ impl FelraxUi {
             AddMapAction::QuickText { rgba, value, size } => {
                 let feature = EnvelopeBuilder::feature_build(
                     (context.latitude, context.longitude),
-                    FeatureGeom::Text(felrax_core::felrax_message::Text { value, size }),
+                    FeatureGeom::Text(Text { value, size }),
                     Some(quick_feature_style(rgba, false, 2.0)),
                 );
                 dispatcher.dispatch_feature(FeatureInput::Add { feature });
@@ -322,8 +328,8 @@ impl FelraxUi {
                 min_points,
             } => {
                 if min_points <= 1 {
-                    let feature = felrax_core::felrax_message::Feature {
-                        uid: felrax_core::envelope::random_object_id(),
+                    let feature = Feature {
+                        uid: random_object_id(),
                         pos: Some(FeaturePoint {
                             lat: context.latitude,
                             lon: context.longitude,
@@ -392,7 +398,7 @@ impl FelraxUi {
                 .read()
                 .get(uid)
                 .and_then(|info| match &info.payload {
-                    felrax_core::map::MapObjectPayload::Feature(feature) => Some(feature.clone()),
+                    MapObjectPayload::Feature(feature) => Some(feature.clone()),
                     _ => None,
                 })
         };
@@ -405,10 +411,7 @@ impl FelraxUi {
                 feature.style = Some(quick_feature_style(rgba, false, 2.0));
             }
             AddMapAction::QuickText { rgba, value, size } => {
-                feature.geom = Some(FeatureGeom::Text(felrax_core::felrax_message::Text {
-                    value,
-                    size,
-                }));
+                feature.geom = Some(FeatureGeom::Text(Text { value, size }));
                 feature.style = Some(quick_feature_style(rgba, false, 2.0));
             }
             AddMapAction::PhosphorIconPreset {

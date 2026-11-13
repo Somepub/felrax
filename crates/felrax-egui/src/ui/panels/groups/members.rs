@@ -1,5 +1,12 @@
 //! Group member list and membership actions.
 
+use felrax_core::group::discovery::{invite_workflow_snapshot, visible};
+use felrax_core::text::ellipsize;
+use felrax_core::time::{format_device_last_report, now_ts};
+
+use felrax_core::group::discovery::NearbyDevice;
+use felrax_core::group::{Group, GroupAuditAction};
+
 use super::*;
 use felrax_core::group::{
     MemberRole, MemberStatus,
@@ -11,7 +18,7 @@ pub(super) enum MemberViewAction {
     Back,
     Remove(String),
     RetryInvite(String),
-    Invite(felrax_core::group::discovery::NearbyDevice),
+    Invite(NearbyDevice),
     SetRole { device_id: String, role: MemberRole },
 }
 
@@ -22,7 +29,7 @@ pub(super) fn short_device_id(device_id: &str) -> String {
 pub(super) fn show_members_view(
     ui: &mut Ui,
     theme: UiTheme,
-    group: &mut felrax_core::group::Group,
+    group: &mut Group,
     local_device_id: &str,
 ) -> MemberViewAction {
     if back_to_groups_link(ui, theme, "members") {
@@ -60,7 +67,7 @@ pub(super) fn show_members_view(
         ui.scope_id().with(("member_group_name", group.id)),
         Sense::hover(),
     );
-    let display_group_name = felrax_core::text::ellipsize(
+    let display_group_name = ellipsize(
         &group.name,
         ((group_name_rect.width() / 8.0).floor() as usize).max(2),
     );
@@ -118,7 +125,7 @@ pub(super) fn show_members_view(
         .filter(|member| member.status == MemberStatus::Active)
     {
         let is_this_device = member.device_id == local_device_id;
-        let now = felrax_core::time::now_ts().seconds.max(0) as u64;
+        let now = now_ts().seconds.max(0) as u64;
 
         let last_seen_label = if member.status == MemberStatus::Pending {
             "Waiting for acceptance".to_owned()
@@ -128,7 +135,7 @@ pub(super) fn show_members_view(
             member.last_seen.map_or_else(
                 || "Offline · never seen".to_owned(),
                 |last_seen| {
-                    let (age, repaint) = felrax_core::time::format_device_last_report(last_seen);
+                    let (age, repaint) = format_device_last_report(last_seen);
                     ui.ctx().request_repaint_after(repaint);
                     let elapsed = now.saturating_sub(last_seen);
                     if elapsed <= PRESENCE_LIVE_WINDOW_SECS {
@@ -174,8 +181,8 @@ pub(super) fn show_members_view(
         .filter(|member| member.status == MemberStatus::Pending)
         .collect::<Vec<_>>();
     if !pending_members.is_empty() {
-        let now = felrax_core::time::now_ts().seconds.max(0) as u64;
-        let workflow = felrax_core::group::discovery::invite_workflow_snapshot(group.id, now);
+        let now = now_ts().seconds.max(0) as u64;
+        let workflow = invite_workflow_snapshot(group.id, now);
         ui.add_space(S16);
         ComponentLayout::section_title(ui, theme, "PENDING INVITES");
         ui.add_space(S8);
@@ -234,8 +241,8 @@ pub(super) fn show_members_view(
         ComponentLayout::section_title(ui, theme, "DISCOVERED DEVICES");
         ui.add_space(S8);
 
-        let now = felrax_core::time::now_ts().seconds.max(0) as u64;
-        let discovered: Vec<_> = felrax_core::group::discovery::visible(now)
+        let now = now_ts().seconds.max(0) as u64;
+        let discovered: Vec<_> = visible(now)
             .into_iter()
             .filter(|device| {
                 device.device_id != local_device_id
@@ -267,8 +274,8 @@ pub(super) fn show_members_view(
             );
         } else {
             let mut invite = None;
-            let now = felrax_core::time::now_ts().seconds.max(0) as u64;
-            let workflow = felrax_core::group::discovery::invite_workflow_snapshot(group.id, now);
+            let now = now_ts().seconds.max(0) as u64;
+            let workflow = invite_workflow_snapshot(group.id, now);
             for device in &discovered {
                 if workflow.is_pending(&device.discovery_id) {
                     let width = ui.available_width();
@@ -328,9 +335,9 @@ pub(super) fn show_members_view(
         ui.add_space(S8);
         for entry in group.audit_log.iter().rev().take(20) {
             let action = match entry.action {
-                felrax_core::group::GroupAuditAction::MemberInvited => "invited",
-                felrax_core::group::GroupAuditAction::MemberRemoved => "removed",
-                felrax_core::group::GroupAuditAction::MemberRoleChanged => "changed role of",
+                GroupAuditAction::MemberInvited => "invited",
+                GroupAuditAction::MemberRemoved => "removed",
+                GroupAuditAction::MemberRoleChanged => "changed role of",
             };
             let target = if entry.target_display_name.is_empty() {
                 short_device_id(&entry.target_device_id)
@@ -481,7 +488,7 @@ pub(super) fn member_row(
         ui.scope_id().with(("member_name", device_id)),
         Sense::hover(),
     );
-    let display_member_name = felrax_core::text::ellipsize(
+    let display_member_name = ellipsize(
         display_name,
         ((name_rect.width() / 7.5).floor() as usize).max(2),
     );
@@ -606,11 +613,7 @@ pub(super) fn member_row(
     action
 }
 
-pub(super) fn discovered_device_row(
-    ui: &mut Ui,
-    theme: UiTheme,
-    device: &felrax_core::group::discovery::NearbyDevice,
-) -> bool {
+pub(super) fn discovered_device_row(ui: &mut Ui, theme: UiTheme, device: &NearbyDevice) -> bool {
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 58.0), Sense::hover());
 
@@ -634,7 +637,7 @@ pub(super) fn discovered_device_row(
         pos2(text_left, rect.top() + 6.0),
         pos2(button_rect.left() - S8, rect.top() + 31.0),
     );
-    let display_name = felrax_core::text::ellipsize(
+    let display_name = ellipsize(
         &device.display_name,
         ((name_rect.width() / 7.5).floor() as usize).max(2),
     );
@@ -685,7 +688,7 @@ pub(super) fn discovered_device_row(
 pub(super) fn selectable_discovered_device_row(
     ui: &mut Ui,
     theme: UiTheme,
-    device: &felrax_core::group::discovery::NearbyDevice,
+    device: &NearbyDevice,
     selected: bool,
 ) -> bool {
     let width = ui.available_width();
@@ -725,7 +728,7 @@ pub(super) fn selectable_discovered_device_row(
         pos2(text_left, rect.top() + 6.0),
         pos2(button_rect.left() - S8, rect.top() + 31.0),
     );
-    let display_name = felrax_core::text::ellipsize(
+    let display_name = ellipsize(
         &device.display_name,
         ((name_rect.width() / 7.5).floor() as usize).max(2),
     );

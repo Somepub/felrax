@@ -1,5 +1,11 @@
 //! Hosted browser runtime setup for the WebAssembly SDK.
 
+use felrax_core::group::display_group_id;
+use felrax_core::platform::gps::searching_status_for;
+
+use felrax_core::group::{GroupAuditEntry, GroupMember};
+use felrax_core::plugin::PluginEventEnvelope;
+
 use felrax_core::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     felrax_message::{Pli, Point},
@@ -92,10 +98,7 @@ pub(crate) fn forward_feature(event: FeatureInput) -> Result<(), JsValue> {
         },
         FeatureInput::Share { uid, groups, .. } => PluginCommand::PublishMapObject {
             id: uid,
-            groups: groups
-                .into_iter()
-                .map(felrax_core::group::display_group_id)
-                .collect(),
+            groups: groups.into_iter().map(display_group_id).collect(),
         },
         FeatureInput::Remove { uid } => PluginCommand::RemoveMapObject {
             id: uid,
@@ -169,10 +172,7 @@ pub fn complete_command(command: JsValue, result: JsValue) -> Result<(), JsValue
     if let Some(groups) = shared_groups {
         forward_command(PluginCommand::PublishMapObject {
             id: object.id,
-            groups: groups
-                .into_iter()
-                .map(felrax_core::group::display_group_id)
-                .collect(),
+            groups: groups.into_iter().map(display_group_id).collect(),
         })?;
     }
     Ok(())
@@ -266,7 +266,7 @@ fn apply_invites(invites: Vec<discovery::NearbyInviteRequest>) {
 
 #[wasm_bindgen(js_name = apply_hosted_event)]
 pub fn apply_event(value: JsValue) -> Result<(), JsValue> {
-    let event: felrax_core::plugin::PluginEventEnvelope = serde_wasm_bindgen::from_value(value)
+    let event: PluginEventEnvelope = serde_wasm_bindgen::from_value(value)
         .map_err(|error| js_error("invalid native UI event", error))?;
     let result = HOSTED_STATE.with(|state| {
         let state = state.borrow();
@@ -414,10 +414,7 @@ fn apply_hosted_location_settings(state: &HostedState, settings: &Settings) {
     let mirrored_native = (settings.location_mode != LocationMode::WebNetwork).then(|| {
         let map_state = state.map_state.read();
         (
-            felrax_core::platform::gps::searching_status_for(
-                settings.location_mode,
-                settings.native_location_platform,
-            ),
+            searching_status_for(settings.location_mode, settings.native_location_platform),
             map_state.current_gps.read().clone(),
         )
     });
@@ -489,7 +486,7 @@ fn apply_identity_and_groups(profile: &ProfileHandle, snapshot: &PluginUiSnapsho
 fn upsert_group(
     profile: &ProfileHandle,
     group: PluginGroup,
-    members: Vec<felrax_core::group::GroupMember>,
+    members: Vec<GroupMember>,
 ) -> Result<(), JsValue> {
     let id = parse_group_id(&group.id)?;
     let mut profile = profile.write();
@@ -528,8 +525,8 @@ fn upsert_group(
 fn group_from_snapshot(
     id: GroupId,
     snapshot: &PluginGroup,
-    members: Vec<felrax_core::group::GroupMember>,
-    audit_log: Vec<felrax_core::group::GroupAuditEntry>,
+    members: Vec<GroupMember>,
+    audit_log: Vec<GroupAuditEntry>,
 ) -> Group {
     Group {
         id,

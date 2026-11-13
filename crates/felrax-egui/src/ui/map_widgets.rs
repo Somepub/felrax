@@ -1,5 +1,7 @@
 //! Map widgets handling for the Felrax UI.
 
+use felrax_core::ui_profile::compact_ui;
+
 use super::app::FelraxUi;
 use crate::ui::{
     format::short_object_id,
@@ -13,6 +15,7 @@ use eframe::egui::{Align, Color32, Id, Layout, Rect, RichText, Ui, UiBuilder, po
 use felrax_core::{
     dispatcher::DispatcherHandle,
     map::{MapClickContext, MarkerStateHandle, web_mercator_to_lat_lon},
+    network::bus::ServerConnectionState,
     platform::gps::GpsStateHandle,
     profile::CoordinateFormat,
 };
@@ -217,8 +220,7 @@ impl FelraxUi {
             .iter()
             .filter(|server| server.enabled)
             .any(|server| {
-                network.server_connection(&server.id)
-                    == Some(felrax_core::network::bus::ServerConnectionState::Connected)
+                network.server_connection(&server.id) == Some(ServerConnectionState::Connected)
             });
         let runtime_snapshot = self.runtime.snapshot();
         let replay_scanning = replay.active && has_connected_felrax_server;
@@ -389,11 +391,7 @@ impl FelraxUi {
                 ui.spacing_mut().item_spacing.x = 5.0;
                 let text = |label: &str| {
                     RichText::new(label)
-                        .size(if felrax_core::ui_profile::compact_ui() {
-                            7.0
-                        } else {
-                            10.0
-                        })
+                        .size(if compact_ui() { 7.0 } else { 10.0 })
                         .color(Color32::WHITE)
                         .background_color(Color32::from_black_alpha(155))
                 };

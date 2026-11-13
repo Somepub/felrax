@@ -1,5 +1,11 @@
 //! Preview rendering for map markers.
 
+use felrax_core::map::{vehicle_model_svg, web_mercator_to_lat_lon};
+use felrax_core::text::ellipsize;
+
+use felrax_core::map::VehicleModelIdentity;
+use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
+
 use crate::ui::app::FelraxUi;
 use crate::ui::components::paint_named_phosphor_icon;
 use crate::ui::components::{ComponentMedia, paint_contrast_outlined_galley};
@@ -77,10 +83,7 @@ impl FelraxUi {
                 );
             }
             MarkerMode::Text => {
-                let display = felrax_core::text::ellipsize(
-                    &meta.text_value,
-                    felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
-                );
+                let display = ellipsize(&meta.text_value, MAP_TEXT_DISPLAY_MAX_CHARS);
                 if display.trim().is_empty() {
                     ComponentIcons::paint(
                         ui,
@@ -137,43 +140,42 @@ impl FelraxUi {
                     MapSymbolSize::phosphor_icon_points(FEATURE_ICON_SIZE_POINTS),
                 );
                 let name = meta.phosphor_icon.as_deref().unwrap_or("map-pin");
-                let vehicle_texture = felrax_core::map::VehicleModelIdentity::from_icon_identifier(
-                    name,
-                )
-                .and_then(|model| {
-                    let cache_id = Id::unique(("vehicle_marker_cursor", name, color.to_array()));
-                    if let Some(texture) = ui
-                        .ctx()
-                        .data(|data| data.get_temp::<TextureHandle>(cache_id))
-                    {
-                        return Some(texture);
-                    }
-                    let svg = felrax_core::map::vehicle_model_svg(
-                        &model,
-                        galileo::Color::rgba(color.r(), color.g(), color.b(), color.a()),
-                    );
-                    let image = rasterize_symbol_rgba_with_outline(
-                        &svg,
-                        96,
-                        96,
-                        1.0,
-                        2.0,
-                        [255, 255, 255, 220],
-                    )?;
-                    let color_image = ComponentMedia::color_image_from_rgba(
-                        image.width,
-                        image.height,
-                        &image.rgba,
-                    );
-                    let texture = ui.ctx().load_texture(
-                        "vehicle_marker_cursor",
-                        color_image,
-                        TextureOptions::LINEAR,
-                    );
-                    ui.ctx()
-                        .data_mut(|data| data.insert_temp(cache_id, texture.clone()));
-                    Some(texture)
-                });
+                let vehicle_texture =
+                    VehicleModelIdentity::from_icon_identifier(name).and_then(|model| {
+                        let cache_id =
+                            Id::unique(("vehicle_marker_cursor", name, color.to_array()));
+                        if let Some(texture) = ui
+                            .ctx()
+                            .data(|data| data.get_temp::<TextureHandle>(cache_id))
+                        {
+                            return Some(texture);
+                        }
+                        let svg = vehicle_model_svg(
+                            &model,
+                            galileo::Color::rgba(color.r(), color.g(), color.b(), color.a()),
+                        );
+                        let image = rasterize_symbol_rgba_with_outline(
+                            &svg,
+                            96,
+                            96,
+                            1.0,
+                            2.0,
+                            [255, 255, 255, 220],
+                        )?;
+                        let color_image = ComponentMedia::color_image_from_rgba(
+                            image.width,
+                            image.height,
+                            &image.rgba,
+                        );
+                        let texture = ui.ctx().load_texture(
+                            "vehicle_marker_cursor",
+                            color_image,
+                            TextureOptions::LINEAR,
+                        );
+                        ui.ctx()
+                            .data_mut(|data| data.insert_temp(cache_id, texture.clone()));
+                        Some(texture)
+                    });
                 if let Some(texture) = vehicle_texture {
                     let extent = texture.size_vec2();
                     let scale = (icon_size / extent.x).min(icon_size / extent.y);
@@ -188,10 +190,7 @@ impl FelraxUi {
                     paint_named_phosphor_icon(ui, pointer, name, color, icon_size);
                 }
                 if !meta.phosphor_label.trim().is_empty() {
-                    let display = felrax_core::text::ellipsize(
-                        &meta.phosphor_label,
-                        felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
-                    );
+                    let display = ellipsize(&meta.phosphor_label, MAP_TEXT_DISPLAY_MAX_CHARS);
                     ui.painter().text(
                         pos2(pointer.x, pointer.y - icon_size * 0.52),
                         Align2::CENTER_BOTTOM,
@@ -216,7 +215,7 @@ impl FelraxUi {
                                     (pointer.y - self.map_rect.min.y) as f64,
                                 );
                                 let center = map.view().screen_to_map(local_pointer)?;
-                                let (lat, lon) = felrax_core::map::web_mercator_to_lat_lon(center);
+                                let (lat, lon) = web_mercator_to_lat_lon(center);
                                 let corners = image_world_corners(
                                     lat,
                                     lon,

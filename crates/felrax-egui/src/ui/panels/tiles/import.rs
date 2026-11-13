@@ -1,5 +1,10 @@
 //! Map tile source import panel.
 
+#[cfg(target_os = "android")]
+use felrax_core::platform::invite_io::{open_map_source_file, poll_map_source_selection};
+
+use felrax_core::profile::RemoteTileRequest;
+
 use super::server_maps::{action, field};
 use super::*;
 use crate::map::source_import::{MAX_IMPORT_BYTES, MapImportReport, import_map_sources};
@@ -67,7 +72,7 @@ where
             data.get_temp::<bool>(Id::unique("map_import_android_picker"))
                 .unwrap_or(false)
         }) {
-            if let Some(result) = felrax_core::platform::invite_io::poll_map_source_selection() {
+            if let Some(result) = poll_map_source_selection() {
                 ui.ctx()
                     .data_mut(|data| data.remove::<bool>(Id::unique("map_import_android_picker")));
                 match result {
@@ -87,7 +92,7 @@ where
             ui.ctx()
                 .data_mut(|data| data.insert_temp(Id::unique(BUSY), true));
             #[cfg(target_os = "android")]
-            match felrax_core::platform::invite_io::open_map_source_file() {
+            match open_map_source_file() {
                 Ok(()) => {
                     ui.ctx().data_mut(|data| {
                         data.insert_temp(Id::unique("map_import_android_picker"), true);
@@ -219,10 +224,8 @@ where
                         }
                         for layer in &source.layers {
                             let url = match &layer.request {
-                                felrax_core::profile::RemoteTileRequest::Template {
-                                    url, ..
-                                }
-                                | felrax_core::profile::RemoteTileRequest::Wms { url, .. } => url,
+                                RemoteTileRequest::Template { url, .. }
+                                | RemoteTileRequest::Wms { url, .. } => url,
                             };
                             let host = url.split('/').take(3).collect::<Vec<_>>().join("/");
                             ui.label(
@@ -272,14 +275,8 @@ where
                             if source.needs_configuration() && !existing.needs_configuration() {
                                 for (new, old) in source.layers.iter_mut().zip(&existing.layers) {
                                     let url = match &new.request {
-                                        felrax_core::profile::RemoteTileRequest::Template {
-                                            url,
-                                            ..
-                                        }
-                                        | felrax_core::profile::RemoteTileRequest::Wms {
-                                            url,
-                                            ..
-                                        } => url,
+                                        RemoteTileRequest::Template { url, .. }
+                                        | RemoteTileRequest::Wms { url, .. } => url,
                                     };
                                     if ["API_KEY_HERE", "YOUR_API_KEY", "YOUR_ACCESS_TOKEN"]
                                         .iter()
@@ -388,8 +385,7 @@ async fn download_sources(url: &str) -> Result<MapImportReport, String> {
     let mut report = import_map_sources(&bytes, "remote-map.xml")?;
     for source in &mut report.sources {
         for layer in &mut source.layers {
-            if let felrax_core::profile::RemoteTileRequest::Template { url, .. } =
-                &mut layer.request
+            if let RemoteTileRequest::Template { url, .. } = &mut layer.request
                 && let Ok(joined) = resolved.join(url.as_str())
             {
                 *url = joined

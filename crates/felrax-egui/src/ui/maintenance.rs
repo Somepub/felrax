@@ -1,5 +1,7 @@
 //! UI maintenance work for the Felrax UI.
 
+use felrax_core::group::discovery::pending_inbound_invites;
+
 use super::app::FelraxUi;
 use crate::ui::toast::{Toast, ToastAction};
 use eframe::egui;
@@ -84,7 +86,7 @@ impl FelraxUi {
     }
 
     fn notify_pending_group_invites(&mut self) {
-        for invite in felrax_core::group::discovery::pending_inbound_invites() {
+        for invite in pending_inbound_invites() {
             if self
                 .notified_group_invites
                 .insert(invite.request_id.clone())

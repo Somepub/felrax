@@ -1,5 +1,12 @@
 //! Feature preview display for feature tool application panels.
 
+use felrax_core::map::{rasterize_symbol_rgba_with_outline, vehicle_model_svg};
+use felrax_core::text::ellipsize;
+
+use felrax_core::felrax_message::MilSymbol as WireMilSymbol;
+use felrax_core::map::{MarkerLabelSize, VehicleModelIdentity};
+use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
+
 use super::*;
 use crate::ui::components::paint_contrast_outlined_galley;
 
@@ -39,7 +46,7 @@ pub(super) fn action_display_label(action: &AddMapAction) -> &str {
         AddMapAction::QuickText { .. } => "Text",
         AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => "MilSymbol",
         AddMapAction::PhosphorIconPreset { name, .. }
-            if felrax_core::map::VehicleModelIdentity::is_icon_identifier(name) =>
+            if VehicleModelIdentity::is_icon_identifier(name) =>
         {
             "Vehicles"
         }
@@ -67,7 +74,7 @@ pub(super) fn action_icon_fallback(action: &AddMapAction) -> UiIcon {
             UiIcon::MilSymbolInfantry
         }
         AddMapAction::PhosphorIconPreset { name, .. }
-            if felrax_core::map::VehicleModelIdentity::is_icon_identifier(name) =>
+            if VehicleModelIdentity::is_icon_identifier(name) =>
         {
             UiIcon::Cube
         }
@@ -279,8 +286,7 @@ pub(super) fn paint_feature_preview(
             );
         }
         AddMapAction::QuickText { value, size, .. } => {
-            let display =
-                felrax_core::text::ellipsize(value, felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS);
+            let display = ellipsize(value, MAP_TEXT_DISPLAY_MAX_CHARS);
             if display.trim().is_empty() {
                 ComponentIcons::paint(
                     ui,
@@ -303,7 +309,7 @@ pub(super) fn paint_feature_preview(
                     color,
                 );
             } else {
-                let font_size = felrax_core::map::MarkerLabelSize::from_wire_value(*size)
+                let font_size = MarkerLabelSize::from_wire_value(*size)
                     .points()
                     .min((extent * 0.34).clamp(14.0, 32.0));
                 let galley = painter.layout(
@@ -323,40 +329,41 @@ pub(super) fn paint_feature_preview(
             label_size,
             ..
         } => {
-            let vehicle_texture = felrax_core::map::VehicleModelIdentity::from_icon_identifier(
-                name,
-            )
-            .and_then(|model| {
-                let cache_id = Id::unique(("vehicle_action_preview", name, color.to_array()));
-                if let Some(texture) = ui
-                    .ctx()
-                    .data(|data| data.get_temp::<egui::TextureHandle>(cache_id))
-                {
-                    return Some(texture);
-                }
-                let svg = felrax_core::map::vehicle_model_svg(
-                    &model,
-                    galileo::Color::rgba(color.r(), color.g(), color.b(), color.a()),
-                );
-                let image = felrax_core::map::rasterize_symbol_rgba_with_outline(
-                    &svg,
-                    96,
-                    96,
-                    1.0,
-                    2.0,
-                    [255, 255, 255, 230],
-                )?;
-                let color_image =
-                    ComponentMedia::color_image_from_rgba(image.width, image.height, &image.rgba);
-                let texture = ui.ctx().load_texture(
-                    "vehicle_action_preview",
-                    color_image,
-                    egui::TextureOptions::LINEAR,
-                );
-                ui.ctx()
-                    .data_mut(|data| data.insert_temp(cache_id, texture.clone()));
-                Some(texture)
-            });
+            let vehicle_texture =
+                VehicleModelIdentity::from_icon_identifier(name).and_then(|model| {
+                    let cache_id = Id::unique(("vehicle_action_preview", name, color.to_array()));
+                    if let Some(texture) = ui
+                        .ctx()
+                        .data(|data| data.get_temp::<egui::TextureHandle>(cache_id))
+                    {
+                        return Some(texture);
+                    }
+                    let svg = vehicle_model_svg(
+                        &model,
+                        galileo::Color::rgba(color.r(), color.g(), color.b(), color.a()),
+                    );
+                    let image = rasterize_symbol_rgba_with_outline(
+                        &svg,
+                        96,
+                        96,
+                        1.0,
+                        2.0,
+                        [255, 255, 255, 230],
+                    )?;
+                    let color_image = ComponentMedia::color_image_from_rgba(
+                        image.width,
+                        image.height,
+                        &image.rgba,
+                    );
+                    let texture = ui.ctx().load_texture(
+                        "vehicle_action_preview",
+                        color_image,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(cache_id, texture.clone()));
+                    Some(texture)
+                });
             if let Some(texture) = vehicle_texture {
                 let size = texture.size_vec2();
                 let scale = (extent * 0.72 / size.x).min(extent * 0.72 / size.y);
@@ -377,15 +384,11 @@ pub(super) fn paint_feature_preview(
                 );
             }
             if !label.trim().is_empty() && extent >= 48.0 {
-                let display = felrax_core::text::ellipsize(
-                    label,
-                    felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
-                );
+                let display = ellipsize(label, MAP_TEXT_DISPLAY_MAX_CHARS);
                 let label_color = label_rgba.map_or(color, |rgba| {
                     Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3])
                 });
-                let font_size =
-                    felrax_core::map::MarkerLabelSize::from_wire_value(*label_size).points();
+                let font_size = MarkerLabelSize::from_wire_value(*label_size).points();
                 ui.painter().text(
                     pos2(rect.center().x, rect.top()),
                     Align2::CENTER_TOP,
@@ -407,7 +410,7 @@ pub(super) fn paint_feature_preview(
         AddMapAction::MilSymbolPreset {
             sidc, text_fields, ..
         } => {
-            let symbol = felrax_core::felrax_message::MilSymbol {
+            let symbol = WireMilSymbol {
                 sidc: sidc.clone(),
                 text_fields: text_fields.clone(),
             };

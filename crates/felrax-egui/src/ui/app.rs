@@ -9,6 +9,8 @@ use crate::desktop_notifications::DesktopNotificationService;
 ))]
 use crate::desktop_tray::DesktopTray;
 use crate::map;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::panels::PowerProfilerPanel;
 use crate::ui_runtime::UiRuntime;
 use crate::{
     shutdown_requested,
@@ -16,8 +18,7 @@ use crate::{
         get_main_frame,
         panels::{
             AboutPanel, CodexPanel, FeatureToolsPanel, GroupsPanel, MapObjectsPanel,
-            NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel, PowerProfilerPanel, SettingsPanel,
-            TrackHistoryPanel,
+            NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel, SettingsPanel, TrackHistoryPanel,
         },
         state::{Panel, UiSessionState, UiStateHandle},
         toast::{ToastAction, Toasts},
@@ -81,6 +82,7 @@ pub struct FelraxUi {
     pub(super) object_info: ObjectInfoPanel,
     pub(super) map_objects: MapObjectsPanel,
     pub(super) network_monitor: NetworkMonitorPanel,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) power_profiler: PowerProfilerPanel,
     pub(super) routes: TrackHistoryPanel,
     pub(super) about: AboutPanel,

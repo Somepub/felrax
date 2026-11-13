@@ -30,6 +30,7 @@ impl FelraxUi {
         }
         self.object_info.show(ui, &self.runtime);
         self.network_monitor.show(ui);
+        #[cfg(not(target_arch = "wasm32"))]
         self.power_profiler.show(ui);
         self.routes.show(ui);
         self.about.show(ui);

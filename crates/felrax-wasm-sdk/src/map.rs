@@ -1,5 +1,9 @@
 //! Map handling for the WebAssembly SDK.
 
+use felrax_core::group::GroupProtocol;
+use felrax_core::map::FeatureInput;
+use felrax_core::plugin::PluginCommand;
+
 use crate::{hosted, logging, web_store};
 use felrax_core::ui_profile;
 use felrax_core::{
@@ -39,8 +43,8 @@ fn is_current_runtime_generation(generation: u64) -> bool {
 fn start_runtime_loop(
     runtime: WasmRuntime,
     generation: u64,
-    forwarded_features: Option<crossbeam_channel::Receiver<felrax_core::map::FeatureInput>>,
-    forwarded_commands: Option<crossbeam_channel::Receiver<felrax_core::plugin::PluginCommand>>,
+    forwarded_features: Option<crossbeam_channel::Receiver<FeatureInput>>,
+    forwarded_commands: Option<crossbeam_channel::Receiver<PluginCommand>>,
 ) {
     let runtime = Rc::new(RefCell::new(runtime));
 
@@ -143,7 +147,7 @@ pub async fn start_hosted_map() -> Result<(), JsValue> {
             ipc: false,
             discovery: false,
             ipc_namespace: "default".to_owned(),
-            default_protocol: felrax_core::group::GroupProtocol::StaticGroupKey,
+            default_protocol: GroupProtocol::StaticGroupKey,
             wasm_storage: WasmProfileStorage::Memory,
         },
         true,

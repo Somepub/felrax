@@ -139,7 +139,7 @@ pub fn init_platform(
 
 #[cfg(target_arch = "wasm32")]
 pub async fn init_platform_wasm(config: PlatformConfig) -> Result<PlatformRuntime, String> {
-    let profile_store = load_profile_store_wasm("felrax.profile", config.wasm_storage).await;
+    let profile_store = load_profile_store_wasm("felrax.profile", config.wasm_storage).await?;
     let last_known_location = LastKnownLocationStore::open_wasm(!matches!(
         config.wasm_storage,
         WasmProfileStorage::Memory

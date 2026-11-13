@@ -1,5 +1,9 @@
 //! Radial menu interaction for map interaction.
 
+use felrax_core::tak::tak_server_contact_chat_id;
+
+use felrax_core::felrax_message::feature::Geom;
+
 use crate::ui::app::AddMapFlow;
 use crate::ui::app::FelraxUi;
 use crate::ui::state::Panel;
@@ -89,9 +93,7 @@ impl FelraxUi {
                     .as_ref()?
                     .tak_server_ids
                     .first()
-                    .map(|server_id| {
-                        felrax_core::tak::tak_server_contact_chat_id(server_id, contact_uid)
-                    })
+                    .map(|server_id| tak_server_contact_chat_id(server_id, contact_uid))
             })
             .unwrap_or_else(|| uid.clone());
         let chat_unread = is_pli && {
@@ -120,7 +122,7 @@ impl FelraxUi {
                 return None;
             }
             match &info.payload {
-                felrax_core::map::MapObjectPayload::Feature(feature) => Some(feature.clone()),
+                MapObjectPayload::Feature(feature) => Some(feature.clone()),
                 _ => None,
             }
         });
@@ -133,11 +135,11 @@ impl FelraxUi {
                     if matches!(
                         feature.geom.as_ref(),
                         Some(
-                            felrax_core::felrax_message::feature::Geom::Dot(_)
-                                | felrax_core::felrax_message::feature::Geom::Text(_)
-                                | felrax_core::felrax_message::feature::Geom::PhosphorIcon(_)
-                                | felrax_core::felrax_message::feature::Geom::Image(_)
-                                | felrax_core::felrax_message::feature::Geom::Milsymbol(_)
+                            Geom::Dot(_)
+                                | Geom::Text(_)
+                                | Geom::PhosphorIcon(_)
+                                | Geom::Image(_)
+                                | Geom::Milsymbol(_)
                         )
                     ) =>
                 {
@@ -149,12 +151,7 @@ impl FelraxUi {
         let editable_feature = owned_movable_feature.clone().filter(|feature| {
             matches!(
                 feature.geom.as_ref(),
-                Some(
-                    felrax_core::felrax_message::feature::Geom::Dot(_)
-                        | felrax_core::felrax_message::feature::Geom::Text(_)
-                        | felrax_core::felrax_message::feature::Geom::PhosphorIcon(_)
-                        | felrax_core::felrax_message::feature::Geom::Milsymbol(_)
-                )
+                Some(Geom::Dot(_) | Geom::Text(_) | Geom::PhosphorIcon(_) | Geom::Milsymbol(_))
             )
         });
 

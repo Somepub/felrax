@@ -34,7 +34,7 @@ impl ServerConfig {
                 .parse()
                 .context("invalid FELRAX_HTTP_BIND")?,
             allowed_origins: std::env::var("FELRAX_ALLOWED_ORIGINS")
-                .unwrap_or_default()
+                .unwrap_or_else(|_| "https://felrax.app".to_owned())
                 .split(',')
                 .map(str::trim)
                 .filter(|origin| !origin.is_empty())

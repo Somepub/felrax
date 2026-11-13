@@ -4,7 +4,7 @@ import path from "node:path";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const workspace = path.resolve(here, "../../..");
-const source = path.join(workspace, "crates/felrax-wasm-sdk/pkg");
+const source = path.join(workspace, "crates/felrax-wasm-sdk/pkg-browser");
 const target = path.resolve(here, "../public/wasm");
 
 try {
@@ -15,7 +15,7 @@ try {
 } catch {
   throw new Error(
     `Built Felrax WASM files were not found in ${source}. Run ` +
-      "`felrax build wasm --fast` from the repository root first.",
+      "`felrax build wasm --fast --standalone` from the repository root first.",
   );
 }
 

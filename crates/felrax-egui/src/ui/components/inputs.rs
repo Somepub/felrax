@@ -1,5 +1,8 @@
 //! Reusable input components for reusable UI components.
 
+use felrax_core::text::truncate_chars;
+use felrax_core::ui_profile::compact_ui;
+
 use super::ComponentSelect;
 use super::UiTheme;
 use super::tokens::*;
@@ -173,7 +176,7 @@ impl ComponentInputs {
         theme: UiTheme,
         add_contents: impl FnOnce(&mut Ui),
     ) {
-        let popup_height = if felrax_core::ui_profile::compact_ui() {
+        let popup_height = if compact_ui() {
             (ui.ctx().content_rect().height() * 0.5).clamp(140.0, 280.0)
         } else {
             320.0
@@ -341,7 +344,7 @@ impl ComponentInputs {
         if let Some(mut ime_state) = host.state(spec.ime_key) {
             if spec
                 .max_chars
-                .is_some_and(|max| felrax_core::text::truncate_chars(&mut ime_state.text, max))
+                .is_some_and(|max| truncate_chars(&mut ime_state.text, max))
             {
                 let end = ime_state.text.len();
                 ime_state.selection.start = ime_state.selection.start.min(end);

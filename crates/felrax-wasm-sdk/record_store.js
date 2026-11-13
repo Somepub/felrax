@@ -65,15 +65,14 @@ async function writeValue(store, id, value) {
 
 function subtle() {
   const crypto = globalThis.crypto;
-  return crypto && crypto.subtle ? crypto.subtle : null;
+  if (!crypto?.subtle) {
+    throw new Error("Encrypted browser storage requires WebCrypto; use HTTPS or localhost");
+  }
+  return crypto.subtle;
 }
 
 async function loadKey() {
   const api = subtle();
-  if (api === null) {
-    return null;
-  }
-
   const existing = await readValue(KEY_STORE, KEY_ID);
   if (existing) {
     if (existing.raw instanceof Uint8Array) {
@@ -115,23 +114,19 @@ function getKey() {
 }
 
 export async function loadRecord(id) {
-  const stored = await readValue(RECORD_STORE, id);
-  if (!stored) {
-    return null;
-  }
-
-  if (stored.plaintext instanceof Uint8Array) {
-    return stored.plaintext;
-  }
-  if (!(stored.iv instanceof Uint8Array) || !(stored.data instanceof Uint8Array)) {
-    return null;
-  }
-
   const api = subtle();
-  const key = await getKey();
-  if (api === null || key === null) {
-    throw new Error("stored record is encrypted but WebCrypto is unavailable");
+  const stored = await readValue(RECORD_STORE, id);
+  if (stored === undefined) {
+    return null;
   }
+
+  if (!stored || Object.hasOwn(stored, "plaintext")
+      || !(stored.iv instanceof Uint8Array) || stored.iv.length !== IV_BYTES
+      || !(stored.data instanceof Uint8Array) || stored.data.length < 16) {
+    throw new Error("Browser record is not a valid encrypted record");
+  }
+
+  const key = await getKey();
 
   const plaintext = await api.decrypt({ name: "AES-GCM", iv: stored.iv }, key, stored.data);
   return new Uint8Array(plaintext);
@@ -139,12 +134,7 @@ export async function loadRecord(id) {
 
 export async function saveRecord(id, bytes) {
   const api = subtle();
-  const key = api === null ? null : await getKey();
-
-  if (api === null || key === null) {
-    await writeValue(RECORD_STORE, id, { plaintext: new Uint8Array(bytes) });
-    return;
-  }
+  const key = await getKey();
 
   const iv = new Uint8Array(IV_BYTES);
   globalThis.crypto.getRandomValues(iv);
@@ -153,5 +143,5 @@ export async function saveRecord(id, bytes) {
 }
 
 export function encryptionAvailable() {
-  return subtle() !== null;
+  return Boolean(globalThis.crypto?.subtle);
 }

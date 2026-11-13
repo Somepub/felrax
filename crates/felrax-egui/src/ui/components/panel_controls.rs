@@ -1,5 +1,7 @@
 //! Panel controls handling for reusable UI components.
 
+use felrax_core::text::ellipsize;
+
 use super::tokens::*;
 use super::{
     ButtonContent, ButtonVariant, ComponentButtons, ComponentDisplay, ComponentIcons, UiIcon,
@@ -150,10 +152,7 @@ impl ComponentPanelControls {
             pos2(rect.right() - 8.0, rect.bottom() - 3.0),
         );
         let painter = ui.painter().with_clip_rect(text_clip);
-        let display_label = felrax_core::text::ellipsize(
-            label,
-            ((text_clip.width() / 6.5).floor() as usize).max(2),
-        );
+        let display_label = ellipsize(label, ((text_clip.width() / 6.5).floor() as usize).max(2));
         if !eyebrow.is_empty() {
             painter.text(
                 pos2(text_left, rect.center().y - 7.0),

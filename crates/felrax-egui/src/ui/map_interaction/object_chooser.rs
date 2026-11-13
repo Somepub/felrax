@@ -1,5 +1,11 @@
 //! Map object chooser for map interaction.
 
+use felrax_core::coordinates::format_coordinates;
+use felrax_core::time::format_device_last_report;
+
+use felrax_core::felrax_message::drawing::Kind;
+use felrax_core::felrax_message::feature::Geom;
+
 use crate::ui::app::FelraxUi;
 use crate::ui::{
     components::{ComponentButtons, ComponentIcons, UiIcon, UiTheme, tokens::*},
@@ -53,96 +59,85 @@ impl FelraxUi {
             uids.iter()
                 .map(|uid| {
                     let entry = info.get(uid);
-                    let (name, kind, icon, accent, report_ts) =
-                        match entry.map(|entry| &entry.payload) {
-                            Some(MapObjectPayload::SelfMarker(pli)) => (
-                                pli.callsign.clone(),
-                                "Self marker".to_owned(),
-                                UiIcon::Crosshair,
-                                theme.map.self_marker,
-                                entry.map_or(pli.ts, MapObjectInfo::last_report_at),
-                            ),
-                            Some(MapObjectPayload::Pli(pli)) => (
-                                pli.callsign.clone(),
-                                "PLI".to_owned(),
-                                UiIcon::Compass,
-                                theme.map.pli,
-                                entry.map_or(pli.ts, MapObjectInfo::last_report_at),
-                            ),
-                            Some(MapObjectPayload::Feature(feature)) => {
-                                let (kind, icon, accent) = match feature.geom.as_ref() {
-                                Some(felrax_core::felrax_message::feature::Geom::Milsymbol(_)) => {
+                    let (name, kind, icon, accent, report_ts) = match entry
+                        .map(|entry| &entry.payload)
+                    {
+                        Some(MapObjectPayload::SelfMarker(pli)) => (
+                            pli.callsign.clone(),
+                            "Self marker".to_owned(),
+                            UiIcon::Crosshair,
+                            theme.map.self_marker,
+                            entry.map_or(pli.ts, MapObjectInfo::last_report_at),
+                        ),
+                        Some(MapObjectPayload::Pli(pli)) => (
+                            pli.callsign.clone(),
+                            "PLI".to_owned(),
+                            UiIcon::Compass,
+                            theme.map.pli,
+                            entry.map_or(pli.ts, MapObjectInfo::last_report_at),
+                        ),
+                        Some(MapObjectPayload::Feature(feature)) => {
+                            let (kind, icon, accent) = match feature.geom.as_ref() {
+                                Some(Geom::Milsymbol(_)) => {
                                     ("Military symbol", UiIcon::MapPin, theme.map.marker)
                                 }
-                                Some(felrax_core::felrax_message::feature::Geom::Milgraphic(_)) => {
+                                Some(Geom::Milgraphic(_)) => {
                                     ("Military graphic", UiIcon::Line, theme.map.drawing)
                                 }
-                                Some(felrax_core::felrax_message::feature::Geom::Dot(_)) => {
-                                    ("Marker", UiIcon::MapPin, theme.map.marker)
+                                Some(Geom::Dot(_)) => ("Marker", UiIcon::MapPin, theme.map.marker),
+                                Some(Geom::PhosphorIcon(_)) => {
+                                    ("Icon marker", UiIcon::Star, theme.map.marker)
                                 }
-                                Some(felrax_core::felrax_message::feature::Geom::PhosphorIcon(
-                                    _,
-                                )) => ("Icon marker", UiIcon::Star, theme.map.marker),
-                                Some(felrax_core::felrax_message::feature::Geom::Image(_)) => {
-                                    ("Image", UiIcon::Image, theme.map.marker)
-                                }
-                                Some(felrax_core::felrax_message::feature::Geom::Rectangle(_)) => {
+                                Some(Geom::Image(_)) => ("Image", UiIcon::Image, theme.map.marker),
+                                Some(Geom::Rectangle(_)) => {
                                     ("Rectangle", UiIcon::Rect, theme.map.drawing)
                                 }
-                                Some(felrax_core::felrax_message::feature::Geom::Circle(_)) => {
+                                Some(Geom::Circle(_)) => {
                                     ("Circle", UiIcon::Circle, theme.map.drawing)
                                 }
-                                Some(felrax_core::felrax_message::feature::Geom::Drawing(
-                                    drawing,
-                                )) => {
-                                    match felrax_core::felrax_message::drawing::Kind::try_from(
-                                        drawing.kind,
-                                    )
-                                    .ok()
-                                    {
-                                        Some(
-                                            felrax_core::felrax_message::drawing::Kind::Ellipse,
-                                        ) => ("Ellipse", UiIcon::Circle, theme.map.drawing),
-                                        Some(felrax_core::felrax_message::drawing::Kind::Shape) => {
+                                Some(Geom::Drawing(drawing)) => {
+                                    match Kind::try_from(drawing.kind).ok() {
+                                        Some(Kind::Ellipse) => {
+                                            ("Ellipse", UiIcon::Circle, theme.map.drawing)
+                                        }
+                                        Some(Kind::Shape) => {
                                             ("Shape", UiIcon::Hexagon, theme.map.drawing)
                                         }
-                                        Some(
-                                            felrax_core::felrax_message::drawing::Kind::Freehand,
-                                        ) => ("Freehand", UiIcon::Pencil, theme.map.drawing),
-                                        Some(felrax_core::felrax_message::drawing::Kind::Line) => {
+                                        Some(Kind::Freehand) => {
+                                            ("Freehand", UiIcon::Pencil, theme.map.drawing)
+                                        }
+                                        Some(Kind::Line) => {
                                             ("Line", UiIcon::Line, theme.map.drawing)
                                         }
                                         _ => ("Drawing", UiIcon::Line, theme.map.drawing),
                                     }
                                 }
-                                Some(felrax_core::felrax_message::feature::Geom::Text(_)) => {
-                                    ("Text", UiIcon::Text, theme.map.drawing)
-                                }
+                                Some(Geom::Text(_)) => ("Text", UiIcon::Text, theme.map.drawing),
                                 None => ("Feature", UiIcon::Cube, theme.map.marker),
                             };
-                                (
-                                    kind.to_owned(),
-                                    kind.to_owned(),
-                                    icon,
-                                    accent,
-                                    entry.map_or(0, |entry| entry.updated_at),
-                                )
-                            }
-                            None if uid == self_uid => (
-                                "My location".to_owned(),
-                                "Self marker".to_owned(),
-                                UiIcon::Crosshair,
-                                theme.map.self_marker,
-                                0,
-                            ),
-                            None => (
-                                short_object_id(uid),
-                                "Map object".to_owned(),
-                                UiIcon::MapPin,
-                                theme.map.marker,
-                                0,
-                            ),
-                        };
+                            (
+                                kind.to_owned(),
+                                kind.to_owned(),
+                                icon,
+                                accent,
+                                entry.map_or(0, |entry| entry.updated_at),
+                            )
+                        }
+                        None if uid == self_uid => (
+                            "My location".to_owned(),
+                            "Self marker".to_owned(),
+                            UiIcon::Crosshair,
+                            theme.map.self_marker,
+                            0,
+                        ),
+                        None => (
+                            short_object_id(uid),
+                            "Map object".to_owned(),
+                            UiIcon::MapPin,
+                            theme.map.marker,
+                            0,
+                        ),
+                    };
                     let group = entry
                         .and_then(|entry| entry.groups.first())
                         .and_then(|id| {
@@ -155,7 +150,7 @@ impl FelraxUi {
                     let last_report = if report_ts == 0 {
                         "just now".to_owned()
                     } else {
-                        felrax_core::time::format_device_last_report(report_ts).0
+                        format_device_last_report(report_ts).0
                     };
                     let is_mine = entry.is_some_and(|entry| entry.internal) || uid == self_uid;
                     (
@@ -269,9 +264,7 @@ impl FelraxUi {
                                             .read()
                                             .settings
                                             .coordinate_format;
-                                        felrax_core::coordinates::format_coordinates(
-                                            format, lat, lon,
-                                        )
+                                        format_coordinates(format, lat, lon)
                                     },
                                 ),
                                 FontId::proportional(S11),

@@ -1,5 +1,21 @@
 //! Platform camera transports and the shared viewer lifecycle.
 
+#[cfg(target_os = "android")]
+use felrax_core::camera::android::configure_camera;
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use felrax_core::camera::desktop::{
+    capture_error, is_capturing, list_cameras, start_capture,
+    start_preview as desktop_start_preview, stop_capture, stop_preview as desktop_stop_preview,
+    take_preview_frame,
+};
+use felrax_core::camera::get_max_fps;
+#[cfg(target_os = "android")]
+use felrax_core::camera::{
+    start_preview as camera_start_preview, stop_preview as camera_stop_preview,
+};
+
+use felrax_core::felrax_message::ImageFeature;
+
 pub mod receive;
 
 use crate::ui::components::tokens::*;
@@ -184,9 +200,7 @@ pub struct CameraPanel {
     image_capture_processing: bool,
     image_capture_frame: Option<RgbaFrame>,
     image_capture_error: Option<String>,
-    image_capture_result: Option<
-        crossbeam_channel::Receiver<Result<felrax_core::felrax_message::ImageFeature, String>>,
-    >,
+    image_capture_result: Option<crossbeam_channel::Receiver<Result<ImageFeature, String>>>,
     #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
     image_capture_owns_camera: bool,
 }
@@ -211,7 +225,7 @@ impl CameraPanel {
             width: 640,
             height: 480,
             front: false,
-            max_fps: felrax_core::camera::get_max_fps(),
+            max_fps: get_max_fps(),
 
             bitrate: BitratePreset::High,
             quality: QualityPreset::Speed,
@@ -248,7 +262,7 @@ impl CameraPanel {
 
         #[cfg(not(target_os = "android"))]
         if self.desktop_preview_active
-            && let Some(frame) = felrax_core::camera::desktop::take_preview_frame()
+            && let Some(frame) = take_preview_frame()
         {
             if self.image_capture_active {
                 self.image_capture_frame = Some(frame.clone());
@@ -334,7 +348,7 @@ impl CameraPanel {
     pub fn poll_network_events(&mut self) {
         self.receive.poll_network_events(&self.map_state);
         #[cfg(not(target_os = "android"))]
-        if felrax_core::camera::desktop::capture_error().is_some() {
+        if capture_error().is_some() {
             self.streaming = false;
         }
     }
@@ -462,22 +476,21 @@ impl CameraPanel {
         #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
         {
             if self.device_list.is_empty() {
-                self.device_list = felrax_core::camera::desktop::list_cameras();
+                self.device_list = list_cameras();
             }
             if self.device_list.is_empty() {
                 self.image_capture_error = Some("No webcam is available.".to_owned());
                 return;
             }
-            self.image_capture_owns_camera = !felrax_core::camera::desktop::is_capturing();
+            self.image_capture_owns_camera = !is_capturing();
             if self.image_capture_owns_camera
-                && let Err(error) =
-                    felrax_core::camera::desktop::start_capture(self.device, 1280, 720, 15)
+                && let Err(error) = start_capture(self.device, 1280, 720, 15)
             {
                 self.image_capture_error = Some(error);
                 self.image_capture_owns_camera = false;
                 return;
             }
-            self.desktop_preview_active = felrax_core::camera::desktop::start_preview();
+            self.desktop_preview_active = desktop_start_preview();
             if !self.desktop_preview_active {
                 self.image_capture_error = Some("Camera runtime is unavailable.".to_owned());
             }
@@ -597,10 +610,10 @@ impl CameraPanel {
                 self.preview_texture = None;
                 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
                 {
-                    felrax_core::camera::desktop::stop_preview();
+                    desktop_stop_preview();
                     self.desktop_preview_active = false;
                     if self.image_capture_owns_camera {
-                        felrax_core::camera::desktop::stop_capture();
+                        stop_capture();
                     }
                 }
             }
@@ -615,13 +628,13 @@ impl CameraPanel {
     fn restart_image_capture_camera(&mut self) {
         #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
         {
-            felrax_core::camera::desktop::stop_preview();
-            felrax_core::camera::desktop::stop_capture();
+            desktop_stop_preview();
+            stop_capture();
             self.image_capture_frame = None;
             self.preview_texture = None;
-            match felrax_core::camera::desktop::start_capture(self.device, 1280, 720, 15) {
+            match start_capture(self.device, 1280, 720, 15) {
                 Ok(()) => {
-                    self.desktop_preview_active = felrax_core::camera::desktop::start_preview();
+                    self.desktop_preview_active = desktop_start_preview();
                     self.image_capture_error = (!self.desktop_preview_active)
                         .then(|| "Camera runtime is unavailable.".to_owned());
                 }
@@ -637,10 +650,10 @@ impl CameraPanel {
     fn finish_image_capture(&mut self, return_to_marker: bool) {
         #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
         {
-            felrax_core::camera::desktop::stop_preview();
+            desktop_stop_preview();
             self.desktop_preview_active = false;
             if self.image_capture_owns_camera {
-                felrax_core::camera::desktop::stop_capture();
+                stop_capture();
             }
             self.image_capture_owns_camera = false;
         }
@@ -843,7 +856,7 @@ impl CameraPanel {
         #[cfg(not(target_os = "android"))]
         {
             if self.device_list.is_empty() {
-                self.device_list = felrax_core::camera::desktop::list_cameras();
+                self.device_list = list_cameras();
             }
 
             if self.device_list.is_empty() {
@@ -904,7 +917,7 @@ impl CameraPanel {
 
         #[cfg(not(target_os = "android"))]
         if self.desktop_preview_active
-            && let Some(error) = felrax_core::camera::desktop::capture_error()
+            && let Some(error) = capture_error()
         {
             ui.label(RichText::new(error).size(11.0).color(Color32::LIGHT_RED));
         }
@@ -979,7 +992,7 @@ impl CameraPanel {
     fn start_preview_decoder(&mut self) {
         #[cfg(not(target_os = "android"))]
         {
-            self.desktop_preview_active = felrax_core::camera::desktop::start_preview();
+            self.desktop_preview_active = desktop_start_preview();
             return;
         }
 
@@ -990,7 +1003,7 @@ impl CameraPanel {
             }
 
             let device_uid = self.device_uid();
-            let nal_rx = felrax_core::camera::start_preview();
+            let nal_rx = camera_start_preview();
             let (frame_tx, frame_rx) = crossbeam_channel::bounded::<RgbaFrame>(3);
             let stop = Arc::new(AtomicBool::new(true));
             let uid = format!("preview-{device_uid}");
@@ -1011,7 +1024,7 @@ impl CameraPanel {
         {
             self.desktop_preview_active = false;
             self.preview_texture = None;
-            felrax_core::camera::desktop::stop_preview();
+            desktop_stop_preview();
         }
 
         #[cfg(target_os = "android")]
@@ -1024,7 +1037,7 @@ impl CameraPanel {
             self.preview_stop = None;
             self.preview_texture = None;
 
-            felrax_core::camera::stop_preview();
+            camera_stop_preview();
         }
     }
 
@@ -1040,7 +1053,7 @@ impl CameraPanel {
 
     fn push_camera_settings(&self) {
         #[cfg(target_os = "android")]
-        felrax_core::camera::android::configure_camera(
+        configure_camera(
             self.fps,
             self.bitrate.value(),
             self.width,
@@ -1051,7 +1064,7 @@ impl CameraPanel {
     }
 
     fn clamp_fps(&mut self) {
-        self.max_fps = felrax_core::camera::get_max_fps();
+        self.max_fps = get_max_fps();
 
         if self.fps > self.max_fps {
             self.fps = self.max_fps;
