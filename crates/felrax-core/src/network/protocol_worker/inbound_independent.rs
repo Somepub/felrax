@@ -8,13 +8,17 @@ use super::{
 use crate::{
     diagnostics::short_binary_id,
     felrax_message::{ApplicationContent, Envelope, envelope::Body},
-    group::{GroupId, MemberStatus, display_group_id},
+    group::{GroupId, MemberStatus, discovery, display_group_id},
     network::monitor::NetworkIngressSource,
     profile::wire_device_id_from_public_key,
     time::now_ts,
 };
 use prost::Message as _;
 use std::sync::atomic::Ordering;
+
+#[derive(Debug, thiserror::Error)]
+#[error("sender is not a unique known group member")]
+struct UnknownGroupSender;
 
 impl GroupMessageProcessor {
     pub(super) fn process_independent_group_application(
@@ -58,10 +62,9 @@ impl GroupMessageProcessor {
                 .collect::<Vec<_>>();
             // Compact IDs identify a roster entry, not a verification key by
             // themselves. Ambiguous prefixes must never select an arbitrary signer.
-            anyhow::ensure!(
-                matching_members.len() == 1,
-                "sender is not a unique known group member"
-            );
+            if matching_members.len() != 1 {
+                return Err(anyhow::Error::new(UnknownGroupSender));
+            }
             let member = matching_members[0];
             let sender_device_id = member.device_id.clone();
             if member.status == MemberStatus::Revoked {
@@ -111,6 +114,14 @@ impl GroupMessageProcessor {
         ) = match transaction {
             Ok(value) => value,
             Err(error) => {
+                if error.downcast_ref::<UnknownGroupSender>().is_some() {
+                    discovery::request_group_roster(
+                        &self.profile_store,
+                        &self.discovery,
+                        group_id,
+                        now_ts().seconds.max(0) as u64,
+                    );
+                }
                 if source.is_history() {
                     self.network
                         .note_server_history_decrypt_failure(&envelope.transport_uid);

@@ -13,6 +13,7 @@ impl MapController {
                 let objects = self.local_map_store.objects();
                 self.local_restore.clear();
                 let removed = self.local_map_store.clear();
+                self.discovery.request_server_history_reset();
                 let mut result = ControllerResult {
                     map_changed: false,
                     ui_changed: removed > 0,

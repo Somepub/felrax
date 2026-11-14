@@ -16,6 +16,11 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 static PENDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+#[cfg(target_os = "android")]
+const MAX_TILE_WORKERS: usize = 2;
+#[cfg(not(target_os = "android"))]
+const MAX_TILE_WORKERS: usize = 4;
+
 pub(super) struct TileWork;
 impl TileWork {
     pub(super) fn new() -> Self {
@@ -34,7 +39,7 @@ pub(super) fn is_busy() -> bool {
 
 static WORKERS: LazyLock<Arc<Semaphore>> = LazyLock::new(|| {
     let count = std::thread::available_parallelism()
-        .map(|n| n.get().saturating_sub(1).clamp(1, 2))
+        .map(|n| n.get().saturating_sub(1).clamp(1, MAX_TILE_WORKERS))
         .unwrap_or(1);
     Arc::new(Semaphore::new(count))
 });

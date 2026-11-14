@@ -1,12 +1,13 @@
 //! Configuration types for Felrax and TAK server connections.
 
 use crate::{
+    group::{Group, MemberRole, MemberStatus},
     map::LocalMapCheckpointStore,
     network::{
         bus::{NetworkBus, ServerConnectionState, ServerReplayDiagnostics},
         monitor::NetworkIngressSource,
     },
-    profile::{FelraxServer, ProfileHandle},
+    profile::{FelraxServer, LocalProfile, ProfileHandle},
 };
 use felrax_network_engine::{
     proto::message::{Envelope as TransportEnvelope, ReplayCache, envelope},
@@ -15,6 +16,7 @@ use felrax_network_engine::{
 use felrax_network_plugin::{DeliverySource, HistorySyncStats, NetworkRuntime, RuntimeSink};
 use parking_lot::Mutex;
 use prost::Message as _;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -81,6 +83,7 @@ impl Drop for FelraxServerManager {
 struct ActiveServer {
     config: FelraxServer,
     group_ids: Vec<Vec<u8>>,
+    replay_group_state: Vec<u8>,
     device_signing_public_key: Vec<u8>,
     runtime: NetworkRuntime,
     transport_id: u64,
@@ -98,8 +101,22 @@ async fn run_manager(
     stop: Arc<AtomicBool>,
 ) {
     let mut active = HashMap::<String, ActiveServer>::new();
+    let mut replay_reset_generation = network.server_history_reset_generation();
     while !stop.load(Ordering::SeqCst) {
-        let (configured, group_ids, device_signing_public_key) = {
+        let requested_reset_generation = network.server_history_reset_generation();
+        if requested_reset_generation != replay_reset_generation {
+            replay_reset_generation = requested_reset_generation;
+            for (_, server) in active.drain() {
+                stop_server(server, &network);
+            }
+            network.clear_pending_server_checkpoints();
+            if let Some(store) = &checkpoint_store {
+                store.clear_replay_checkpoints();
+            }
+            log::info!("Restarting Felrax server clients from history cursor zero");
+        }
+
+        let (configured, group_ids, replay_group_state, device_signing_public_key) = {
             let profile = profile.read();
             let mut group_ids = profile
                 .groups
@@ -108,9 +125,11 @@ async fn run_manager(
                 .map(|group_id| group_id.to_be_bytes().to_vec())
                 .collect::<Vec<_>>();
             group_ids.sort();
+            let replay_group_state = replay_group_state(&profile, &group_ids);
             (
                 profile.settings.felrax_servers.clone(),
                 group_ids,
+                replay_group_state,
                 profile.identity.signing_public_key().to_vec(),
             )
         };
@@ -141,9 +160,16 @@ async fn run_manager(
             let restart = active.get(&server.id).is_some_and(|current| {
                 current.config != server
                     || current.group_ids != group_ids
+                    || current.replay_group_state != replay_group_state
                     || current.device_signing_public_key != device_signing_public_key
             });
             if restart && let Some(current) = active.remove(&server.id) {
+                if current.replay_group_state != replay_group_state {
+                    log::info!(
+                        "Restarting Felrax server client with fresh history cursor after group roster change id={}",
+                        server.id
+                    );
+                }
                 stop_server(current, &network);
             }
             if active.contains_key(&server.id) {
@@ -156,6 +182,7 @@ async fn run_manager(
                 checkpoint_store.clone(),
                 replay_cache_enabled,
                 group_ids.clone(),
+                replay_group_state.clone(),
                 device_signing_public_key.clone(),
             )
             .await
@@ -190,20 +217,41 @@ async fn start_server(
     checkpoint_store: Option<LocalMapCheckpointStore>,
     replay_cache_enabled: bool,
     group_ids: Vec<Vec<u8>>,
+    replay_group_state: Vec<u8>,
     device_signing_public_key: Vec<u8>,
 ) -> anyhow::Result<ActiveServer> {
     let transport_id = transport_id(&server.id);
+    let checkpoint_scope = replay_checkpoint_scope(
+        &server,
+        &group_ids,
+        &replay_group_state,
+        &device_signing_public_key,
+    );
+    let archive_checkpoint_key = format!("{}::chat-archive", checkpoint_scope);
+    let route_checkpoint_key = format!("{}::route-history", checkpoint_scope);
+    network.clear_server_checkpoints(&server.id);
+    if let Some(store) = &checkpoint_store {
+        store.retain_server_replay_checkpoints(
+            &server.id,
+            &[
+                checkpoint_scope.clone(),
+                route_checkpoint_key.clone(),
+                archive_checkpoint_key.clone(),
+            ],
+        );
+    }
     network.register_server_replay(server.id.clone());
     let outbound = network.register_transport(transport_id);
     let sink = Arc::new(ServerSink {
         id: server.id.clone(),
+        checkpoint_scope: checkpoint_scope.clone(),
         network: network.clone(),
         replay_cache_enabled,
     });
     let initial_cache = replay_cache_enabled
         .then(|| {
             checkpoint_store.as_ref().and_then(|store| {
-                store.load(&server.id).and_then(|bytes| {
+                store.load(&checkpoint_scope).and_then(|bytes| {
                     match ReplayCache::decode(bytes.as_slice()) {
                         Ok(cache) => Some(cache),
                         Err(error) => {
@@ -218,8 +266,6 @@ async fn start_server(
             })
         })
         .flatten();
-    let route_checkpoint_key = format!("{}::route-history", server.id);
-    let archive_checkpoint_key = format!("{}::chat-archive", server.id);
     let archive_initial_cache = replay_cache_enabled
         .then(|| {
             checkpoint_store.as_ref().and_then(|store| {
@@ -486,6 +532,7 @@ async fn start_server(
     Ok(ActiveServer {
         config: server,
         group_ids,
+        replay_group_state,
         device_signing_public_key,
         runtime,
         transport_id,
@@ -510,6 +557,7 @@ fn stop_server(server: ActiveServer, network: &NetworkBus) {
 
 struct ServerSink {
     id: String,
+    checkpoint_scope: String,
     network: Arc<NetworkBus>,
     replay_cache_enabled: bool,
 }
@@ -538,7 +586,7 @@ impl RuntimeSink for ServerSink {
     fn history_sync_complete(&self, stats: HistorySyncStats, cache: ReplayCache) {
         if self.replay_cache_enabled {
             self.network
-                .stage_server_checkpoint(self.id.clone(), cache.encode_to_vec());
+                .stage_server_checkpoint(self.checkpoint_scope.clone(), cache.encode_to_vec());
         }
         let diagnostics = ServerReplayDiagnostics {
             scanned: stats.scanned,
@@ -588,6 +636,83 @@ impl RuntimeSink for ServerSink {
             "Felrax server client disconnected id={} generation={generation}",
             self.id
         );
+    }
+}
+
+fn replay_checkpoint_scope(
+    server: &FelraxServer,
+    group_ids: &[Vec<u8>],
+    replay_group_state: &[u8],
+    device_signing_public_key: &[u8],
+) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(server.normalized_endpoint().as_bytes());
+    hasher.update((group_ids.len() as u64).to_be_bytes());
+    for group_id in group_ids {
+        hasher.update((group_id.len() as u64).to_be_bytes());
+        hasher.update(group_id);
+    }
+    hasher.update((replay_group_state.len() as u64).to_be_bytes());
+    hasher.update(replay_group_state);
+    hasher.update((device_signing_public_key.len() as u64).to_be_bytes());
+    hasher.update(device_signing_public_key);
+    let digest = hasher
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    format!("{}::filter-{digest}", server.id)
+}
+
+fn replay_group_state(profile: &LocalProfile, group_ids: &[Vec<u8>]) -> Vec<u8> {
+    let mut hasher = Sha256::new();
+    for encoded_group_id in group_ids {
+        let Ok(group_id) = <[u8; 16]>::try_from(encoded_group_id.as_slice()) else {
+            continue;
+        };
+        let group_id = u128::from_be_bytes(group_id);
+        let Some(group) = profile
+            .groups
+            .entries
+            .values()
+            .find(|group| group.id == group_id)
+        else {
+            continue;
+        };
+        hash_group_replay_state(&mut hasher, group);
+    }
+    hasher.finalize().to_vec()
+}
+
+fn hash_group_replay_state(hasher: &mut Sha256, group: &Group) {
+    hasher.update(group.id.to_be_bytes());
+    hasher.update((group.owner_device_id.len() as u64).to_be_bytes());
+    hasher.update(group.owner_device_id.as_bytes());
+    hasher.update(group.key_epoch.to_be_bytes());
+    hasher.update(group.protocol.code().to_be_bytes());
+    if let Some(key) = group.shared_key() {
+        hasher.update([1]);
+        hasher.update(key.id());
+    } else {
+        hasher.update([0]);
+    }
+    for member in group.members.values() {
+        hasher.update((member.device_id.len() as u64).to_be_bytes());
+        hasher.update(member.device_id.as_bytes());
+        hasher.update(member.signing_public_key);
+        hasher.update(member.encryption_public_key);
+        hasher.update(member.joined_at.to_be_bytes());
+        hasher.update([match member.role {
+            MemberRole::Owner => 0,
+            MemberRole::Admin => 1,
+            MemberRole::Member => 2,
+            MemberRole::Observer => 3,
+        }]);
+        hasher.update([match member.status {
+            MemberStatus::Pending => 0,
+            MemberStatus::Active => 1,
+            MemberStatus::Revoked => 2,
+        }]);
     }
 }
 

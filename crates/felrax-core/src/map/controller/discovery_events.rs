@@ -525,9 +525,10 @@ impl MapController {
                     log::warn!("Dropping group presence with an invalid lifetime");
                     return Ok(ControllerResult::unchanged());
                 }
-                let members = {
+                let (members, roster_refresh_groups) = {
                     let profile = self.profile.read();
                     let mut members = Vec::new();
+                    let mut roster_refresh_groups = Vec::new();
                     for group_id in group_ids {
                         let Some(group) = profile
                             .groups
@@ -553,12 +554,15 @@ impl MapController {
                             .collect::<Vec<_>>();
                         match matches.as_slice() {
                             [member] => members.push((group_id, (*member).clone())),
-                            [] => log::debug!(
-                                "Ignoring group presence for unknown member group=\"{}\" ({}) member={}",
-                                group.name,
-                                display_group_id(group_id),
-                                short_binary_id(&member_id)
-                            ),
+                            [] => {
+                                log::debug!(
+                                    "Ignoring group presence for unknown member group=\"{}\" ({}) member={}",
+                                    group.name,
+                                    display_group_id(group_id),
+                                    short_binary_id(&member_id)
+                                );
+                                roster_refresh_groups.push(group_id);
+                            }
                             _ => log::warn!(
                                 "Ignoring group presence with ambiguous member ID group=\"{}\" ({}) member={}",
                                 group.name,
@@ -567,8 +571,16 @@ impl MapController {
                             ),
                         }
                     }
-                    members
+                    (members, roster_refresh_groups)
                 };
+                for group_id in roster_refresh_groups {
+                    discovery::request_group_roster(
+                        &self.profile_store,
+                        &self.discovery,
+                        group_id,
+                        now,
+                    );
+                }
                 let Some((_, signer)) = members.first() else {
                     return Ok(ControllerResult::unchanged());
                 };

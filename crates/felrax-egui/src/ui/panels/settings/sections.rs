@@ -29,6 +29,7 @@ impl SettingsPanel {
         let previous_pli_symbol = profile.settings.pli_symbol.clone();
 
         let callsign_draft = &mut self.callsign_draft;
+        #[cfg(not(target_arch = "wasm32"))]
         let radio_gnss_port_draft = &mut self.radio_gnss_port_draft;
         let pli_icon_search = &mut self.pli_icon_search;
         let pli_vehicle_search = &mut self.pli_vehicle_search;

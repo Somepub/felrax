@@ -149,6 +149,7 @@ struct Inner {
     replay_status: RwLock<ReplayStatus>,
     route_history_requested: AtomicBool,
     chat_history_requested: AtomicBool,
+    server_history_reset_generation: AtomicUsize,
     route_history_workers: AtomicUsize,
     route_history_status: RwLock<RouteHistoryStatus>,
     monitor: NetworkMonitor,
@@ -233,6 +234,7 @@ impl NetworkBus {
                 replay_status: RwLock::new(ReplayStatus::default()),
                 route_history_requested: AtomicBool::new(false),
                 chat_history_requested: AtomicBool::new(false),
+                server_history_reset_generation: AtomicUsize::new(0),
                 route_history_workers: AtomicUsize::new(0),
                 route_history_status: RwLock::new(RouteHistoryStatus::default()),
                 monitor: NetworkMonitor::default(),
@@ -621,6 +623,34 @@ impl NetworkBus {
             .lock()
             .insert(server_id, replay_cache);
         self.wake();
+    }
+
+    pub(crate) fn request_server_history_reset(&self) {
+        self.clear_pending_server_checkpoints();
+        self.inner
+            .server_history_reset_generation
+            .fetch_add(1, Ordering::AcqRel);
+        self.wake();
+    }
+
+    pub(crate) fn server_history_reset_generation(&self) -> usize {
+        self.inner
+            .server_history_reset_generation
+            .load(Ordering::Acquire)
+    }
+
+    pub(crate) fn clear_pending_server_checkpoints(&self) {
+        self.inner.pending_server_checkpoints.lock().clear();
+    }
+
+    pub(crate) fn clear_server_checkpoints(&self, server_id: &str) {
+        let prefix = format!("{server_id}::");
+        self.inner
+            .pending_server_checkpoints
+            .lock()
+            .retain(|checkpoint_id, _| {
+                checkpoint_id != server_id && !checkpoint_id.starts_with(&prefix)
+            });
     }
 
     pub(crate) fn has_pending_server_checkpoints(&self) -> bool {

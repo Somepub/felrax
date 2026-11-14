@@ -10,6 +10,9 @@ use wasm_bindgen_futures::JsFuture;
 pub struct WebRecordStoreBackend {
     load: fn(&str) -> Promise,
     save: fn(&str, &Uint8Array) -> Promise,
+    save_tile_archive: fn(&str, &wasm_bindgen::JsValue) -> Promise,
+    read_tile_archive_range: fn(&str, f64, f64, u32) -> Promise,
+    delete_tile_archive: fn(&str) -> Promise,
     encryption_available: fn() -> bool,
 }
 
@@ -17,11 +20,17 @@ impl WebRecordStoreBackend {
     pub const fn new(
         load: fn(&str) -> Promise,
         save: fn(&str, &Uint8Array) -> Promise,
+        save_tile_archive: fn(&str, &wasm_bindgen::JsValue) -> Promise,
+        read_tile_archive_range: fn(&str, f64, f64, u32) -> Promise,
+        delete_tile_archive: fn(&str) -> Promise,
         encryption_available: fn() -> bool,
     ) -> Self {
         Self {
             load,
             save,
+            save_tile_archive,
+            read_tile_archive_range,
+            delete_tile_archive,
             encryption_available,
         }
     }
@@ -84,6 +93,56 @@ pub async fn save_checked(id: &str, payload: Vec<u8>) -> Result<(), String> {
         .await
         .map(|_| ())
         .map_err(|error| format!("unable to persist {id} to IndexedDB: {error:?}"))
+}
+
+pub async fn save_tile_archive(id: &str, file: &wasm_bindgen::JsValue) -> Result<(), String> {
+    let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {
+        return Err("browser record-store backend is not installed".to_owned());
+    };
+    if !(backend.encryption_available)() {
+        return Err(
+            "encrypted browser storage requires WebCrypto; use HTTPS or localhost".to_owned(),
+        );
+    }
+    JsFuture::from((backend.save_tile_archive)(id, file))
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("unable to store encrypted tile archive in IndexedDB: {error:?}"))
+}
+
+pub async fn read_tile_archive_range(
+    id: &str,
+    archive_size: u64,
+    offset: u64,
+    length: u32,
+) -> Result<Vec<u8>, String> {
+    let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {
+        return Err("browser record-store backend is not installed".to_owned());
+    };
+    let value = JsFuture::from((backend.read_tile_archive_range)(
+        id,
+        archive_size as f64,
+        offset as f64,
+        length,
+    ))
+    .await
+    .map_err(|error| format!("unable to read encrypted tile archive from IndexedDB: {error:?}"))?;
+    value
+        .dyn_into::<Uint8Array>()
+        .map(|bytes| bytes.to_vec())
+        .map_err(|_| "browser tile archive range is not a byte array".to_owned())
+}
+
+pub fn delete_tile_archive(id: &str) {
+    let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {
+        return;
+    };
+    let id = id.to_owned();
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(error) = JsFuture::from((backend.delete_tile_archive)(&id)).await {
+            log::warn!("unable to remove encrypted tile archive from IndexedDB: {error:?}");
+        }
+    });
 }
 
 pub fn queue_save(id: &str, json: String) {

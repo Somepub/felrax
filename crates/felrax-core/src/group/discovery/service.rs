@@ -69,6 +69,10 @@ impl DiscoveryService {
         }
     }
 
+    pub(crate) fn request_server_history_reset(&self) {
+        self.network.request_server_history_reset();
+    }
+
     pub(super) fn next_roster_revision(
         &self,
         group_id: GroupId,

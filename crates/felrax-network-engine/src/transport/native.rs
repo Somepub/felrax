@@ -553,7 +553,14 @@ where
     let mut client = FelraxBusClient::new(channel);
     let first =
         fetch_page_with_mode(&mut client, config, 0, 0, true, true, HistoryFilter::All).await?;
-    if !first.current_state_only {
+    if !first.current_state_only || (first.items.is_empty() && first.message_count > 0) {
+        if first.current_state_only {
+            log::warn!(
+                "Server returned an empty current-state snapshot despite retained history; fetching full history store={} messages={}",
+                first.store_id,
+                first.message_count
+            );
+        }
         return sync_history_streaming_with_config(config, None, on_progress, |batch, cache| {
             on_batch(batch, cache, false)
         })

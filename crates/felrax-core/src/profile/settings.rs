@@ -1,8 +1,6 @@
 //! Persisted application preferences, location policy, server configuration, and UI choices.
 
-use crate::{
-    map::{VehicleModelCategory, VehicleModelIdentity}, milsymbol::MilSymbolBuilderState, notifications::NotificationKind,
-};
+use crate::{map::{VehicleModelCategory, VehicleModelIdentity}, milsymbol::MilSymbolBuilderState, notifications::NotificationKind};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -266,7 +264,7 @@ pub enum LocalTileFormat {
 }
 
 impl LocalTileFormat {
-    pub const ALL: [Self; 3] = [Self::Mbtiles, Self::Pmtiles, Self::Directory];
+    pub const ALL: [Self; 2] = [Self::Mbtiles, Self::Pmtiles];
 
     pub const fn label(self) -> &'static str {
         match self {

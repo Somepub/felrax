@@ -10,6 +10,8 @@ import android.util.Log
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.net.toUri
 import java.io.File
+import org.json.JSONArray
+import org.json.JSONObject
 
 private const val REQUEST_OPEN_TILE_FILE = 1
 private const val REQUEST_OPEN_TILE_DIRECTORY = 2
@@ -63,13 +65,70 @@ object FelraxLocalTilePicker {
             val root = DocumentFile.fromTreeUri(context, treeUri.toUri()) ?: return null
             val zDir = root.findFile(z.toString())?.takeIf { it.isDirectory } ?: return null
             val xDir = zDir.findFile(x.toString())?.takeIf { it.isDirectory } ?: return null
-            for (extension in arrayOf("png", "jpg", "jpeg", "webp")) {
+            for (extension in arrayOf("png", "jpg", "jpeg", "webp", "pbf", "mvt", "avif")) {
                 val tile = xDir.findFile("$y.$extension") ?: continue
                 return context.contentResolver.openInputStream(tile.uri)?.use { it.readBytes() }
             }
             null
         } catch (error: Throwable) {
             Log.e(TAG, "Unable to read XYZ tile z=$z x=$x y=$y", error)
+            null
+        }
+    }
+
+    @JvmStatic
+    fun readXyzTileMetadata(context: Context, treeUri: String): String? {
+        return try {
+            val root = DocumentFile.fromTreeUri(context, treeUri.toUri()) ?: return null
+            val metadataFile = root.findFile("metadata.json")
+            val metadata = metadataFile?.let { file ->
+                context.contentResolver.openInputStream(file.uri)?.bufferedReader()?.use { reader ->
+                    val value = reader.readText()
+                    require(value.length <= 1_048_576) { "Tile metadata exceeds 1 MiB." }
+                    JSONObject(value)
+                }
+            } ?: JSONObject()
+            val zoomLevels = root.listFiles().filter { it.isDirectory }.mapNotNull { it.name?.toIntOrNull() }
+                .filter { it in 0..30 }
+                .distinct()
+                .sorted()
+            val zooms = JSONArray().apply { zoomLevels.forEach { put(it) } }
+            val maximumZoom = zoomLevels.maxOrNull()
+            val coverage = maximumZoom?.let { zoom ->
+                var minX = Int.MAX_VALUE
+                var maxX = Int.MIN_VALUE
+                var minY = Int.MAX_VALUE
+                var maxY = Int.MIN_VALUE
+                val zoomDirectory = root.findFile(zoom.toString())
+                zoomDirectory?.listFiles()?.filter { it.isDirectory }?.forEach xLoop@{ xDirectory ->
+                    val x = xDirectory.name?.toIntOrNull() ?: return@xLoop
+                    xDirectory.listFiles().forEach tileLoop@{ tile ->
+                        val row = tile.name?.substringBeforeLast('.', "")?.toIntOrNull()
+                            ?: return@tileLoop
+                        minX = minOf(minX, x)
+                        maxX = maxOf(maxX, x)
+                        minY = minOf(minY, row)
+                        maxY = maxOf(maxY, row)
+                    }
+                }
+                if (minX == Int.MAX_VALUE) {
+                    null
+                } else {
+                    JSONObject()
+                        .put("zoom", zoom)
+                        .put("minX", minX)
+                        .put("maxX", maxX)
+                        .put("minY", minY)
+                        .put("maxY", maxY)
+                }
+            }
+            JSONObject()
+                .put("metadata", metadata)
+                .put("zooms", zooms)
+                .put("coverage", coverage)
+                .toString()
+        } catch (error: Throwable) {
+            Log.e(TAG, "Unable to read XYZ tile metadata", error)
             null
         }
     }

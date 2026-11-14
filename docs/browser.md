@@ -25,7 +25,7 @@ The encryption key normally persists as a non-extractable CryptoKey. Browsers th
 The browser file picker imports supported files without uploading them to Felrax Server:
 
 - Images: AVIF, JPEG, PNG and WebP, up to 32 MiB. Imported images are converted into the map feature format.
-- Offline raster tiles: MBTiles, PMTiles, or XYZ tile ZIP archives, up to 128 MiB per file. Open Map Tiles → Offline to add an archive. Imported archives persist in encrypted IndexedDB storage for this origin; browser storage quotas apply, and clearing site data removes them.
+- Offline tiles: MBTiles imports support raster tiles up to 128 MiB. PMTiles imports support raster and MVT vector tiles up to 4 GiB. Large PMTiles archives are encrypted in 8 MiB chunks in IndexedDB and read by byte range, so importing them does not copy the entire archive into WebAssembly memory. The 4 GiB limit is a file-size ceiling; actual storage depends on browser quota and available device storage. XYZ tile ZIP import is temporarily unavailable. Clearing site data removes imported archives.
 
 Image file import works in the browser; camera capture is not wired to the map image tool.
 

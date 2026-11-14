@@ -290,6 +290,36 @@ pub fn read_xyz_tile(tree_uri: &str, z: u32, x: u32, y: u32) -> Result<Option<Ve
     })
 }
 
+pub fn read_xyz_tile_metadata(tree_uri: &str) -> Result<Option<String>, String> {
+    android_jni::with_context(|env, context| {
+        let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxLocalTilePicker")?;
+        let tree_uri = JObject::from(
+            env.new_string(tree_uri)
+                .map_err(|error| format!("new_string(tile tree URI) failed: {error:?}"))?,
+        );
+        let value = env
+            .call_static_method(
+                class,
+                jni::jni_str!("readXyzTileMetadata"),
+                jni::jni_sig!("(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;"),
+                &[JValue::Object(&context), JValue::Object(&tree_uri)],
+            )
+            .map_err(|error| {
+                format!("FelraxLocalTilePicker.readXyzTileMetadata failed: {error:?}")
+            })?
+            .l()
+            .map_err(|error| format!("readXyzTileMetadata returned invalid value: {error:?}"))?;
+        if value.is_null() {
+            return Ok(None);
+        }
+        env.cast_local::<JString>(value)
+            .map_err(|error| format!("readXyzTileMetadata returned a non-string: {error:?}"))?
+            .try_to_string(env)
+            .map(Some)
+            .map_err(|error| format!("readXyzTileMetadata string failed: {error:?}"))
+    })
+}
+
 fn call_void(name: &str, signature: &str, args: &[JValue<'_>]) -> Result<(), String> {
     android_jni::with_activity(|env, activity| {
         let display_name = name.to_owned();
