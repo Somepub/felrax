@@ -1,6 +1,8 @@
 //! Shape handling for map renderer.
 
 #[cfg(feature = "milgraphics")]
+use crate::map::MapSymbolSize;
+#[cfg(feature = "milgraphics")]
 use crate::milgraphics::{VectorMilGraphic, VectorRgba};
 use crate::ui_profile::{
     embedded_map_render_scale, map_drawing_stroke_scale, map_render_target_scale,
@@ -74,6 +76,7 @@ pub enum ShapeStyle {
 
     PhosphorIcon {
         image: Option<Arc<DecodedImage>>,
+        size_points: u32,
     },
 
     #[cfg(feature = "milgraphics")]
@@ -342,13 +345,14 @@ fn render_milgraphic(
         );
         let style = TextStyle {
             font_family: vec!["Noto Sans".into()],
-            font_size: (label_size_px * label.size_ratio as f32 * label_zoom_multiplier).max(8.0),
+            font_size: (label_size_px * label.size_ratio as f32 * label_zoom_multiplier)
+                .max(MapSymbolSize::FeatureMilGraphicLabelMin.points()),
             font_color: galileo_color(label.color),
             horizontal_alignment: HorizontalAlignment::Center,
             vertical_alignment: VerticalAlignment::Middle,
             weight: FontWeight::BOLD,
             style: FontStyle::Normal,
-            outline_width: 4.0,
+            outline_width: MapSymbolSize::FeatureMilGraphicLabelOutline.points(),
             outline_color: Color::WHITE,
         };
         bundle.add_label(&position, &label.text, &style, offset, false, false, None);

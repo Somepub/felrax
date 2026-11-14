@@ -28,10 +28,10 @@ pub use feature::{MAX_IMAGE_FEATURE_BYTES, MAX_IMAGE_FEATURE_DIMENSION, cache_im
 pub use focus::{MapFocusViewport, focus_map_object, focus_map_position, map_focus_screen_center};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 pub use handler::{
-    DrawMode, DrawingHandler, DrawingStateHandle, FEATURE_ICON_SIZE_POINTS, GraphicMetaHandle,
-    GraphicMode, MarkerHandler, MarkerLabelSize, MarkerMode, MarkerStateHandle, MilGraphicHandler,
-    SelectionHandler, create_draw_handler, create_graphic_handler, create_marker_handler,
-    create_selection_handler, finish_graphic_placement,
+    DrawMode, DrawingHandler, DrawingStateHandle, GraphicMetaHandle, GraphicMode, MarkerHandler,
+    MarkerLabelSize, MarkerMode, MarkerStateHandle, MilGraphicHandler, SelectionHandler,
+    create_draw_handler, create_graphic_handler, create_marker_handler, create_selection_handler,
+    finish_graphic_placement,
 };
 pub use object_info::{
     MapObjectInfo, MapObjectInfoStore, MapObjectPayload, TakDeliveryDestination,
@@ -47,6 +47,9 @@ pub use renderer::{
     MapObjectLayer, RendererHandle, rasterize_symbol_rgba, rasterize_symbol_rgba_contained,
     rasterize_symbol_rgba_with_outline, rasterize_symbol_svg, rasterize_vehicle_model_with_outline,
 };
+pub use renderer::{
+    VEHICLE_MODEL_ASSET_PACK_BYTES, VehicleModelCategory, VehicleModelIdentity, vehicle_model_svg,
+};
 pub use route::{
     RouteHistoryStore, RoutePoint, RoutePointSource, RoutePointStatus, RouteState,
     RouteStateHandle, RouteTrack, route_points_connect, route_points_uncertain,
@@ -54,9 +57,6 @@ pub use route::{
 pub use state::{CameraUiEvent, MapClickContext, MapStateHandle};
 pub use symbol_size::MapSymbolSize;
 use thiserror::Error;
-pub use renderer::{
-    VEHICLE_MODEL_ASSET_PACK_BYTES, VehicleModelCategory, VehicleModelIdentity, vehicle_model_svg,
-};
 
 #[derive(Debug, Error)]
 pub enum MapError {

@@ -44,8 +44,6 @@ pub enum MarkerLabelSize {
     Huge,
 }
 
-pub const FEATURE_ICON_SIZE_POINTS: u32 = 48;
-
 impl MarkerLabelSize {
     pub const ALL: [Self; 6] = [
         Self::Tiny,
@@ -69,12 +67,12 @@ impl MarkerLabelSize {
 
     pub fn points(self) -> f32 {
         match self {
-            Self::Tiny => 12.0,
-            Self::Small => 14.0,
-            Self::Medium => 18.0,
-            Self::Large => 24.0,
-            Self::ExtraLarge => 26.0,
-            Self::Huge => 32.0,
+            Self::Tiny => MapSymbolSize::FeatureLabelTiny.points(),
+            Self::Small => MapSymbolSize::FeatureLabelSmall.points(),
+            Self::Medium => MapSymbolSize::FeatureLabelMedium.points(),
+            Self::Large => MapSymbolSize::FeatureLabelLarge.points(),
+            Self::ExtraLarge => MapSymbolSize::FeatureLabelExtraLarge.points(),
+            Self::Huge => MapSymbolSize::FeatureLabelHuge.points(),
         }
     }
 
@@ -323,12 +321,14 @@ impl UserEventHandler for MarkerHandler {
                     label: phosphor_label,
                     label_rgba: Some(color_to_rgba(phosphor_label_color)),
                     label_size: phosphor_label_size.wire_value(),
-                    size_points: FEATURE_ICON_SIZE_POINTS,
+                    size_points: MapSymbolSize::FeaturePhosphorIcon.points() as u32,
                 }),
                 Some(Style {
                     rgba: Some(color_to_rgba(style.color)),
                     stroke: 0.0,
-                    size: MapSymbolSize::phosphor_icon_points(FEATURE_ICON_SIZE_POINTS),
+                    size: MapSymbolSize::phosphor_icon_points(
+                        MapSymbolSize::FeaturePhosphorIcon.points() as u32,
+                    ),
                     fill: false,
                     fill_rgba: None,
                 }),
@@ -357,7 +357,7 @@ impl UserEventHandler for MarkerHandler {
 fn dot_style(color: Color32) -> Style {
     Style {
         rgba: Some(color_to_rgba(color)),
-        stroke: 2.0,
+        stroke: MapSymbolSize::FeatureStroke.points(),
         size: MapSymbolSize::FeatureDot.points(),
         fill: false,
         fill_rgba: None,

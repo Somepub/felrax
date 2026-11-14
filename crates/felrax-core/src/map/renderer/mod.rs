@@ -15,7 +15,7 @@ use crate::ui_profile::map_render_target_scale;
 use crate::{
     felrax_message::{self, Feature as FeatureProto},
     map::{
-        FEATURE_ICON_SIZE_POINTS, MapError, MapObjectPayload, MapSymbolSize,
+        MapError, MapObjectPayload, MapSymbolSize,
         feature::{ShapeFeatureBuilder, feature_layer_kind},
         pli::PliLocationUpdate,
         state::MapStateHandle,
@@ -42,8 +42,10 @@ pub use raster::{
 pub use registry::FeatureRegistry;
 pub use self_marker::SelfMarkerRenderer;
 pub use shape::{LayerType, ShapeFeature, ShapeStyle};
-pub use vehicle_model::{VEHICLE_MODEL_ASSET_PACK_BYTES, VehicleModelCategory, VehicleModelIdentity, vehicle_model_svg};
 use std::sync::Arc;
+pub use vehicle_model::{
+    VEHICLE_MODEL_ASSET_PACK_BYTES, VehicleModelCategory, VehicleModelIdentity, vehicle_model_svg,
+};
 
 pub trait RenderReceiver {
     fn render(
@@ -562,12 +564,12 @@ impl MapRenderer {
                             )
                         }
                         ShapeStyle::WorldImage { .. } => continue,
-                        ShapeStyle::PhosphorIcon { .. } => {
+                        ShapeStyle::PhosphorIcon { size_points, .. } => {
                             let radius = MapSymbolSize::render_points_at_points(
-                                MapSymbolSize::phosphor_icon_points(FEATURE_ICON_SIZE_POINTS),
+                                MapSymbolSize::phosphor_icon_points(*size_points),
                             ) as f64
                                 * 0.5
-                                + 6.0;
+                                + MapSymbolSize::FeatureIconHitPadding.points() as f64;
                             screen_distance(screen_position, anchor) - radius
                         }
                         _ => screen_distance(screen_position, anchor) - 2.0,
