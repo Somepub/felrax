@@ -9,6 +9,8 @@ use prost::Message as _;
 use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 use std::path::Path;
 
+const HISTORY_CURSOR_EPOCH: &str = "1";
+
 pub struct MessageStore {
     connection: Connection,
     store_id: String,
@@ -36,7 +38,7 @@ impl MessageStore {
         {
             std::fs::create_dir_all(parent)?;
         }
-        let connection = Connection::open(path)?;
+        let mut connection = Connection::open(path)?;
         let page_size: i64 = connection.query_row("PRAGMA page_size", [], |row| row.get(0))?;
         let max_pages = if max_database_bytes == 0 {
             i64::from(u32::MAX)
@@ -105,18 +107,35 @@ impl MessageStore {
             "CREATE INDEX IF NOT EXISTS envelopes_group_id ON envelopes(group_id)",
             [],
         )?;
-        let store_id = connection
+        let transaction =
+            connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let previous_store_id = transaction
             .query_row(
                 "SELECT value FROM metadata WHERE key='store_id'",
                 [],
                 |row| row.get(0),
             )
-            .optional()?
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        connection.execute(
+            .optional()?;
+        let previous_cursor_epoch = transaction
+            .query_row(
+                "SELECT value FROM metadata WHERE key='history_cursor_epoch'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        let store_id = match (previous_store_id, previous_cursor_epoch.as_deref()) {
+            (Some(store_id), Some(HISTORY_CURSOR_EPOCH)) => store_id,
+            _ => uuid::Uuid::new_v4().to_string(),
+        };
+        transaction.execute(
             "INSERT OR REPLACE INTO metadata(key,value) VALUES('store_id',?1)",
             [&store_id],
         )?;
+        transaction.execute(
+            "INSERT OR REPLACE INTO metadata(key,value) VALUES('history_cursor_epoch',?1)",
+            [HISTORY_CURSOR_EPOCH],
+        )?;
+        transaction.commit()?;
         let mut store = Self {
             connection,
             store_id,
@@ -763,19 +782,23 @@ fn index_discovery_routes(
     let Some(body) = packet.body else {
         return Ok(());
     };
-    let (group_ids, target_key) = match body {
-        discovery_packet::Body::Announcement(_) => (vec![Vec::new()], None),
-        discovery_packet::Body::Presence(value) => (value.group_ids, None),
-        discovery_packet::Body::Invite(value) => {
-            (vec![value.group_id], Some(value.target_signing_public_key))
-        }
-        discovery_packet::Body::InviteDecision(value) => (vec![value.group_id], None),
-        discovery_packet::Body::GroupEvent(value) => {
-            (vec![value.group_id], Some(value.target_signing_public_key))
-        }
+    let (group_ids, target_key, allow_global_route) = match body {
+        discovery_packet::Body::Announcement(_) => (vec![Vec::new()], None, true),
+        discovery_packet::Body::Presence(value) => (value.group_ids, None, true),
+        discovery_packet::Body::Invite(value) => (
+            vec![value.group_id],
+            Some(value.target_signing_public_key),
+            false,
+        ),
+        discovery_packet::Body::InviteDecision(value) => (vec![value.group_id], None, false),
+        discovery_packet::Body::GroupEvent(value) => (
+            vec![value.group_id],
+            Some(value.target_signing_public_key),
+            false,
+        ),
     };
     for group_id in group_ids {
-        if group_id.is_empty() || group_id.len() == 16 {
+        if (allow_global_route || !group_id.is_empty()) && group_id.len() == 16 {
             transaction.execute(
                 "INSERT OR IGNORE INTO discovery_routes(cursor,group_id) VALUES(?1,?2)",
                 params![cursor, group_id],
@@ -919,6 +942,49 @@ mod tests {
                 ..FetchRequest::default()
             })
             .unwrap()
+    }
+
+    #[test]
+    fn cursor_identity_resets_existing_client_once_and_survives_restart() {
+        let path = std::env::temp_dir().join(format!(
+            "felrax-cursor-epoch-{}.sqlite",
+            uuid::Uuid::new_v4()
+        ));
+        let mut old_store = MessageStore::open(&path).unwrap();
+        assert!(
+            old_store
+                .add(&state_envelope(1, b"feature", 1, 0), 1)
+                .unwrap()
+        );
+        drop(old_store);
+
+        let connection = Connection::open(&path).unwrap();
+        connection
+            .execute(
+                "UPDATE metadata SET value='existing-store' WHERE key='store_id'",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute("DELETE FROM metadata WHERE key='history_cursor_epoch'", [])
+            .unwrap();
+        drop(connection);
+
+        let mut upgraded_store = MessageStore::open(&path).unwrap();
+        let upgraded_page = upgraded_store.fetch(FetchRequest::default()).unwrap();
+        let first_id = upgraded_page.store_id;
+        assert_eq!(upgraded_page.items.len(), 1);
+        drop(upgraded_store);
+
+        let reopened_id = MessageStore::open(&path)
+            .unwrap()
+            .fetch(FetchRequest::default())
+            .unwrap()
+            .store_id;
+
+        assert_ne!(first_id, "existing-store");
+        assert_eq!(reopened_id, first_id);
+        let _ = std::fs::remove_file(path);
     }
 
     #[test]

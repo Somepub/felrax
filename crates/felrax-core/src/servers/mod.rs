@@ -11,7 +11,7 @@ use crate::{
 };
 use felrax_network_engine::{
     proto::message::{Envelope as TransportEnvelope, ReplayCache, envelope},
-    transport::TransportConfig,
+    transport::{TransportConfig, replay_cache_is_current},
 };
 use felrax_network_plugin::{DeliverySource, HistorySyncStats, NetworkRuntime, RuntimeSink};
 use parking_lot::Mutex;
@@ -253,7 +253,16 @@ async fn start_server(
             checkpoint_store.as_ref().and_then(|store| {
                 store.load(&checkpoint_scope).and_then(|bytes| {
                     match ReplayCache::decode(bytes.as_slice()) {
-                        Ok(cache) => Some(cache),
+                        Ok(cache) if replay_cache_is_current(&cache) => Some(cache),
+                        Ok(cache) => {
+                            log::info!(
+                                "Ignoring stale map-bound replay checkpoint id={} schema={} expected_current={}",
+                                server.id,
+                                cache.discovery_schema_version,
+                                felrax_network_engine::transport::REPLAY_CACHE_SCHEMA_VERSION
+                            );
+                            None
+                        }
                         Err(error) => {
                             log::warn!(
                                 "Ignoring invalid map-bound replay checkpoint id={} error={error}",
@@ -272,6 +281,7 @@ async fn start_server(
                 store
                     .load(&archive_checkpoint_key)
                     .and_then(|bytes| ReplayCache::decode(bytes.as_slice()).ok())
+                    .filter(replay_cache_is_current)
             })
         })
         .flatten();
@@ -280,7 +290,8 @@ async fn start_server(
             checkpoint_store.as_ref().and_then(|store| {
                 store.load(&route_checkpoint_key).and_then(|bytes| {
                     match ReplayCache::decode(bytes.as_slice()) {
-                        Ok(cache) => Some(cache),
+                        Ok(cache) if replay_cache_is_current(&cache) => Some(cache),
+                        Ok(_) => None,
                         Err(error) => {
                             log::warn!(
                                 "Ignoring invalid route-history checkpoint id={} error={error}",
