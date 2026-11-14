@@ -17,7 +17,7 @@ use felrax_core::ui_profile;
 use felrax_core::{
     felrax_message::MilSymbol as FeatureMilSymbol,
     map::{
-        FEATURE_ICON_SIZE_POINTS, MapSymbolSize, image_world_corners, rasterize_symbol_rgba,
+        MapSymbolSize, image_world_corners, rasterize_symbol_rgba,
         rasterize_symbol_rgba_with_outline,
     },
     milsymbol::{MilSymbol, MilSymbolOptions, TextFields},
@@ -90,7 +90,8 @@ impl FelraxUi {
                         pointer,
                         UiIcon::Text,
                         theme.map.preview_text,
-                        MapSymbolSize::FeatureMilSymbol.points() * 0.75,
+                        MapSymbolSize::FeatureMilSymbol.points()
+                            * MapSymbolSize::FeatureTextPreviewScale.points(),
                     );
                 } else {
                     let color = meta.style.color.gamma_multiply(0.7);
@@ -136,9 +137,10 @@ impl FelraxUi {
             }
             MarkerMode::PhosphorIcon | MarkerMode::VehicleModel => {
                 let color = meta.style.color.gamma_multiply(0.65);
-                let icon_size = MapSymbolSize::render_points_at_points(
-                    MapSymbolSize::phosphor_icon_points(FEATURE_ICON_SIZE_POINTS),
-                );
+                let icon_size = MapSymbolSize::render_points_at_points(match meta.mode {
+                    MarkerMode::VehicleModel => MapSymbolSize::FeatureVehicleModel.points(),
+                    _ => MapSymbolSize::FeaturePhosphorIcon.points(),
+                });
                 let name = meta.phosphor_icon.as_deref().unwrap_or("map-pin");
                 let vehicle_texture =
                     VehicleModelIdentity::from_icon_identifier(name).and_then(|model| {
@@ -272,7 +274,7 @@ impl FelraxUi {
                             UiIcon::Image
                         },
                         theme.map.preview_image,
-                        MapSymbolSize::FeaturePhosphorIcon.points(),
+                        MapSymbolSize::FeatureImageIcon.points(),
                     );
                 }
             }

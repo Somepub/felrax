@@ -3,7 +3,7 @@
 #[cfg(target_os = "android")]
 use felrax_core::platform::invite_io::capture_image_file;
 
-use felrax_core::map::{FEATURE_ICON_SIZE_POINTS, VehicleModelIdentity};
+use felrax_core::map::{MapSymbolSize, VehicleModelIdentity};
 
 use super::*;
 use felrax_core::ui_profile;
@@ -501,7 +501,7 @@ impl FeatureToolsPanel {
                 label: marker.phosphor_label.clone(),
                 label_rgba: Some(marker.phosphor_label_color.to_array()),
                 label_size: marker.phosphor_label_size.wire_value(),
-                size_points: FEATURE_ICON_SIZE_POINTS,
+                size_points: MapSymbolSize::FeaturePhosphorIcon.points() as u32,
                 rgba: marker.style.color.to_array(),
             }),
             MarkerMode::VehicleModel => Some(AddMapAction::PhosphorIconPreset {
@@ -517,7 +517,7 @@ impl FeatureToolsPanel {
                     .unwrap_or_else(|| marker.phosphor_label.clone()),
                 label_rgba: Some(marker.phosphor_label_color.to_array()),
                 label_size: marker.phosphor_label_size.wire_value(),
-                size_points: FEATURE_ICON_SIZE_POINTS,
+                size_points: MapSymbolSize::FeatureVehicleModel.points() as u32,
                 rgba: marker.style.color.to_array(),
             }),
             MarkerMode::Image => marker.image.as_ref().map(|_| AddMapAction::ImagePreset),

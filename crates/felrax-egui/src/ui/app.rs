@@ -307,24 +307,35 @@ impl FelraxUi {
         let frame_duration = frame_started_at.elapsed();
         let total_ms = frame_duration.as_millis();
         let map_redraw_count = self.map_state.map_redraw_count();
-        let renderer_stats = self.map_state.renderer().stats();
-        self.fps_counter.record_frame(
-            frame_time,
-            frame_has_input,
-            map_redraw_count,
-            renderer_stats.map_gpu_sample_count,
-            renderer_stats.map_gpu_render_ms,
-            frame_duration
-                .saturating_sub(map_widget_duration)
-                .as_secs_f64()
-                * 1000.0,
-            map_widget_duration.as_secs_f64() * 1000.0,
-        );
+        if self.fps_counter.is_enabled() {
+            let (map_gpu_render_ms, map_gpu_sample_count) = self.map_state.renderer().gpu_timing();
+            self.fps_counter.record_frame(
+                frame_time,
+                frame_has_input,
+                map_redraw_count,
+                map_gpu_sample_count,
+                map_gpu_render_ms,
+                frame_duration
+                    .saturating_sub(map_widget_duration)
+                    .as_secs_f64()
+                    * 1000.0,
+                map_widget_duration.as_secs_f64() * 1000.0,
+            );
+        }
         if total_ms >= 50 && self.last_ui_perf_log_at.elapsed() >= Duration::from_secs(5) {
+            let (map_gpu_render_ms, map_gpu_sample_count) = self.map_state.renderer().gpu_timing();
+            let (map_render_cpu_ms, map_draw_batches, map_bundles, map_resolves) =
+                self.map_state.renderer().render_workload();
             log::warn!(
-                "Felrax UI frame breakdown maintenance_ms={} map_ms={} overlays_ms={} toast_ms={} camera_persist_ms={} total_ms={}",
+                "Felrax UI frame breakdown maintenance_ms={} map_ms={} map_render_cpu_ms={:.1} map_draw_batches={} map_bundles={} map_resolves={} map_gpu_ms={:?} map_gpu_samples={} overlays_ms={} toast_ms={} camera_persist_ms={} total_ms={}",
                 maintenance_ms,
                 map_widget_ms,
+                map_render_cpu_ms,
+                map_draw_batches,
+                map_bundles,
+                map_resolves,
+                map_gpu_render_ms,
+                map_gpu_sample_count,
                 overlays_ms,
                 toast_ms,
                 persist_ms,
