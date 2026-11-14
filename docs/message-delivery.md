@@ -66,6 +66,18 @@ Live arrivals are buffered during catch-up. Save replay progress only when the a
 Store identity and cursors belong together. A cursor from a replaced server store
 must not be treated as a checkpoint into a different store. Fetch responses also
 carry a high watermark and paging information so clients can bound a replay pass.
+When an existing server database opens without the current `history_cursor_epoch`,
+the server rotates its store identity once and keeps every stored envelope. Clients
+see the identity change and replay their authorized history from cursor zero; the
+identity stays stable on later server restarts. Each page is checked against that
+identity and the initial high watermark before its cursor can be checkpointed.
+
+If the host rejects a live envelope, the network runtime keeps it queued and starts
+history catch-up. This recovers a stream event that was persisted by the server but
+could not enter the local inbound queue. Normal reconnects still start from the saved
+cursor. Bloom filters are not used as a correctness boundary: a false positive can
+hide an envelope, and the relay cannot inspect encrypted application state to
+confirm that the corresponding marker or object was applied.
 
 `DeliverySource` distinguishes live stream, history, cache, control, route history,
 snapshot and archive. The receiver uses the source to handle replay and historical

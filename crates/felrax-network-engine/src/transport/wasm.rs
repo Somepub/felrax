@@ -4,7 +4,7 @@ use crate::proto::discovery::{DiscoveryPacket, discovery_packet};
 use crate::proto::message::{
     Envelope, FetchPage, FetchRequest, ReplayCache, StoredEnvelope, envelope,
 };
-use crate::transport::TransportCapabilities;
+use crate::transport::{REPLAY_CACHE_SCHEMA_VERSION, TransportCapabilities};
 use anyhow::{Result, anyhow};
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
 use prost::Message as _;
@@ -15,7 +15,6 @@ use wasm_bindgen::{JsCast, JsValue};
 
 const FETCH_PAGE_SIZE: u32 = 1_000;
 const FETCH_MAX_BYTES: u32 = 256 * 1024;
-const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 3;
 const PRESENCE_GROUPS_PER_PACKET: usize = 16;
 
 pub struct HistorySync {
@@ -144,7 +143,8 @@ where
         let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay.clone());
         let mut history_discovery = DiscoverySnapshot::default();
         let first = transport.fetch_page(cache.cursor, 0, false).await?;
-        if first.store_id == cache.store_id {
+        if first.store_id == cache.store_id && first.high_watermark >= cache.cursor {
+            let store_id = first.store_id.clone();
             let mut replay = Vec::new();
             let mut replay_seen = HashSet::new();
             let mut scanned = 0;
@@ -154,6 +154,7 @@ where
             let total = server_total;
             let mut page = first;
             loop {
+                super::validate_fetch_page(&page, &store_id, high_watermark, after)?;
                 scanned += page.items.len();
                 on_progress(scanned, total);
                 for envelope in history_replay(&page) {
@@ -189,7 +190,7 @@ where
                     store_id: page.store_id,
                     cursor: high_watermark,
                     snapshot,
-                    discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+                    discovery_schema_version: REPLAY_CACHE_SCHEMA_VERSION,
                 },
                 scanned,
                 total,
@@ -211,6 +212,7 @@ where
     let mut history_discovery = DiscoverySnapshot::default();
     let mut replay_seen = HashSet::new();
     loop {
+        super::validate_fetch_page(&page, &store_id, high_watermark, after)?;
         scanned += page.items.len();
         on_progress(scanned, server_total);
         for envelope in history_replay(&page) {
@@ -246,7 +248,7 @@ where
             store_id,
             cursor: high_watermark,
             snapshot,
-            discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+            discovery_schema_version: REPLAY_CACHE_SCHEMA_VERSION,
         },
         scanned,
         total: server_total,
@@ -268,7 +270,8 @@ where
         let cached_replay = compact_discovery(cache.snapshot.clone());
         let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay.clone());
         let first = transport.fetch_page(cache.cursor, 0, false).await?;
-        if first.store_id == cache.store_id {
+        if first.store_id == cache.store_id && first.high_watermark >= cache.cursor {
+            let store_id = first.store_id.clone();
             let cached_delivered = cached_replay.len() as u64;
             if !cached_replay.is_empty() && !on_batch(cached_replay, true) {
                 return Err(anyhow!("history delivery rejected cached replay"));
@@ -282,6 +285,7 @@ where
             let total = server_total;
             let mut page = first;
             loop {
+                super::validate_fetch_page(&page, &store_id, high_watermark, after)?;
                 scanned += page.items.len();
                 on_progress(scanned, total);
                 let mut batch = Vec::new();
@@ -314,7 +318,7 @@ where
                             store_id: page.store_id,
                             cursor: high_watermark,
                             snapshot: discovery_snapshot.into_vec(),
-                            discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+                            discovery_schema_version: REPLAY_CACHE_SCHEMA_VERSION,
                         },
                         scanned,
                         total,
@@ -340,6 +344,7 @@ where
     let mut replay_seen = HashSet::new();
     let mut replay_delivered: u64 = 0;
     loop {
+        super::validate_fetch_page(&page, &store_id, high_watermark, after)?;
         scanned += page.items.len();
         on_progress(scanned, server_total);
         let mut batch = Vec::new();
@@ -372,7 +377,7 @@ where
                     store_id,
                     cursor: high_watermark,
                     snapshot: discovery_snapshot.into_vec(),
-                    discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+                    discovery_schema_version: REPLAY_CACHE_SCHEMA_VERSION,
                 },
                 scanned,
                 total: server_total,
@@ -417,10 +422,8 @@ where
     let mut delivered = 0u64;
     let mut discovery = DiscoverySnapshot::default();
     loop {
-        anyhow::ensure!(
-            page.store_id == store_id && page.current_state_only,
-            "map snapshot changed during fetch"
-        );
+        super::validate_fetch_page(&page, &store_id, snapshot_watermark, 0)?;
+        anyhow::ensure!(page.current_state_only, "map snapshot changed during fetch");
         scanned += page.items.len();
         on_progress(scanned, server_total);
         let mut batch = Vec::new();
@@ -446,10 +449,7 @@ where
     let mut delta = transport.fetch_page(after, 0, false).await?;
     let delta_watermark = delta.high_watermark;
     loop {
-        anyhow::ensure!(
-            delta.store_id == store_id,
-            "server store changed during map catch-up"
-        );
+        super::validate_fetch_page(&delta, &store_id, delta_watermark, after)?;
         scanned += delta.items.len();
         on_progress(scanned, server_total);
         let mut batch = Vec::new();
@@ -480,7 +480,7 @@ where
             store_id,
             cursor: delta_watermark,
             snapshot: discovery.into_vec(),
-            discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
+            discovery_schema_version: REPLAY_CACHE_SCHEMA_VERSION,
         },
         scanned,
         total: server_total,
