@@ -8,7 +8,6 @@ import android.content.ComponentCallbacks2
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.graphics.Rect
 import android.content.res.Configuration
 import android.os.Build
 import android.os.Binder
@@ -17,7 +16,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.Process
 import android.util.Log
-import android.view.WindowInsets
 import android.view.WindowManager
 import android.provider.OpenableColumns
 import android.provider.MediaStore
@@ -26,6 +24,9 @@ import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
+import ee.felrax.rust.ime.glue.ImeView
 import ee.felrax.runtime.FelraxConfig
 import ee.felrax.runtime.FelraxGroupProtocol
 import ee.felrax.runtime.LocationProvider
@@ -106,6 +107,11 @@ open class FelraxActivity : NativeActivity() {
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
                 WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN,
         )
+        try {
+            ImeView.install(this)
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Unable to install the Android IME host during activity startup", error)
+        }
         runtimeHost = FelraxRuntimeHost(this)
         ensureLocationService()
         attachRuntimeLease()
@@ -234,17 +240,12 @@ open class FelraxActivity : NativeActivity() {
     }
 
     fun imeInsetBottom(): Int {
-        val decor = window.decorView
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            return decor.rootWindowInsets
-                ?.getInsets(WindowInsets.Type.ime())
-                ?.bottom
-                ?: 0
+        val insets = ViewCompat.getRootWindowInsets(window.decorView) ?: return 0
+        return if (insets.isVisible(WindowInsetsCompat.Type.ime())) {
+            insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+        } else {
+            0
         }
-
-        val visible = Rect()
-        decor.getWindowVisibleDisplayFrame(visible)
-        return (decor.rootView.height - visible.bottom).coerceAtLeast(0)
     }
 
     fun hasQrCamera(): Boolean =

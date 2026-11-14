@@ -172,6 +172,11 @@ impl MapController {
                 )?;
             }
             MapObjectPayload::Pli(pli) => {
+                let now = now_ts().seconds.max(0) as u64;
+                if PliFreshness::at(pli.ts, now) == PliFreshness::Expired {
+                    self.local_map_store.remove(&info.object_id);
+                    return Ok(());
+                }
                 let Some(position) = pli.pos.as_ref() else {
                     self.local_map_store.remove(&info.object_id);
                     return Ok(());
