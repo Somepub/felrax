@@ -109,6 +109,53 @@ impl LocalMapCheckpointStore {
         drop(state);
         let _ = self.wake.try_send(());
     }
+
+    pub(crate) fn clear_replay_checkpoints(&self) {
+        if !self.persistent || !self.is_ready() {
+            return;
+        }
+        let mut state = self.state.write();
+        let removed = state.replay_checkpoints.keys().cloned().collect::<Vec<_>>();
+        state.replay_checkpoints.clear();
+        state.dirty_replay_checkpoints.clear();
+        state.removed_replay_checkpoints.extend(removed);
+        self.metrics
+            .pending
+            .store(pending_count(&state), Ordering::Relaxed);
+        drop(state);
+        let _ = self.wake.try_send(());
+    }
+
+    pub(crate) fn retain_server_replay_checkpoints(
+        &self,
+        server_id: &str,
+        retained_ids: &[String],
+    ) {
+        if !self.persistent || !self.is_ready() {
+            return;
+        }
+        let prefix = format!("{server_id}::");
+        let mut state = self.state.write();
+        let removed = state
+            .replay_checkpoints
+            .keys()
+            .filter(|checkpoint_id| {
+                (checkpoint_id.as_str() == server_id || checkpoint_id.starts_with(&prefix))
+                    && !retained_ids.contains(checkpoint_id)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for checkpoint_id in removed {
+            state.replay_checkpoints.remove(&checkpoint_id);
+            state.dirty_replay_checkpoints.remove(&checkpoint_id);
+            state.removed_replay_checkpoints.insert(checkpoint_id);
+        }
+        self.metrics
+            .pending
+            .store(pending_count(&state), Ordering::Relaxed);
+        drop(state);
+        let _ = self.wake.try_send(());
+    }
 }
 
 pub struct LocalMapStore {

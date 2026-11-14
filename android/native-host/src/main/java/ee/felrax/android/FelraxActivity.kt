@@ -18,6 +18,7 @@ import android.os.Looper
 import android.os.Process
 import android.util.Log
 import android.view.WindowInsets
+import android.view.WindowManager
 import android.provider.OpenableColumns
 import android.provider.MediaStore
 import android.provider.Settings
@@ -101,6 +102,10 @@ open class FelraxActivity : NativeActivity() {
             PackageManager.DONT_KILL_APP,
         )
         super.onCreate(savedInstanceState)
+        window.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN,
+        )
         runtimeHost = FelraxRuntimeHost(this)
         ensureLocationService()
         attachRuntimeLease()

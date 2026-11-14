@@ -1,6 +1,8 @@
 //! Native vector archives use the online map renderer, with fallback styles for custom layers.
 
-use super::{MAX_TILE_PAYLOAD_BYTES, MbtilesLoader, PmtilesLoader, openfreemap_style};
+use super::{
+    DirectoryLoader, MAX_TILE_PAYLOAD_BYTES, MbtilesLoader, PmtilesLoader, openfreemap_style,
+};
 use crate::{
     UiError,
     map::vector_tiles::{MapTileProcessor, TileWork, prepare_map_data, worker_permit},
@@ -27,6 +29,7 @@ use std::{io::Read, sync::Arc};
 pub(super) enum LocalVectorLoader {
     Mbtiles(MbtilesLoader),
     Pmtiles(PmtilesLoader),
+    Directory(DirectoryLoader),
 }
 
 impl LocalVectorLoader {
@@ -37,9 +40,18 @@ impl LocalVectorLoader {
         let (min_zoom, max_zoom) = match &self {
             Self::Mbtiles(loader) => (loader.min_zoom, loader.max_zoom),
             Self::Pmtiles(loader) => (loader.min_zoom, loader.max_zoom),
+            Self::Directory(loader) => (loader.min_zoom, loader.max_zoom),
         };
-        let schema = TileSchemaBuilder::web_mercator(min_zoom..=max_zoom)
-            .rect_tile_size(512)
+        let tile_bounds = match &self {
+            Self::Directory(loader) => loader.tile_bounds,
+            _ => None,
+        };
+        let mut schema_builder =
+            TileSchemaBuilder::web_mercator(min_zoom..=max_zoom).rect_tile_size(512);
+        if let Some(bounds) = tile_bounds {
+            schema_builder = schema_builder.tile_bounds(bounds);
+        }
+        let schema = schema_builder
             .build()
             .map_err(|error| GalileoError::Configuration(error.to_string()))?;
         let provider = VectorTileProvider::new(
@@ -78,6 +90,7 @@ impl LocalVectorLoader {
         match self {
             Self::Mbtiles(loader) => loader.tile(index),
             Self::Pmtiles(loader) => loader.tile(index),
+            Self::Directory(loader) => loader.tile(index),
         }
     }
 

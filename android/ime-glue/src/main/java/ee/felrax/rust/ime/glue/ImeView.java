@@ -169,16 +169,38 @@ public class ImeView extends View {
         if (viewportListenerInstalled) return;
         viewportListenerInstalled = true;
         decorView.getViewTreeObserver().addOnGlobalLayoutListener(viewportLayoutListener);
-        decorView.post(this::updateImeInsetBottom);
+        decorView.post(() -> {
+            requestApplyInsets();
+            updateImeInsetBottom();
+        });
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        requestApplyInsets();
+        post(this::updateImeInsetBottom);
+    }
+
+    @Override
+    public WindowInsets onApplyWindowInsets(WindowInsets insets) {
+        updateImeInsetBottom(insets);
+        return super.onApplyWindowInsets(insets);
     }
 
     private void updateImeInsetBottom() {
         View decorView = activity.getWindow().getDecorView();
+        updateImeInsetBottom(decorView.getRootWindowInsets());
+    }
+
+    private void updateImeInsetBottom(WindowInsets insets) {
         int inset;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            WindowInsets insets = decorView.getRootWindowInsets();
-            inset = insets == null ? 0 : insets.getInsets(WindowInsets.Type.ime()).bottom;
+            inset = insets == null || !insets.isVisible(WindowInsets.Type.ime())
+                ? 0
+                : insets.getInsets(WindowInsets.Type.ime()).bottom;
         } else {
+            View decorView = activity.getWindow().getDecorView();
             Rect visible = new Rect();
             decorView.getWindowVisibleDisplayFrame(visible);
             inset = Math.max(0, decorView.getRootView().getHeight() - visible.bottom);
@@ -201,12 +223,14 @@ public class ImeView extends View {
             } else {
                 requestFocus();
             }
+            post(this::requestApplyInsets);
         });
     }
 
     public void hideKeyboard() {
         activity.runOnUiThread(() -> {
             imm.hideSoftInputFromWindow(getWindowToken(), 0);
+            post(this::requestApplyInsets);
         });
     }
 
@@ -214,6 +238,7 @@ public class ImeView extends View {
         activity.runOnUiThread(() -> {
             if (activeConnection != null) {
                 imm.showSoftInput(this, 0);
+                post(this::requestApplyInsets);
             }
         });
     }
@@ -230,6 +255,7 @@ public class ImeView extends View {
             setFocusableInTouchMode(false);
             clearFocus();
             imm.hideSoftInputFromWindow(getWindowToken(), 0);
+            post(this::requestApplyInsets);
             nativeConnectionClosed(id);
         });
     }

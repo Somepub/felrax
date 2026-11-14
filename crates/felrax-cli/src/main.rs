@@ -94,7 +94,7 @@ enum BuildCommand {
     #[command(about = "Build the WASM SDK")]
     Wasm(WasmBuildArgs),
     #[command(about = "Build the npm SDK package")]
-    Npm(WasmBuildArgs),
+    Npm(NpmBuildArgs),
     #[command(about = "Build an Android SDK package")]
     Android(AndroidBuildArgs),
     #[command(about = "Build the Desktop SDK")]
@@ -117,9 +117,49 @@ struct WasmBuildArgs {
     opt: bool,
     #[arg(long, help = "Keep JavaScript glue and snippets unbundled")]
     no_bundle: bool,
+    #[arg(long, help = "Build the browser standalone package in pkg-browser")]
+    standalone: bool,
 }
 
 impl WasmBuildArgs {
+    fn options(&self) -> Vec<String> {
+        let mut options = Vec::new();
+        if self.fast {
+            options.push("--fast".to_owned());
+        }
+        if self.dev {
+            options.push("--dev".to_owned());
+        }
+        if self.opt {
+            options.push("--opt".to_owned());
+        }
+        if self.no_bundle {
+            options.push("--no-bundle".to_owned());
+        }
+        if self.standalone {
+            options.push("--standalone".to_owned());
+        }
+        options
+    }
+}
+
+#[derive(Debug, Args)]
+struct NpmBuildArgs {
+    #[arg(
+        long,
+        conflicts_with = "dev",
+        help = "Use the fast development profile"
+    )]
+    fast: bool,
+    #[arg(long, conflicts_with = "fast", help = "Use the development profile")]
+    dev: bool,
+    #[arg(long, help = "Optimize the generated WASM with wasm-opt")]
+    opt: bool,
+    #[arg(long, help = "Keep JavaScript glue and snippets unbundled")]
+    no_bundle: bool,
+}
+
+impl NpmBuildArgs {
     fn options(&self) -> Vec<String> {
         let mut options = Vec::new();
         if self.fast {

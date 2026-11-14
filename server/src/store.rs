@@ -469,13 +469,19 @@ impl MessageStore {
         } else {
             0
         };
+        let current_state_only = if request.after_cursor == 0 && request.before_cursor == 0 {
+            !self.has_untrusted_group_envelopes(access)? && !(items.is_empty() && message_count > 0)
+        } else {
+            true
+        };
         log::debug!(
-            "current state fetch after={} before={} returned={} bytes={} has_more={} elapsed_ms={}",
+            "current state fetch after={} before={} returned={} bytes={} has_more={} complete={} elapsed_ms={}",
             request.after_cursor,
             before,
             items.len(),
             bytes,
             has_more,
+            current_state_only,
             started.elapsed().as_millis()
         );
         Ok(FetchPage {
@@ -484,8 +490,33 @@ impl MessageStore {
             message_count,
             items,
             has_more,
-            current_state_only: true,
+            current_state_only,
         })
+    }
+
+    fn has_untrusted_group_envelopes(
+        &self,
+        access: Option<&SubscriptionAccess>,
+    ) -> anyhow::Result<bool> {
+        if let Some(access) = access {
+            for group_id in access.groups.iter().filter(|id| !id.is_empty()) {
+                let found = self.connection.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM envelopes WHERE group_id=?1 AND state_metadata_trusted=0)",
+                    [group_id],
+                    |row| row.get::<_, bool>(0),
+                )?;
+                if found {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+
+        Ok(self.connection.query_row(
+            "SELECT EXISTS(SELECT 1 FROM envelopes WHERE state_metadata_trusted=0 AND group_id<>X'')",
+            [],
+            |row| row.get::<_, bool>(0),
+        )?)
     }
 
     fn message_count(&self, request: &FetchRequest) -> anyhow::Result<u64> {

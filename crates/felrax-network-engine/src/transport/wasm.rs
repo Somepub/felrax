@@ -402,7 +402,7 @@ where
         .await;
     }
     let first = transport.fetch_state_page(0).await?;
-    if !first.current_state_only {
+    if !first.current_state_only || (first.items.is_empty() && first.message_count > 0) {
         return sync_history_streaming(transport, None, on_progress, |batch, cache| {
             on_batch(batch, cache, false)
         })
