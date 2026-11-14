@@ -196,6 +196,11 @@ impl JImeViewJni {
                 Java_ee_felrax_rust_ime_glue_ImeView_nativeViewportChanged
             ),
             native_method!(
+                "nativeHostReady",
+                "()V",
+                Java_ee_felrax_rust_ime_glue_ImeView_nativeHostReady
+            ),
+            native_method!(
                 "nativeSendKeyEvent",
                 "(JI)Z",
                 Java_ee_felrax_rust_ime_glue_ImeView_nativeSendKeyEvent

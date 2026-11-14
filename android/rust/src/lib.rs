@@ -48,6 +48,8 @@ struct AndroidRuntimeState {
 
 static ANDROID_STATE: OnceLock<StdMutex<AndroidRuntimeState>> = OnceLock::new();
 static ANDROID_RUNTIME_INIT: OnceLock<StdMutex<()>> = OnceLock::new();
+static IME_EGUI_CONTEXT: OnceLock<StdMutex<Option<eframe::egui::Context>>> = OnceLock::new();
+static IME_INITIALIZATION_ACTIVE: AtomicBool = AtomicBool::new(false);
 static APP_FOREGROUND: AtomicBool = AtomicBool::new(false);
 
 fn android_state() -> &'static StdMutex<AndroidRuntimeState> {
@@ -61,8 +63,32 @@ fn android_state() -> &'static StdMutex<AndroidRuntimeState> {
     })
 }
 
+fn remember_ime_context(context: eframe::egui::Context) {
+    let cell = IME_EGUI_CONTEXT.get_or_init(|| StdMutex::new(None));
+    if let Ok(mut current) = cell.lock() {
+        *current = Some(context);
+    }
+}
+
+pub(crate) fn on_android_ime_host_ready() {
+    let context = IME_EGUI_CONTEXT
+        .get()
+        .and_then(|cell| cell.lock().ok())
+        .and_then(|current| current.clone());
+    let Some(context) = context else {
+        return;
+    };
+    log::info!("Android IME view became available; initializing the IME host");
+    init_ime_for_activity(context);
+}
+
 fn reset_android_state(clear_runtime: bool) {
     felrax_egui::clear_keyboard_host();
+    if let Some(cell) = IME_EGUI_CONTEXT.get() {
+        if let Ok(mut context) = cell.lock() {
+            *context = None;
+        }
+    }
     if let Ok(mut state) = android_state().lock() {
         state.ui_started = false;
         state.egui_context = None;
@@ -316,10 +342,11 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
                 "Android startup graphics ready elapsed={:?}",
                 startup_started.elapsed()
             );
-            init_ime_for_activity(cc.egui_ctx.clone());
+            remember_ime_context(cc.egui_ctx.clone());
             if let Ok(mut state) = android_state().lock() {
                 state.egui_context = Some(cc.egui_ctx.clone());
             }
+            init_ime_for_activity(cc.egui_ctx.clone());
 
             let ui = FelraxUi::new(
                 map_state,
@@ -571,6 +598,7 @@ pub(crate) fn init_ime_for_embedded_activity(
     egui_ctx: eframe::egui::Context,
     activity: &Global<JObject<'static>>,
 ) -> Result<(), String> {
+    remember_ime_context(egui_ctx.clone());
     platform_jni::with_env(|env| {
         let activity = env
             .new_local_ref(activity.as_obj())
@@ -585,13 +613,24 @@ pub(crate) fn init_ime_for_embedded_activity(
 }
 
 fn init_ime_for_activity(egui_ctx: eframe::egui::Context) {
-    let ime_context = platform_jni::with_activity(|env, activity| {
-        AndroidImeContext::new(env, &activity).map_err(|e| format!("AndroidImeContext::new: {e:#}"))
-    })
-    .ok();
-
-    if let Some(ctx) = ime_context {
-        ime::init_global(ctx, EguiImeHandler::new(egui_ctx));
-        ime::install_keyboard_host();
+    if IME_INITIALIZATION_ACTIVE.swap(true, Ordering::AcqRel) {
+        return;
     }
+
+    let result = platform_jni::with_activity(|env, activity| {
+        AndroidImeContext::new(env, &activity)
+            .map_err(|error| format!("AndroidImeContext::new: {error:#}"))
+    });
+    match result {
+        Ok(ime_context) => {
+            ime::init_global(ime_context, EguiImeHandler::new(egui_ctx.clone()));
+            ime::install_keyboard_host();
+            egui_ctx.request_repaint();
+            log::info!("Android IME host initialized");
+        }
+        Err(error) => {
+            log::error!("Unable to initialize Android IME host: {error}");
+        }
+    }
+    IME_INITIALIZATION_ACTIVE.store(false, Ordering::Release);
 }
