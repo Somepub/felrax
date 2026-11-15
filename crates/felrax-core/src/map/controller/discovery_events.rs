@@ -341,10 +341,15 @@ impl MapController {
                     context
                         .notifications
                         .publish(notifications::NotificationEvent {
-                            id: format!("group:event:{}:{now}", display_group_id(group_id)),
+                            id: format!(
+                                "group:event:{}:{}",
+                                display_group_id(group_id),
+                                event.occurred_at
+                            ),
                             kind: notifications::NotificationKind::GroupChange,
                             title: title.to_owned(),
                             body,
+                            created_at: event.occurred_at,
                         });
                 }
                 if !remove_local_group
@@ -383,10 +388,15 @@ impl MapController {
                     context
                         .notifications
                         .publish(notifications::NotificationEvent {
-                            id: format!("group:change:{}:{now}", display_group_id(group_id)),
+                            id: format!(
+                                "group:change:{}:{}",
+                                display_group_id(group_id),
+                                event.occurred_at
+                            ),
                             kind: notifications::NotificationKind::GroupChange,
                             title,
                             body,
+                            created_at: event.occurred_at,
                         });
                 }
                 let local_is_manager = {
@@ -881,6 +891,55 @@ impl MapController {
 
                 if already_joined {
                     let local_device_id = self.profile.read().identity.device_id().to_owned();
+                    let existing_member_ids = self
+                        .profile
+                        .read()
+                        .groups
+                        .entries
+                        .values()
+                        .find(|group| group.id == group_id)
+                        .map(|group| group.members.keys().cloned().collect::<BTreeSet<_>>())
+                        .unwrap_or_default();
+                    let added_member_ids = request
+                        .members
+                        .values()
+                        .filter(|member| {
+                            (request.roster_sync
+                                || member.invite_id.as_deref() == Some(request.invite_id.as_str()))
+                                && !existing_member_ids.contains(&member.device_id)
+                        })
+                        .map(|member| member.device_id.as_str())
+                        .collect::<BTreeSet<_>>();
+                    let added_at = request
+                        .audit_log
+                        .iter()
+                        .filter(|entry| {
+                            entry.action == group::GroupAuditAction::MemberInvited
+                                && added_member_ids.contains(entry.target_device_id.as_str())
+                        })
+                        .map(|entry| entry.timestamp)
+                        .max()
+                        .or_else(|| {
+                            request
+                                .members
+                                .values()
+                                .filter(|member| {
+                                    added_member_ids.contains(member.device_id.as_str())
+                                })
+                                .map(|member| member.joined_at)
+                                .max()
+                        })
+                        .unwrap_or(0);
+                    let removed_at = request
+                        .audit_log
+                        .iter()
+                        .filter(|entry| {
+                            entry.action == group::GroupAuditAction::MemberRemoved
+                                && entry.target_device_id == local_device_id
+                        })
+                        .map(|entry| entry.timestamp)
+                        .max()
+                        .unwrap_or(0);
                     let update = self.profile_store.edit(|profile| {
                         let Some(existing) = profile
                             .groups
@@ -980,12 +1039,13 @@ impl MapController {
                                 .notifications
                                 .publish(notifications::NotificationEvent {
                                     id: format!(
-                                        "group:removed:{}:{now}",
-                                        display_group_id(group_id)
+                                        "group:removed:{}:{removed_at}",
+                                        display_group_id(group_id),
                                     ),
                                     kind: notifications::NotificationKind::GroupChange,
                                     title: "Removed from group".to_owned(),
                                     body: format!("You were removed from group {group_name}"),
+                                    created_at: removed_at,
                                 });
                         }
                         return Ok(ControllerResult {
@@ -1007,8 +1067,8 @@ impl MapController {
                                 .notifications
                                 .publish(notifications::NotificationEvent {
                                     id: format!(
-                                        "group:members:{}:{now}",
-                                        display_group_id(group_id)
+                                        "group:members:{}:{added_at}",
+                                        display_group_id(group_id),
                                     ),
                                     kind: notifications::NotificationKind::GroupChange,
                                     title: "Group membership changed".to_owned(),
@@ -1025,6 +1085,7 @@ impl MapController {
                                             added_member_names.join(", ")
                                         )
                                     },
+                                    created_at: added_at,
                                 });
                         }
                         if let Some((resolved_group_id, accepted)) = self

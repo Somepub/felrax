@@ -185,6 +185,18 @@ impl ComponentRows {
         height: f32,
         active_border: bool,
     ) -> bool {
+        Self::toggle_card_with_rect(ui, theme, label, description, value, height, active_border).0
+    }
+
+    pub(crate) fn toggle_card_with_rect(
+        ui: &mut Ui,
+        theme: UiTheme,
+        label: &str,
+        description: &str,
+        value: &mut bool,
+        height: f32,
+        active_border: bool,
+    ) -> (bool, Rect) {
         let width = ui.available_width();
         let text_width = (width - 73.0).max(1.0);
         let label_galley = ui.painter().layout(
@@ -280,9 +292,9 @@ impl ComponentRows {
         );
         if response.clicked() {
             *value = !enabled;
-            true
+            (true, rect)
         } else {
-            false
+            (false, rect)
         }
     }
 

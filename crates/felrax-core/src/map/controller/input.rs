@@ -1,15 +1,13 @@
 //! Input handling for map controller.
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-use crate::camera::desktop::{start_capture, stop_capture};
 #[cfg(target_os = "android")]
-use crate::{
-    camera::android::{configure_camera, set_stream_groups, start_capture, stop_capture},
-    felrax_message::StreamTransport,
-};
+use crate::camera::android::{configure_camera, set_stream_groups, start_capture, stop_capture};
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+use crate::camera::desktop::stop_capture;
 use crate::{
     envelope,
-    felrax_message::Feature,
+    felrax_message::{Feature, StreamTransport},
     group::{GroupId, display_group_id},
     map::{
         MapClickContext, MapError, MapObjectInfo, TakDeliveryDestination,
@@ -347,7 +345,7 @@ impl MapController {
 
             ChatInput::MarkRead { uid } => {
                 self.map_state.read().chat.write().mark_read(&uid);
-                self.persist_chat_history();
+                self.persist_chat_history_immediately();
                 let marker_uid = crate::tak::parse_tak_server_contact_chat_id(&uid)
                     .map(|(_, contact_uid)| format!("tak:{contact_uid}"))
                     .unwrap_or_else(|| uid.clone());
@@ -373,7 +371,7 @@ impl MapController {
                     .chat
                     .write()
                     .mark_read(&display_group_id(group_id));
-                self.persist_chat_history();
+                self.persist_chat_history_immediately();
 
                 Ok(ControllerResult {
                     map_changed: false,
@@ -405,12 +403,19 @@ impl MapController {
                     let profile = self.profile.read();
                     let groups = groups
                         .into_iter()
-                        .filter(|group_id| profile.groups.send_group(*group_id).is_some())
+                        .filter(|group_id| {
+                            profile.groups.send_group(*group_id).is_some_and(|group| {
+                                transport != StreamTransport::RtpUdp
+                                    || group.protocol == crate::group::GroupProtocol::StaticGroupKey
+                            })
+                        })
                         .collect::<Vec<_>>();
                     (profile.identity.uid.clone(), groups)
                 };
                 if groups.is_empty() {
-                    log::warn!("Refusing to start camera stream without an enabled channel");
+                    log::warn!(
+                        "Refusing to start camera stream without an eligible enabled channel"
+                    );
                     return Ok(ControllerResult::unchanged());
                 }
                 self.camera_stream_groups = groups;
@@ -433,12 +438,11 @@ impl MapController {
                     );
                     set_stream_groups(&self.camera_stream_groups);
 
-                    let mode_str = match transport {
+                    let mode = match transport {
                         StreamTransport::RtpUdp => "RTP_UDP",
                         StreamTransport::Iroh => "IROH",
                     };
-
-                    start_capture(&device_uid, mode_str);
+                    start_capture(&device_uid, mode);
 
                     self.broadcast_stream_announce_to(
                         &device_uid,
@@ -450,23 +454,18 @@ impl MapController {
 
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
                 {
-                    if let Err(error) = start_capture(camera_device, width, height, fps) {
-                        log::error!("Unable to start desktop camera stream: {error}");
-                        self.camera_stream_groups.clear();
-                        return Ok(ControllerResult {
-                            map_changed: false,
-                            ui_changed: true,
-                        });
-                    }
-
-                    self.broadcast_stream_announce_to(
-                        &device_uid,
-                        transport,
-                        true,
-                        &self.camera_stream_groups,
+                    let _ = (camera_device, width, height, fps, &device_uid);
+                    log::warn!(
+                        "Desktop camera sending is not implemented; refusing to announce a stream"
                     );
+                    self.camera_stream_groups.clear();
+                    return Ok(ControllerResult {
+                        map_changed: false,
+                        ui_changed: true,
+                    });
                 }
 
+                #[cfg(not(any(target_os = "windows", target_os = "linux")))]
                 Ok(ControllerResult {
                     map_changed: false,
                     ui_changed: true,

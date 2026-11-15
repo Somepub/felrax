@@ -18,23 +18,27 @@ use felrax_core::felrax_message::ImageFeature;
 
 pub mod receive;
 
+#[cfg(target_os = "android")]
+use crate::ui::components::ComponentSelection;
 use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{
         ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentInputs,
-        ComponentLayout, ComponentPanelControls, ComponentRows, ComponentSelection, InputWidth,
-        PanelControlItem, PanelShell, SectionHeader, Segment, UiIcon, UiTheme,
+        ComponentLayout, ComponentPanelControls, ComponentRows, InputWidth, PanelControlItem,
+        PanelShell, SectionHeader, Segment, UiIcon, UiTheme,
     },
     state::UiStateHandle,
 };
 use eframe::egui::{
     Color32, ColorImage, Context, Id, RichText, TextureHandle, TextureOptions, Ui, vec2,
 };
+#[cfg(target_os = "android")]
+use felrax_core::map::CameraInput;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::StreamTransport,
     group::{Group, GroupId},
-    map::{CameraInput, MapStateHandle, MarkerStateHandle},
+    map::{MapStateHandle, MarkerStateHandle},
     profile::ProfileStoreHandle,
 };
 #[cfg(target_os = "android")]
@@ -79,28 +83,28 @@ impl CameraTab {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum RouteMode {
-    Public,
-    Local,
+    Iroh,
+    RtpLan,
 }
 
 impl RouteMode {
     const SEGMENTS: [Segment<Self>; 2] = [
         Segment {
-            value: Self::Public,
+            value: Self::Iroh,
             icon: UiIcon::NetworkWeb,
-            label: "Public",
+            label: "Iroh",
         },
         Segment {
-            value: Self::Local,
+            value: Self::RtpLan,
             icon: UiIcon::Local,
-            label: "Local",
+            label: "RTP · LAN",
         },
     ];
 
     fn transport(self) -> StreamTransport {
         match self {
-            Self::Public => StreamTransport::Iroh,
-            Self::Local => StreamTransport::RtpUdp,
+            Self::Iroh => StreamTransport::Iroh,
+            Self::RtpLan => StreamTransport::RtpUdp,
         }
     }
 }
@@ -180,6 +184,7 @@ pub struct CameraPanel {
     quality: QualityPreset,
     tab: CameraTab,
     route_mode: RouteMode,
+    active_transport: StreamTransport,
     selected_groups: HashSet<GroupId>,
 
     streaming: bool,
@@ -230,7 +235,8 @@ impl CameraPanel {
             bitrate: BitratePreset::High,
             quality: QualityPreset::Speed,
             tab: CameraTab::Stream,
-            route_mode: RouteMode::Public,
+            route_mode: RouteMode::Iroh,
+            active_transport: StreamTransport::Iroh,
             selected_groups: HashSet::new(),
 
             streaming: false,
@@ -346,7 +352,8 @@ impl CameraPanel {
     }
 
     pub fn poll_network_events(&mut self) {
-        self.receive.poll_network_events(&self.map_state);
+        let identity = self.profile_store.profile().read().identity.clone();
+        self.receive.poll_network_events(&self.map_state, identity);
         #[cfg(not(target_os = "android"))]
         if capture_error().is_some() {
             self.streaming = false;
@@ -393,7 +400,8 @@ impl CameraPanel {
             )
         } else if current_tab == CameraTab::Stream {
             let streaming = self.streaming;
-            let can_start = streaming || !self.selected_groups.is_empty();
+            let can_start =
+                cfg!(target_os = "android") && (streaming || !self.selected_groups.is_empty());
             shell.show_with_header_actions_and_footer(
                 ui,
                 |ui, theme| {
@@ -420,7 +428,7 @@ impl CameraPanel {
                         Color32::from_rgb(60, 160, 60)
                     };
                     toggle_stream = stream_button(ui, theme, label, color, can_start);
-                    if !streaming && !can_start {
+                    if !streaming && !can_start && cfg!(target_os = "android") {
                         ui.add_space(S4);
                         ui.label(
                             RichText::new("Select at least one channel to start streaming.")
@@ -682,6 +690,27 @@ impl CameraPanel {
     }
 
     fn stream_body(&mut self, ui: &mut Ui, theme: UiTheme) {
+        #[cfg(not(target_os = "android"))]
+        {
+            ComponentLayout::card(ui, theme, |ui| {
+                ComponentLayout::section_header(
+                    ui,
+                    theme,
+                    SectionHeader {
+                        icon: UiIcon::Camera,
+                        title: "STREAM",
+                    },
+                );
+                ui.add_space(S10);
+                ui.label(
+                    RichText::new("Live camera sending is available on Android. This device can watch Iroh and RTP LAN streams.")
+                        .color(theme.text_muted),
+                );
+            });
+            return;
+        }
+
+        #[cfg(target_os = "android")]
         ComponentLayout::card(ui, theme, |ui| {
             ComponentLayout::section_header(
                 ui,
@@ -694,19 +723,42 @@ impl CameraPanel {
 
             ui.add_space(S12);
 
-            ComponentLayout::section_title(ui, theme, "Mode");
+            ComponentLayout::section_title(ui, theme, "Transport");
             ui.add_space(S6);
+            if self.streaming {
+                let active = match self.active_transport {
+                    StreamTransport::Iroh => "Iroh",
+                    StreamTransport::RtpUdp => "RTP · LAN",
+                };
+                ui.label(RichText::new(active).color(theme.text));
+            } else {
+                ComponentSelection::segmented_control(
+                    ui,
+                    theme,
+                    "camera_route_mode",
+                    &mut self.route_mode,
+                    &RouteMode::SEGMENTS,
+                );
+            }
+            if self.route_mode == RouteMode::RtpLan {
+                ui.label(
+                    RichText::new(
+                        "Local Wi-Fi multicast, protected with SRTP. Uses encrypted Felrax groups.",
+                    )
+                    .small()
+                    .color(theme.text_muted),
+                );
+            } else {
+                ui.label(
+                    RichText::new(
+                        "Iroh connects viewers over the internet or a direct network path.",
+                    )
+                    .small()
+                    .color(theme.text_muted),
+                );
+            }
 
-            ComponentSelection::segmented_control(
-                ui,
-                theme,
-                "camera_route_mode",
-                &mut self.route_mode,
-                &RouteMode::SEGMENTS,
-            );
-
-            ui.add_space(S14);
-
+            ui.add_space(S12);
             self.group_selection(ui, theme);
 
             ui.add_space(S14);
@@ -769,6 +821,7 @@ impl CameraPanel {
             self.camera_source_controls(ui, theme);
         });
 
+        #[cfg(target_os = "android")]
         if self.streaming {
             self.preview_section(ui, theme);
         }
@@ -787,7 +840,11 @@ impl CameraPanel {
 
         let valid = groups
             .iter()
-            .filter(|group| camera_group_available(group))
+            .filter(|group| {
+                camera_group_available(group)
+                    && (self.route_mode != RouteMode::RtpLan
+                        || group.protocol == felrax_core::group::GroupProtocol::StaticGroupKey)
+            })
             .map(|group| group.id)
             .collect::<HashSet<_>>();
         if !self.streaming {
@@ -804,7 +861,9 @@ impl CameraPanel {
         }
 
         for group in groups {
-            let available = camera_group_available(&group);
+            let rtp_group_ok = self.route_mode != RouteMode::RtpLan
+                || group.protocol == felrax_core::group::GroupProtocol::StaticGroupKey;
+            let available = camera_group_available(&group) && rtp_group_ok;
             let selected = self.selected_groups.contains(&group.id);
             let enabled = available && !self.streaming;
             let mut checked = selected;
@@ -823,6 +882,8 @@ impl CameraPanel {
             if !available {
                 response.on_hover_text(if !group.enabled {
                     "This channel is disabled"
+                } else if !rtp_group_ok {
+                    "RTP LAN streaming requires an encrypted shared-key group"
                 } else {
                     "This group has no encryption credentials"
                 });
@@ -950,37 +1011,47 @@ impl CameraPanel {
     }
 
     fn start_streaming(&mut self) {
-        if self.selected_groups.is_empty() {
+        #[cfg(not(target_os = "android"))]
+        {
             return;
         }
-        self.streaming = true;
 
-        if self.preview_open {
-            self.start_preview_decoder();
+        #[cfg(target_os = "android")]
+        {
+            if self.selected_groups.is_empty() {
+                return;
+            }
+            self.active_transport = self.route_mode.transport();
+            self.streaming = true;
+
+            if self.preview_open {
+                self.start_preview_decoder();
+            }
+
+            self.dispatcher
+                .dispatch_camera(CameraInput::StartStreaming {
+                    groups: self.selected_groups.iter().copied().collect(),
+                    transport: self.active_transport,
+                    width: self.width as u32,
+                    height: self.height as u32,
+                    fps: self.fps as u32,
+                    bitrate: self.bitrate.value() as u32,
+                    iframe: self.quality.iframe() as u32,
+                    front: self.front,
+
+                    #[cfg(not(target_os = "android"))]
+                    camera_device: self.device,
+                });
         }
-
-        self.dispatcher
-            .dispatch_camera(CameraInput::StartStreaming {
-                groups: self.selected_groups.iter().copied().collect(),
-                transport: self.route_mode.transport(),
-                width: self.width as u32,
-                height: self.height as u32,
-                fps: self.fps as u32,
-                bitrate: self.bitrate.value() as u32,
-                iframe: self.quality.iframe() as u32,
-                front: self.front,
-
-                #[cfg(not(target_os = "android"))]
-                camera_device: self.device,
-            });
     }
 
     fn stop_streaming(&mut self) {
         self.streaming = false;
         self.stop_preview_decoder();
 
+        #[cfg(target_os = "android")]
         self.dispatcher.dispatch_camera(CameraInput::StopStreaming {
-            transport: self.route_mode.transport(),
+            transport: self.active_transport,
         });
     }
 

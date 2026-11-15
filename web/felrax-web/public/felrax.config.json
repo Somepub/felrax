@@ -1,0 +1,7 @@
+{
+  "server": {
+    "name": "Public Felrax Server",
+    "endpoint": "https://public.felrax.app",
+    "proxyPath": "/api"
+  }
+}

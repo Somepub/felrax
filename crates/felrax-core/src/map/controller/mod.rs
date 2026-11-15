@@ -233,6 +233,14 @@ impl MapController {
         self.chat_history.save(&chat);
     }
 
+    pub(super) fn persist_chat_history_immediately(&self) {
+        let chat = {
+            let state = self.map_state.read();
+            state.chat.read().clone()
+        };
+        self.chat_history.save_immediately(&chat);
+    }
+
     pub fn set_feature_forwarder(&mut self, forwarder: crossbeam_channel::Sender<FeatureInput>) {
         self.feature_forwarder = Some(forwarder);
     }

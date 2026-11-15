@@ -1,15 +1,20 @@
 //! Android handling for Felrax core camera.
 
+use crate::platform::try_get_platform_context;
 use crate::{
     camera::push_preview_nal,
-    group::GroupId,
+    group::{GroupId, MemberStatus},
     platform::jni::{find_app_class, with_activity, with_env, with_unowned_env},
 };
+#[cfg(target_os = "android")]
+use libsrtp::SendSession;
 use std::sync::OnceLock;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
+#[cfg(target_os = "android")]
+use zeroize::Zeroize;
 
 #[cfg(target_os = "android")]
 use iroh::Watcher as _;
@@ -17,7 +22,7 @@ use iroh::Watcher as _;
 use jni::{
     EnvUnowned,
     objects::{Global, JByteArray, JClass, JValue},
-    sys::jbyteArray,
+    sys::{JNI_FALSE, JNI_TRUE, jboolean, jbyteArray, jint},
 };
 
 static IROH_RT: std::sync::LazyLock<Option<tokio::runtime::Runtime>> =
@@ -48,6 +53,14 @@ struct AndroidCameraState {
 }
 
 static CAMERA_STATE: OnceLock<Mutex<AndroidCameraState>> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+static RTP_SRTP_SENDER: OnceLock<Mutex<Option<SendSession>>> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+fn rtp_srtp_sender() -> &'static Mutex<Option<SendSession>> {
+    RTP_SRTP_SENDER.get_or_init(|| Mutex::new(None))
+}
 
 fn camera_state() -> &'static Mutex<AndroidCameraState> {
     CAMERA_STATE.get_or_init(|| {
@@ -96,6 +109,8 @@ struct SenderState {
 #[cfg(target_os = "android")]
 struct ViewerQueue {
     id: u64,
+    remote_id: [u8; 32],
+    connection: iroh::endpoint::Connection,
     tx: crossbeam_channel::Sender<Vec<u8>>,
     rx: crossbeam_channel::Receiver<Vec<u8>>,
     waiting_for_keyframe: bool,
@@ -107,13 +122,30 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
     mut env: EnvUnowned<'_>,
     _class: JClass,
 ) -> jbyteArray {
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Some(rt) = IROH_RT.as_ref() else {
-            return Err("unable to initialize camera async runtime".to_owned());
-        };
-        let addr_json = rt.block_on(async {
+    let result =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let Some(context) = try_get_platform_context() else {
+                return Err("Felrax platform context is unavailable".to_owned());
+            };
+            let (mut identity_secret, identity_public) = {
+                let profile = context.profile.read();
+                (
+                    profile.identity.signing_secret,
+                    profile.identity.signing_public_key(),
+                )
+            };
+            let Some(rt) = IROH_RT.as_ref() else {
+                return Err("unable to initialize camera async runtime".to_owned());
+            };
+            let addr_json = rt.block_on(async {
+            let secret_key = iroh::SecretKey::from_bytes(&identity_secret);
+            identity_secret.fill(0);
+            if secret_key.public().as_bytes() != &identity_public {
+                return Err("Felrax and Iroh identity keys do not match".to_owned());
+            }
             let ep = tokio::time::timeout(web_time::Duration::from_secs(15), async {
                 iroh::endpoint::Endpoint::builder(iroh::endpoint::presets::N0)
+                    .secret_key(secret_key)
                     .clear_address_lookup()
                     .alpns(vec![b"felrax-video".to_vec()])
                     .bind()
@@ -122,6 +154,9 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
             .await
             .map_err(|_| "bind timed out (15s)".to_string())?
             .map_err(|e| format!("bind: {e}"))?;
+            if ep.id().as_bytes() != &identity_public {
+                return Err("Iroh endpoint identity does not match the Felrax identity".to_owned());
+            }
 
             let addr = tokio::time::timeout(web_time::Duration::from_secs(8), async {
                 let mut watcher = ep.watch_addr();
@@ -177,6 +212,8 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
             let current_gen = session_gen;
             tokio::spawn(async move {
                 log::info!("iroh sender: accept loop started (gen={current_gen})");
+                let mut authorization_refresh =
+                    tokio::time::interval(web_time::Duration::from_secs(1));
                 loop {
                     if shut.load(Ordering::Relaxed)
                         || camera_state()
@@ -190,6 +227,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
                     }
                     let incoming = match tokio::select! {
                         _ = wait_for_shutdown(&shut) => break,
+                        _ = authorization_refresh.tick() => {
+                            close_unauthorized_viewers();
+                            continue;
+                        },
                         incoming = ep.accept() => incoming,
                     } {
                         Some(inc) => {
@@ -212,6 +253,15 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
                         "iroh sender: viewer connected, remote={}",
                         conn.remote_id().fmt_short()
                     );
+                    let remote_id = *conn.remote_id().as_bytes();
+                    if !is_authorized_camera_viewer(&remote_id) {
+                        log::warn!(
+                            "iroh sender: rejected viewer not in a selected Felrax group remote={}",
+                            conn.remote_id().fmt_short()
+                        );
+                        conn.close(0u32.into(), b"not an active member of a selected Felrax group");
+                        continue;
+                    }
                     let can_accept_viewer = camera_state()
                         .lock()
                         .ok()
@@ -252,6 +302,8 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
                         sender.next_viewer_id = sender.next_viewer_id.wrapping_add(1);
                         sender.viewers.push(ViewerQueue {
                             id: viewer_id,
+                            remote_id,
+                            connection: conn.clone(),
                             tx: nal_tx.clone(),
                             rx: nal_rx.clone(),
                             waiting_for_keyframe: true,
@@ -308,8 +360,8 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
 
             Ok::<_, String>(addr_json)
         })?;
-        Ok::<_, String>(addr_json)
-    }));
+            Ok::<_, String>(addr_json)
+        }));
     match result {
         Ok(Ok(bytes)) => with_unowned_env(&mut env, |env| {
             env.byte_array_from_slice(&bytes)
@@ -323,6 +375,57 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
             log::error!("iroh start panic");
             std::ptr::null_mut()
         }
+    }
+}
+
+#[cfg(target_os = "android")]
+fn selected_group_member_ids() -> Vec<[u8; 32]> {
+    let groups = camera_state()
+        .lock()
+        .map(|state| state.stream_groups.clone())
+        .unwrap_or_default();
+    let Some(context) = try_get_platform_context() else {
+        return Vec::new();
+    };
+    let profile = context.profile.read();
+    let mut members = Vec::new();
+    for group_id in groups {
+        if let Some(group) = profile.groups.send_group(group_id) {
+            members.extend(
+                group
+                    .members
+                    .values()
+                    .filter(|member| member.status == MemberStatus::Active)
+                    .map(|member| member.signing_public_key),
+            );
+        }
+    }
+    members.sort_unstable();
+    members.dedup();
+    members
+}
+
+#[cfg(target_os = "android")]
+fn is_authorized_camera_viewer(remote_id: &[u8; 32]) -> bool {
+    selected_group_member_ids().contains(remote_id)
+}
+
+#[cfg(target_os = "android")]
+fn close_unauthorized_viewers() {
+    let allowed = selected_group_member_ids();
+    if let Ok(mut state) = camera_state().lock()
+        && let Some(sender) = state.sender.as_mut()
+    {
+        sender.viewers.retain(|viewer| {
+            if allowed.contains(&viewer.remote_id) {
+                true
+            } else {
+                viewer
+                    .connection
+                    .close(0u32.into(), b"Felrax group access revoked");
+                false
+            }
+        });
     }
 }
 
@@ -402,6 +505,88 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_sendNalNative(
     }
     if request_sync_frame {
         request_keyframe();
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_CameraSender_configureRtpSrtp(
+    mut env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    key: JByteArray<'_>,
+    salt: JByteArray<'_>,
+    ssrc: jint,
+) -> jboolean {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut key = with_unowned_env(&mut env, |env| env.convert_byte_array(&key));
+        let mut salt = with_unowned_env(&mut env, |env| env.convert_byte_array(&salt));
+        if key.len() != 16 || salt.len() != 12 {
+            key.zeroize();
+            salt.zeroize();
+            log::warn!("invalid SRTP AES-128-GCM key material");
+            return false;
+        }
+        let session = super::rtp::new_srtp_sender(&key, &salt, ssrc as u32);
+        key.zeroize();
+        salt.zeroize();
+        let session = match session {
+            Ok(session) => session,
+            Err(error) => {
+                log::error!("unable to configure RTP encryption: {error}");
+                return false;
+            }
+        };
+        if let Ok(mut sender) = rtp_srtp_sender().lock() {
+            *sender = Some(session);
+            true
+        } else {
+            false
+        }
+    }));
+    match result {
+        Ok(true) => JNI_TRUE,
+        _ => JNI_FALSE,
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_CameraSender_protectRtpPacket(
+    mut env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    packet: JByteArray<'_>,
+) -> jbyteArray {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let packet = with_unowned_env(&mut env, |env| env.convert_byte_array(&packet));
+        let Ok(mut sender) = rtp_srtp_sender().lock() else {
+            return std::ptr::null_mut();
+        };
+        let Some(sender) = sender.as_mut() else {
+            return std::ptr::null_mut();
+        };
+        let protected = match sender.rtp_protect(packet) {
+            Ok(packet) => packet,
+            Err(error) => {
+                log::warn!("unable to protect RTP packet: {error}");
+                return std::ptr::null_mut();
+            }
+        };
+        with_unowned_env(&mut env, |env| {
+            env.byte_array_from_slice(&protected)
+                .map(|array| array.into_raw())
+        })
+    }));
+    result.unwrap_or(std::ptr::null_mut())
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_android_CameraSender_clearRtpSrtp(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+) {
+    if let Ok(mut sender) = rtp_srtp_sender().lock() {
+        *sender = None;
     }
 }
 

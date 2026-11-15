@@ -45,6 +45,8 @@ pub struct ChatHistoryStore {
     #[cfg(not(target_arch = "wasm32"))]
     pending: Arc<(StdMutex<Option<PersistedChatHistory>>, Condvar)>,
     #[cfg(not(target_arch = "wasm32"))]
+    write_lock: Arc<StdMutex<()>>,
+    #[cfg(not(target_arch = "wasm32"))]
     shutdown: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(not(target_arch = "wasm32"))]
     worker: Option<std::thread::JoinHandle<()>>,
@@ -86,22 +88,25 @@ impl ChatHistoryStore {
                 }
             }
             let pending = Arc::new((StdMutex::new(None), Condvar::new()));
+            let write_lock = Arc::new(StdMutex::new(()));
             let shutdown = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let worker = path
                 .as_ref()
                 .map(|path| {
                     let pending = Arc::clone(&pending);
+                    let write_lock = Arc::clone(&write_lock);
                     let shutdown = Arc::clone(&shutdown);
                     let path = path.clone();
                     std::thread::Builder::new()
                         .name("felrax-chat-persistence".to_owned())
-                        .spawn(move || chat_writer_loop(path, pending, shutdown))
+                        .spawn(move || chat_writer_loop(path, pending, write_lock, shutdown))
                         .ok()
                 })
                 .flatten();
             let store = Self {
                 path,
                 pending,
+                write_lock,
                 shutdown,
                 worker,
             };
@@ -179,20 +184,7 @@ impl ChatHistoryStore {
         }
 
         #[cfg(not(target_arch = "wasm32"))]
-        let persisted = PersistedChatHistory {
-            schema_version: CHAT_HISTORY_SCHEMA_VERSION,
-            chats: state
-                .chats
-                .iter()
-                .map(|(uid, messages)| (uid.clone(), messages.clone()))
-                .collect(),
-            unread: state
-                .unread
-                .iter()
-                .map(|(uid, count)| (uid.clone(), *count))
-                .collect(),
-            seen_uids: state.seen_uids.iter().cloned().collect(),
-        };
+        let persisted = persisted_chat_history(state);
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -204,6 +196,13 @@ impl ChatHistoryStore {
                 log::error!("Unable to queue chat history persistence");
             }
             if self.worker.is_none() {
+                let _writer = match self.write_lock.lock() {
+                    Ok(writer) => writer,
+                    Err(error) => {
+                        log::error!("Unable to lock chat history writer: {error}");
+                        return;
+                    }
+                };
                 let snapshot = self
                     .pending
                     .0
@@ -217,6 +216,56 @@ impl ChatHistoryStore {
                 }
             }
         }
+    }
+
+    pub fn save_immediately(&self, state: &ChatState) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(path) = self.path.as_ref() else {
+                return;
+            };
+            let persisted = persisted_chat_history(state);
+            let _writer = match self.write_lock.lock() {
+                Ok(writer) => writer,
+                Err(error) => {
+                    log::error!("Unable to lock chat history writer: {error}");
+                    return;
+                }
+            };
+            match self.pending.0.lock() {
+                Ok(mut pending) => {
+                    pending.take();
+                }
+                Err(error) => {
+                    log::error!("Unable to clear queued chat history snapshot: {error}");
+                    return;
+                }
+            }
+            if let Err(error) = write_chat_history(path, &persisted) {
+                log::error!("Unable to save chat history {}: {error}", path.display());
+            }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        let _ = state;
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn persisted_chat_history(state: &ChatState) -> PersistedChatHistory {
+    PersistedChatHistory {
+        schema_version: CHAT_HISTORY_SCHEMA_VERSION,
+        chats: state
+            .chats
+            .iter()
+            .map(|(uid, messages)| (uid.clone(), messages.clone()))
+            .collect(),
+        unread: state
+            .unread
+            .iter()
+            .map(|(uid, count)| (uid.clone(), *count))
+            .collect(),
+        seen_uids: state.seen_uids.iter().cloned().collect(),
     }
 }
 
@@ -246,10 +295,11 @@ fn load_chat_history(path: &std::path::Path) -> Result<PersistedChatHistory, Str
 fn chat_writer_loop(
     path: PathBuf,
     pending: Arc<(StdMutex<Option<PersistedChatHistory>>, Condvar)>,
+    write_lock: Arc<StdMutex<()>>,
     shutdown: Arc<std::sync::atomic::AtomicBool>,
 ) {
     loop {
-        let snapshot = {
+        let has_pending = {
             let (lock, wake) = &*pending;
             let mut guard = match lock.lock() {
                 Ok(guard) => guard,
@@ -264,16 +314,20 @@ fn chat_writer_loop(
             if guard.is_none() && shutdown.load(std::sync::atomic::Ordering::Acquire) {
                 break;
             }
-            guard.take()
+            guard.is_some()
         };
+        if !has_pending {
+            continue;
+        }
 
         std::thread::sleep(std::time::Duration::from_millis(250));
-        let snapshot = {
-            let (lock, _) = &*pending;
-            match lock.lock() {
-                Ok(mut guard) => guard.take().or(snapshot),
-                Err(_) => return,
-            }
+        let _writer = match write_lock.lock() {
+            Ok(writer) => writer,
+            Err(_) => return,
+        };
+        let snapshot = match pending.0.lock() {
+            Ok(mut guard) => guard.take(),
+            Err(_) => return,
         };
         if let Some(snapshot) = snapshot {
             if let Err(error) = write_chat_history(&path, &snapshot) {

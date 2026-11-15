@@ -73,6 +73,8 @@ pub struct SettingsPanel {
     pli_icon_search: String,
     pli_vehicle_search: String,
     pli_settings_open: bool,
+    #[cfg(target_arch = "wasm32")]
+    browser_notification_default_initialized: bool,
 }
 
 impl SettingsPanel {
@@ -106,6 +108,8 @@ impl SettingsPanel {
             pli_icon_search: String::new(),
             pli_vehicle_search: String::new(),
             pli_settings_open: true,
+            #[cfg(target_arch = "wasm32")]
+            browser_notification_default_initialized: false,
         }
     }
 

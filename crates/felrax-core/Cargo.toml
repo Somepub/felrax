@@ -94,6 +94,7 @@ nokhwa = { version = "0.10.11", features = ["input-native"] }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 felrax-network-engine = { workspace = true }
 felrax-network-plugin = { workspace = true }
+libsrtp = "0.1.0"
 
 tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
 

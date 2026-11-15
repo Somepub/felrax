@@ -78,7 +78,7 @@ struct StartArgs {
     #[arg(
         long,
         conflicts_with = "android",
-        help = "Start the desktop WebView application"
+        help = "Start the browser WebView application"
     )]
     webview: bool,
 }
@@ -519,36 +519,30 @@ fn run_desktop(workspace: &Path) -> Result<()> {
 }
 
 fn start_webview(workspace: &Path) -> Result<()> {
-    let running = desktop_webview_processes(workspace);
-    if !running.is_empty() {
-        println!(
-            "A Felrax Desktop frontend is already running (PID {}). Stop it before starting the WebView frontend.",
-            display_pids(&running)
-        );
-        return Ok(());
+    let project = workspace.join("web/felrax-web");
+    if !project.join("package.json").is_file() {
+        bail!("Felrax browser app was not found at {}", project.display());
     }
-    let project = workspace.join("desktop/tauri-app");
-    build_wasm(workspace, &[])?;
-    let mut sdk_build = Command::new("cargo");
-    sdk_build
-        .args(["build", "-p", "felrax-desktop-sdk"])
-        .current_dir(workspace);
-    run_step("Building the Desktop SDK library", &mut sdk_build)?;
+
+    build_wasm(workspace, &["--fast".to_owned(), "--standalone".to_owned()])?;
+
     if !project.join("node_modules").is_dir() {
         run_step(
-            "Installing the Desktop WebView toolchain",
+            "Installing Felrax Web dependencies",
             Command::new(yarn_command())
-                .arg("install")
+                .args(["install", "--frozen-lockfile"])
                 .current_dir(&project),
         )?;
     }
+
+    println!("Starting Felrax Web dev server; press Ctrl+C to stop.");
     let mut command = Command::new(yarn_command());
     command
-        .arg("dev")
+        .args(["dev", "--host", "0.0.0.0", "--port", "7090"])
         .env("FELRAX_WORKSPACE", workspace)
         .current_dir(project);
     configure_development_environment(&mut command);
-    run_checked(&mut command)
+    run_checked(&mut command).context("Felrax Web dev server stopped")
 }
 
 #[cfg(windows)]
@@ -1128,16 +1122,6 @@ fn native_desktop_executable(workspace: &Path) -> PathBuf {
     target_dir
         .join("debug")
         .join(format!("felrax-desktop{}", env::consts::EXE_SUFFIX))
-}
-
-fn desktop_webview_processes(workspace: &Path) -> Vec<Pid> {
-    let workspace_target = workspace
-        .join("target/debug")
-        .join(format!("felrax-desktop-webview{}", env::consts::EXE_SUFFIX));
-    let project_target = workspace
-        .join("desktop/tauri-app/src-tauri/target/debug")
-        .join(format!("felrax-desktop-webview{}", env::consts::EXE_SUFFIX));
-    processes_for_executables([workspace_target, project_target])
 }
 
 fn processes_for_executables(executables: impl IntoIterator<Item = PathBuf>) -> Vec<Pid> {
