@@ -20,6 +20,7 @@ pub(super) fn show_group_chat(
     group: &Group,
     map_state: &MapStateHandle,
     dispatcher: &DispatcherHandle,
+    pending_read: &mut Option<felrax_core::group::GroupId>,
     input: &mut String,
 ) -> bool {
     let group_id = group.id;
@@ -35,8 +36,12 @@ pub(super) fn show_group_chat(
                 .unwrap_or_default(),
         )
     };
-    if unread > 0 {
-        dispatcher.dispatch_chat(ChatInput::MarkGroupRead { group_id });
+    if unread == 0 {
+        *pending_read = None;
+    } else if *pending_read != Some(group_id)
+        && dispatcher.dispatch_chat(ChatInput::MarkGroupRead { group_id })
+    {
+        *pending_read = Some(group_id);
     }
 
     let mut back = false;

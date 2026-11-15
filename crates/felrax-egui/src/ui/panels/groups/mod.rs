@@ -90,6 +90,7 @@ pub struct GroupsPanel {
     dispatcher: DispatcherHandle,
     member_group_id: Option<GroupId>,
     chat_group_id: Option<GroupId>,
+    pending_group_read: Option<GroupId>,
     chat_input: String,
     join_error: Option<String>,
     pending_delete: Option<String>,
@@ -117,6 +118,7 @@ impl GroupsPanel {
             dispatcher,
             member_group_id: None,
             chat_group_id: None,
+            pending_group_read: None,
             chat_input: String::new(),
             join_error: None,
             pending_delete: None,
@@ -443,13 +445,16 @@ impl GroupsPanel {
                     group,
                     &self.map_state,
                     &self.dispatcher,
+                    &mut self.pending_group_read,
                     &mut self.chat_input,
                 ) {
                     self.chat_group_id = None;
+                    self.pending_group_read = None;
                     self.chat_input.clear();
                 }
             } else {
                 self.chat_group_id = None;
+                self.pending_group_read = None;
                 self.chat_input.clear();
             }
             drop(profile);

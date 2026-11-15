@@ -5,6 +5,10 @@ Felrax, in addition to the license selected for Felrax source code.
 
 | Component | Included content | License text |
 | --- | --- | --- |
+| Iroh 1.4.1 | Peer-to-peer QUIC networking crate; Felrax uses its MIT license option | [`third_party_licenses/Iroh-MIT.txt`](third_party_licenses/Iroh-MIT.txt) |
+| Iroh-derived socket code | Socket code derived from Tailscale in Iroh's `src/socket/` | [`third_party_licenses/Iroh-derived-sockets-BSD3.txt`](third_party_licenses/Iroh-derived-sockets-BSD3.txt) |
+| OpenH264 2.x and openh264-rs 0.9.10 | OpenH264 source compiled into the Windows and Linux decoder; Rust bindings | [`third_party_licenses/OpenH264-BSD2.txt`](third_party_licenses/OpenH264-BSD2.txt) |
+| libsrtp 0.1.0 | SRTP packet protection for local RTP camera streams | [`third_party_licenses/libsrtp-MIT.txt`](third_party_licenses/libsrtp-MIT.txt) |
 | Galileo (Felrax-modified fork) | Map engine source in `galileo/`, compiled into Felrax | [`third_party_licenses/Galileo-MIT.txt`](third_party_licenses/Galileo-MIT.txt) |
 | Noto Sans | Regular and bold font files in `crates/felrax-core/assets/fonts/` | [`third_party_licenses/NotoSans-OFL.txt`](third_party_licenses/NotoSans-OFL.txt) |
 | Phosphor Icons | `crates/felrax-core/assets/fonts/Phosphor.ttf` | [`third_party_licenses/Phosphor-MIT.txt`](third_party_licenses/Phosphor-MIT.txt) |
@@ -28,3 +32,12 @@ Felrax's numeric SIDC catalog and generated symbol builder target APP-06(E)(1).
 The vehicle sheets are maintained as Felrax application artwork. Each SVG is
 an SVG wrapper with embedded WebP renders. The current repository does not
 contain a per-model source, attribution, or permission manifest.
+
+OpenH264's source and the openh264-rs bindings use permissive BSD licenses.
+Those copyright licenses do not themselves grant AVC/H.264 patent rights.
+Felrax builds the decoder from source; it does not use Cisco's separately
+distributed binary or claim the patent coverage Cisco provides for that binary.
+See [Cisco's OpenH264 FAQ](https://www.openh264.org/faq.html) and the current
+[Via Licensing AVC/H.264 program](https://www.via-la.com/licensing-programs/avc-h-264/)
+for their respective terms. Felrax makes no claim that every user's product or
+use is covered by a patent license.

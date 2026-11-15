@@ -83,6 +83,19 @@ impl MapController {
             return Ok(ControllerResult::unchanged());
         }
 
+        if signal.payload.starts_with("SRTP1:")
+            && !profile.groups.entries.values().any(|group| {
+                group.id == group_id
+                    && group.protocol == crate::group::GroupProtocol::StaticGroupKey
+            })
+        {
+            log::warn!(
+                "Ignoring SRTP key offer outside an encrypted Felrax group sender={}",
+                signal.from_uid
+            );
+            return Ok(ControllerResult::unchanged());
+        }
+
         let now_ms = web_time::SystemTime::now()
             .duration_since(web_time::UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)

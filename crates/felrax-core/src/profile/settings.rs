@@ -1,6 +1,10 @@
 //! Persisted application preferences, location policy, server configuration, and UI choices.
 
-use crate::{map::{VehicleModelCategory, VehicleModelIdentity}, milsymbol::MilSymbolBuilderState, notifications::NotificationKind};
+use crate::{
+    map::{VehicleModelCategory, VehicleModelIdentity},
+    milsymbol::MilSymbolBuilderState,
+    notifications::NotificationKind,
+};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -488,7 +492,7 @@ fn default_pli_phosphor_icon() -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationSettings {
-    #[serde(default = "default_true")]
+    #[serde(default = "default_notifications_enabled")]
     pub enabled: bool,
     #[serde(default = "default_true")]
     pub map_objects: bool,
@@ -505,13 +509,24 @@ pub struct NotificationSettings {
 impl Default for NotificationSettings {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: default_notifications_enabled(),
             map_objects: true,
             chat: true,
             group_invites: true,
             group_changes: true,
             video_streams: true,
         }
+    }
+}
+
+fn default_notifications_enabled() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        false
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        true
     }
 }
 

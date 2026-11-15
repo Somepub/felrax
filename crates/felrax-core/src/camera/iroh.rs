@@ -7,6 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use web_time::Duration;
 
 use super::transport::StreamReceiver;
+use crate::profile::{Identity, uid_for_public_key};
 
 const ALPN: &[u8] = b"felrax-video";
 const MAX_NAL_SIZE: usize = 1024 * 1024;
@@ -15,13 +16,15 @@ const MAX_BUFFER_SIZE: usize = MAX_NAL_SIZE + 65_536;
 pub struct IrohStream {
     ticket_bytes: Vec<u8>,
     sender_uid: String,
+    identity: Identity,
 }
 
 impl IrohStream {
-    pub fn new(ticket_bytes: Vec<u8>, sender_uid: String) -> Self {
+    pub fn new(ticket_bytes: Vec<u8>, sender_uid: String, identity: Identity) -> Self {
         Self {
             ticket_bytes,
             sender_uid,
+            identity,
         }
     }
 }
@@ -34,6 +37,7 @@ impl StreamReceiver for IrohStream {
         keep_running: Arc<AtomicBool>,
     ) {
         let sender_uid = self.sender_uid;
+        let identity = self.identity;
         let addr = match serde_json::from_slice::<iroh::EndpointAddr>(&self.ticket_bytes) {
             Ok(addr) => addr,
             Err(error) => {
@@ -41,6 +45,10 @@ impl StreamReceiver for IrohStream {
                 return;
             }
         };
+        if uid_for_public_key(addr.id.as_bytes()) != sender_uid {
+            log::error!("[{sender_uid}] Iroh camera offer identity does not match its Felrax sender");
+            return;
+        }
 
         let runtime = match tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -54,7 +62,13 @@ impl StreamReceiver for IrohStream {
         };
 
         runtime.block_on(async move {
+            let secret_key = iroh::SecretKey::from_bytes(&identity.signing_secret);
+            if secret_key.public().as_bytes() != &identity.signing_public_key() {
+                log::error!("[{sender_uid}] local Iroh identity does not match the Felrax profile");
+                return;
+            }
             let endpoint = match iroh::Endpoint::builder(iroh::endpoint::presets::N0)
+                .secret_key(secret_key)
                 .clear_address_lookup()
                 .alpns(vec![ALPN.to_vec()])
                 .bind()
@@ -66,6 +80,12 @@ impl StreamReceiver for IrohStream {
                     return;
                 }
             };
+
+            if uid_for_public_key(endpoint.id().as_bytes()) != identity.uid {
+                log::error!("[{sender_uid}] local Iroh endpoint identity does not match the Felrax profile");
+                endpoint.close().await;
+                return;
+            }
 
             log::info!(
                 "[{sender_uid}] Iroh receiver ready target={} relay_count={} direct_count={}",

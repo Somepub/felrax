@@ -113,6 +113,7 @@ open class FelraxActivity : NativeActivity() {
             Log.e(TAG, "Unable to install the Android IME host during activity startup", error)
         }
         runtimeHost = FelraxRuntimeHost(this)
+        LocationProvider.setHostActivity(this)
         ensureLocationService()
         attachRuntimeLease()
     }
@@ -129,6 +130,7 @@ open class FelraxActivity : NativeActivity() {
         activityResumed = true
         setNativeRenderingActiveSafe(true)
         Log.d(TAG, "onResume")
+        LocationProvider.setHostActivity(this)
         ensureLocationService()
         scheduleFelraxRedraws()
         if (!nativeUiReady) {
@@ -142,6 +144,7 @@ open class FelraxActivity : NativeActivity() {
         setNativeRenderingActiveSafe(false)
         redrawHandler.removeCallbacks(redrawRunnable)
         redrawHandler.removeCallbacks(startupWatchdog)
+        LocationProvider.setHostActivity(null)
         Log.d(TAG, "onPause")
         super.onPause()
     }
@@ -698,19 +701,21 @@ open class FelraxActivity : NativeActivity() {
             ) == PackageManager.PERMISSION_GRANTED
 
         if (hasFine || hasCoarse) {
+            getSharedPreferences("felrax_location_permission", MODE_PRIVATE)
+                .edit()
+                .putBoolean("foreground_declined", false)
+                .apply()
             startFelraxService()
             LocationProvider.startFromContext(applicationContext)
             requestBackgroundLocationAccess()
             return
         }
 
-        requestPermissions(
-            arrayOf(
-                Manifest.permission.ACCESS_FINE_LOCATION,
-                Manifest.permission.ACCESS_COARSE_LOCATION,
-            ),
-            REQ_LOCATION,
-        )
+        val permissionWasDeclined = getSharedPreferences(
+            "felrax_location_permission",
+            MODE_PRIVATE,
+        ).getBoolean("foreground_declined", false)
+        if (!permissionWasDeclined) LocationProvider.requestLocationPermission(this)
     }
 
     private fun requestBackgroundLocationAccess() {
@@ -766,7 +771,18 @@ open class FelraxActivity : NativeActivity() {
             }
 
             REQ_LOCATION -> {
-                val granted = grantResults.any { it == PackageManager.PERMISSION_GRANTED }
+                val granted = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                ) == PackageManager.PERMISSION_GRANTED || ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                ) == PackageManager.PERMISSION_GRANTED
+                getSharedPreferences("felrax_location_permission", MODE_PRIVATE)
+                    .edit()
+                    .putBoolean("foreground_declined", !granted)
+                    .apply()
+                LocationProvider.onLocationPermissionResult(granted)
                 if (granted) {
                     ensureLocationPermissionAndStartService()
                 }

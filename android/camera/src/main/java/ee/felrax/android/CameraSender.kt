@@ -34,7 +34,8 @@ object CameraSender {
     const val RTP_PORT = 5004
     private const val WAKE_LOCK_TIMEOUT_MS = 10L * 60 * 1000L
     private const val WAKE_LOCK_RENEW_INTERVAL_MS = 5L * 60 * 1000L
-    private const val IROH_OFFER_RENEW_INTERVAL_MS = 15_000L
+    private const val OFFER_RENEW_INTERVAL_MS = 15_000L
+    private const val SRTP_OFFER_PREFIX = "SRTP1:"
 
     private var thread: HandlerThread? = null
     private var session: StreamingSession? = null
@@ -63,19 +64,22 @@ object CameraSender {
     private var seqNum = 0
     private var rtpTs = 0L
     private val ssrc = SecureRandom().nextInt()
+    @Volatile private var rtpRoc = 0
+    @Volatile private var activeRtpKeyMaterial: ByteArray? = null
     private var inetGroup: InetAddress? = null
     private var rtpPort = RTP_PORT
-    @Volatile private var activeIrohUid: String? = null
-    @Volatile private var activeIrohOffer: String? = null
+    @Volatile private var activeOfferUid: String? = null
+    @Volatile private var activeOfferPayload: String? = null
 
-    private val renewIrohOffer = object : Runnable {
+    private val renewOffer = object : Runnable {
         override fun run() {
-            if (!running || mode != Mode.IROH) return
-            val uid = activeIrohUid
-            val offer = activeIrohOffer
-            if (uid != null && offer != null && nodeStarted) {
+            if (!running) return
+            val uid = activeOfferUid
+            val offer = if (mode == Mode.RTP_UDP) buildRtpOffer() else activeOfferPayload
+            if (uid != null && offer != null && (mode == Mode.RTP_UDP || nodeStarted)) {
+                activeOfferPayload = offer
                 CameraCapture.sendCameraSignal(0, uid, "", offer)
-                offerHandler.postDelayed(this, IROH_OFFER_RENEW_INTERVAL_MS)
+                offerHandler.postDelayed(this, OFFER_RENEW_INTERVAL_MS)
             }
         }
     }
@@ -85,6 +89,9 @@ object CameraSender {
     @JvmStatic external fun startNode(): ByteArray?
     @JvmStatic external fun stopNode()
     @JvmStatic external fun sendNalNative(nal: ByteArray)
+    @JvmStatic external fun configureRtpSrtp(key: ByteArray, salt: ByteArray, ssrc: Int): Boolean
+    @JvmStatic external fun protectRtpPacket(packet: ByteArray): ByteArray?
+    @JvmStatic external fun clearRtpSrtp()
     @JvmStatic external fun getTargetFps(): Int
     @JvmStatic external fun getTargetBitrate(): Int
     @JvmStatic external fun getTargetWidth(): Int
@@ -116,9 +123,15 @@ object CameraSender {
             Log.i(TAG, "Starting $mode: ${cameraConfig.width}x${cameraConfig.height} @${cameraConfig.fps}fps ${cameraConfig.bitrate / 1000}kbps")
 
             if (mode == Mode.RTP_UDP) {
+                seqNum = 0
+                rtpRoc = 0
+                rtpTs = SecureRandom().nextInt().toLong() and 0xffffffffL
                 inetGroup = InetAddress.getByName(multicastGroup)
                 rtpPort = port.coerceIn(1024, 65_535)
                 setupMulticast(context)
+                if (!announceRtp(uid)) {
+                    throw IllegalStateException("RTP encryption startup failed")
+                }
             } else if (!announce(uid)) {
                 throw IllegalStateException("Iroh endpoint startup failed")
             }
@@ -138,9 +151,11 @@ object CameraSender {
         running = false
         spsNal = null; ppsNal = null
         wakeLockHandler.removeCallbacks(renewWakeLock)
-        offerHandler.removeCallbacks(renewIrohOffer)
-        activeIrohUid = null
-        activeIrohOffer = null
+        offerHandler.removeCallbacks(renewOffer)
+        activeOfferUid = null
+        activeOfferPayload = null
+        activeRtpKeyMaterial?.fill(0)
+        activeRtpKeyMaterial = null
         safely { wakeLock?.release() }; wakeLock = null
         val s = session; val t = thread; val c = codec; val surface = inputSurface; val encoder = encodeThread
         session = null; thread = null
@@ -156,6 +171,7 @@ object CameraSender {
         if (mode == Mode.RTP_UDP) {
             safely { socket?.close() }; socket = null
             multicastLock?.release(); multicastLock = null
+            clearRtpSrtp()
         } else {
             if (nodeStarted) stopNode()
             nodeStarted = false
@@ -178,12 +194,53 @@ object CameraSender {
         nodeStarted = true
         Log.i(TAG, "iroh node started, addr=${addrBytes.size} bytes")
         val encoded = android.util.Base64.encodeToString(addrBytes, android.util.Base64.NO_WRAP)
-        activeIrohUid = uid
-        activeIrohOffer = encoded
-        CameraCapture.sendCameraSignal(0, uid, "", encoded)
-        offerHandler.removeCallbacks(renewIrohOffer)
-        offerHandler.postDelayed(renewIrohOffer, IROH_OFFER_RENEW_INTERVAL_MS)
+        publishOffer(uid, encoded)
         return true
+    }
+
+    private fun announceRtp(uid: String): Boolean {
+        val key = ByteArray(16)
+        val salt = ByteArray(12)
+        SecureRandom().nextBytes(key)
+        SecureRandom().nextBytes(salt)
+        if (!configureRtpSrtp(key, salt, ssrc)) {
+            key.fill(0)
+            salt.fill(0)
+            Log.e(TAG, "SRTP sender initialization failed")
+            return false
+        }
+        val material = key + salt
+        key.fill(0)
+        salt.fill(0)
+        activeRtpKeyMaterial?.fill(0)
+        activeRtpKeyMaterial = material
+        publishOffer(uid, buildRtpOffer() ?: return false)
+        return true
+    }
+
+    private fun buildRtpOffer(): String? {
+        val keyMaterial = activeRtpKeyMaterial ?: return null
+        val offerMaterial = keyMaterial + byteArrayOf(
+            (ssrc ushr 24).toByte(),
+            (ssrc ushr 16).toByte(),
+            (ssrc ushr 8).toByte(),
+            ssrc.toByte(),
+            (rtpRoc ushr 24).toByte(),
+            (rtpRoc ushr 16).toByte(),
+            (rtpRoc ushr 8).toByte(),
+            rtpRoc.toByte(),
+        )
+        val encoded = android.util.Base64.encodeToString(offerMaterial, android.util.Base64.NO_WRAP)
+        offerMaterial.fill(0)
+        return SRTP_OFFER_PREFIX + encoded
+    }
+
+    private fun publishOffer(uid: String, payload: String) {
+        activeOfferUid = uid
+        activeOfferPayload = payload
+        CameraCapture.sendCameraSignal(0, uid, "", payload)
+        offerHandler.removeCallbacks(renewOffer)
+        offerHandler.postDelayed(renewOffer, OFFER_RENEW_INTERVAL_MS)
     }
 
     private fun setupMulticast(context: Context) {
@@ -434,8 +491,7 @@ object CameraSender {
             val pkt = ByteArray(12 + nal.size)
             writeRtpHdr(pkt, false)
             nal.copyInto(pkt, 12)
-            sock.send(DatagramPacket(pkt, pkt.size, group, rtpPort))
-            seqNum++
+            sendProtectedRtpPacket(sock, pkt, group)
         } else {
             val fuInd = (nal[0].toInt() and 0xE0 or 28).toByte()
             val nalType = nal[0].toInt() and 0x1F
@@ -448,10 +504,32 @@ object CameraSender {
                 writeRtpHdr(pkt, last)
                 pkt[12] = fuInd; pkt[13] = fuHdr
                 nal.copyInto(pkt, 14, offset, offset + chunk)
-                sock.send(DatagramPacket(pkt, pkt.size, group, rtpPort))
-                seqNum++; offset += chunk; first = false
+                sendProtectedRtpPacket(sock, pkt, group)
+                offset += chunk; first = false
             }
         }
+    }
+
+    private fun sendProtectedRtpPacket(sock: MulticastSocket, packet: ByteArray, group: InetAddress) {
+        val protected = protectRtpPacket(packet)
+        if (seqNum == 0xffff) {
+            rtpRoc++
+            offerHandler.post {
+                val uid = activeOfferUid
+                val offer = if (running && mode == Mode.RTP_UDP) buildRtpOffer() else null
+                if (uid != null && offer != null) {
+                    activeOfferPayload = offer
+                    CameraCapture.sendCameraSignal(0, uid, "", offer)
+                }
+            }
+        }
+        seqNum = (seqNum + 1) and 0xffff
+        if (protected == null) {
+            Log.w(TAG, "SRTP packet protection failed")
+            return
+        }
+        runCatching { sock.send(DatagramPacket(protected, protected.size, group, rtpPort)) }
+            .onFailure { error -> Log.w(TAG, "RTP multicast send failed", error) }
     }
 
     private fun writeRtpHdr(pkt: ByteArray, marker: Boolean) {

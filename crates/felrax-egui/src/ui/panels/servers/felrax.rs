@@ -49,8 +49,10 @@ impl PluginsPanel {
                 });
             }
             ui.add_space(S8);
-            ui.colored_label(theme.text_muted,
-                "The browser uses the public Felrax server over REST. Other server connections require the native app.");
+            ui.colored_label(
+                theme.text_muted,
+                "Browser mode uses this deployment's configured server through its same-origin proxy. Set the server and proxy in felrax.config.json.",
+            );
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(500));
         }

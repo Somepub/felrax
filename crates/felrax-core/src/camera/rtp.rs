@@ -5,11 +5,13 @@
 
 use super::transport::StreamReceiver;
 use crossbeam_channel::{Receiver, Sender};
+use libsrtp::{MasterKey, ProtectionProfile, RecvSession, SendSession, StreamConfig};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use web_time::Duration;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 const MAX_NAL_SIZE: usize = 1024 * 1024;
 
@@ -28,15 +30,82 @@ pub fn multicast_group_for(stream_uid: &str) -> String {
 pub struct RtpStream {
     multicast_group: String,
     port: u16,
+    credentials: SrtpCredentials,
+}
+
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
+pub struct SrtpCredentials {
+    key: [u8; 16],
+    salt: [u8; 12],
+    ssrc: u32,
+    rollover_counter: u32,
+}
+
+impl SrtpCredentials {
+    pub fn new(key: [u8; 16], salt: [u8; 12], ssrc: u32, rollover_counter: u32) -> Self {
+        Self {
+            key,
+            salt,
+            ssrc,
+            rollover_counter,
+        }
+    }
+
+    pub fn key(&self) -> &[u8; 16] {
+        &self.key
+    }
+
+    pub fn salt(&self) -> &[u8; 12] {
+        &self.salt
+    }
+
+    pub fn ssrc(&self) -> u32 {
+        self.ssrc
+    }
+
+    pub fn rollover_counter(&self) -> u32 {
+        self.rollover_counter
+    }
+
+    pub fn same_media_key(&self, other: &Self) -> bool {
+        self.key == other.key && self.salt == other.salt && self.ssrc == other.ssrc
+    }
 }
 
 impl RtpStream {
-    pub fn new(multicast_group: &str, port: u16) -> Self {
+    pub fn new(multicast_group: &str, port: u16, credentials: SrtpCredentials) -> Self {
         Self {
             multicast_group: multicast_group.to_owned(),
             port,
+            credentials,
         }
     }
+}
+
+pub fn srtp_config(master_key: &[u8], master_salt: &[u8]) -> Result<StreamConfig, String> {
+    if master_key.len() != 16 || master_salt.len() != 12 {
+        return Err("invalid SRTP AES-128-GCM key or salt length".to_owned());
+    }
+    let key = MasterKey::new(master_key, master_salt, &None);
+    let profile = ProtectionProfile::AeadAes128Gcm;
+    let config = StreamConfig::new(vec![key], &profile, &profile);
+    config
+        .validate()
+        .map_err(|error| format!("invalid SRTP configuration: {error}"))?;
+    Ok(config)
+}
+
+pub fn new_srtp_sender(
+    master_key: &[u8],
+    master_salt: &[u8],
+    ssrc: u32,
+) -> Result<SendSession, String> {
+    let config = srtp_config(master_key, master_salt)?;
+    let mut session = SendSession::new();
+    session
+        .add_stream(Some(ssrc), &config)
+        .map_err(|error| format!("unable to initialize SRTP sender: {error}"))?;
+    Ok(session)
 }
 
 impl StreamReceiver for RtpStream {
@@ -46,6 +115,24 @@ impl StreamReceiver for RtpStream {
         nal_rx: Receiver<Vec<u8>>,
         keep_running: Arc<AtomicBool>,
     ) {
+        let config = match srtp_config(self.credentials.key(), self.credentials.salt()) {
+            Ok(config) => config,
+            Err(error) => {
+                log::error!("unable to initialize SRTP receiver: {error}");
+                return;
+            }
+        };
+        let mut srtp = RecvSession::new();
+        if let Err(error) = srtp.add_stream(Some(self.credentials.ssrc()), &config) {
+            log::error!("unable to configure SRTP receiver: {error}");
+            return;
+        }
+        if let Err(error) =
+            srtp.set_roc(self.credentials.ssrc(), self.credentials.rollover_counter())
+        {
+            log::error!("unable to initialize SRTP packet index: {error}");
+            return;
+        }
         let group: Ipv4Addr = match self.multicast_group.parse::<Ipv4Addr>() {
             Ok(group) if group.is_multicast() => group,
             Ok(_) => {
@@ -118,7 +205,10 @@ impl StreamReceiver for RtpStream {
                     break;
                 }
             };
-            let Some(packet) = parse_rtp_packet(&packet_buffer[..length]) else {
+            let Ok(plain_packet) = srtp.rtp_unprotect(packet_buffer[..length].to_vec()) else {
+                continue;
+            };
+            let Some(packet) = parse_rtp_packet(&plain_packet) else {
                 continue;
             };
             if packet.payload_type != 96 {

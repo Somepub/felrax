@@ -75,10 +75,10 @@ felrax start --android
 felrax server
 ```
 
-`felrax start` launches the native desktop app. Use `--webview` to run the desktop WebView app or `--android` to build, install, and launch the Android app. `felrax server` runs the server locally.
+`felrax start` launches the native desktop app. Use `--webview` to build the standalone WASM package and run the browser app through Vite, or `--android` to build, install, and launch the Android app. The WebView command starts Yarn in the foreground and streams the dev-server logs; open the printed local URL and press Ctrl+C to stop it. `felrax server` runs the server locally.
 
-Run the standalone WASM web app through Vite so CSS imports and WASM assets are
-served correctly:
+`felrax start --webview` handles the standalone WASM build and starts the web
+dev server. To run those steps manually, use:
 
 ```sh
 felrax build wasm --fast --standalone
