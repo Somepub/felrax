@@ -3263,7 +3263,6 @@ dependencies = [
  "hmac 0.12.1",
  "hmac 0.13.0",
  "iroh",
- "irox-winlocation-api",
  "is_executable",
  "jni 0.22.4",
  "js-sys",
@@ -3312,6 +3311,7 @@ dependencies = [
  "web-sys",
  "web-time",
  "wgpu",
+ "windows 0.59.0",
  "windows-sys 0.61.2",
  "x25519-dalek",
  "x509-cert",
@@ -5439,112 +5439,6 @@ dependencies = [
  "url",
  "webpki-roots",
  "ws_stream_wasm",
-]
-
-[[package]]
-name = "irox-bits"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5714242f6244b2f06bd2949d586d6f920b731aaff699ee63b8b79b4b066c492a"
-
-[[package]]
-name = "irox-carto"
-version = "0.7.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e8d127231e5e406ddfd07d7576b276030216dff1c93128ad2040521706e6fd50"
-dependencies = [
- "irox-csv",
- "irox-enums",
- "irox-time",
- "irox-tools",
- "irox-units",
- "windows 0.59.0",
-]
-
-[[package]]
-name = "irox-csv"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6545f60caf7f56608ddc9bc65881a20b8baa67239c4277d10868b3d06f966265"
-dependencies = [
- "irox-tools",
-]
-
-[[package]]
-name = "irox-derive-helpers"
-version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9d7288125ff5484905162256928b5c1960713a2d1306af3cc0227a10d97f9f31"
-
-[[package]]
-name = "irox-enums"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c844356eaba04fbc69566fc3dd2da156d399402abc9ac49ee76cf2b2e3b5b74d"
-dependencies = [
- "irox-enums_derive",
-]
-
-[[package]]
-name = "irox-enums_derive"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "95fd64abcbfbf9b318ef08995d051890d4907db0b51de56f300f0d1187152766"
-dependencies = [
- "irox-derive-helpers",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "irox-fixedmath"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "75de57332db3fc25c5973c1bcc307f0001b015ccd9170c0dfa401545120e423d"
-dependencies = [
- "irox-tools",
-]
-
-[[package]]
-name = "irox-time"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1220f9ec7f7fcbc58158d58c8927f6ecae6cb96995d974a7f7970bbd910e6bb5"
-dependencies = [
- "irox-enums",
- "irox-fixedmath",
- "irox-tools",
- "irox-units",
-]
-
-[[package]]
-name = "irox-tools"
-version = "0.11.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a8ac4be6ccb85c310c6759aa958b1e9afc96cbb7491334a36b0b5630444f66f"
-dependencies = [
- "irox-bits",
-]
-
-[[package]]
-name = "irox-units"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6fbd4ae75303db5e9f3b96bd76feb75bb2a09f87979a63a0bfc325478d2a4e72"
-dependencies = [
- "irox-tools",
-]
-
-[[package]]
-name = "irox-winlocation-api"
-version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8e5c6d90244d33e015a8d26572bc9bd33502eae9aebc64da11c99dec64e148e5"
-dependencies = [
- "irox-carto",
- "irox-time",
- "irox-units",
- "log",
- "windows 0.59.0",
 ]
 
 [[package]]

@@ -63,9 +63,9 @@ ndk-context = "0.1.1"
 ndk-sys = "0.6.0"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-irox-winlocation-api = "0.6.0"
 named_pipe = "0.4.1"
 serialport = "4.10.1"
+windows = { version = "0.59.0", features = ["Devices_Geolocation", "Foundation"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",

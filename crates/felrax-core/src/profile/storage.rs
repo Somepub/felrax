@@ -1,8 +1,8 @@
 //! Protected profile persistence, backup recovery, and sender sequence reservations.
 //!
-//! An unreadable existing profile disables writes rather than overwriting its
-//! identity with defaults. Sequence blocks reduce writes while skipping reserved
-//! values after restart; save failures are logged and do not propagate to callers.
+//! Native loads recover from a validated backup; if both files are unreadable,
+//! the bad backup is archived and a fresh profile is saved. Sequence blocks reduce
+//! writes while skipping reserved values after restart.
 
 use super::{
     LocalProfile, PROFILE_FORMAT_VERSION, PROFILE_SCHEMA_VERSION,
@@ -107,14 +107,34 @@ impl ProfileStore {
                     (profile, true)
                 }
                 Err(backup_error) => {
-                    if existing_data {
-                        log::error!(
-                            "Unable to load existing profile or backup (primary: {primary_error}; backup: {backup_error}); preserving the files and disabling persistence"
-                        );
+                    let writable = if existing_data {
+                        match archive_unreadable_backup(&backup_path) {
+                            Ok(Some(archive_path)) => {
+                                log::warn!(
+                                    "Unable to load existing profile or backup (primary: {primary_error}; backup: {backup_error}); archived the backup to {} and starting a fresh profile",
+                                    archive_path.display()
+                                );
+                                true
+                            }
+                            Ok(None) => {
+                                log::warn!(
+                                    "Unable to load existing profile (primary: {primary_error}; backup: {backup_error}); starting a fresh profile"
+                                );
+                                true
+                            }
+                            Err(error) => {
+                                log::error!(
+                                    "Unable to load existing profile or backup (primary: {primary_error}; backup: {backup_error}); could not archive backup {}: {error}; preserving the files and disabling persistence",
+                                    backup_path.display()
+                                );
+                                false
+                            }
+                        }
                     } else {
                         log::info!("No existing profile found; creating a new profile");
-                    }
-                    (LocalProfile::default(), !existing_data)
+                        true
+                    };
+                    (LocalProfile::default(), writable)
                 }
             },
         };
@@ -404,6 +424,41 @@ fn load_profile_file(path: &Path) -> Result<LocalProfile, String> {
             serde_json::from_slice::<LocalProfile>(&plaintext)
                 .map_err(|error| format!("invalid profile {}: {error}", path.display()))
         })
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn archive_unreadable_backup(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    }
+
+    let archive_path = path.with_extension("bak2");
+    if fs::symlink_metadata(&archive_path).is_ok() {
+        let mut suffix = 3_u32;
+        loop {
+            let displaced_archive = path.with_extension(format!("bak{suffix}"));
+            match fs::symlink_metadata(&displaced_archive) {
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    fs::rename(&archive_path, &displaced_archive)?;
+                    break;
+                }
+                Ok(_) => {
+                    suffix = suffix.checked_add(1).ok_or_else(|| {
+                        std::io::Error::new(
+                            std::io::ErrorKind::AlreadyExists,
+                            "no free profile backup archive suffix remains",
+                        )
+                    })?
+                }
+                Err(error) => return Err(error),
+            }
+        }
+    }
+
+    fs::rename(path, &archive_path)?;
+    Ok(Some(archive_path))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

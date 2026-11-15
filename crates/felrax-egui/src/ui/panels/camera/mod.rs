@@ -428,14 +428,6 @@ impl CameraPanel {
                         Color32::from_rgb(60, 160, 60)
                     };
                     toggle_stream = stream_button(ui, theme, label, color, can_start);
-                    if !streaming && !can_start && cfg!(target_os = "android") {
-                        ui.add_space(S4);
-                        ui.label(
-                            RichText::new("Select at least one channel to start streaming.")
-                                .size(FS)
-                                .color(theme.text_muted),
-                        );
-                    }
                 },
             )
         } else {
