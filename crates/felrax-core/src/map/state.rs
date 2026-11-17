@@ -55,10 +55,13 @@ pub enum CameraUiEvent {
     Stream {
         group_id: GroupId,
         stream: StreamAnnounce,
+        callsign: String,
+        sent_at: u64,
     },
     IrohOffer {
         group_id: GroupId,
         signal: CameraSignal,
+        callsign: String,
     },
 }
 
@@ -128,15 +131,19 @@ impl MapState {
         const CAMERA_EVENT_LIMIT: usize = 64;
 
         match &event {
-            CameraUiEvent::Stream { group_id, stream } => {
+            CameraUiEvent::Stream {
+                group_id, stream, ..
+            } => {
                 self.camera_ui_events.retain(|queued| {
-                    !matches!(queued, CameraUiEvent::Stream { group_id: queued_group, stream: queued_stream }
+                    !matches!(queued, CameraUiEvent::Stream { group_id: queued_group, stream: queued_stream, .. }
                         if queued_group == group_id && queued_stream.stream_uid == stream.stream_uid)
                 });
             }
-            CameraUiEvent::IrohOffer { group_id, signal } => {
+            CameraUiEvent::IrohOffer {
+                group_id, signal, ..
+            } => {
                 self.camera_ui_events.retain(|queued| {
-                    !matches!(queued, CameraUiEvent::IrohOffer { group_id: queued_group, signal: queued_signal }
+                    !matches!(queued, CameraUiEvent::IrohOffer { group_id: queued_group, signal: queued_signal, .. }
                         if queued_group == group_id
                             && queued_signal.from_uid == signal.from_uid
                             && queued_signal.to_uid == signal.to_uid
