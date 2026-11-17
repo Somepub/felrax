@@ -38,7 +38,7 @@ use eframe::egui::{
     Align, Align2, Color32, FontId, Frame, Id, Key, Layout, Margin, Modifiers, Rect, RichText,
     Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
-use felrax_core::felrax_discovery::{GroupEvent, GroupEventType};
+use felrax_core::felrax_discovery::GroupEvent;
 use felrax_core::group::{
     GROUP_NAME_MAX_CHARS, GroupId, GroupProtocol, discovery, display_group_id,
 };
@@ -872,20 +872,10 @@ impl GroupsPanel {
                             if hosted_groups_before.is_none()
                                 && let Some(group) = groups.entries.get(&selected)
                             {
-                                let event_type = if group.owner_device_id
-                                    == identity.device_id()
-                                {
-                                    GroupEventType::GroupDeleted
-                                } else {
-                                    GroupEventType::GroupMemberLeft
-                                };
-                                group_events.push(GroupEvent::signed(
+                                group_events.push(GroupEvent::for_departure(
                                     &identity,
-                                    group.id,
-                                    event_type,
-                                    None,
+                                    group,
                                     now_ts().seconds.max(0) as u64,
-                                    None,
                                 ));
                             }
                             groups.remove(&selected);
@@ -905,24 +895,15 @@ impl GroupsPanel {
                 if hosted_groups_before.is_none()
                     && let Some(group) = groups.entries.get(&name)
                 {
-                    let event_type = if group.owner_device_id == identity.device_id() {
-                        GroupEventType::GroupDeleted
-                    } else {
-                        GroupEventType::GroupMemberLeft
-                    };
-                    group_events.push(GroupEvent::signed(
+                    group_events.push(GroupEvent::for_departure(
                         &identity,
-                        group.id,
-                        event_type,
-                        None,
+                        group,
                         now_ts().seconds.max(0) as u64,
-                        None,
                     ));
                 }
                 groups.remove(&name);
                 changed = true;
             }
-        } else {
         }
 
         let tak_servers_changed = show_tak_virtual_groups(ui, theme, runtime, tak_servers);
@@ -1013,13 +994,11 @@ fn show_tak_virtual_groups(
                 }
                 ui.add_space(S8);
             }
-            if groups_changed {
-                if runtime.set_tak_server_groups(&server.id, groups) {
-                    log::info!(
-                        "TAK channel subscription update queued server={}",
-                        server.id
-                    );
-                }
+            if groups_changed && runtime.set_tak_server_groups(&server.id, groups) {
+                log::info!(
+                    "TAK channel subscription update queued server={}",
+                    server.id
+                );
             }
         } else {
             ui.label(

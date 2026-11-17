@@ -9,6 +9,10 @@ use felrax_core::platform::web_store::{save_checked, save_tile_archive};
 
 use crate::map::LocalTileFormat;
 #[cfg(target_arch = "wasm32")]
+use crate::map::{
+    BrowserTileArchiveDescriptor, MAX_BROWSER_MBTILES_BYTES, MAX_BROWSER_PMTILES_BYTES,
+};
+#[cfg(target_arch = "wasm32")]
 use std::{cell::RefCell, future::Future, pin::Pin};
 
 #[cfg(target_arch = "wasm32")]
@@ -45,7 +49,7 @@ pub fn select_source(format: LocalTileFormat) -> Result<Option<String>, String> 
                 .pick_file(),
             LocalTileFormat::Directory => rfd::FileDialog::new().pick_folder(),
         };
-        return Ok(path.map(|path| path.to_string_lossy().into_owned()));
+        Ok(path.map(|path| path.to_string_lossy().into_owned()))
     }
 
     #[cfg(target_arch = "wasm32")]
@@ -76,23 +80,14 @@ pub fn select_source(format: LocalTileFormat) -> Result<Option<String>, String> 
 
 pub fn remove_source(_source: &crate::map::LocalTileSource) {
     #[cfg(target_arch = "wasm32")]
-    if _source.format == LocalTileFormat::Pmtiles && _source.path.contains("storage=chunks") {
-        if let Some(id) = _source
-            .path
-            .strip_prefix("felrax-idb://")
-            .and_then(|path| path.split('/').next())
-            .filter(|id| !id.is_empty())
-        {
-            felrax_core::platform::web_store::delete_tile_archive(id);
+    if let Ok(Some(archive)) = BrowserTileArchiveDescriptor::parse(&_source.path) {
+        if archive.chunked {
+            felrax_core::platform::web_store::delete_tile_archive(&archive.id);
+        } else {
+            felrax_core::platform::web_store::delete_record(&archive.record_key());
         }
     }
 }
-
-#[cfg(target_arch = "wasm32")]
-const MAX_BROWSER_MBTILES_BYTES: u64 = 128 * 1024 * 1024;
-
-#[cfg(target_arch = "wasm32")]
-const MAX_BROWSER_PMTILES_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
 #[cfg(target_arch = "wasm32")]
 fn start_browser_import(import: Pin<Box<dyn Future<Output = Result<String, String>>>>) {
@@ -113,14 +108,10 @@ async fn save_browser_mbtiles(
     };
     crate::map::validate_browser_tile_archive(LocalTileFormat::Mbtiles, &file.bytes)?;
     let id = uuid::Uuid::new_v4().to_string();
-    let record_key = format!("felrax-local-tiles:{id}");
     let size = file.bytes.len();
-    save_checked(&record_key, file.bytes).await?;
-    Ok(browser_tile_source_path(
-        &id,
-        &file.name,
-        &format!("size={size}"),
-    ))
+    let archive = BrowserTileArchiveDescriptor::mbtiles(id, file.name, size as u64);
+    save_checked(&archive.record_key(), file.bytes).await?;
+    Ok(archive.to_path())
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -134,24 +125,7 @@ async fn save_browser_pmtiles(
     let header = crate::map::validate_browser_pmtiles_header(&header_bytes, file.size_bytes)?;
     let id = uuid::Uuid::new_v4().to_string();
     save_tile_archive(&id, file.file.as_ref()).await?;
-    let metadata = format!(
-        "size={}&storage=chunks&tile_type={}&compression={}&min_zoom={}&max_zoom={}",
-        file.size_bytes,
-        header.tile_type as u8,
-        header.tile_compression as u8,
-        header.min_zoom,
-        header.max_zoom,
-    );
-    Ok(browser_tile_source_path(&id, &file.name, &metadata))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn browser_tile_source_path(id: &str, name: &str, metadata: &str) -> String {
-    let encoded_name = base64::Engine::encode(
-        &base64::engine::general_purpose::URL_SAFE_NO_PAD,
-        name.as_bytes(),
-    );
-    format!("felrax-idb://{id}/{encoded_name}?{metadata}")
+    Ok(BrowserTileArchiveDescriptor::pmtiles(id, file.name, file.size_bytes, &header).to_path())
 }
 
 pub fn poll_selection() -> Option<Result<String, String>> {

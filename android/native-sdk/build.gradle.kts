@@ -7,7 +7,7 @@ plugins {
 }
 
 android {
-    namespace = "ee.felrax.android.sdk"
+    namespace = "app.felrax.sdk"
     compileSdk = 37
 
     defaultConfig { minSdk = 24 }

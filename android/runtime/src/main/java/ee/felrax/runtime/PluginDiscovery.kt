@@ -23,7 +23,7 @@ data class DiscoveredPlugin(
 )
 
 object PluginDiscovery {
-    private const val TAG = "ee.felrax.android"
+    private const val TAG = "app.felrax"
     private const val STOPPED = 0
     private const val STARTING = 1
     private const val RUNNING = 2

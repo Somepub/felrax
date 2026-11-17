@@ -186,11 +186,7 @@ impl FelraxUi {
         let mut close = false;
         let mut chosen_uid = None;
 
-        let mut add_here = if ui_profile::compact_ui() {
-            false
-        } else {
-            false
-        };
+        let mut add_here = false;
 
         Area::new(Id::unique("map_object_chooser"))
             .order(Order::Foreground)

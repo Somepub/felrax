@@ -131,7 +131,7 @@ pub(super) fn group_chips(
     ui.horizontal_wrapped(|ui| {
         for id in visible_groups {
             let name = group_name(*id, names);
-            let max_width = ui.available_width().min(150.0).max(56.0);
+            let max_width = ui.available_width().clamp(56.0, 150.0);
             let desired = (name.chars().count() as f32 * 6.5 + 18.0).min(max_width);
             let (rect, response) = ui.allocate_exact_size(vec2(desired, 24.0), Sense::click());
             ui.painter().rect_filled(rect, 5.0, theme.secondary);

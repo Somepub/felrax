@@ -325,7 +325,7 @@ pub(crate) fn marker_cursor_texture(
     }
 
     let rendered = rasterize_symbol_rgba(
-        &svg,
+        svg,
         width,
         height,
         MapSymbolSize::FeatureMilSymbol.raster_scale(map),

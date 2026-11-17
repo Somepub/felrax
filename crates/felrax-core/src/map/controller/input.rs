@@ -1,10 +1,17 @@
 //! Input handling for map controller.
 
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use crate::camera::VideoCodec;
 #[cfg(target_os = "android")]
 use crate::camera::android::{configure_camera, set_stream_groups, start_capture, stop_capture};
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-use crate::camera::desktop::stop_capture;
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use crate::camera::desktop::{
+    start_streaming as desktop_start_streaming, stop_streaming as desktop_stop_streaming,
+};
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use crate::camera::desktop_stream::{
+    DesktopStreamConfig, OfferPublisher, StreamStartedPublisher, ViewerAuthorizer,
+};
 use crate::{
     envelope,
     felrax_message::{Feature, StreamTransport},
@@ -19,8 +26,17 @@ use crate::{
     plugin::PluginCommand,
     time::now_ts,
 };
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use crate::{
+    envelope::EnvelopeBuilder,
+    felrax_message::{CameraSignal, CameraSignalType, StreamAnnounce},
+    network::protocol_worker::{GroupMessageWorkerHandle, OutboundGroupMessage},
+    profile::{ProfileHandle, ProfileStoreHandle},
+};
 use galileo::Map;
 use galileo_types::cartesian::Point2;
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use std::sync::Arc;
 
 #[derive(Debug, Clone)]
 pub enum InputEvent {
@@ -345,7 +361,7 @@ impl MapController {
 
             ChatInput::MarkRead { uid } => {
                 self.map_state.read().chat.write().mark_read(&uid);
-                self.persist_chat_history_immediately();
+                self.persist_chat_history_immediately(&uid);
                 let marker_uid = crate::tak::parse_tak_server_contact_chat_id(&uid)
                     .map(|(_, contact_uid)| format!("tak:{contact_uid}"))
                     .unwrap_or_else(|| uid.clone());
@@ -366,12 +382,9 @@ impl MapController {
             }
 
             ChatInput::MarkGroupRead { group_id } => {
-                self.map_state
-                    .read()
-                    .chat
-                    .write()
-                    .mark_read(&display_group_id(group_id));
-                self.persist_chat_history_immediately();
+                let uid = display_group_id(group_id);
+                self.map_state.read().chat.write().mark_read(&uid);
+                self.persist_chat_history_immediately(&uid);
 
                 Ok(ControllerResult {
                     map_changed: false,
@@ -390,6 +403,7 @@ impl MapController {
             CameraInput::StartStreaming {
                 groups,
                 transport,
+                codec,
                 width,
                 height,
                 fps,
@@ -399,7 +413,14 @@ impl MapController {
                 #[cfg(not(target_os = "android"))]
                 camera_device,
             } => {
-                let (device_uid, groups) = {
+                if !codec.is_enabled() {
+                    log::warn!(
+                        "Refusing to start camera stream: {} is disabled in this build",
+                        codec.label()
+                    );
+                    return Ok(ControllerResult::unchanged());
+                }
+                let (identity, groups) = {
                     let profile = self.profile.read();
                     let groups = groups
                         .into_iter()
@@ -410,7 +431,7 @@ impl MapController {
                             })
                         })
                         .collect::<Vec<_>>();
-                    (profile.identity.uid.clone(), groups)
+                    (profile.identity.clone(), groups)
                 };
                 if groups.is_empty() {
                     log::warn!(
@@ -419,9 +440,18 @@ impl MapController {
                     return Ok(ControllerResult::unchanged());
                 }
                 self.camera_stream_groups = groups;
+                let device_uid = identity.uid.clone();
 
                 #[cfg(target_arch = "wasm32")]
-                let _ = (transport, width, height, fps, camera_device, &device_uid);
+                let _ = (
+                    transport,
+                    codec,
+                    width,
+                    height,
+                    fps,
+                    camera_device,
+                    &device_uid,
+                );
 
                 #[cfg(not(target_os = "android"))]
                 let _ = (bitrate, iframe, front);
@@ -435,6 +465,7 @@ impl MapController {
                         height as i32,
                         front,
                         iframe as i32,
+                        codec as i32,
                     );
                     set_stream_groups(&self.camera_stream_groups);
 
@@ -447,37 +478,85 @@ impl MapController {
                     self.broadcast_stream_announce_to(
                         &device_uid,
                         transport,
+                        codec,
                         true,
                         &self.camera_stream_groups,
                     );
-                }
-
-                #[cfg(any(target_os = "windows", target_os = "linux"))]
-                {
-                    let _ = (camera_device, width, height, fps, &device_uid);
-                    log::warn!(
-                        "Desktop camera sending is not implemented; refusing to announce a stream"
-                    );
-                    self.camera_stream_groups.clear();
                     return Ok(ControllerResult {
                         map_changed: false,
                         ui_changed: true,
                     });
                 }
 
-                #[cfg(not(any(target_os = "windows", target_os = "linux")))]
-                Ok(ControllerResult {
-                    map_changed: false,
-                    ui_changed: true,
-                })
+                #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+                {
+                    let viewer_authorizer = desktop_camera_viewer_authorizer(
+                        self.profile.clone(),
+                        self.camera_stream_groups.clone(),
+                    );
+                    let publish_offer = desktop_camera_offer_publisher(
+                        self.profile.clone(),
+                        self.protocol_worker.clone(),
+                        self.camera_stream_groups.clone(),
+                        codec,
+                    );
+                    let publish_started = desktop_camera_announce_publisher(
+                        self.profile_store.clone(),
+                        self.profile.clone(),
+                        self.protocol_worker.clone(),
+                        self.camera_stream_groups.clone(),
+                        device_uid.clone(),
+                        transport,
+                        codec,
+                    );
+                    if let Err(error) = desktop_start_streaming(DesktopStreamConfig {
+                        camera_index: camera_device,
+                        width,
+                        height,
+                        fps,
+                        bitrate,
+                        iframe_interval: iframe,
+                        transport,
+                        codec,
+                        identity: identity.clone(),
+                        viewer_authorizer,
+                        publish_offer,
+                        publish_started,
+                    }) {
+                        log::error!("Unable to start desktop camera stream: {error}");
+                        self.camera_stream_groups.clear();
+                        return Ok(ControllerResult {
+                            map_changed: false,
+                            ui_changed: true,
+                        });
+                    }
+                    Ok(ControllerResult {
+                        map_changed: false,
+                        ui_changed: true,
+                    })
+                }
+
+                #[cfg(not(any(
+                    target_os = "android",
+                    target_os = "windows",
+                    target_os = "linux",
+                    target_os = "macos"
+                )))]
+                {
+                    self.camera_stream_groups.clear();
+                    return Ok(ControllerResult {
+                        map_changed: false,
+                        ui_changed: true,
+                    });
+                }
             }
 
-            CameraInput::StopStreaming { transport } => {
+            CameraInput::StopStreaming { transport, codec } => {
                 let device_uid = self.profile.read().identity.uid.clone();
                 let groups = std::mem::take(&mut self.camera_stream_groups);
 
                 #[cfg(target_arch = "wasm32")]
-                let _ = (transport, &device_uid, &groups);
+                let _ = (transport, codec, &device_uid, &groups);
 
                 #[cfg(target_os = "android")]
                 {
@@ -489,14 +568,26 @@ impl MapController {
                     stop_capture(mode_str);
                     set_stream_groups(&[]);
 
-                    self.broadcast_stream_announce_to(&device_uid, transport, false, &groups);
+                    self.broadcast_stream_announce_to(
+                        &device_uid,
+                        transport,
+                        codec,
+                        false,
+                        &groups,
+                    );
                 }
 
-                #[cfg(any(target_os = "windows", target_os = "linux"))]
+                #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
                 {
-                    stop_capture();
+                    desktop_stop_streaming();
 
-                    self.broadcast_stream_announce_to(&device_uid, transport, false, &groups);
+                    self.broadcast_stream_announce_to(
+                        &device_uid,
+                        transport,
+                        codec,
+                        false,
+                        &groups,
+                    );
                 }
 
                 Ok(ControllerResult {
@@ -506,4 +597,179 @@ impl MapController {
             }
         }
     }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+fn desktop_camera_offer_publisher(
+    profile: ProfileHandle,
+    protocol_worker: GroupMessageWorkerHandle,
+    groups: Vec<GroupId>,
+    codec: VideoCodec,
+) -> OfferPublisher {
+    Arc::new(move |payload| {
+        let now_ms = web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64;
+        let (identity, destinations) = {
+            let profile = profile.read();
+            let destinations = groups
+                .iter()
+                .filter_map(|group_id| {
+                    profile.groups.send_group(*group_id).map(|group| {
+                        (
+                            group.id,
+                            group.name.clone(),
+                            group.key_epoch,
+                            group.protocol,
+                        )
+                    })
+                })
+                .collect::<Vec<_>>();
+            (profile.identity.clone(), destinations)
+        };
+        let signal = CameraSignal {
+            from_uid: identity.uid.clone(),
+            to_uid: String::new(),
+            r#type: CameraSignalType::Offer as i32,
+            payload,
+            ts_ms: now_ms,
+            video_codec: codec as i32,
+        };
+        let messages = destinations
+            .into_iter()
+            .map(|(group_id, group_name, epoch, protocol)| {
+                let content =
+                    EnvelopeBuilder::camera_signal_command(&identity, group_id, 0, signal.clone());
+                OutboundGroupMessage {
+                    group_id,
+                    group_name,
+                    protocol,
+                    epoch,
+                    summary: "action=send kind=camera-offer".to_owned(),
+                    policy: super::helpers::command_publish_policy(
+                        &content,
+                        group_id,
+                        &identity.uid,
+                    ),
+                    content,
+                    sequence: 0,
+                    publication: None,
+                    object_id: None,
+                    is_pli: false,
+                }
+            })
+            .collect();
+        if !protocol_worker.submit_group_messages(messages) {
+            log::error!("Failed to queue desktop camera offer");
+        }
+    })
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+fn desktop_camera_announce_publisher(
+    profile_store: ProfileStoreHandle,
+    profile: ProfileHandle,
+    protocol_worker: GroupMessageWorkerHandle,
+    groups: Vec<GroupId>,
+    uid: String,
+    transport: StreamTransport,
+    codec: VideoCodec,
+) -> StreamStartedPublisher {
+    Arc::new(move || {
+        if profile_store.is_hosted_view() {
+            return;
+        }
+        let (identity, destinations) = {
+            let profile = profile.read();
+            let destinations = groups
+                .iter()
+                .filter_map(|group_id| {
+                    profile.groups.send_group(*group_id).map(|group| {
+                        (
+                            group.id,
+                            group.name.clone(),
+                            group.key_epoch,
+                            group.protocol,
+                        )
+                    })
+                })
+                .collect::<Vec<_>>();
+            (profile.identity.clone(), destinations)
+        };
+        let stream = StreamAnnounce {
+            stream_uid: uid.clone(),
+            active: true,
+            transport: transport as i32,
+            stream_url: String::new(),
+            multicast_group: if transport == StreamTransport::RtpUdp {
+                crate::camera::rtp::multicast_group_for(&uid)
+            } else {
+                String::new()
+            },
+            rtp_port: if transport == StreamTransport::RtpUdp {
+                5004
+            } else {
+                0
+            },
+            sender_ip: String::new(),
+            video_codec: codec as i32,
+        };
+        let messages = destinations
+            .into_iter()
+            .map(|(group_id, group_name, epoch, protocol)| {
+                let content = EnvelopeBuilder::stream_announce_command(
+                    &identity,
+                    group_id,
+                    0,
+                    stream.clone(),
+                );
+                OutboundGroupMessage {
+                    group_id,
+                    group_name,
+                    protocol,
+                    epoch,
+                    summary: super::helpers::command_log_summary(&content),
+                    policy: super::helpers::command_publish_policy(
+                        &content,
+                        group_id,
+                        &identity.uid,
+                    ),
+                    object_id: super::helpers::command_object_id(&content, &identity.uid),
+                    content,
+                    sequence: 0,
+                    publication: None,
+                    is_pli: false,
+                }
+            })
+            .collect::<Vec<_>>();
+        if !messages.is_empty() && !protocol_worker.submit_group_messages(messages) {
+            log::error!("Failed to queue desktop camera stream announcement");
+        }
+    })
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+fn desktop_camera_viewer_authorizer(
+    profile: ProfileHandle,
+    groups: Vec<GroupId>,
+) -> ViewerAuthorizer {
+    Arc::new(move || {
+        let profile = profile.read();
+        let mut members = groups
+            .iter()
+            .filter_map(|group_id| profile.groups.send_group(*group_id))
+            .flat_map(|group| {
+                group
+                    .members
+                    .values()
+                    .filter(|member| member.status == crate::group::MemberStatus::Active)
+                    .map(|member| member.signing_public_key)
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        members.sort_unstable();
+        members.dedup();
+        members
+    })
 }

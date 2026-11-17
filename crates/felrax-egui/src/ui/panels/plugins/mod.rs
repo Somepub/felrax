@@ -41,14 +41,20 @@ pub struct PluginsPanel {
     pub(super) menu_state: UiStateHandle,
     pub(super) pending_uninstall: Option<InstalledPlugin>,
     pub(super) pending_managed_uninstall: Option<PluginManagedPlugin>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) known_plugin_ids: std::collections::BTreeSet<String>,
     #[cfg(not(target_arch = "wasm32"))]
     discovery_rx: Receiver<Vec<InstalledPlugin>>,
     pub(super) tab: PluginsPanelTab,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) felrax_server_name: String,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) felrax_server_endpoint: String,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) editing_felrax_server_id: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) edit_felrax_server_name: String,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) edit_felrax_server_endpoint: String,
     pub(super) tak_server_name: String,
     pub(super) tak_server_host: String,
@@ -81,6 +87,7 @@ pub struct PluginsPanel {
 
 impl PluginsPanel {
     pub fn new(menu_state: UiStateHandle, plugins: Vec<InstalledPlugin>) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
         let known_plugin_ids = plugins.iter().map(|plugin| plugin.id.clone()).collect();
         #[cfg(not(target_arch = "wasm32"))]
         let (discovery_tx, discovery_rx) = std::sync::mpsc::channel();
@@ -103,14 +110,20 @@ impl PluginsPanel {
             menu_state,
             pending_uninstall: None,
             pending_managed_uninstall: None,
+            #[cfg(not(target_arch = "wasm32"))]
             known_plugin_ids,
             #[cfg(not(target_arch = "wasm32"))]
             discovery_rx,
             tab: PluginsPanelTab::FelraxServers,
+            #[cfg(not(target_arch = "wasm32"))]
             felrax_server_name: String::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             felrax_server_endpoint: String::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             editing_felrax_server_id: None,
+            #[cfg(not(target_arch = "wasm32"))]
             edit_felrax_server_name: String::new(),
+            #[cfg(not(target_arch = "wasm32"))]
             edit_felrax_server_endpoint: String::new(),
             tak_server_name: String::new(),
             tak_server_host: String::new(),

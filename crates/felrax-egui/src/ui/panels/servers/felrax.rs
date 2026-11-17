@@ -1,12 +1,14 @@
 //! Felrax server controls.
 
 use crate::ui::panels::plugins::{PluginsPanel, plugin_section_label};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::ui::{
-    components::{
-        ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentIcons,
-        ComponentInputs, TextInputSpec, UiIcon, UiTheme, tokens::*,
-    },
-    toast::{Toast, Toasts},
+    components::{ButtonContent, ButtonSize, ButtonVariant, ComponentInputs, TextInputSpec},
+    toast::Toast,
+};
+use crate::ui::{
+    components::{ComponentButtons, ComponentIcons, UiIcon, UiTheme, tokens::*},
+    toast::Toasts,
 };
 use eframe::egui::{Align, Frame, Id, Layout, Margin, RichText, Sense, Stroke, Ui, vec2};
 use felrax_core::{
@@ -158,6 +160,7 @@ impl PluginsPanel {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn begin_felrax_server_edit(&mut self, server: &FelraxServer) {
         self.editing_felrax_server_id = Some(server.id.clone());
         self.edit_felrax_server_name.clone_from(&server.name);
@@ -165,6 +168,7 @@ impl PluginsPanel {
             .clone_from(&server.endpoint);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn show_felrax_server_editor(
         &mut self,
         ui: &mut Ui,
@@ -244,7 +248,9 @@ impl PluginsPanel {
 enum ServerAction {
     None,
     Toggle,
+    #[cfg(not(target_arch = "wasm32"))]
     Edit,
+    #[cfg(not(target_arch = "wasm32"))]
     Remove,
 }
 
@@ -384,6 +390,7 @@ fn update_server(
     });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn empty_servers_card(ui: &mut Ui, theme: UiTheme) {
     Frame::new()
         .fill(theme.card)
@@ -402,6 +409,7 @@ fn empty_servers_card(ui: &mut Ui, theme: UiTheme) {
         });
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn input_theme(theme: UiTheme) -> UiTheme {
     let mut input = theme;
     input.input = theme.bg;
@@ -409,6 +417,7 @@ fn input_theme(theme: UiTheme) -> UiTheme {
     input
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn field_label(ui: &mut Ui, theme: UiTheme, label: &str) {
     ui.label(
         RichText::new(label)
@@ -419,11 +428,13 @@ fn field_label(ui: &mut Ui, theme: UiTheme, label: &str) {
     ui.add_space(S4);
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn valid_endpoint(endpoint: &str) -> bool {
     let endpoint = endpoint.trim();
     !endpoint.is_empty() && endpoint.contains(':') && !endpoint.chars().any(char::is_whitespace)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn full_width_button(
     ui: &mut Ui,
     theme: UiTheme,

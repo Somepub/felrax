@@ -4,7 +4,9 @@
 //! here. A valid discovery signature alone does not grant membership-management rights.
 
 use super::*;
-use crate::{felrax_discovery, notifications, platform, profile};
+use crate::{
+    felrax_discovery, network::monitor::NetworkIngressSource, notifications, platform, profile,
+};
 
 fn merge_group_roster<'a>(
     existing: &mut group::Group,
@@ -30,6 +32,12 @@ fn merge_group_roster<'a>(
             continue;
         }
         let mut updated = member.clone();
+        if previous.signing_public_key == updated.signing_public_key
+            && previous.status == group::MemberStatus::Active
+            && updated.status == group::MemberStatus::Active
+        {
+            updated.live_until = previous.live_until;
+        }
         if sender_device_id != owner_device_id && updated.role != previous.role {
             updated.role = previous.role;
         }
@@ -43,6 +51,7 @@ impl MapController {
     pub(super) fn receive_discovery(
         &mut self,
         payload: &DiscoveryPayload,
+        source: NetworkIngressSource,
     ) -> Result<ControllerResult, MapError> {
         let packet = match DiscoveryPacket::decode(payload.packet.as_slice()) {
             Ok(packet) => packet,
@@ -509,6 +518,9 @@ impl MapController {
             }
 
             discovery_packet::Body::Presence(presence) => {
+                if source != NetworkIngressSource::Stream {
+                    return Ok(ControllerResult::unchanged());
+                }
                 let now = now_ts().seconds.max(0) as u64;
                 let Some(group_ids) = discovery::decode_presence_group_ids(&presence) else {
                     log::warn!("Dropping group presence with invalid group IDs");
@@ -739,6 +751,7 @@ impl MapController {
                             }),
                             revoked_at: None,
                             last_seen: (member.last_seen > 0).then_some(member.last_seen),
+                            live_until: None,
                         },
                     );
                 }

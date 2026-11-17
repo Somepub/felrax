@@ -13,7 +13,7 @@ mod online;
 mod server_maps;
 
 use crate::{
-    map::{BaseTile, LocalTileFormat, LocalTileSource},
+    map::{BaseTile, BrowserTileArchiveDescriptor, LocalTileFormat, LocalTileSource},
     ui::{
         components::{
             ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, ComponentLayout,

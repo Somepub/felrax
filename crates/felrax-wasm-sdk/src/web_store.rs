@@ -15,6 +15,9 @@ extern "C" {
     #[wasm_bindgen(js_name = saveRecord)]
     fn save_record(id: &str, bytes: &Uint8Array) -> Promise;
 
+    #[wasm_bindgen(js_name = deleteRecord)]
+    fn delete_record(id: &str) -> Promise;
+
     #[wasm_bindgen(js_name = saveTileArchive)]
     fn save_tile_archive(id: &str, file: &JsValue) -> Promise;
 
@@ -32,6 +35,7 @@ pub fn install() {
     install_web_store(WebRecordStoreBackend::new(
         load_record,
         save_record,
+        delete_record,
         save_tile_archive,
         read_tile_archive_range,
         delete_tile_archive,

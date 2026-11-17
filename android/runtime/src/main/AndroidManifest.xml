@@ -21,7 +21,7 @@
             android:enabled="true"
             android:exported="true">
             <intent-filter>
-                <action android:name="ee.felrax.android.ipc.BIND_BUS" />
+                <action android:name="app.felrax.ipc.BIND_BUS" />
             </intent-filter>
         </service>
         <service

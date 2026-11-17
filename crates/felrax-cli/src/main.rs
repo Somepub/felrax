@@ -4,11 +4,15 @@ mod publishing;
 mod versioning;
 
 use anyhow::{Context as _, Result, bail};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use std::{
     env, fs,
     path::{Path, PathBuf},
     process::{Command, ExitStatus},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -18,7 +22,6 @@ use sysinfo::{Pid, System};
 enum AndroidProduct {
     Plugin,
     Full,
-    WebView,
     All,
 }
 
@@ -27,7 +30,6 @@ impl AndroidProduct {
         match self {
             Self::Plugin => "publishAndroidPluginSdk",
             Self::Full => "publishAndroidFullSdk",
-            Self::WebView => "publishAndroidWebViewSdk",
             Self::All => "publishAllAndroidSdks",
         }
     }
@@ -35,7 +37,6 @@ impl AndroidProduct {
     fn artifact(self) -> &'static str {
         match self {
             Self::Plugin => "felrax-android-plugin-api",
-            Self::WebView => "felrax-android-webview",
             Self::Full | Self::All => "felrax-android-sdk",
         }
     }
@@ -69,18 +70,15 @@ enum CliCommand {
 
 #[derive(Debug, Args)]
 struct StartArgs {
-    #[arg(
-        long,
-        conflicts_with = "webview",
-        help = "Start the Android application"
-    )]
-    android: bool,
-    #[arg(
-        long,
-        conflicts_with = "android",
-        help = "Start the browser WebView application"
-    )]
-    webview: bool,
+    #[arg(value_enum, default_value = "desktop")]
+    target: StartTarget,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
+enum StartTarget {
+    Desktop,
+    Android,
+    Web,
 }
 
 #[derive(Debug, Args)]
@@ -184,13 +182,11 @@ struct AndroidBuildArgs {
     debug: bool,
     #[arg(long, conflicts_with = "debug", help = "Build release artifacts")]
     release: bool,
-    #[arg(long, conflicts_with_all = ["full", "webview", "all"], help = "Build the plugin API SDK")]
+    #[arg(long, conflicts_with_all = ["full", "all"], help = "Build the plugin API SDK")]
     plugin: bool,
-    #[arg(long, conflicts_with_all = ["plugin", "webview", "all"], help = "Build the full Android SDK")]
+    #[arg(long, conflicts_with_all = ["plugin", "all"], help = "Build the full Android SDK")]
     full: bool,
-    #[arg(long, conflicts_with_all = ["plugin", "full", "all"], help = "Build the Android WebView SDK")]
-    webview: bool,
-    #[arg(long, conflicts_with_all = ["plugin", "full", "webview"], help = "Build every Android SDK")]
+    #[arg(long, conflicts_with_all = ["plugin", "full"], help = "Build every Android SDK")]
     all: bool,
 }
 
@@ -206,7 +202,6 @@ impl AndroidBuildArgs {
         for (selected, option) in [
             (self.plugin, "--plugin"),
             (self.full, "--full"),
-            (self.webview, "--webview"),
             (self.all, "--all"),
         ] {
             if selected {
@@ -223,8 +218,6 @@ struct DesktopBuildArgs {
     debug: bool,
     #[arg(long, conflicts_with = "debug", help = "Build release artifacts")]
     release: bool,
-    #[arg(long, help = "Also build the hosted WebView canvas")]
-    webview: bool,
     #[arg(long, value_name = "TRIPLE", help = "Build for a Rust target triple")]
     target: Option<String>,
 }
@@ -266,9 +259,6 @@ impl DesktopBuildArgs {
         }
         if self.release {
             options.push("--release".to_owned());
-        }
-        if self.webview {
-            options.push("--webview".to_owned());
         }
         if let Some(target) = &self.target {
             options.push("--target".to_owned());
@@ -322,9 +312,11 @@ fn main() -> Result<()> {
     };
     let workspace = find_workspace()?;
     match command {
-        CliCommand::Start(args) if args.android => start_android(&workspace),
-        CliCommand::Start(args) if args.webview => start_webview(&workspace),
-        CliCommand::Start(_) => start_desktop(&workspace),
+        CliCommand::Start(args) => match args.target {
+            StartTarget::Desktop => start_desktop(&workspace),
+            StartTarget::Android => start_android(&workspace),
+            StartTarget::Web => start_web(&workspace),
+        },
         CliCommand::Server(args) => start_server(&workspace, &args.options),
         CliCommand::Build(BuildCommand::Wasm(args)) => build_wasm(&workspace, &args.options()),
         CliCommand::Build(BuildCommand::Npm(args)) => build_npm(&workspace, &args.options()),
@@ -500,7 +492,10 @@ fn run_desktop(workspace: &Path) -> Result<()> {
     configure_development_environment(&mut build);
     run_step("Building Felrax Desktop", &mut build)?;
 
-    ctrlc::set_handler(|| {}).context("failed to install the CLI shutdown handler")?;
+    let interrupted = Arc::new(AtomicBool::new(false));
+    let signal_interrupted = interrupted.clone();
+    ctrlc::set_handler(move || signal_interrupted.store(true, Ordering::Release))
+        .context("failed to install the CLI shutdown handler")?;
 
     let executable = native_desktop_executable(workspace);
     if !executable.is_file() {
@@ -515,10 +510,38 @@ fn run_desktop(workspace: &Path) -> Result<()> {
         .env("FELRAX_WORKSPACE", workspace)
         .current_dir(workspace);
     configure_development_environment(&mut command);
-    run_checked(&mut command)
+    let display = format!("{command:?}");
+    let mut child = command
+        .spawn()
+        .with_context(|| format!("failed to start {display}"))?;
+
+    loop {
+        if interrupted.load(Ordering::Acquire) {
+            let shutdown_deadline = Instant::now() + Duration::from_secs(3);
+            while Instant::now() < shutdown_deadline {
+                if child.try_wait()?.is_some() {
+                    return Ok(());
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+
+            let _ = child.kill();
+            let _ = child.wait();
+            return Ok(());
+        }
+
+        if let Some(status) = child.try_wait()? {
+            if !status.success() {
+                bail!("{display} exited with {status}");
+            }
+            return Ok(());
+        }
+
+        thread::sleep(Duration::from_millis(100));
+    }
 }
 
-fn start_webview(workspace: &Path) -> Result<()> {
+fn start_web(workspace: &Path) -> Result<()> {
     let project = workspace.join("web/felrax-web");
     if !project.join("package.json").is_file() {
         bail!("Felrax browser app was not found at {}", project.display());
@@ -670,13 +693,11 @@ fn copy_required(source: &Path, destination: &Path) -> Result<()> {
 pub(crate) fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> {
     let mut release = false;
     let mut target = None::<String>;
-    let mut build_webview = false;
     let mut index = 0;
     while index < options.len() {
         match options[index].as_str() {
             "--release" => release = true,
             "--debug" => release = false,
-            "--webview" => build_webview = true,
             "--target" => {
                 index += 1;
                 target = Some(
@@ -689,15 +710,9 @@ pub(crate) fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> 
             value if value.starts_with("--target=") => {
                 target = Some(value["--target=".len()..].to_owned());
             }
-            _ => bail!(
-                "usage: felrax build desktop [--debug|--release] [--webview] [--target <triple>]"
-            ),
+            _ => bail!("usage: felrax build desktop [--debug|--release] [--target <triple>]"),
         }
         index += 1;
-    }
-
-    if build_webview {
-        build_wasm(workspace, &[])?;
     }
 
     let target_triple = target.clone().map(Ok).unwrap_or_else(rust_host_target)?;
@@ -794,12 +809,6 @@ pub(crate) fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> 
         }
     }
 
-    let canvas = if build_webview {
-        Some(build_web_canvas(workspace)?)
-    } else {
-        None
-    };
-
     let bytes = fs::metadata(&library)
         .map(|metadata| metadata.len())
         .unwrap_or_default();
@@ -810,9 +819,6 @@ pub(crate) fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> 
     );
     println!("Felrax SDK header:  {}", header.display());
     println!("Felrax Desktop SDK package: {}", stage.display());
-    if let Some(canvas) = canvas {
-        println!("Felrax web canvas:  {}", canvas.display());
-    }
     Ok(())
 }
 
@@ -1003,36 +1009,6 @@ fn package_linux_desktop(
     Ok(())
 }
 
-fn build_web_canvas(workspace: &Path) -> Result<PathBuf> {
-    let web = workspace.join("web/felrax-web");
-    if !web.is_dir() {
-        bail!("Felrax web canvas project not found at {}", web.display());
-    }
-
-    let yarn = if cfg!(target_os = "windows") {
-        "yarn.cmd"
-    } else {
-        "yarn"
-    };
-    let mut install = Command::new(yarn);
-    install.args(["install", "--non-interactive"]);
-    if web.join("yarn.lock").is_file() {
-        install.arg("--frozen-lockfile");
-    }
-    install.current_dir(&web);
-    run_step("Installing Felrax web canvas dependencies", &mut install)?;
-
-    let mut build = Command::new(yarn);
-    build.args(["run", "build:hosted"]).current_dir(&web);
-    run_step("Building Felrax web canvas", &mut build)?;
-
-    let dist = web.join("dist");
-    if !dist.is_dir() {
-        bail!("web canvas build produced no dist at {}", dist.display());
-    }
-    Ok(dist)
-}
-
 pub(crate) fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
     let mut product = AndroidProduct::Full;
     for option in options {
@@ -1040,11 +1016,8 @@ pub(crate) fn build_android(workspace: &Path, options: &[String]) -> Result<()> 
             "--release" | "--debug" => {}
             "--plugin" => product = AndroidProduct::Plugin,
             "--full" => product = AndroidProduct::Full,
-            "--webview" => product = AndroidProduct::WebView,
             "--all" => product = AndroidProduct::All,
-            _ => bail!(
-                "usage: felrax build android [--debug|--release] [--plugin|--full|--webview|--all]"
-            ),
+            _ => bail!("usage: felrax build android [--debug|--release] [--plugin|--full|--all]"),
         }
     }
 
@@ -1178,7 +1151,7 @@ fn start_android(workspace: &Path) -> Result<()> {
                 "start",
                 "-W",
                 "-n",
-                "ee.felrax.android/.FelraxLauncherActivity",
+                "app.felrax/.FelraxLauncherActivity",
             ])
             .current_dir(workspace),
     )?;
@@ -1191,11 +1164,11 @@ fn adb_best_effort(workspace: &Path, args: &[&str]) {
         .args(args)
         .current_dir(workspace)
         .output();
-    if let Ok(output) = result {
-        if !output.status.success() {
-            let detail = String::from_utf8_lossy(&output.stderr);
-            eprintln!("Android device command was skipped: {}", detail.trim());
-        }
+    if let Ok(output) = result
+        && !output.status.success()
+    {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        eprintln!("Android device command was skipped: {}", detail.trim());
     }
 }
 
@@ -1210,8 +1183,7 @@ fn wait_for_android_ui(workspace: &Path) -> Result<()> {
         if output.status.success() {
             let state = String::from_utf8_lossy(&output.stdout);
             if state.lines().any(|line| {
-                line.contains("ResumedActivity")
-                    && line.contains("ee.felrax.android/.FelraxActivity")
+                line.contains("ResumedActivity") && line.contains("app.felrax/.FelraxActivity")
             }) {
                 let window = Command::new("adb")
                     .args(["shell", "dumpsys", "window"])
@@ -1245,7 +1217,7 @@ fn follow_android_logs() -> Result<()> {
         "felrax_app:V",
         "felrax_launcher:V",
         "FelraxActivity:V",
-        "ee.felrax.android:V",
+        "app.felrax:V",
         "felrax_service:V",
         "felrax-camera:V",
         "felrax-cam:V",

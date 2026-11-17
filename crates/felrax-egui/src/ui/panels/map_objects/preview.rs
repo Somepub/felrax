@@ -61,7 +61,7 @@ pub(crate) fn paint_pli_symbol_preview(
                 let width = symbol.width().ceil().max(1.0) as u32;
                 let height = symbol.height().ceil().max(1.0) as u32;
                 let image = rasterize_symbol_rgba_with_outline(
-                    &svg,
+                    svg,
                     width,
                     height,
                     ui.ctx().pixels_per_point(),
@@ -407,7 +407,7 @@ pub(crate) fn milsymbol_texture(ui: &Ui, symbol: &FeatureMilSymbol) -> Option<Te
     }
     let width = preview_symbol.width().ceil().max(1.0) as u32;
     let height = preview_symbol.height().ceil().max(1.0) as u32;
-    let rendered = rasterize_symbol_rgba(&svg, width, height, ui.ctx().pixels_per_point())?;
+    let rendered = rasterize_symbol_rgba(svg, width, height, ui.ctx().pixels_per_point())?;
     let image =
         ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba);
     let texture = ui.ctx().load_texture(

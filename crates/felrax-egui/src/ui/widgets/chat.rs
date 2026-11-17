@@ -38,8 +38,8 @@ impl Chat {
 
     pub fn is_open(&self) -> bool {
         let map_state = self.map_state.read();
-        let is_open = map_state.chat.read().active_uid.is_some();
-        is_open
+
+        map_state.chat.read().active_uid.is_some()
     }
 
     pub fn show(&mut self, ui: &mut Ui, map: &Map, runtime: &UiRuntime) {

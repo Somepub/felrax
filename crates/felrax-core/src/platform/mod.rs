@@ -22,16 +22,16 @@ pub mod invite_io;
 pub mod orientation;
 
 #[cfg(target_arch = "wasm32")]
-pub use runtime::init_platform_wasm;
+pub use runtime::{init_hosted_platform_wasm, init_platform_wasm};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use runtime::init_platform;
+pub use runtime::{init_platform, init_platform_for_desktop_sdk};
 
 pub use gpu::gpu_percent;
 pub use power::{PowerActivityState, activity_state, battery_percent};
 pub(crate) use runtime::DeferredGroupEnvelope;
 pub use runtime::{
-    PlatformConfig, PlatformContext, PlatformContextHandle, PlatformRuntime, get_platform_context,
+    PlatformContext, PlatformContextHandle, PlatformRuntime, get_platform_context,
     try_get_platform_context,
 };
 use thiserror::Error;

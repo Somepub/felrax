@@ -177,8 +177,8 @@ impl MapRenderer {
     fn init_layers(&mut self, map: &mut Map) -> Result<RenderResult, MapError> {
         let mut result = RenderResult::unchanged();
 
-        result.map_changed |= self.self_marker.init_layer(map, &mut self.layers);
-        result.map_changed |= self.pli.init_layer(map, &mut self.layers);
+        result.map_changed |= self.self_marker.init_layer(map, &self.layers);
+        result.map_changed |= self.pli.init_layer(map, &self.layers);
 
         Ok(result)
     }

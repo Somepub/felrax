@@ -306,8 +306,9 @@ impl ScreenOrientation {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum LocationMode {
+    #[default]
     Auto,
     Native,
     Gnss,
@@ -330,19 +331,6 @@ pub enum NativeLocationPlatform {
 impl Default for NativeLocationPlatform {
     fn default() -> Self {
         native_location_platform()
-    }
-}
-
-impl Default for LocationMode {
-    fn default() -> Self {
-        #[cfg(target_arch = "wasm32")]
-        {
-            Self::WebNetwork
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            Self::Auto
-        }
     }
 }
 
@@ -789,7 +777,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             guide_tour_seen: false,
-            location_enabled: true,
+            location_enabled: default_location_enabled(),
             location_mode: LocationMode::default(),
             manual_location_device_override: true,
             manual_location_resume_mode: LocationMode::default(),
@@ -835,7 +823,7 @@ fn default_manual_interval() -> u32 {
 }
 
 fn default_location_enabled() -> bool {
-    true
+    cfg!(not(target_arch = "wasm32"))
 }
 
 fn default_native_location_available() -> bool {

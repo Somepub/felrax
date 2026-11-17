@@ -491,7 +491,7 @@ impl MapController {
             None,
             true,
             |identity, group, sequence| {
-                EnvelopeBuilder::pli_command(identity, group, sequence, &gps, &symbol)
+                EnvelopeBuilder::pli_command(identity, group, sequence, gps, &symbol)
             },
         );
         if queued {
@@ -517,10 +517,11 @@ impl MapController {
         &self,
         uid: &str,
         transport: StreamTransport,
+        codec: crate::camera::VideoCodec,
         is_active: bool,
         groups: &[GroupId],
     ) {
-        self.broadcast_to(&groups, |identity, group, sequence| {
+        self.broadcast_to(groups, |identity, group, sequence| {
             let stream = StreamAnnounce {
                 stream_uid: uid.to_string(),
                 active: is_active,
@@ -544,6 +545,7 @@ impl MapController {
                     0
                 },
                 sender_ip: String::new(),
+                video_codec: codec as i32,
             };
 
             EnvelopeBuilder::stream_announce_command(identity, group, sequence, stream)

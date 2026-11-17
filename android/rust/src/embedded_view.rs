@@ -1217,7 +1217,7 @@ pub unsafe fn destroy(value: usize) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeCreate(
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeCreate(
     mut env: EnvUnowned<'_>,
     _view: JObject,
     data_dir: JString,
@@ -1245,7 +1245,7 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeCreate(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceCreated(
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeSurfaceCreated(
     env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
@@ -1260,7 +1260,7 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceCreated
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceChanged(
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeSurfaceChanged(
     _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
@@ -1275,7 +1275,7 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceChanged
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceDestroyed(
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeSurfaceDestroyed(
     _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
@@ -1284,7 +1284,7 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceDestroy
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceReady(
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeSurfaceReady(
     _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
@@ -1293,7 +1293,7 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceReady(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceFailed(
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeSurfaceFailed(
     _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
@@ -1302,7 +1302,7 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceFailed(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeTouch(
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeTouch(
     _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
@@ -1315,7 +1315,7 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeTouch(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeMemoryTrim(
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeMemoryTrim(
     _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
@@ -1325,7 +1325,7 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeMemoryTrim(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeDestroy(
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeDestroy(
     _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,

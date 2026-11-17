@@ -29,24 +29,23 @@ pub(super) fn coalesce_outbound(messages: Vec<OutboundGroupMessage>) -> Vec<Outb
         if let Some(key) = message.policy.coalesce_key.clone() {
             if let Some(position) = positions.insert(key, result.len())
                 && let Some(replaced) = result.get_mut(position)
+                && replaced.is_some()
             {
-                if replaced.is_some() {
-                    *replaced = None;
-                    if let Some(count) = group_counts.get_mut(&message.group_id) {
-                        *count = count.saturating_sub(1);
-                    }
+                *replaced = None;
+                if let Some(count) = group_counts.get_mut(&message.group_id) {
+                    *count = count.saturating_sub(1);
                 }
             }
             let count = group_counts.entry(message.group_id).or_default();
-            if *count >= MAX_TRANSIENTS_PER_GROUP {
-                if let Some((position, _)) = result.iter().enumerate().find(|(_, item)| {
+            if *count >= MAX_TRANSIENTS_PER_GROUP
+                && let Some((position, _)) = result.iter().enumerate().find(|(_, item)| {
                     item.as_ref().is_some_and(|item| {
                         item.group_id == message.group_id && item.policy.coalesce_key.is_some()
                     })
-                }) {
-                    result[position] = None;
-                    *count = count.saturating_sub(1);
-                }
+                })
+            {
+                result[position] = None;
+                *count = count.saturating_sub(1);
             }
             *count += 1;
         }

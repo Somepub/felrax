@@ -111,9 +111,11 @@ impl<'a> MapRadialMenu<'a> {
             })
             .inner;
 
-        let mut style = RadialMenuStyle::default();
-        style.center_fill = Color32::TRANSPARENT;
-        style.center_stroke = Stroke::NONE;
+        let style = RadialMenuStyle {
+            center_fill: Color32::TRANSPARENT,
+            center_stroke: Stroke::NONE,
+            ..RadialMenuStyle::default()
+        };
         let menu_size = style.outer_radius * 2.0 + 8.0;
         let menu_origin = self.center - Vec2::splat(menu_size * 0.5);
         let result = Area::new(self.id.with("foreground"))
