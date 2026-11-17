@@ -45,13 +45,17 @@ impl MapController {
                 let callsign_changed = display_name
                     .filter(|display_name| !display_name.is_empty())
                     .is_some_and(|display_name| member.display_name != display_name);
+                let live_until = seen_at.saturating_add(PRESENCE_LIVE_WINDOW_SECS);
+                let presence_changed = member.live_until != Some(live_until);
                 if let Some(display_name) =
                     display_name.filter(|display_name| !display_name.is_empty())
                 {
                     member.display_name = display_name.to_owned();
                 }
-                let changed = callsign_changed || member.last_seen != Some(seen_at);
+                let changed =
+                    callsign_changed || member.last_seen != Some(seen_at) || presence_changed;
                 member.last_seen = Some(seen_at);
+                member.live_until = Some(live_until);
                 changed
             } else {
                 false
@@ -75,6 +79,7 @@ impl MapController {
             member.status = MemberStatus::Active;
             member.revoked_at = None;
             member.last_seen = Some(seen_at);
+            member.live_until = Some(seen_at.saturating_add(PRESENCE_LIVE_WINDOW_SECS));
             Some(invite_id)
         })?;
 

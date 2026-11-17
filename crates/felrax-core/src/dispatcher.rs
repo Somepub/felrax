@@ -8,7 +8,10 @@ use crate::{
         GroupApplicationReceiver, InputEvent, InputReceiver, InteractionInput, MaintenanceInput,
         MapController, MapError, MapStateHandle, RendererHandle,
     },
-    network::protocol_worker::{DecodedGroupApplication, OutboundObjectUpdate},
+    network::{
+        monitor::NetworkIngressSource,
+        protocol_worker::{DecodedGroupApplication, OutboundObjectUpdate},
+    },
     platform::gps::{GpsLocation, LocationStatus},
     plugin::PluginCommand,
     profile::ProfileHandle,
@@ -24,7 +27,10 @@ type RuntimeWaker = Arc<RwLock<Option<Sender<()>>>>;
 
 #[derive(Debug, Clone)]
 pub enum DispatcherEvent {
-    NetworkControl(Envelope),
+    NetworkControl {
+        envelope: Envelope,
+        source: NetworkIngressSource,
+    },
     GroupApplication(DecodedGroupApplication),
     ProfileChanged,
     OutboundCompleted(Vec<OutboundObjectUpdate>),
@@ -67,15 +73,16 @@ impl DispatcherHandle {
     }
 
     fn dispatch_event(&self, event: DispatcherEvent, forward_gps: bool) -> bool {
-        if forward_gps && let DispatcherEvent::Gps(gps) = &event {
-            if let Some(forwarder) = self.gps_forwarder.read().as_ref() {
-                let _ = forwarder.send(PluginCommand::DispatchGps {
-                    location: gps.clone(),
-                });
-            }
+        if forward_gps
+            && let DispatcherEvent::Gps(gps) = &event
+            && let Some(forwarder) = self.gps_forwarder.read().as_ref()
+        {
+            let _ = forwarder.send(PluginCommand::DispatchGps {
+                location: gps.clone(),
+            });
         }
         let sender = match &event {
-            DispatcherEvent::NetworkControl(_) => &self.network_tx,
+            DispatcherEvent::NetworkControl { .. } => &self.network_tx,
             DispatcherEvent::GroupApplication(_)
             | DispatcherEvent::ProfileChanged
             | DispatcherEvent::OutboundCompleted(_)
@@ -293,8 +300,8 @@ impl Dispatcher {
         state.current_gps.read().is_some() && !state.is_current_gps_cached()
     }
 
-    pub fn poll_local_restore(&mut self) {
-        self.controller.poll_local_restore();
+    pub fn poll_local_restore(&mut self) -> bool {
+        self.controller.poll_local_restore()
     }
 
     pub fn flush_local_store(&self) {
@@ -440,7 +447,9 @@ impl Dispatcher {
                     ui_changed: true,
                 })
             }
-            DispatcherEvent::NetworkControl(env) => self.controller.receive_network_control(env),
+            DispatcherEvent::NetworkControl { envelope, source } => {
+                self.controller.receive_network_control(envelope, source)
+            }
             DispatcherEvent::GroupApplication(application) => {
                 self.controller.receive_group_application(map, application)
             }
@@ -466,6 +475,7 @@ impl Dispatcher {
         &mut self,
         envelope: Envelope,
     ) -> Result<ControllerResult, MapError> {
-        self.controller.receive_network_control(envelope)
+        self.controller
+            .receive_network_control(envelope, NetworkIngressSource::Stream)
     }
 }

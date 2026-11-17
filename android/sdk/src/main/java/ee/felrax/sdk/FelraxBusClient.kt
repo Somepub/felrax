@@ -8,8 +8,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
-import ee.felrax.android.ipc.IFelraxBus
-import ee.felrax.android.ipc.IFelraxPluginEventCallback
+import app.felrax.ipc.IFelraxBus
+import app.felrax.ipc.IFelraxPluginEventCallback
 
 class FelraxBusConnection internal constructor(
     private val appContext: Context,

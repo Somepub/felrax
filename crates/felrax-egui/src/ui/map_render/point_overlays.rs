@@ -12,10 +12,7 @@ use crate::ui::{
 use eframe::egui::{Color32, FontId, Id, Pos2, Ui, vec2};
 use felrax_core::{
     felrax_message::feature::Geom,
-    map::{
-        FEATURE_ICON_SIZE_POINTS, MapObjectPayload, MapSymbolSize, MarkerLabelSize,
-        lat_lon_to_web_mercator,
-    },
+    map::{MapObjectPayload, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator},
 };
 use galileo_types::cartesian::CartesianPoint2d as _;
 use std::collections::HashSet;
@@ -70,10 +67,8 @@ impl FelraxUi {
                                     value: icon.label.clone(),
                                     size: MarkerLabelSize::from_wire_value(icon.label_size),
                                     offset_y: -MapSymbolSize::render_points_at_points(
-                                        MapSymbolSize::phosphor_icon_points(
-                                            FEATURE_ICON_SIZE_POINTS,
-                                        ),
-                                    ) * 0.52,
+                                        MapSymbolSize::phosphor_icon_points(icon.size_points),
+                                    ) * MapSymbolSize::FeatureLabelOffsetScale.points(),
                                     color: icon
                                         .label_rgba
                                         .as_ref()

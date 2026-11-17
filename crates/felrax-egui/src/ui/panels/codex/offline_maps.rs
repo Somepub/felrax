@@ -8,7 +8,7 @@ impl CodexPanel {
             ui,
             theme,
             "Get a map file",
-            "Use an MBTiles or PMTiles file containing raster or vector tiles, or an XYZ raster map folder. The file must cover your area. Custom vector datasets use basic feature styling.",
+            "Use MBTiles or PMTiles containing map tiles for your area. XYZ folder import is temporarily unavailable. Custom vector datasets use basic feature styling.",
         );
         heading(ui, theme, "Add a local map");
         step(
@@ -22,8 +22,8 @@ impl CodexPanel {
             ui,
             theme,
             2,
-            "Choose your map file or folder",
-            "Give it a name, choose MBTiles, PMTiles, or XYZ folder, then select the matching file or folder. Select Add source.",
+            "Choose your map file",
+            "Give it a name, choose MBTiles or PMTiles, then select the matching file. Select Add source.",
         );
         step(
             ui,
@@ -85,7 +85,7 @@ impl CodexPanel {
             ui,
             theme,
             "Using Felrax in a browser",
-            "The browser version can't open local map files. Use the desktop or Android app to add one.",
+            "Browser imports support raster MBTiles up to 128 MiB, and raster or MVT PMTiles up to 4 GiB. PMTiles are encrypted in IndexedDB chunks; the browser's available storage quota can be lower than 4 GiB. The browser does not support XYZ tile folders.",
         );
         codex_link(
             ui,

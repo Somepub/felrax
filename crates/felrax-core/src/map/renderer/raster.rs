@@ -1,13 +1,21 @@
 //! Raster handling for map renderer.
 
 use crate::map::renderer::vehicle_model_svg;
-use crate::{map::renderer::VehicleModelIdentity, text::usvg_fontdb};
 use crate::milsymbol::MilSymbol;
+use crate::{map::renderer::VehicleModelIdentity, text::usvg_fontdb};
 use egui_phosphor_icons::Icon;
 use galileo::decoded_image::DecodedImage;
 use galileo_types::cartesian::{Size, Vector2};
 use resvg::usvg::Tree;
-use std::sync::Arc;
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::Arc,
+};
+
+#[cfg(target_arch = "wasm32")]
+use std::cell::RefCell;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::OnceLock;
 use tiny_skia::{Pixmap, Transform};
 
 pub struct RasterizedSymbol {
@@ -23,6 +31,30 @@ pub struct RasterizedMilSymbol {
     pub anchor: Vector2<f32>,
 }
 
+const MAX_MILSYMBOL_RASTERS: usize = 64;
+
+#[derive(Clone, Hash, PartialEq, Eq)]
+struct MilSymbolRasterKey {
+    svg: String,
+    width: u32,
+    height: u32,
+    dpi_scale: u32,
+}
+
+#[derive(Default)]
+struct MilSymbolRasterCache {
+    rasters: HashMap<MilSymbolRasterKey, RasterizedMilSymbol>,
+    order: VecDeque<MilSymbolRasterKey>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+static MILSYMBOL_RASTERS: OnceLock<parking_lot::Mutex<MilSymbolRasterCache>> = OnceLock::new();
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static MILSYMBOL_RASTERS: RefCell<MilSymbolRasterCache> = RefCell::default();
+}
+
 pub fn rasterize_milsymbol(symbol: &MilSymbol, dpi_scale: f32) -> Option<RasterizedMilSymbol> {
     let width = symbol.width().ceil();
     let height = symbol.height().ceil();
@@ -32,15 +64,69 @@ pub fn rasterize_milsymbol(symbol: &MilSymbol, dpi_scale: f32) -> Option<Rasteri
     let width = width as u32;
     let height = height as u32;
     let (anchor_x, anchor_y) = symbol.anchor();
+    let svg = symbol.as_svg();
+    let key = MilSymbolRasterKey {
+        svg: svg.to_owned(),
+        width,
+        height,
+        dpi_scale: dpi_scale.max(1.0).to_bits(),
+    };
+    if let Some(raster) = cached_milsymbol_raster(&key) {
+        return Some(raster);
+    }
 
-    Some(RasterizedMilSymbol {
-        image: rasterize_symbol_svg(symbol.as_svg(), width, height, dpi_scale)?,
+    let raster = RasterizedMilSymbol {
+        image: rasterize_symbol_svg(&key.svg, width, height, dpi_scale)?,
         size: Size::new(width, height),
         anchor: Vector2::new(
             anchor_x as f32 / width as f32,
             anchor_y as f32 / height as f32,
         ),
-    })
+    };
+    cache_milsymbol_raster(key, raster.clone());
+    Some(raster)
+}
+
+fn cached_milsymbol_raster(key: &MilSymbolRasterKey) -> Option<RasterizedMilSymbol> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        MILSYMBOL_RASTERS
+            .get_or_init(|| parking_lot::Mutex::new(MilSymbolRasterCache::default()))
+            .lock()
+            .rasters
+            .get(key)
+            .cloned()
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        MILSYMBOL_RASTERS.with(|cache| cache.borrow().rasters.get(key).cloned())
+    }
+}
+
+fn cache_milsymbol_raster(key: MilSymbolRasterKey, raster: RasterizedMilSymbol) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let cache = MILSYMBOL_RASTERS
+            .get_or_init(|| parking_lot::Mutex::new(MilSymbolRasterCache::default()));
+        insert_milsymbol_raster(&mut cache.lock(), key, raster);
+    }
+    #[cfg(target_arch = "wasm32")]
+    MILSYMBOL_RASTERS.with(|cache| insert_milsymbol_raster(&mut cache.borrow_mut(), key, raster));
+}
+
+fn insert_milsymbol_raster(
+    cache: &mut MilSymbolRasterCache,
+    key: MilSymbolRasterKey,
+    raster: RasterizedMilSymbol,
+) {
+    if cache.rasters.insert(key.clone(), raster).is_none() {
+        cache.order.push_back(key);
+    }
+    while cache.order.len() > MAX_MILSYMBOL_RASTERS {
+        if let Some(expired) = cache.order.pop_front() {
+            cache.rasters.remove(&expired);
+        }
+    }
 }
 
 pub fn rasterize_symbol_rgba(
@@ -94,7 +180,7 @@ pub fn rasterize_milsymbol_with_outline_stale(
     let scale = dpi_scale.max(1.0);
     let original_width = (width as f32 * scale) as u32;
     let original_height = (height as f32 * scale) as u32;
-    let mut rendered = rasterize_symbol_rgba(&symbol.as_svg(), width, height, scale)?;
+    let mut rendered = rasterize_symbol_rgba(symbol.as_svg(), width, height, scale)?;
     if stale {
         grayscale_rgba(&mut rendered.rgba);
     }
@@ -126,7 +212,7 @@ pub fn rasterize_milsymbol_with_outline_stale(
 }
 
 fn grayscale_rgba(rgba: &mut [u8]) {
-    for pixel in rgba.chunks_exact_mut(4) {
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         let gray = ((u32::from(pixel[0]) * 299
             + u32::from(pixel[1]) * 587
             + u32::from(pixel[2]) * 114
@@ -401,7 +487,13 @@ mod tests {
         let top_row = &rendered.rgba[..(rendered.width * 4) as usize];
         let bottom_row = &rendered.rgba[((rendered.height - 1) * rendered.width * 4) as usize..];
 
-        assert!(top_row.chunks_exact(4).all(|pixel| pixel[3] == 0));
-        assert!(bottom_row.chunks_exact(4).all(|pixel| pixel[3] == 0));
+        assert!(top_row.as_chunks::<4>().0.iter().all(|pixel| pixel[3] == 0));
+        assert!(
+            bottom_row
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|pixel| pixel[3] == 0)
+        );
     }
 }

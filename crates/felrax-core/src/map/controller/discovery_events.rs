@@ -4,7 +4,9 @@
 //! here. A valid discovery signature alone does not grant membership-management rights.
 
 use super::*;
-use crate::{felrax_discovery, notifications, platform, profile};
+use crate::{
+    felrax_discovery, network::monitor::NetworkIngressSource, notifications, platform, profile,
+};
 
 fn merge_group_roster<'a>(
     existing: &mut group::Group,
@@ -30,6 +32,12 @@ fn merge_group_roster<'a>(
             continue;
         }
         let mut updated = member.clone();
+        if previous.signing_public_key == updated.signing_public_key
+            && previous.status == group::MemberStatus::Active
+            && updated.status == group::MemberStatus::Active
+        {
+            updated.live_until = previous.live_until;
+        }
         if sender_device_id != owner_device_id && updated.role != previous.role {
             updated.role = previous.role;
         }
@@ -43,6 +51,7 @@ impl MapController {
     pub(super) fn receive_discovery(
         &mut self,
         payload: &DiscoveryPayload,
+        source: NetworkIngressSource,
     ) -> Result<ControllerResult, MapError> {
         let packet = match DiscoveryPacket::decode(payload.packet.as_slice()) {
             Ok(packet) => packet,
@@ -341,10 +350,15 @@ impl MapController {
                     context
                         .notifications
                         .publish(notifications::NotificationEvent {
-                            id: format!("group:event:{}:{now}", display_group_id(group_id)),
+                            id: format!(
+                                "group:event:{}:{}",
+                                display_group_id(group_id),
+                                event.occurred_at
+                            ),
                             kind: notifications::NotificationKind::GroupChange,
                             title: title.to_owned(),
                             body,
+                            created_at: event.occurred_at,
                         });
                 }
                 if !remove_local_group
@@ -383,10 +397,15 @@ impl MapController {
                     context
                         .notifications
                         .publish(notifications::NotificationEvent {
-                            id: format!("group:change:{}:{now}", display_group_id(group_id)),
+                            id: format!(
+                                "group:change:{}:{}",
+                                display_group_id(group_id),
+                                event.occurred_at
+                            ),
                             kind: notifications::NotificationKind::GroupChange,
                             title,
                             body,
+                            created_at: event.occurred_at,
                         });
                 }
                 let local_is_manager = {
@@ -499,6 +518,9 @@ impl MapController {
             }
 
             discovery_packet::Body::Presence(presence) => {
+                if source != NetworkIngressSource::Stream {
+                    return Ok(ControllerResult::unchanged());
+                }
                 let now = now_ts().seconds.max(0) as u64;
                 let Some(group_ids) = discovery::decode_presence_group_ids(&presence) else {
                     log::warn!("Dropping group presence with invalid group IDs");
@@ -525,9 +547,10 @@ impl MapController {
                     log::warn!("Dropping group presence with an invalid lifetime");
                     return Ok(ControllerResult::unchanged());
                 }
-                let members = {
+                let (members, roster_refresh_groups) = {
                     let profile = self.profile.read();
                     let mut members = Vec::new();
+                    let mut roster_refresh_groups = Vec::new();
                     for group_id in group_ids {
                         let Some(group) = profile
                             .groups
@@ -553,12 +576,15 @@ impl MapController {
                             .collect::<Vec<_>>();
                         match matches.as_slice() {
                             [member] => members.push((group_id, (*member).clone())),
-                            [] => log::debug!(
-                                "Ignoring group presence for unknown member group=\"{}\" ({}) member={}",
-                                group.name,
-                                display_group_id(group_id),
-                                short_binary_id(&member_id)
-                            ),
+                            [] => {
+                                log::debug!(
+                                    "Ignoring group presence for unknown member group=\"{}\" ({}) member={}",
+                                    group.name,
+                                    display_group_id(group_id),
+                                    short_binary_id(&member_id)
+                                );
+                                roster_refresh_groups.push(group_id);
+                            }
                             _ => log::warn!(
                                 "Ignoring group presence with ambiguous member ID group=\"{}\" ({}) member={}",
                                 group.name,
@@ -567,8 +593,16 @@ impl MapController {
                             ),
                         }
                     }
-                    members
+                    (members, roster_refresh_groups)
                 };
+                for group_id in roster_refresh_groups {
+                    discovery::request_group_roster(
+                        &self.profile_store,
+                        &self.discovery,
+                        group_id,
+                        now,
+                    );
+                }
                 let Some((_, signer)) = members.first() else {
                     return Ok(ControllerResult::unchanged());
                 };
@@ -717,6 +751,7 @@ impl MapController {
                             }),
                             revoked_at: None,
                             last_seen: (member.last_seen > 0).then_some(member.last_seen),
+                            live_until: None,
                         },
                     );
                 }
@@ -869,6 +904,55 @@ impl MapController {
 
                 if already_joined {
                     let local_device_id = self.profile.read().identity.device_id().to_owned();
+                    let existing_member_ids = self
+                        .profile
+                        .read()
+                        .groups
+                        .entries
+                        .values()
+                        .find(|group| group.id == group_id)
+                        .map(|group| group.members.keys().cloned().collect::<BTreeSet<_>>())
+                        .unwrap_or_default();
+                    let added_member_ids = request
+                        .members
+                        .values()
+                        .filter(|member| {
+                            (request.roster_sync
+                                || member.invite_id.as_deref() == Some(request.invite_id.as_str()))
+                                && !existing_member_ids.contains(&member.device_id)
+                        })
+                        .map(|member| member.device_id.as_str())
+                        .collect::<BTreeSet<_>>();
+                    let added_at = request
+                        .audit_log
+                        .iter()
+                        .filter(|entry| {
+                            entry.action == group::GroupAuditAction::MemberInvited
+                                && added_member_ids.contains(entry.target_device_id.as_str())
+                        })
+                        .map(|entry| entry.timestamp)
+                        .max()
+                        .or_else(|| {
+                            request
+                                .members
+                                .values()
+                                .filter(|member| {
+                                    added_member_ids.contains(member.device_id.as_str())
+                                })
+                                .map(|member| member.joined_at)
+                                .max()
+                        })
+                        .unwrap_or(0);
+                    let removed_at = request
+                        .audit_log
+                        .iter()
+                        .filter(|entry| {
+                            entry.action == group::GroupAuditAction::MemberRemoved
+                                && entry.target_device_id == local_device_id
+                        })
+                        .map(|entry| entry.timestamp)
+                        .max()
+                        .unwrap_or(0);
                     let update = self.profile_store.edit(|profile| {
                         let Some(existing) = profile
                             .groups
@@ -968,12 +1052,13 @@ impl MapController {
                                 .notifications
                                 .publish(notifications::NotificationEvent {
                                     id: format!(
-                                        "group:removed:{}:{now}",
-                                        display_group_id(group_id)
+                                        "group:removed:{}:{removed_at}",
+                                        display_group_id(group_id),
                                     ),
                                     kind: notifications::NotificationKind::GroupChange,
                                     title: "Removed from group".to_owned(),
                                     body: format!("You were removed from group {group_name}"),
+                                    created_at: removed_at,
                                 });
                         }
                         return Ok(ControllerResult {
@@ -995,8 +1080,8 @@ impl MapController {
                                 .notifications
                                 .publish(notifications::NotificationEvent {
                                     id: format!(
-                                        "group:members:{}:{now}",
-                                        display_group_id(group_id)
+                                        "group:members:{}:{added_at}",
+                                        display_group_id(group_id),
                                     ),
                                     kind: notifications::NotificationKind::GroupChange,
                                     title: "Group membership changed".to_owned(),
@@ -1013,6 +1098,7 @@ impl MapController {
                                             added_member_names.join(", ")
                                         )
                                     },
+                                    created_at: added_at,
                                 });
                         }
                         if let Some((resolved_group_id, accepted)) = self

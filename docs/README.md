@@ -22,7 +22,7 @@ Read the source links alongside each flow when changing it.
 | [Location and presence](location-presence.md) | Provider switching, per-group PLI, activity and track timestamps |
 | [Host lifetimes](host-lifecycle.md) | Runtime stop, surface recreation, FFI and custom transport shutdown |
 | [TAK interoperability](tak.md) | CoT mapping, TAK server connections, and Marti APIs |
-| [Camera media](camera.md) | Camera signaling and separate Iroh/RTP media transports |
+| [Camera media](camera.md) | Camera signaling, Iroh, and SRTP-protected RTP LAN streaming |
 | [Identifiers and clocks](identifiers-time.md) | Sequence/revision/cursor scopes and event versus receive time |
 | [Debugging](debugging.md) | Capture evidence at the failing stage of a delivery or rendering flow |
 | [Documentation workflow](documentation.md) | Comment conventions, link checks and diagram regeneration |

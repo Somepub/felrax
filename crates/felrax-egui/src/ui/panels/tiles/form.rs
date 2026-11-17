@@ -27,6 +27,15 @@ pub(super) fn add_local_form(
         .ctx()
         .data(|data| data.get_temp(format_id).unwrap_or(LocalTileFormat::Mbtiles));
 
+    if !LocalTileFormat::ALL.contains(&format) {
+        format = LocalTileFormat::Mbtiles;
+        path.clear();
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(format_id, format);
+            data.insert_temp(path_id, path.clone());
+        });
+    }
+
     if name.trim().is_empty() && !path.is_empty() {
         name = source_name(&path);
         ui.ctx()
@@ -116,7 +125,10 @@ pub(super) fn add_local_form(
             {
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(33));
-                ui.colored_label(theme.text_muted, "Waiting for browser file selection…");
+                ui.colored_label(
+                    theme.text_muted,
+                    "Waiting for file selection or encrypted import to finish…",
+                );
             }
 
             ui.add_space(S12);
@@ -281,14 +293,8 @@ pub(super) fn begin_source_selection(
 }
 
 pub(super) fn source_name(path: &str) -> String {
-    if let Some(encoded) = path.strip_prefix("felrax-idb://").and_then(|path| {
-        path.split_once('/')
-            .map(|(_, name)| name.split('?').next().unwrap_or_default())
-    }) && let Ok(bytes) =
-        base64::Engine::decode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, encoded)
-        && let Ok(name) = String::from_utf8(bytes)
-    {
-        return std::path::Path::new(&name)
+    if let Ok(Some(archive)) = BrowserTileArchiveDescriptor::parse(path) {
+        return std::path::Path::new(&archive.name)
             .file_stem()
             .and_then(|name| name.to_str())
             .filter(|name| !name.is_empty())
@@ -315,12 +321,8 @@ fn local_format_label(format: LocalTileFormat) -> &'static str {
 }
 
 pub(super) fn source_size_mb(path: &str, format: LocalTileFormat) -> u64 {
-    if let Some(size) = path
-        .strip_prefix("felrax-idb://")
-        .and_then(|path| path.split_once("?size=").map(|(_, size)| size))
-        .and_then(|size| size.parse::<u64>().ok())
-    {
-        return size.div_ceil(1024 * 1024);
+    if let Ok(Some(archive)) = BrowserTileArchiveDescriptor::parse(path) {
+        return archive.size_mb();
     }
     if format == LocalTileFormat::Directory || path.starts_with("content://") {
         return 0;

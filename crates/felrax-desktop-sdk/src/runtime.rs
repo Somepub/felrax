@@ -13,7 +13,7 @@ use felrax_core::network::monitor::NetworkIngressSource;
 use felrax_core::{
     group::GroupProtocol,
     notifications::NotificationEvent,
-    platform::{PlatformConfig, init_platform, plugins::PluginManager},
+    platform::{init_platform_for_desktop_sdk, plugins::PluginManager},
     plugin::PluginHost,
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
 };
@@ -97,16 +97,11 @@ impl DesktopRuntime {
             .join(protocol_storage_namespace(config.default_protocol));
         std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
         PluginManager::init()?;
-        let platform = init_platform(
+        let platform = init_platform_for_desktop_sdk(
             data_dir.clone(),
-            PlatformConfig {
-                gps: config.gps,
-                defer_gps_start: false,
-                ipc: true,
-                discovery: true,
-                ipc_namespace: config.ipc_namespace,
-                default_protocol: config.default_protocol,
-            },
+            config.default_protocol,
+            config.gps,
+            config.ipc_namespace,
         )?;
         let plugins = platform.context.plugins.clone();
         let notification_rx = platform.context.notifications.subscribe();

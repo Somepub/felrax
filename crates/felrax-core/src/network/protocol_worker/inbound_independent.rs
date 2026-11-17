@@ -8,13 +8,19 @@ use super::{
 use crate::{
     diagnostics::short_binary_id,
     felrax_message::{ApplicationContent, Envelope, envelope::Body},
-    group::{GroupId, MemberStatus, display_group_id},
+    group::{
+        GroupId, MemberStatus, discovery, display_group_id, presence::PRESENCE_LIVE_WINDOW_SECS,
+    },
     network::monitor::NetworkIngressSource,
     profile::wire_device_id_from_public_key,
     time::now_ts,
 };
 use prost::Message as _;
 use std::sync::atomic::Ordering;
+
+#[derive(Debug, thiserror::Error)]
+#[error("sender is not a unique known group member")]
+struct UnknownGroupSender;
 
 impl GroupMessageProcessor {
     pub(super) fn process_independent_group_application(
@@ -58,10 +64,9 @@ impl GroupMessageProcessor {
                 .collect::<Vec<_>>();
             // Compact IDs identify a roster entry, not a verification key by
             // themselves. Ambiguous prefixes must never select an arbitrary signer.
-            anyhow::ensure!(
-                matching_members.len() == 1,
-                "sender is not a unique known group member"
-            );
+            if matching_members.len() != 1 {
+                return Err(anyhow::Error::new(UnknownGroupSender));
+            }
             let member = matching_members[0];
             let sender_device_id = member.device_id.clone();
             if member.status == MemberStatus::Revoked {
@@ -72,24 +77,29 @@ impl GroupMessageProcessor {
             let sender_public_key = member.signing_public_key;
             let seen_at = now_ts().seconds.max(0) as u64;
             let mut member_activity_changed = false;
-            if let Some(member) = profile
-                .groups
-                .entries
-                .values_mut()
-                .find(|g| g.id == group_id)
-                .and_then(|g| g.members.get_mut(&sender_device_id))
+            if source == NetworkIngressSource::Stream
+                && let Some(member) = profile
+                    .groups
+                    .entries
+                    .values_mut()
+                    .find(|g| g.id == group_id)
+                    .and_then(|g| g.members.get_mut(&sender_device_id))
             {
                 let previous_last_seen = member.last_seen;
+                let previous_live_until = member.live_until;
+                let was_pending = member.status == MemberStatus::Pending;
                 if member.status == MemberStatus::Pending {
                     if let Some(invite_id) = member.invite_id.take() {
                         self.discovery.complete_outbound_invite(&invite_id);
                     }
                     member.status = MemberStatus::Active;
                     member.revoked_at = None;
-                    member_activity_changed = true;
                 }
                 member.last_seen = Some(seen_at);
-                member_activity_changed |= previous_last_seen != member.last_seen;
+                member.live_until = Some(seen_at.saturating_add(PRESENCE_LIVE_WINDOW_SECS));
+                member_activity_changed = was_pending
+                    || previous_last_seen != member.last_seen
+                    || previous_live_until != member.live_until;
             }
             let self_sender = sender_device_id == profile.identity.device_id();
             anyhow::Ok((
@@ -111,6 +121,14 @@ impl GroupMessageProcessor {
         ) = match transaction {
             Ok(value) => value,
             Err(error) => {
+                if error.downcast_ref::<UnknownGroupSender>().is_some() {
+                    discovery::request_group_roster(
+                        &self.profile_store,
+                        &self.discovery,
+                        group_id,
+                        now_ts().seconds.max(0) as u64,
+                    );
+                }
                 if source.is_history() {
                     self.network
                         .note_server_history_decrypt_failure(&envelope.transport_uid);

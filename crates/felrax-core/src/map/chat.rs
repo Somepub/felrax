@@ -2,10 +2,12 @@
 
 use ahash::{AHashMap, HashSet};
 use parking_lot::RwLock;
+use std::{path::PathBuf, sync::Arc};
+
+#[cfg(not(target_arch = "wasm32"))]
 use std::{
     collections::{BTreeMap, BTreeSet},
-    path::PathBuf,
-    sync::{Arc, Condvar, Mutex as StdMutex},
+    sync::{Condvar, Mutex as StdMutex},
 };
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -37,6 +39,7 @@ pub struct ChatState {
 pub type ChatHandle = Arc<RwLock<ChatState>>;
 
 const MAX_MESSAGES_PER_CHAT: usize = 2_000;
+#[cfg(not(target_arch = "wasm32"))]
 const CHAT_HISTORY_SCHEMA_VERSION: u32 = 1;
 
 pub struct ChatHistoryStore {
@@ -45,11 +48,20 @@ pub struct ChatHistoryStore {
     #[cfg(not(target_arch = "wasm32"))]
     pending: Arc<(StdMutex<Option<PersistedChatHistory>>, Condvar)>,
     #[cfg(not(target_arch = "wasm32"))]
+    write_lock: Arc<StdMutex<()>>,
+    #[cfg(not(target_arch = "wasm32"))]
     shutdown: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(not(target_arch = "wasm32"))]
+    restore_ready: Arc<std::sync::atomic::AtomicBool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    read_overrides: parking_lot::Mutex<HashSet<String>>,
+    #[cfg(not(target_arch = "wasm32"))]
     worker: Option<std::thread::JoinHandle<()>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    restore: Option<crossbeam_channel::Receiver<Option<PersistedChatHistory>>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct PersistedChatHistory {
     #[serde(default = "default_chat_history_schema_version")]
@@ -59,6 +71,7 @@ struct PersistedChatHistory {
     seen_uids: BTreeSet<String>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn default_chat_history_schema_version() -> u32 {
     CHAT_HISTORY_SCHEMA_VERSION
 }
@@ -86,26 +99,49 @@ impl ChatHistoryStore {
                 }
             }
             let pending = Arc::new((StdMutex::new(None), Condvar::new()));
+            let write_lock = Arc::new(StdMutex::new(()));
             let shutdown = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let worker = path
-                .as_ref()
-                .map(|path| {
-                    let pending = Arc::clone(&pending);
-                    let shutdown = Arc::clone(&shutdown);
-                    let path = path.clone();
-                    std::thread::Builder::new()
-                        .name("felrax-chat-persistence".to_owned())
-                        .spawn(move || chat_writer_loop(path, pending, shutdown))
-                        .ok()
-                })
-                .flatten();
-            let store = Self {
+            let restore_ready = Arc::new(std::sync::atomic::AtomicBool::new(path.is_none()));
+            let worker = path.as_ref().and_then(|path| {
+                let pending = Arc::clone(&pending);
+                let write_lock = Arc::clone(&write_lock);
+                let shutdown = Arc::clone(&shutdown);
+                let restore_ready = Arc::clone(&restore_ready);
+                let path = path.clone();
+                std::thread::Builder::new()
+                    .name("felrax-chat-persistence".to_owned())
+                    .spawn(move || {
+                        chat_writer_loop(path, pending, write_lock, shutdown, restore_ready)
+                    })
+                    .ok()
+            });
+            let restore = path.as_ref().and_then(|path| {
+                let (restore_tx, restore_rx) = crossbeam_channel::bounded(1);
+                let path = path.clone();
+                match std::thread::Builder::new()
+                    .name("felrax-chat-restore".to_owned())
+                    .spawn(move || {
+                        let _ = restore_tx.send(load_chat_history_for_restore(&path));
+                    }) {
+                    Ok(_) => Some(restore_rx),
+                    Err(error) => {
+                        log::warn!("Unable to start chat history restore worker: {error}");
+                        restore_ready.store(true, std::sync::atomic::Ordering::Release);
+                        None
+                    }
+                }
+            });
+
+            Self {
                 path,
                 pending,
+                write_lock,
                 shutdown,
+                restore_ready,
+                read_overrides: parking_lot::Mutex::new(HashSet::default()),
                 worker,
-            };
-            return store;
+                restore,
+            }
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -115,84 +151,63 @@ impl ChatHistoryStore {
         }
     }
 
-    pub fn restore(&self, state: &mut ChatState) {
-        #[cfg(not(target_arch = "wasm32"))]
-        let Some(path) = &self.path else {
-            return;
-        };
-
-        #[cfg(not(target_arch = "wasm32"))]
-        let persisted = match load_chat_history(path) {
-            Ok(persisted) => persisted,
-            Err(primary_error) => {
-                let backup = path.with_extension("enc.bak");
-                match load_chat_history(&backup) {
-                    Ok(persisted) => {
-                        log::warn!(
-                            "Recovered chat history from backup {} after primary failure: {}",
-                            backup.display(),
-                            primary_error
-                        );
-                        persisted
-                    }
-                    Err(backup_error) => {
-                        if primary_error.contains("not found") && backup_error.contains("not found")
-                        {
-                            return;
-                        }
-                        log::warn!(
-                            "Unable to restore chat history (primary: {}; backup: {})",
-                            primary_error,
-                            backup_error
-                        );
-                        return;
-                    }
-                }
-            }
-        };
+    pub fn poll_restore(&self, state: &mut ChatState) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = state;
+            return false;
+        }
 
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if persisted.schema_version != CHAT_HISTORY_SCHEMA_VERSION {
-                log::warn!(
-                    "Ignoring unsupported chat history schema={} expected={}",
-                    persisted.schema_version,
-                    CHAT_HISTORY_SCHEMA_VERSION
-                );
-                return;
+            let Some(receiver) = self.restore.as_ref() else {
+                return false;
+            };
+            let persisted = match receiver.try_recv() {
+                Ok(persisted) => persisted,
+                Err(crossbeam_channel::TryRecvError::Empty) => return false,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    self.read_overrides.lock().clear();
+                    self.restore_ready
+                        .store(true, std::sync::atomic::Ordering::Release);
+                    return false;
+                }
+            };
+            let Some(persisted) = persisted else {
+                self.read_overrides.lock().clear();
+                self.restore_ready
+                    .store(true, std::sync::atomic::Ordering::Release);
+                return false;
+            };
+            let read_overrides = std::mem::take(&mut *self.read_overrides.lock());
+            merge_persisted_chat_history(state, persisted, &read_overrides);
+            if let Ok(mut pending) = self.pending.0.lock()
+                && pending.is_some()
+            {
+                *pending = Some(persisted_chat_history(state));
             }
-            state.chats = persisted.chats.into_iter().collect();
-            state.unread = persisted.unread.into_iter().collect();
-            state.seen_uids = persisted.seen_uids.into_iter().collect();
+            self.restore_ready
+                .store(true, std::sync::atomic::Ordering::Release);
             log::debug!(
                 "Restored chat history conversations={} messages={}",
                 state.chats.len(),
                 state.chats.values().map(Vec::len).sum::<usize>()
             );
+            true
         }
     }
 
     pub fn save(&self, state: &ChatState) {
+        #[cfg(target_arch = "wasm32")]
+        let _ = state;
+
         #[cfg(not(target_arch = "wasm32"))]
         if self.path.is_none() {
             return;
         }
 
         #[cfg(not(target_arch = "wasm32"))]
-        let persisted = PersistedChatHistory {
-            schema_version: CHAT_HISTORY_SCHEMA_VERSION,
-            chats: state
-                .chats
-                .iter()
-                .map(|(uid, messages)| (uid.clone(), messages.clone()))
-                .collect(),
-            unread: state
-                .unread
-                .iter()
-                .map(|(uid, count)| (uid.clone(), *count))
-                .collect(),
-            seen_uids: state.seen_uids.iter().cloned().collect(),
-        };
+        let persisted = persisted_chat_history(state);
 
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -204,6 +219,13 @@ impl ChatHistoryStore {
                 log::error!("Unable to queue chat history persistence");
             }
             if self.worker.is_none() {
+                let _writer = match self.write_lock.lock() {
+                    Ok(writer) => writer,
+                    Err(error) => {
+                        log::error!("Unable to lock chat history writer: {error}");
+                        return;
+                    }
+                };
                 let snapshot = self
                     .pending
                     .0
@@ -217,6 +239,77 @@ impl ChatHistoryStore {
                 }
             }
         }
+    }
+
+    pub fn save_immediately(&self, state: &ChatState) {
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let Some(path) = self.path.as_ref() else {
+                return;
+            };
+            if self.worker.is_some()
+                && !self
+                    .restore_ready
+                    .load(std::sync::atomic::Ordering::Acquire)
+            {
+                self.save(state);
+                return;
+            }
+            let persisted = persisted_chat_history(state);
+            let _writer = match self.write_lock.lock() {
+                Ok(writer) => writer,
+                Err(error) => {
+                    log::error!("Unable to lock chat history writer: {error}");
+                    return;
+                }
+            };
+            match self.pending.0.lock() {
+                Ok(mut pending) => {
+                    pending.take();
+                }
+                Err(error) => {
+                    log::error!("Unable to clear queued chat history snapshot: {error}");
+                    return;
+                }
+            }
+            if let Err(error) = write_chat_history(path, &persisted) {
+                log::error!("Unable to save chat history {}: {error}", path.display());
+            }
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        let _ = state;
+    }
+
+    pub(crate) fn mark_read_for_restore(&self, uid: &str) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self
+            .restore_ready
+            .load(std::sync::atomic::Ordering::Acquire)
+        {
+            self.read_overrides.lock().insert(uid.to_owned());
+        }
+
+        #[cfg(target_arch = "wasm32")]
+        let _ = uid;
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn persisted_chat_history(state: &ChatState) -> PersistedChatHistory {
+    PersistedChatHistory {
+        schema_version: CHAT_HISTORY_SCHEMA_VERSION,
+        chats: state
+            .chats
+            .iter()
+            .map(|(uid, messages)| (uid.clone(), messages.clone()))
+            .collect(),
+        unread: state
+            .unread
+            .iter()
+            .map(|(uid, count)| (uid.clone(), *count))
+            .collect(),
+        seen_uids: state.seen_uids.iter().cloned().collect(),
     }
 }
 
@@ -243,13 +336,88 @@ fn load_chat_history(path: &std::path::Path) -> Result<PersistedChatHistory, Str
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn load_chat_history_for_restore(path: &std::path::Path) -> Option<PersistedChatHistory> {
+    let started = std::time::Instant::now();
+    let persisted = match load_chat_history(path) {
+        Ok(persisted) => persisted,
+        Err(primary_error) => {
+            let backup = path.with_extension("enc.bak");
+            match load_chat_history(&backup) {
+                Ok(persisted) => {
+                    log::warn!(
+                        "Recovered chat history from backup {} after primary failure: {}",
+                        backup.display(),
+                        primary_error
+                    );
+                    persisted
+                }
+                Err(backup_error) => {
+                    if !primary_error.contains("not found") || !backup_error.contains("not found") {
+                        log::warn!(
+                            "Unable to restore chat history (primary: {}; backup: {})",
+                            primary_error,
+                            backup_error
+                        );
+                    }
+                    return None;
+                }
+            }
+        }
+    };
+    if persisted.schema_version != CHAT_HISTORY_SCHEMA_VERSION {
+        log::warn!(
+            "Ignoring chat history schema={} expected={}",
+            persisted.schema_version,
+            CHAT_HISTORY_SCHEMA_VERSION
+        );
+        return None;
+    }
+    log::debug!("Chat history loaded in {}ms", started.elapsed().as_millis());
+    Some(persisted)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn merge_persisted_chat_history(
+    state: &mut ChatState,
+    persisted: PersistedChatHistory,
+    read_overrides: &HashSet<String>,
+) {
+    for (uid, messages) in persisted.chats {
+        let chat = state.chats.entry(uid).or_default();
+        for message in messages {
+            if state.seen_uids.insert(message.uid.clone()) {
+                chat.push(message);
+            }
+        }
+        chat.sort_by_key(|message| message.ts);
+        if chat.len() > MAX_MESSAGES_PER_CHAT {
+            let excess = chat.len() - MAX_MESSAGES_PER_CHAT;
+            chat.drain(..excess);
+        }
+    }
+    for (uid, unread) in persisted.unread {
+        if read_overrides.contains(&uid) {
+            continue;
+        }
+        state
+            .unread
+            .entry(uid)
+            .and_modify(|current| *current = (*current).max(unread))
+            .or_insert(unread);
+    }
+    state.seen_uids.extend(persisted.seen_uids);
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn chat_writer_loop(
     path: PathBuf,
     pending: Arc<(StdMutex<Option<PersistedChatHistory>>, Condvar)>,
+    write_lock: Arc<StdMutex<()>>,
     shutdown: Arc<std::sync::atomic::AtomicBool>,
+    restore_ready: Arc<std::sync::atomic::AtomicBool>,
 ) {
     loop {
-        let snapshot = {
+        let has_pending = {
             let (lock, wake) = &*pending;
             let mut guard = match lock.lock() {
                 Ok(guard) => guard,
@@ -264,21 +432,33 @@ fn chat_writer_loop(
             if guard.is_none() && shutdown.load(std::sync::atomic::Ordering::Acquire) {
                 break;
             }
-            guard.take()
+            guard.is_some()
         };
+        if !has_pending {
+            continue;
+        }
 
         std::thread::sleep(std::time::Duration::from_millis(250));
-        let snapshot = {
-            let (lock, _) = &*pending;
-            match lock.lock() {
-                Ok(mut guard) => guard.take().or(snapshot),
-                Err(_) => return,
-            }
+        while !restore_ready.load(std::sync::atomic::Ordering::Acquire)
+            && !shutdown.load(std::sync::atomic::Ordering::Acquire)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if shutdown.load(std::sync::atomic::Ordering::Acquire) {
+            break;
+        }
+        let _writer = match write_lock.lock() {
+            Ok(writer) => writer,
+            Err(_) => return,
         };
-        if let Some(snapshot) = snapshot {
-            if let Err(error) = write_chat_history(&path, &snapshot) {
-                log::error!("Unable to save chat history {}: {error}", path.display());
-            }
+        let snapshot = match pending.0.lock() {
+            Ok(mut guard) => guard.take(),
+            Err(_) => return,
+        };
+        if let Some(snapshot) = snapshot
+            && let Err(error) = write_chat_history(&path, &snapshot)
+        {
+            log::error!("Unable to save chat history {}: {error}", path.display());
         }
     }
 }
@@ -354,10 +534,10 @@ impl ChatState {
             for (uid, _) in removed {
                 self.seen_uids.remove(&uid);
             }
-            if removed_unread > 0 {
-                if let Some(unread) = self.unread.get_mut(&uid) {
-                    *unread = unread.saturating_sub(removed_unread);
-                }
+            if removed_unread > 0
+                && let Some(unread) = self.unread.get_mut(&uid)
+            {
+                *unread = unread.saturating_sub(removed_unread);
             }
         }
         true

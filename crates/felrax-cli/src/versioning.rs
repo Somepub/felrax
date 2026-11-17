@@ -300,7 +300,7 @@ fn update_internal_dependency_versions(content: &str, version: &str) -> Result<S
     Ok(updated)
 }
 
-fn internal_dependency_versions<'a>(content: &'a str) -> Vec<&'a str> {
+fn internal_dependency_versions(content: &str) -> Vec<&str> {
     content
         .lines()
         .filter_map(|line| {

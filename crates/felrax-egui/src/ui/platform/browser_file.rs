@@ -9,10 +9,71 @@ pub struct BrowserFile {
     pub bytes: Vec<u8>,
 }
 
+pub struct BrowserFileHandle {
+    pub name: String,
+    pub file: File,
+    pub size_bytes: u64,
+}
+
 pub fn pick_file(
     accept: &str,
     max_bytes: u64,
 ) -> Result<impl Future<Output = Result<Option<BrowserFile>, String>> + 'static, String> {
+    let selected = pick_file_handle(accept, max_bytes)?;
+    Ok(async move {
+        let Some(file) = selected.await? else {
+            return Ok(None);
+        };
+        let buffer = JsFuture::from(file.file.array_buffer())
+            .await
+            .map_err(js_error)?;
+        let bytes = Uint8Array::new(&buffer).to_vec();
+        if bytes.len() as u64 > max_bytes {
+            return Err("Selected file exceeds the size limit.".to_owned());
+        }
+        Ok(Some(BrowserFile {
+            name: file.name,
+            bytes,
+        }))
+    })
+}
+
+pub fn pick_file_handle(
+    accept: &str,
+    max_bytes: u64,
+) -> Result<impl Future<Output = Result<Option<BrowserFileHandle>, String>> + 'static, String> {
+    let selected = pick_file_element(accept, max_bytes)?;
+    Ok(async move {
+        let Some(file) = selected.await? else {
+            return Ok(None);
+        };
+        let size_bytes = file.size() as u64;
+        let name = file.name();
+        Ok(Some(BrowserFileHandle {
+            name,
+            file,
+            size_bytes,
+        }))
+    })
+}
+
+pub async fn read_file_range(file: &File, offset: u64, length: u32) -> Result<Vec<u8>, String> {
+    let end = offset
+        .checked_add(u64::from(length))
+        .ok_or_else(|| "File range is out of bounds.".to_owned())?;
+    let blob = file
+        .slice_with_f64_and_f64(offset as f64, end as f64)
+        .map_err(js_error)?;
+    let buffer = JsFuture::from(blob.array_buffer())
+        .await
+        .map_err(js_error)?;
+    Ok(Uint8Array::new(&buffer).to_vec())
+}
+
+fn pick_file_element(
+    accept: &str,
+    max_bytes: u64,
+) -> Result<impl Future<Output = Result<Option<File>, String>> + 'static, String> {
     let window = web_sys::window().ok_or_else(|| "Browser window is unavailable.".to_owned())?;
     let document = window
         .document()
@@ -52,12 +113,14 @@ pub fn pick_file(
             }
             return;
         };
-        if file.size() as u64 > max_bytes {
+        if file.size() > max_bytes as f64 {
+            let limit = if max_bytes >= 1024 * 1024 * 1024 {
+                format!("{} GiB", max_bytes / (1024 * 1024 * 1024))
+            } else {
+                format!("{} MiB", max_bytes.div_ceil(1024 * 1024))
+            };
             if let Some(reject) = change_reject.borrow().as_ref() {
-                let error = JsValue::from_str(&format!(
-                    "Selected file exceeds the {} MiB limit.",
-                    max_bytes.div_ceil(1024 * 1024)
-                ));
+                let error = JsValue::from_str(&format!("Selected file exceeds the {limit} limit."));
                 let _ = reject.call1(&JsValue::UNDEFINED, &error);
             }
             return;
@@ -91,18 +154,10 @@ pub fn pick_file(
         if selected.is_undefined() || selected.is_null() {
             return Ok(None);
         }
-        let file = selected
+        selected
             .dyn_into::<File>()
-            .map_err(|_| "The browser did not return a file.".to_owned())?;
-        let name = file.name();
-        let buffer = JsFuture::from(file.array_buffer())
-            .await
-            .map_err(js_error)?;
-        let bytes = Uint8Array::new(&buffer).to_vec();
-        if bytes.len() as u64 > max_bytes {
-            return Err("Selected file exceeds the size limit.".to_owned());
-        }
-        Ok(Some(BrowserFile { name, bytes }))
+            .map(Some)
+            .map_err(|_| "The browser did not return a file.".to_owned())
     })
 }
 

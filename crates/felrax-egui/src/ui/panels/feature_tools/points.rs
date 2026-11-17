@@ -17,10 +17,7 @@ use eframe::egui::{
     pos2, vec2,
 };
 use egui_phosphor_icons::Icon;
-use felrax_core::map::{
-    FEATURE_ICON_SIZE_POINTS, MarkerLabelSize, MarkerMode, VehicleModelCategory,
-    VehicleModelIdentity,
-};
+use felrax_core::map::{MarkerLabelSize, MarkerMode, VehicleModelCategory, VehicleModelIdentity};
 #[cfg(feature = "milgraphics")]
 use felrax_core::milgraphics::GraphicSidc;
 use std::sync::OnceLock;
@@ -659,7 +656,7 @@ fn vehicle_action(panel: &FeatureToolsPanel) -> AddMapAction {
         label: model.map_label().to_owned(),
         label_rgba: Some(marker.phosphor_label_color.to_array()),
         label_size: marker.phosphor_label_size.wire_value(),
-        size_points: FEATURE_ICON_SIZE_POINTS,
+        size_points: MapSymbolSize::FeatureVehicleModel.points() as u32,
         rgba: marker.style.color.to_array(),
     }
 }
@@ -680,7 +677,7 @@ fn phosphor_icon_action(panel: &FeatureToolsPanel) -> AddMapAction {
         },
         label_rgba: Some(marker.phosphor_label_color.to_array()),
         label_size: marker.phosphor_label_size.wire_value(),
-        size_points: FEATURE_ICON_SIZE_POINTS,
+        size_points: MapSymbolSize::FeaturePhosphorIcon.points() as u32,
         rgba: marker.style.color.to_array(),
     }
 }

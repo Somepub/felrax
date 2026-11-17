@@ -97,6 +97,8 @@ pub struct GroupMember {
     pub revoked_at: Option<u64>,
     #[serde(default, alias = "last_seen", skip_serializing_if = "Option::is_none")]
     pub last_seen: Option<u64>,
+    #[serde(skip)]
+    pub live_until: Option<u64>,
 }
 
 impl GroupMember {
@@ -112,6 +114,7 @@ impl GroupMember {
             invite_id: None,
             revoked_at: None,
             last_seen: None,
+            live_until: None,
         }
     }
 }

@@ -345,7 +345,10 @@ mod android_gps {
     use super::*;
     use crate::platform::{
         self,
-        gps::{GpsLocation, GpsOrigin, LocationFixState, LocationProviderKind, LocationStatus},
+        gps::{
+            GpsLocation, GpsOrigin, LocationFixState, LocationProviderKind, LocationStatus,
+            apply_profile_settings,
+        },
     };
     use jni::{
         EnvUnowned,
@@ -529,7 +532,7 @@ mod android_gps {
         status.satellites_visible = satellite_count.clamp(0, u16::MAX as i32) as u16;
         if let Some(context) = platform::try_get_platform_context() {
             if let Some(manager) = context.gps.as_ref() {
-                if !availability_only && state != 3 {
+                if !availability_only {
                     manager.dispatch_status(status);
                 }
                 if provider == 1 {
@@ -553,6 +556,27 @@ mod android_gps {
                 }
             }
         }
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_ee_felrax_runtime_LocationProvider_nativeOnPermissionDenied(
+        _env: EnvUnowned<'_>,
+        _class: JClass<'_>,
+    ) -> bool {
+        let Some(context) = platform::try_get_platform_context() else {
+            log::warn!("Location permission denied before the Felrax platform context was ready");
+            return false;
+        };
+        let settings = context.profile_store.edit(|profile| {
+            profile.settings.location_enabled = false;
+            profile.settings.clone()
+        });
+        if let Some(manager) = context.gps.as_ref()
+            && let Err(error) = apply_profile_settings(manager, &settings)
+        {
+            log::warn!("Unable to disable location after permission denial: {error}");
+        }
+        true
     }
 
     fn provider_kind(provider: i32) -> LocationProviderKind {

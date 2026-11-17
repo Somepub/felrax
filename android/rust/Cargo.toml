@@ -1,18 +1,24 @@
 [package]
 name = "felrax-android"
+authors.workspace = true
 edition = "2021"
 
 [lib]
 crate-type = ["cdylib"]
 
 [features]
+default = ["native", "codec-av1", "codec-vp8"]
+native = ["felrax-core/native", "felrax-egui/native"]
+codec-av1 = ["felrax-core/codec-av1", "felrax-egui/codec-av1"]
+codec-vp8 = ["felrax-core/codec-vp8", "felrax-egui/codec-vp8"]
+codec-h264 = ["felrax-core/codec-h264", "felrax-egui/codec-h264"]
 transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
 milgraphics = ["felrax-core/milgraphics", "felrax-egui/milgraphics"]
 stress-visual = ["felrax-core/stress-visual"]
 
 [dependencies]
-felrax-core = { workspace = true }
-felrax-egui = { workspace = true }
+felrax-core = { workspace = true, default-features = false }
+felrax-egui = { workspace = true, default-features = false }
 
 galileo = { workspace = true, features = ["wgpu", "winit", "fontconfig-dlopen", "rustybuzz"] }
 galileo-egui = { workspace = true }

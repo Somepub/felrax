@@ -27,14 +27,14 @@ exclude = [
 ]
 
 [workspace.package]
-authors = ["Mallor Kingsepp <info@felrax.app, somepub@gmail.com>"]
+authors = ["Mallor Kingsepp <info@felrax.app>", "Mallor Kingsepp <somepub@gmail.com>"]
 edition = "2024"
 version = "0.1.0-rc1"
 repository = "https://github.com/Somepub/felrax"
 
 [workspace.dependencies]
-felrax-core = { path = "crates/felrax-core", version = "0.1.0-rc1" }
-felrax-egui = { path = "crates/felrax-egui", version = "0.1.0-rc1" }
+felrax-core = { path = "crates/felrax-core", version = "0.1.0-rc1", default-features = false }
+felrax-egui = { path = "crates/felrax-egui", version = "0.1.0-rc1", default-features = false }
 felrax-network-engine = { path = "crates/felrax-network-engine", version = "0.1.0-rc1" }
 felrax-network-plugin = { path = "crates/felrax-network-plugin", version = "0.1.0-rc1" }
 felrax-tauri-plugin = { path = "crates/felrax-tauri-plugin", version = "0.1.0-rc1" }
@@ -49,7 +49,6 @@ ecolor     = { version = "=0.37.0", default-features = false }
 emath      = { version = "=0.37.0", default-features = false }
 epaint     = { version = "=0.37.0", default-features = false }
 egui-wgpu  = { version = "=0.37.0", default-features = false }
-egui-winit = { version = "=0.37.0", default-features = false, features = ["links", "clipboard"] }
 wgpu       = { version = "=30.0.1", default-features = false, features = ["wgsl", "webgl", "vulkan", "gles"] }
 winit      = { version = "=0.30.13", default-features = false }
 

@@ -106,13 +106,11 @@ impl GroupMessageProcessor {
         }
         match job {
             GroupWorkerJob::Inbound { envelope, source } => {
-                match self.process_inbound(envelope, source, metrics, true) {
-                    InboundOutcome::Complete(Some(result)) => {
-                        if results.send(result).is_ok() {
-                            wake(runtime_waker);
-                        }
-                    }
-                    _ => {}
+                if let InboundOutcome::Complete(Some(result)) =
+                    self.process_inbound(envelope, source, metrics, true)
+                    && results.send(result).is_ok()
+                {
+                    wake(runtime_waker);
                 }
             }
             GroupWorkerJob::Outbound(messages) => {
@@ -136,10 +134,10 @@ impl GroupMessageProcessor {
             return false;
         }
         self.seen_envelope_order.push_back(transport_uid.to_vec());
-        if self.seen_envelope_order.len() > INBOUND_DEDUP_CAPACITY {
-            if let Some(oldest) = self.seen_envelope_order.pop_front() {
-                self.seen_envelope_uids.remove(&oldest);
-            }
+        if self.seen_envelope_order.len() > INBOUND_DEDUP_CAPACITY
+            && let Some(oldest) = self.seen_envelope_order.pop_front()
+        {
+            self.seen_envelope_uids.remove(&oldest);
         }
         true
     }

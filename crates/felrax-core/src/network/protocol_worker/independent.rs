@@ -53,7 +53,7 @@ impl IndependentGroupCodec for SharedKeyCodec {
         let key = shared_key.ok_or_else(|| anyhow::anyhow!("static group key unavailable"))?;
         let state_key = policy
             .persist_state
-            .then(|| policy.coalesce_key.as_ref())
+            .then_some(policy.coalesce_key.as_ref())
             .flatten()
             .map(|(_, label)| key.state_key(group_id, label))
             .transpose()?;
@@ -112,7 +112,7 @@ impl IndependentGroupCodec for TransportOnlyCodec {
     ) -> anyhow::Result<Envelope> {
         let state_key = policy
             .persist_state
-            .then(|| policy.coalesce_key.as_ref())
+            .then_some(policy.coalesce_key.as_ref())
             .flatten()
             .map(|(_, label)| {
                 let mut hash = Sha256::new();

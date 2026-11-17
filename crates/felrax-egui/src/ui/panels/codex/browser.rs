@@ -143,7 +143,7 @@ impl CodexPanel {
             ui,
             theme,
             "OFFLINE MAPS",
-            "Open Map Tiles → Offline and add an MBTiles, PMTiles, or XYZ tile ZIP archive. Browser imports support raster tiles and files up to 128 MiB. Archives are stored in this browser’s IndexedDB; clearing site data removes them.",
+            "Open Map Tiles → Offline and add an archive. Browser MBTiles imports support raster tiles up to 128 MiB. PMTiles imports support raster and MVT vector tiles up to 4 GiB, stored as encrypted chunks in this browser’s IndexedDB. Actual storage limits depend on available browser quota; clearing site data removes the archives. XYZ tile ZIP import is temporarily unavailable.",
         );
         codex_link(
             ui,

@@ -13,18 +13,10 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Groups {
     #[serde(default)]
     pub entries: HashMap<String, Group>,
-}
-
-impl Default for Groups {
-    fn default() -> Self {
-        Self {
-            entries: HashMap::new(),
-        }
-    }
 }
 
 impl Groups {
@@ -106,10 +98,10 @@ impl Groups {
 
     pub fn remove(&mut self, name: &str) {
         self.entries.remove(name);
-        if self.entries.len() == 1 {
-            if let Some(group) = self.entries.values_mut().next() {
-                group.auto_send = true;
-            }
+        if self.entries.len() == 1
+            && let Some(group) = self.entries.values_mut().next()
+        {
+            group.auto_send = true;
         }
     }
 

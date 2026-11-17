@@ -7,7 +7,6 @@
 html, body, #felrax-map { width: 100%; height: 100%; margin: 0; }
 body { overflow: hidden; overscroll-behavior: none; }
 #felrax-map { position: fixed; inset: 0; touch-action: none; }
-
 .startup-error {
   position: fixed;
   inset: 0;

@@ -19,8 +19,8 @@ import android.os.PowerManager
 import android.util.Log
 import org.json.JSONObject
 import androidx.core.app.NotificationCompat
-import ee.felrax.android.ipc.IFelraxRuntime
-import ee.felrax.android.ipc.IFelraxRuntimeEventCallback
+import app.felrax.ipc.IFelraxRuntime
+import app.felrax.ipc.IFelraxRuntimeEventCallback
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
@@ -181,6 +181,7 @@ class FelraxRuntimeService : Service() {
             killProcessOnExit = intent.getBooleanExtra(EXTRA_KILL_PROCESS, false)
         }
         if (intent?.action == ACTION_EXIT) {
+            Log.i(TAG, "Felrax exit notification action received")
             runCatching { startForegroundCompat(buildNotification()) }
             requestExit()
             return START_NOT_STICKY
@@ -432,6 +433,10 @@ class FelraxRuntimeService : Service() {
 
     private fun requestExit() {
         if (!exitRequested.compareAndSet(false, true)) return
+        val terminateProcess = killProcessOnExit
+        if (terminateProcess) {
+            finishAppTasks()
+        }
         Log.i(TAG, "Runtime shutdown queued pid=${android.os.Process.myPid()}")
         runtimeExecutor.execute {
             Log.i(TAG, "Runtime shutdown starting pid=${android.os.Process.myPid()}")
@@ -439,7 +444,6 @@ class FelraxRuntimeService : Service() {
             runCatching { PluginDiscovery.shutdown(applicationContext) }
                 .onFailure { Log.w(TAG, "Unable to stop plugin discovery", it) }
             Log.i(TAG, "Runtime shutdown complete pid=${android.os.Process.myPid()}")
-            val terminateProcess = killProcessOnExit
             lifecycleHandler.post {
                 stopSelf()
                 if (terminateProcess) {
@@ -450,6 +454,21 @@ class FelraxRuntimeService : Service() {
                 }
             }
         }
+    }
+
+    private fun finishAppTasks() {
+        val tasks = runCatching {
+            (getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager)?.appTasks.orEmpty()
+        }.getOrElse { error ->
+            Log.e(TAG, "Unable to get Felrax app tasks for exit", error)
+            return
+        }
+
+        tasks.forEach { task ->
+            runCatching { task.finishAndRemoveTask() }
+                .onFailure { error -> Log.e(TAG, "Unable to close Felrax app task", error) }
+        }
+        Log.i(TAG, "Closed Felrax app tasks count=${tasks.size}")
     }
 
     private fun startForegroundCompat(notification: Notification) {
@@ -479,7 +498,9 @@ class FelraxRuntimeService : Service() {
         val exitIntent = PendingIntent.getService(
             this,
             1,
-            Intent(this, FelraxRuntimeService::class.java).setAction(ACTION_EXIT),
+            Intent(this, FelraxRuntimeService::class.java)
+                .setAction(ACTION_EXIT)
+                .putExtra(EXTRA_KILL_PROCESS, true),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)

@@ -591,7 +591,7 @@ impl From<&NetworkEvent> for NetworkEventWire {
             observed_at_ms: event.observed_at_ms,
             message_id: event.message_id.clone(),
             direction: event.direction,
-            source: event.source.clone(),
+            source: event.source,
             status: event.status.clone(),
             message_type: event.message_type.clone(),
             group_id: event.group_id.map(display_group_id),

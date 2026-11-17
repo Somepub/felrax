@@ -1,5 +1,6 @@
 //! Arrow point handling for renderer symbols.
 
+use crate::map::MapSymbolSize;
 use galileo::Color;
 use galileo::layer::feature_layer::symbol::Symbol;
 use galileo::render::render_bundle::RenderBundle;
@@ -62,8 +63,17 @@ impl<F> Symbol<F> for ArrowPointSymbol {
         let shape = self.shapes[idx];
         let size_px = f32::from_bits(self.size_px.load(Ordering::Relaxed));
 
-        let halo_outline = Some(((size_px * 0.5).clamp(0.6, 2.0), rgba8(Color::WHITE)));
-        let main_outline = Some((0.25, rgba8(Color::BLACK)));
+        let halo_outline = Some((
+            (size_px * MapSymbolSize::SelfMarkerHaloScale.points()).clamp(
+                MapSymbolSize::SelfMarkerHaloMin.points(),
+                MapSymbolSize::SelfMarkerHaloMax.points(),
+            ),
+            rgba8(Color::WHITE),
+        ));
+        let main_outline = Some((
+            MapSymbolSize::SelfMarkerOutline.points(),
+            rgba8(Color::BLACK),
+        ));
 
         let fill = rgba8(Color::rgba(0, 170, 255, 235));
 

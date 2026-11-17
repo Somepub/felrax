@@ -270,7 +270,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitNotification(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendCameraSignal(
+pub extern "system" fn Java_app_felrax_CameraCapture_sendCameraSignal(
     mut env: EnvUnowned<'_>,
     _class: JClass,
     signal_type: i32,
@@ -304,6 +304,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendCameraSignal(
                 _ => CameraSignalType::Leave,
             };
 
+            let srtp_offer = pay.starts_with("SRTP1:");
             let (identity, destinations) = {
                 let profile = ctx.profile.read();
                 let identity = profile.identity.clone();
@@ -313,7 +314,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendCameraSignal(
                         profile
                             .groups
                             .send_group(group_id)
-                            .map(|group| (group.id, group.key_epoch))
+                            .filter(|group| {
+                                !srtp_offer || group.protocol == GroupProtocol::StaticGroupKey
+                            })
+                            .map(|group| (group.id, group.key_epoch, group.protocol))
                     })
                     .collect::<Vec<_>>();
                 (identity, destinations)
@@ -324,19 +328,13 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendCameraSignal(
                 r#type: sig_type as i32,
                 payload: pay,
                 ts_ms: d.as_millis() as i64,
+                video_codec: crate::camera::VideoCodec::from_wire(
+                    crate::camera::android::video_codec(),
+                ) as i32,
             };
 
             let mut messages = Vec::with_capacity(destinations.len());
-            for (group, epoch) in destinations {
-                let protocol = ctx
-                    .profile
-                    .read()
-                    .groups
-                    .entries
-                    .values()
-                    .find(|candidate| candidate.id == group)
-                    .map(|candidate| candidate.protocol)
-                    .unwrap_or(GroupProtocol::StaticGroupKey);
+            for (group, epoch, protocol) in destinations {
                 let content =
                     EnvelopeBuilder::camera_signal_command(&identity, group, 0, signal.clone());
                 messages.push(OutboundGroupMessage {
@@ -350,7 +348,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendCameraSignal(
                         .unwrap_or_else(|| group.to_string()),
                     protocol,
                     epoch,
-                    summary: "action=send kind=iroh-offer".to_owned(),
+                    summary: "action=send kind=camera-offer".to_owned(),
                     content,
                     sequence: 0,
                     policy: PublishPolicy {

@@ -172,8 +172,8 @@ tasks.register("publishAndroidSdk") {
 
 tasks.register("publishAllAndroidSdks") {
     group = "felrax sdk"
-    description = "Publish plugin, full native and optional WebView Android SDKs"
-    dependsOn("publishAndroidFullSdk", "publishAndroidWebViewSdk")
+    description = "Publish all supported Android SDK artifacts"
+    dependsOn("publishAndroidFullSdk")
 }
 
 tasks.register("installAndroidNativeDemo") {
