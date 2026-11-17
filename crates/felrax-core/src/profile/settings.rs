@@ -1,7 +1,9 @@
 //! Persisted application preferences, location policy, server configuration, and UI choices.
 
 use crate::{
-    map::{VehicleModelCategory, VehicleModelIdentity}, milsymbol::MilSymbolBuilderState, notifications::NotificationKind,
+    map::{VehicleModelCategory, VehicleModelIdentity},
+    milsymbol::MilSymbolBuilderState,
+    notifications::NotificationKind,
 };
 use serde::{Deserialize, Serialize};
 
@@ -266,7 +268,7 @@ pub enum LocalTileFormat {
 }
 
 impl LocalTileFormat {
-    pub const ALL: [Self; 3] = [Self::Mbtiles, Self::Pmtiles, Self::Directory];
+    pub const ALL: [Self; 2] = [Self::Mbtiles, Self::Pmtiles];
 
     pub const fn label(self) -> &'static str {
         match self {
@@ -304,8 +306,9 @@ impl ScreenOrientation {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum LocationMode {
+    #[default]
     Auto,
     Native,
     Gnss,
@@ -328,19 +331,6 @@ pub enum NativeLocationPlatform {
 impl Default for NativeLocationPlatform {
     fn default() -> Self {
         native_location_platform()
-    }
-}
-
-impl Default for LocationMode {
-    fn default() -> Self {
-        #[cfg(target_arch = "wasm32")]
-        {
-            Self::WebNetwork
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            Self::Auto
-        }
     }
 }
 
@@ -490,7 +480,7 @@ fn default_pli_phosphor_icon() -> String {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NotificationSettings {
-    #[serde(default = "default_true")]
+    #[serde(default = "default_notifications_enabled")]
     pub enabled: bool,
     #[serde(default = "default_true")]
     pub map_objects: bool,
@@ -507,13 +497,24 @@ pub struct NotificationSettings {
 impl Default for NotificationSettings {
     fn default() -> Self {
         Self {
-            enabled: true,
+            enabled: default_notifications_enabled(),
             map_objects: true,
             chat: true,
             group_invites: true,
             group_changes: true,
             video_streams: true,
         }
+    }
+}
+
+fn default_notifications_enabled() -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        false
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        true
     }
 }
 
@@ -776,7 +777,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             guide_tour_seen: false,
-            location_enabled: true,
+            location_enabled: default_location_enabled(),
             location_mode: LocationMode::default(),
             manual_location_device_override: true,
             manual_location_resume_mode: LocationMode::default(),
@@ -822,7 +823,7 @@ fn default_manual_interval() -> u32 {
 }
 
 fn default_location_enabled() -> bool {
-    true
+    cfg!(not(target_arch = "wasm32"))
 }
 
 fn default_native_location_available() -> bool {

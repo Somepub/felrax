@@ -6,13 +6,18 @@ use crate::{
     milgraphics::{Cp, MilGraphic, MilGraphicOptions},
 };
 use crate::{
-    envelope::{EnvelopeBuilder, EnvelopeError}, felrax_message::{
+    envelope::{EnvelopeBuilder, EnvelopeError},
+    felrax_message::{
         Feature as FeatureProto, ImageFeature, Rgba, Style, drawing, feature as proto_feature,
-    }, map::{
-        FEATURE_ICON_SIZE_POINTS, MapError, MapSymbolSize, image_world_corners, lat_lon_to_web_mercator, renderer::{
-            LayerType, ShapeFeature, ShapeStyle, VehicleModelIdentity, rasterize_milsymbol, rasterize_phosphor_icon, rasterize_vehicle_model_with_outline,
+    },
+    map::{
+        MapError, MapSymbolSize, image_world_corners, lat_lon_to_web_mercator,
+        renderer::{
+            LayerType, ShapeFeature, ShapeStyle, VehicleModelIdentity, rasterize_milsymbol,
+            rasterize_phosphor_icon, rasterize_vehicle_model_with_outline,
         },
-    }, milsymbol::{MilSymbol, MilSymbolOptions, TextFields},
+    },
+    milsymbol::{MilSymbol, MilSymbolOptions, TextFields},
 };
 use galileo::{Color, Map as GalileoMap, decoded_image::DecodedImage};
 use galileo_types::{
@@ -99,7 +104,6 @@ impl ShapeFeatureBuilder {
 
         let rgba_msg = style_msg
             .rgba
-            .clone()
             .unwrap_or_else(EnvelopeBuilder::default_outline_rgba);
 
         match geom {
@@ -132,8 +136,7 @@ impl ShapeFeatureBuilder {
                     rgba_msg.b as u8,
                     rgba_msg.a as u8,
                 );
-                let icon_size_points =
-                    MapSymbolSize::phosphor_icon_points(FEATURE_ICON_SIZE_POINTS);
+                let icon_size_points = MapSymbolSize::phosphor_icon_points(icon.size_points);
                 let size_px =
                     MapSymbolSize::render_pixels_at_points(icon_size_points, map).ceil() as u32;
                 let image = VehicleModelIdentity::from_icon_identifier(&icon.name)
@@ -142,7 +145,7 @@ impl ShapeFeatureBuilder {
                             &model,
                             color,
                             size_px,
-                            1.5,
+                            MapSymbolSize::FeatureVehicleModelOutline.points(),
                             [255, 255, 255, 230],
                             false,
                         )
@@ -151,7 +154,10 @@ impl ShapeFeatureBuilder {
                     .or_else(|| rasterize_phosphor_icon(&icon.name, color, size_px));
                 Ok(ShapeFeature {
                     geom: Geom::Point(point),
-                    style: ShapeStyle::PhosphorIcon { image },
+                    style: ShapeStyle::PhosphorIcon {
+                        image,
+                        size_points: icon_size_points as u32,
+                    },
                 })
             }
 
@@ -175,7 +181,7 @@ impl ShapeFeatureBuilder {
                     rgba_msg.b as u8,
                     rgba_msg.a as u8,
                 );
-                let size_px = MapSymbolSize::FeaturePhosphorIcon
+                let size_px = MapSymbolSize::FeatureImageIcon
                     .render_pixels(map)
                     .ceil()
                     .max(1.0) as u32;
@@ -205,7 +211,7 @@ impl ShapeFeatureBuilder {
                     let style = icon.map_or_else(
                         || ShapeStyle::Point {
                             color,
-                            diameter_points: MapSymbolSize::FeaturePhosphorIcon.points() as f64,
+                            diameter_points: MapSymbolSize::FeatureImageIcon.points() as f64,
                         },
                         |image| ShapeStyle::ScreenImage {
                             image,
@@ -228,7 +234,7 @@ impl ShapeFeatureBuilder {
                     geom: Geom::Point(point),
                     style: ShapeStyle::Point {
                         color: Color::rgba(0, 0, 0, 0),
-                        diameter_points: MapSymbolSize::FeatureMilSymbol.points() as f64,
+                        diameter_points: MapSymbolSize::FeatureTextAnchor.points() as f64,
                     },
                 })
             }
@@ -460,9 +466,9 @@ impl ShapeFeatureBuilder {
                         stroke_width_points: if has_explicit_style && style_msg.stroke > 0.0 {
                             style_msg.stroke as f64
                         } else {
-                            4.0
+                            MapSymbolSize::FeatureMilGraphicStroke.points() as f64
                         },
-                        label_size_px: 16.0,
+                        label_size_px: MapSymbolSize::FeatureMilGraphicLabel.points(),
                         corners: [map_bl, map_tl, map_tr, map_br],
                     },
                 })
@@ -482,7 +488,10 @@ fn looks_like_avif(image_data: &[u8]) -> bool {
             .any(|brand| brand == b"avif" || brand == b"avis")
 }
 
-fn decode_image_feature(image: &ImageFeature) -> Result<Arc<DecodedImage>, FeatureError> {
+pub fn decode_image_feature(image: &ImageFeature) -> Result<Arc<DecodedImage>, FeatureError> {
+    if !valid_image_feature(image) {
+        return Err(FeatureError::InvalidImage);
+    }
     let key = image_feature_cache_key(image);
     if let Some(decoded) = cached_decoded_image(key) {
         return Ok(decoded);
@@ -627,7 +636,7 @@ fn polygon_style(style_msg: &Style, rgba_msg: &Rgba) -> ShapeStyle {
         rgba_msg.a as u8,
     );
 
-    let fill_msg = style_msg.fill_rgba.clone().unwrap_or_default();
+    let fill_msg = style_msg.fill_rgba.unwrap_or_default();
 
     let fill = if style_msg.fill {
         Color::rgba(

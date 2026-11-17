@@ -1,11 +1,12 @@
 //! Decode handling for Felrax core camera.
 
-use crate::camera::RgbaFrame;
+use crate::camera::{RgbaFrame, VideoCodec};
 use crossbeam_channel::{Receiver, Sender};
-use std::borrow::Cow;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use web_time::{Duration, Instant};
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use web_time::Duration;
+use web_time::Instant;
 
 const MAX_DECODE_WIDTH: usize = 1920;
 const MAX_DECODE_HEIGHT: usize = 1080;
@@ -40,72 +41,119 @@ fn send_latest_frame(
 pub struct FfmpegInfo {
     pub path: std::path::PathBuf,
     pub hwaccel: &'static str,
+    pub decoder: &'static str,
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-pub fn check_ffmpeg_hw() -> Option<FfmpegInfo> {
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+pub fn check_ffmpeg(codec: VideoCodec) -> Option<FfmpegInfo> {
     use std::process::Command;
-    use std::sync::OnceLock;
-    static FFMPEG_CHECKED: OnceLock<Option<FfmpegInfo>> = OnceLock::new();
-    FFMPEG_CHECKED
-        .get_or_init(|| {
-            let path = std::env::current_exe()
-                .ok()
-                .and_then(|p| {
-                    p.parent().map(|d| {
-                        d.join(if cfg!(target_os = "windows") {
-                            "ffmpeg.exe"
-                        } else {
-                            "ffmpeg"
-                        })
+    let result = (|| {
+        let path = std::env::current_exe()
+            .ok()
+            .and_then(|p| {
+                p.parent().map(|d| {
+                    d.join(if cfg!(target_os = "windows") {
+                        "ffmpeg.exe"
+                    } else {
+                        "ffmpeg"
                     })
                 })
-                .filter(|p| p.exists())
-                .unwrap_or_else(|| {
-                    let candidates: &[&str] = if cfg!(target_os = "linux") {
-                        &["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
-                    } else if cfg!(target_os = "windows") {
-                        &["C:\\ffmpeg\\bin\\ffmpeg.exe"]
-                    } else {
-                        &[]
-                    };
-                    candidates
-                        .iter()
-                        .map(std::path::PathBuf::from)
-                        .find(|p| p.exists())
-                        .unwrap_or_else(|| std::path::PathBuf::from("ffmpeg"))
-                });
-            let output = Command::new(&path)
-                .args(["-hide_banner", "-hwaccels"])
-                .output()
-                .ok()?;
-            if !output.status.success() {
-                return None;
-            }
-
-            let stdout = String::from_utf8_lossy(&output.stdout);
-            for line in stdout.lines() {
-                let trimmed = line.trim();
-                let hw = match trimmed {
-                    "videotoolbox" => "videotoolbox",
-                    "cuda" => "cuda",
-                    "dxva2" => "dxva2",
-                    "d3d12va" => "d3d12va",
-                    "vulkan" => "vulkan",
-                    "vaapi" => "vaapi",
-                    "qsv" => "qsv",
-                    "opencl" => "opencl",
-                    _ => continue,
+            })
+            .filter(|p| p.exists())
+            .unwrap_or_else(|| {
+                let candidates: &[&str] = if cfg!(target_os = "linux") {
+                    &["/usr/bin/ffmpeg", "/usr/local/bin/ffmpeg"]
+                } else if cfg!(target_os = "windows") {
+                    &["C:\\ffmpeg\\bin\\ffmpeg.exe"]
+                } else {
+                    &[]
                 };
-                log::info!("FFmpeg hwaccel available: {hw}");
-                return Some(FfmpegInfo { path, hwaccel: hw });
-            }
-            None
+                candidates
+                    .iter()
+                    .map(std::path::PathBuf::from)
+                    .find(|p| p.exists())
+                    .unwrap_or_else(|| std::path::PathBuf::from("ffmpeg"))
+            });
+        let output = Command::new(&path)
+            .args(["-hide_banner", "-hwaccels"])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let decoders = Command::new(&path)
+            .args(["-hide_banner", "-decoders"])
+            .output()
+            .ok()?;
+        if !decoders.status.success() {
+            return None;
+        }
+
+        let decoder_list = String::from_utf8_lossy(&decoders.stdout);
+        if codec.is_vp8() {
+            let has_vp8_decoder = decoder_list
+                .lines()
+                .any(|line| line.split_whitespace().nth(1) == Some("vp8"));
+            return has_vp8_decoder.then_some(FfmpegInfo {
+                path,
+                hwaccel: "none",
+                decoder: "vp8",
+            });
+        }
+
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let available = stdout.lines().map(str::trim).collect::<Vec<_>>();
+        let priority: &[&str] = if cfg!(target_os = "windows") {
+            &["d3d11va", "d3d12va", "dxva2", "cuda", "qsv"]
+        } else if std::path::Path::new("/dev/nvidia0").exists() {
+            &["cuda", "vaapi", "qsv"]
+        } else {
+            &["vaapi", "qsv", "cuda"]
+        };
+        let hwaccel = priority.iter().copied().find(|candidate| {
+            available.contains(candidate)
+                && decoder_list.lines().any(|line| {
+                    let name = line.split_whitespace().last().unwrap_or_default();
+                    match (*candidate, codec) {
+                        ("cuda", VideoCodec::Av1) => name == "av1_cuvid",
+                        ("cuda", VideoCodec::H264) => name == "h264_cuvid" || name == "h264",
+                        ("cuda", VideoCodec::Vp8) => name == "vp8_cuvid",
+                        ("qsv", VideoCodec::Av1) => name == "av1_qsv" || name == "av1",
+                        ("qsv", VideoCodec::H264) => name == "h264_qsv" || name == "h264",
+                        ("qsv", VideoCodec::Vp8) => name == "vp8_qsv",
+                        (_, VideoCodec::Av1) => name == "av1",
+                        (_, VideoCodec::H264) => name == "h264",
+                        (_, VideoCodec::Vp8) => false,
+                    }
+                })
+        })?;
+        let decoder = match (hwaccel, codec) {
+            ("cuda", VideoCodec::Av1) if decoder_list.contains("av1_cuvid") => "av1_cuvid",
+            ("cuda", VideoCodec::H264) if decoder_list.contains("h264_cuvid") => "h264_cuvid",
+            ("cuda", VideoCodec::Vp8) => "vp8",
+            ("qsv", VideoCodec::Av1) if decoder_list.contains("av1_qsv") => "av1_qsv",
+            ("qsv", VideoCodec::H264) if decoder_list.contains("h264_qsv") => "h264_qsv",
+            ("qsv", VideoCodec::Vp8) => "vp8",
+            (_, VideoCodec::Av1) => "av1",
+            (_, VideoCodec::H264) => "h264",
+            (_, VideoCodec::Vp8) => "vp8",
+        };
+        log::info!("FFmpeg hardware decoder backend available: {hwaccel}");
+        Some(FfmpegInfo {
+            path,
+            hwaccel,
+            decoder,
         })
-        .clone()
+    })();
+    result
 }
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+pub fn check_ffmpeg_hw(codec: VideoCodec) -> Option<FfmpegInfo> {
+    check_ffmpeg(codec).filter(|info| info.hwaccel != "none")
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 pub fn decode_loop_ffmpeg(
     nal_rx: crossbeam_channel::Receiver<Vec<u8>>,
     frame_tx: Sender<RgbaFrame>,
@@ -113,48 +161,104 @@ pub fn decode_loop_ffmpeg(
     sender_uid: &str,
     stop: Arc<AtomicBool>,
     ffmpeg_info: &FfmpegInfo,
-) -> bool {
+    codec: VideoCodec,
+) -> Result<(), String> {
     use ffmpeg_sidecar::child::FfmpegChild;
     use ffmpeg_sidecar::command::FfmpegCommand;
     use ffmpeg_sidecar::event::{FfmpegEvent, OutputVideoFrame};
     use std::io::Write;
     let uid = sender_uid.to_string();
     let hwaccel = ffmpeg_info.hwaccel;
+    let hardware_accelerated = hwaccel != "none";
 
-    log::info!(
-        "[{uid}] starting FFmpeg decode with hwaccel={hwaccel} path={:?}",
-        ffmpeg_info.path
-    );
+    if hardware_accelerated {
+        log::info!(
+            "[{uid}] starting hardware-accelerated FFmpeg decode with {hwaccel} path={:?}",
+            ffmpeg_info.path
+        );
+    } else {
+        log::info!(
+            "[{uid}] starting FFmpeg software decode path={:?}",
+            ffmpeg_info.path
+        );
+    }
 
     let mut cmd = FfmpegCommand::new_with_path(&ffmpeg_info.path);
-    cmd.hwaccel(hwaccel)
-        .format("h264")
-        .input("pipe:0")
-        .args(["-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"]);
+    if hardware_accelerated {
+        cmd.hwaccel(hwaccel);
+    }
+    let output_format = match hwaccel {
+        "cuda" => "cuda",
+        "vaapi" => "vaapi",
+        "qsv" => "qsv",
+        "d3d11va" => "d3d11",
+        "d3d12va" => "d3d12",
+        "dxva2" => "dxva2_vld",
+        "none" => "",
+        _ => {
+            log::error!("[{uid}] unsupported hardware decoder output {hwaccel}");
+            return Err(format!(
+                "Unsupported hardware decoder output format: {hwaccel}"
+            ));
+        }
+    };
+    if hardware_accelerated {
+        if hwaccel == "cuda" {
+            cmd.args(["-hwaccel_output_format", "cuda"]);
+        } else {
+            cmd.args(["-hwaccel_output_format", output_format]);
+        }
+    }
+    let input_format = if codec.is_av1() {
+        "obu"
+    } else if codec.is_vp8() {
+        "ivf"
+    } else {
+        "h264"
+    };
+    cmd.args(["-c:v", ffmpeg_info.decoder])
+        .format(input_format)
+        .input("pipe:0");
+    if hardware_accelerated {
+        cmd.args([
+            "-vf",
+            "hwdownload,format=nv12,format=rgba",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+            "pipe:1",
+        ]);
+    } else {
+        cmd.args(["-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"]);
+    }
     let mut ffmpeg: FfmpegChild = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
             log::warn!("[{uid}] FFmpeg spawn failed: {e}");
-            return false;
+            return Err(format!("Unable to start FFmpeg hardware decoder: {e}"));
         }
     };
     let mut stdin = match ffmpeg.take_stdin() {
         Some(s) => s,
         None => {
             log::warn!("[{uid}] FFmpeg stdin not available");
-            return false;
+            return Err("FFmpeg hardware decoder stdin is unavailable.".to_owned());
         }
     };
 
     let nal_rx_clone = nal_rx.clone();
     let stop_clone = stop.clone();
+    let feeder_active = Arc::new(AtomicBool::new(true));
+    let feeder_active_clone = feeder_active.clone();
     let uid_clone = uid.clone();
 
     let feeder = std::thread::spawn(move || {
         let mut total_written: u64 = 0;
         let mut nal_count: u64 = 0;
+        let mut vp8_ivf = super::vp8::IvfStream::default();
         loop {
-            if !stop_clone.load(Ordering::Relaxed) {
+            if !stop_clone.load(Ordering::Relaxed) || !feeder_active_clone.load(Ordering::Acquire) {
                 break;
             }
             match nal_rx_clone.recv_timeout(Duration::from_millis(50)) {
@@ -166,24 +270,34 @@ pub fn decode_loop_ffmpeg(
                             nal.len()
                         );
                     }
-                    if nal_count % 100 == 0 {
+                    if nal_count.is_multiple_of(100) {
                         log::debug!(
                             "[{uid_clone}] FFmpeg feeder: {nal_count} NALs, {total_written} bytes"
                         );
                     }
-                    let Some(nal_data) = nal.get(4..) else {
+                    let Some(unit) = nal.get(4..) else {
                         continue;
                     };
-                    if nal_data.is_empty() {
+                    if unit.is_empty() {
                         continue;
                     }
-                    if stdin.write_all(&[0, 0, 0, 1]).is_err() {
+                    let write_result = if codec.is_vp8() {
+                        match vp8_ivf.write_frame(super::vp8::Vp8Frame::new(unit), &mut stdin) {
+                            Ok(true) => Ok(()),
+                            Ok(false) => continue,
+                            Err(error) => Err(error),
+                        }
+                    } else if codec.is_av1() {
+                        stdin.write_all(unit)
+                    } else {
+                        stdin
+                            .write_all(&[0, 0, 0, 1])
+                            .and_then(|()| stdin.write_all(unit))
+                    };
+                    if write_result.is_err() {
                         break;
                     }
-                    if stdin.write_all(nal_data).is_err() {
-                        break;
-                    }
-                    total_written += 4 + nal_data.len() as u64;
+                    total_written += unit.len() as u64;
                 }
                 Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
                 Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
@@ -203,11 +317,13 @@ pub fn decode_loop_ffmpeg(
         Ok(iter) => iter,
         Err(error) => {
             log::warn!("[{uid}] unable to start FFmpeg event iterator: {error}");
+            feeder_active.store(false, Ordering::Release);
             let _ = feeder.join();
-            return false;
+            return Err(format!("Unable to read FFmpeg decoder output: {error}"));
         }
     };
 
+    let mut last_ffmpeg_error = None;
     for event in iter {
         if !stop.load(Ordering::Relaxed) {
             break;
@@ -254,239 +370,26 @@ pub fn decode_loop_ffmpeg(
             }
             FfmpegEvent::Error(e) => {
                 log::warn!("[{uid}] FFmpeg error: {e}");
+                last_ffmpeg_error = Some(e.to_string());
             }
             _ => {}
         }
     }
 
+    feeder_active.store(false, Ordering::Release);
     let _ = feeder.join();
     let total_s = start.elapsed().as_secs_f64();
     log::info!(
         "[{uid}] FFmpeg decode ended, frames={frame_count} avg_fps={:.1} hw={hwaccel}",
         frame_count as f64 / total_s.max(0.001)
     );
-    frame_count > 0
-}
-
-pub fn decode_loop_software(
-    nal_rx: crossbeam_channel::Receiver<Vec<u8>>,
-    frame_tx: Sender<RgbaFrame>,
-    frame_rx: Receiver<RgbaFrame>,
-    sender_uid: &str,
-    stop: Arc<AtomicBool>,
-) {
-    use rust_h264::decoder::Decoder;
-    use rust_h264::nal::{NalUnit, NalUnitType};
-
-    let mut decoder = Decoder::new();
-    let mut frame_count: u64 = 0;
-    let mut error_count: u64 = 0;
-    let mut nalu_count: u64 = 0;
-    let uid = sender_uid.to_string();
-    let start = Instant::now();
-    let mut last_fps_log = start;
-    let mut last_fps_count: u64 = 0;
-
-    log::info!("[{uid}] software decode (rust_h264)");
-
-    loop {
-        if !stop.load(Ordering::Relaxed) {
-            log::info!("[{uid}] decoder stop flag set, exiting");
-            break;
-        }
-        match nal_rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(nal) => {
-                nalu_count += 1;
-                let Some(nal_data) = nal.get(4..) else {
-                    continue;
-                };
-                if nal_data.is_empty() {
-                    continue;
-                }
-                let header = nal_data[0];
-                let nal_ref_idc = (header >> 5) & 0x3;
-                let nal_unit_type = NalUnitType::from(header & 0x1F);
-                let payload = &nal_data[1..];
-                let rbsp = remove_epb(payload);
-                let unit = NalUnit {
-                    nal_ref_idc,
-                    nal_unit_type,
-                    rbsp: Cow::Owned(rbsp),
-                };
-                match decoder.decode_nal(&unit) {
-                    Ok(Some(frame)) => {
-                        let w = frame.width as usize;
-                        let h = frame.height as usize;
-                        let chroma_len = (w / 2).checked_mul(h / 2);
-                        if !valid_frame_dimensions(w, h)
-                            || w % 2 != 0
-                            || h % 2 != 0
-                            || frame.y.len() < w.saturating_mul(h)
-                            || chroma_len.is_none_or(|length| {
-                                frame.u.len() < length || frame.v.len() < length
-                            })
-                        {
-                            continue;
-                        }
-                        let rgba = yuv_to_rgba(&frame.y, &frame.u, &frame.v, w, h);
-                        send_latest_frame(
-                            &frame_tx,
-                            &frame_rx,
-                            RgbaFrame {
-                                width: w,
-                                height: h,
-                                rgba,
-                            },
-                        );
-                        frame_count += 1;
-                        let now = Instant::now();
-                        let elapsed = now.duration_since(last_fps_log).as_secs_f64();
-                        if elapsed >= 2.0 {
-                            let fps = (frame_count - last_fps_count) as f64 / elapsed;
-                            log::info!(
-                                "[{uid}] software decoded={frame_count} fps={fps:.1} nalus={nalu_count} errs={error_count} res={w}x{h}"
-                            );
-                            last_fps_log = now;
-                            last_fps_count = frame_count;
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(e) => {
-                        error_count += 1;
-                        if error_count <= 3 || error_count % 200 == 0 {
-                            log::warn!(
-                                "rust_h264 [{uid}] err=#{error_count} nalus=#{nalu_count}: {e:?}"
-                            );
-                        }
-                    }
-                }
-            }
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
-            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                log::info!("[{uid}] NAL channel disconnected, decoder exiting");
-                break;
-            }
-        }
+    if stop.load(Ordering::Relaxed) {
+        Err(last_ffmpeg_error.unwrap_or_else(|| {
+            format!("FFmpeg hardware decoder ({hwaccel}) stopped unexpectedly.")
+        }))
+    } else {
+        Ok(())
     }
-
-    let total_s = start.elapsed().as_secs_f64();
-    log::info!(
-        "[{uid}] software decode ended, frames={frame_count} nalus={nalu_count} errors={error_count} avg_fps={:.1}",
-        frame_count as f64 / total_s.max(0.001)
-    );
-}
-
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-pub fn decode_loop_openh264(
-    nal_rx: crossbeam_channel::Receiver<Vec<u8>>,
-    frame_tx: Sender<RgbaFrame>,
-    frame_rx: Receiver<RgbaFrame>,
-    sender_uid: &str,
-    stop: Arc<AtomicBool>,
-) -> bool {
-    use openh264::{
-        OpenH264API,
-        decoder::{Decoder, DecoderConfig, Flush},
-        formats::YUVSource,
-    };
-
-    let uid = sender_uid.to_owned();
-    let mut decoder = match Decoder::with_api_config(
-        OpenH264API::from_source(),
-        DecoderConfig::new().flush_after_decode(Flush::NoFlush),
-    ) {
-        Ok(decoder) => decoder,
-        Err(error) => {
-            log::warn!("[{uid}] OpenH264 decoder initialization failed: {error}");
-            return false;
-        }
-    };
-
-    let start = Instant::now();
-    let mut last_fps_log = start;
-    let mut last_fps_count = 0_u64;
-    let mut frame_count = 0_u64;
-    let mut nalu_count = 0_u64;
-    let mut error_count = 0_u64;
-    log::info!("[{uid}] OpenH264 software decoder active");
-
-    while stop.load(Ordering::Relaxed) {
-        match nal_rx.recv_timeout(Duration::from_millis(50)) {
-            Ok(nal) => {
-                nalu_count += 1;
-                let Some(nal_data) = nal.get(4..) else {
-                    continue;
-                };
-                if nal_data.is_empty() {
-                    continue;
-                }
-
-                let mut packet = Vec::with_capacity(nal_data.len() + 4);
-                packet.extend_from_slice(&[0, 0, 0, 1]);
-                packet.extend_from_slice(nal_data);
-
-                match decoder.decode(&packet) {
-                    Ok(Some(frame)) => {
-                        let (width, height) = frame.dimensions();
-                        if !valid_frame_dimensions(width, height) {
-                            continue;
-                        }
-                        let Some(rgba_len) = width
-                            .checked_mul(height)
-                            .and_then(|pixels| pixels.checked_mul(4))
-                        else {
-                            continue;
-                        };
-                        let mut rgba = vec![0; rgba_len];
-                        frame.write_rgba8(&mut rgba);
-                        send_latest_frame(
-                            &frame_tx,
-                            &frame_rx,
-                            RgbaFrame {
-                                width,
-                                height,
-                                rgba,
-                            },
-                        );
-                        frame_count += 1;
-                        let now = Instant::now();
-                        let elapsed = now.duration_since(last_fps_log).as_secs_f64();
-                        if elapsed >= 2.0 {
-                            let fps = (frame_count - last_fps_count) as f64 / elapsed;
-                            log::info!(
-                                "[{uid}] OpenH264 decoded={frame_count} fps={fps:.1} nalus={nalu_count} errs={error_count} res={width}x{height}"
-                            );
-                            last_fps_log = now;
-                            last_fps_count = frame_count;
-                        }
-                    }
-                    Ok(None) => {}
-                    Err(error) => {
-                        error_count += 1;
-                        if error_count <= 3 || error_count % 200 == 0 {
-                            log::warn!(
-                                "OpenH264 [{uid}] err=#{error_count} nalus=#{nalu_count}: {error}"
-                            );
-                        }
-                    }
-                }
-            }
-            Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-                if frame_count == 0 && start.elapsed() >= Duration::from_secs(5) {
-                    log::warn!("[{uid}] OpenH264 received no decodable frames; falling back");
-                    return false;
-                }
-            }
-            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => break,
-        }
-    }
-
-    let elapsed = start.elapsed().as_secs_f64().max(0.001);
-    log::info!(
-        "[{uid}] OpenH264 decoder stopped frames={frame_count} nalus={nalu_count} errors={error_count} avg_fps={:.1}",
-        frame_count as f64 / elapsed
-    );
-    true
 }
 
 pub fn decode_loop(
@@ -495,49 +398,72 @@ pub fn decode_loop(
     frame_rx: Receiver<RgbaFrame>,
     sender_uid: &str,
     stop: Arc<AtomicBool>,
-) {
+    codec: VideoCodec,
+) -> Result<(), String> {
+    if !codec.is_enabled() {
+        return Err(format!(
+            "{} is disabled in this build; enable the Cargo feature codec-{}",
+            codec.label(),
+            match codec {
+                VideoCodec::Av1 => "av1",
+                VideoCodec::Vp8 => "vp8",
+                VideoCodec::H264 => "h264",
+            }
+        ));
+    }
+
     log::info!("[{sender_uid}] decode_loop started");
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    if let Some(ffmpeg_info) = check_ffmpeg_hw() {
-        log::info!(
-            "[{sender_uid}] FFmpeg hwaccel available: {} at {:?}",
-            ffmpeg_info.hwaccel,
-            ffmpeg_info.path
-        );
-        if decode_loop_ffmpeg(
-            nal_rx.clone(),
-            frame_tx.clone(),
-            frame_rx.clone(),
+    #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+    {
+        let ffmpeg_info = if codec.is_vp8() {
+            check_ffmpeg(codec)
+        } else {
+            check_ffmpeg_hw(codec)
+        }
+        .ok_or_else(|| {
+            if codec.is_vp8() {
+                "FFmpeg with VP8 decoding support is unavailable.".to_owned()
+            } else {
+                format!("Hardware {} decoding is unavailable. Install FFmpeg with matching GPU decoding support and ensure that a supported driver is active.", codec.label())
+            }
+        })?;
+        decode_loop_ffmpeg(
+            nal_rx,
+            frame_tx,
+            frame_rx,
             sender_uid,
             stop.clone(),
             &ffmpeg_info,
-        ) {
-            return;
-        }
-        log::warn!("[{sender_uid}] FFmpeg decode failed, falling back");
-    }
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    if decode_loop_openh264(
-        nal_rx.clone(),
-        frame_tx.clone(),
-        frame_rx.clone(),
-        sender_uid,
-        stop.clone(),
-    ) {
-        return;
+            codec,
+        )
+        .map_err(|error| format!("{} decoding failed: {error}", codec.label()))
     }
     #[cfg(target_os = "android")]
-    if decode_loop_android_hw(
-        nal_rx.clone(),
-        frame_tx.clone(),
-        frame_rx.clone(),
-        sender_uid,
-        stop.clone(),
-    ) {
-        return;
+    {
+        if decode_loop_android_hw(nal_rx, frame_tx, frame_rx, sender_uid, stop.clone(), codec) {
+            return Ok(());
+        }
+        if stop.load(Ordering::Relaxed) {
+            return Ok(());
+        }
+        return Err(format!(
+            "This device has no working {} decoder.",
+            codec.label()
+        ));
     }
-    log::info!("[{sender_uid}] using software decode");
-    decode_loop_software(nal_rx, frame_tx, frame_rx, sender_uid, stop);
+    #[cfg(not(any(
+        target_os = "windows",
+        target_os = "linux",
+        target_os = "macos",
+        target_os = "android"
+    )))]
+    {
+        let _ = (nal_rx, frame_tx, frame_rx, stop, codec);
+        Err(format!(
+            "Hardware {} decoding is not supported on this platform.",
+            codec.label()
+        ))
+    }
 }
 
 #[cfg(target_os = "android")]
@@ -547,9 +473,11 @@ fn decode_loop_android_hw(
     frame_rx: Receiver<RgbaFrame>,
     sender_uid: &str,
     stop: Arc<AtomicBool>,
+    codec: VideoCodec,
 ) -> bool {
     use crate::camera::android::{
-        hw_decoder_create, hw_decoder_pull, hw_decoder_push, hw_decoder_release,
+        hw_decoder_create, hw_decoder_failed, hw_decoder_mark_failed, hw_decoder_pull,
+        hw_decoder_push, hw_decoder_release,
     };
     use web_time::Duration;
 
@@ -557,7 +485,7 @@ fn decode_loop_android_hw(
     log::info!("[{uid}] trying Android MediaCodec decoder");
     let (width, height) = (640, 480);
     log::info!("[{uid}] creating MediaCodec decoder {width}x{height}");
-    let mut handle = hw_decoder_create(width, height);
+    let mut handle = hw_decoder_create(width, height, codec);
     if handle == 0 {
         log::warn!("[{uid}] MediaCodec decoder creation failed");
         return false;
@@ -567,26 +495,44 @@ fn decode_loop_android_hw(
     let start = Instant::now();
     let mut last_fps_log = start;
     let mut last_fps_count: u64 = 0;
-    let mut last_frame_out = Instant::now();
+    let mut decoder_progress_at: Option<Instant> = None;
+    let mut last_input_at: Option<Instant> = None;
+    let mut last_failure_check = Instant::now();
+    let mut stalled_recreations = 0_u8;
 
     loop {
         if !stop.load(Ordering::Relaxed) {
             break;
         }
         let mut pushed = 0u64;
+        let mut received = 0u64;
         loop {
             match nal_rx.try_recv() {
-                Ok(nal) => {
-                    let Some(data) = nal.get(4..) else {
+                Ok(unit) => {
+                    let Some(data) = unit.get(4..) else {
                         continue;
                     };
                     if data.is_empty() {
                         continue;
                     }
-                    let mut annex_b = Vec::with_capacity(4 + data.len());
-                    annex_b.extend_from_slice(&[0, 0, 0, 1]);
-                    annex_b.extend_from_slice(data);
-                    if hw_decoder_push(handle, &annex_b) {
+                    received += 1;
+                    let input_at = Instant::now();
+                    let input_resumed = last_input_at
+                        .is_none_or(|last_input| last_input.elapsed() >= Duration::from_secs(1));
+                    if input_resumed {
+                        decoder_progress_at = Some(input_at);
+                    }
+                    last_input_at = Some(input_at);
+                    let mut h264_packet = Vec::new();
+                    let decoder_data = if codec.is_av1() || codec.is_vp8() {
+                        data
+                    } else {
+                        h264_packet.reserve(4 + data.len());
+                        h264_packet.extend_from_slice(&[0, 0, 0, 1]);
+                        h264_packet.extend_from_slice(data);
+                        &h264_packet
+                    };
+                    if hw_decoder_push(handle, decoder_data) {
                         pushed += 1;
                     }
                 }
@@ -598,7 +544,8 @@ fn decode_loop_android_hw(
         let mut got_frame = false;
         while let Some(rgba) = hw_decoder_pull(handle) {
             got_frame = true;
-            last_frame_out = Instant::now();
+            stalled_recreations = 0;
+            decoder_progress_at = Some(Instant::now());
             if rgba.len() < 8 {
                 continue;
             }
@@ -630,15 +577,47 @@ fn decode_loop_android_hw(
             }
         }
 
-        if pushed > 0 && !got_frame && last_frame_out.elapsed() > Duration::from_secs(3) {
-            log::warn!("[{uid}] decoder stalled (pushed NALs, no output), recreating...");
+        let input_is_active =
+            last_input_at.is_some_and(|last_input| last_input.elapsed() < Duration::from_secs(1));
+        let decoder_failed = input_is_active
+            && !got_frame
+            && last_failure_check.elapsed() >= Duration::from_millis(100)
+            && {
+                last_failure_check = Instant::now();
+                hw_decoder_failed(handle)
+            };
+        let watchdog_stalled = input_is_active
+            && !got_frame
+            && decoder_progress_at
+                .is_some_and(|last_progress| last_progress.elapsed() > Duration::from_secs(3));
+        if decoder_failed || watchdog_stalled {
+            stalled_recreations = stalled_recreations.saturating_add(1);
+            if stalled_recreations > 1 {
+                log::error!("[{uid}] MediaCodec decoder repeatedly failed to produce frames");
+                hw_decoder_release(handle);
+                return false;
+            }
+            if watchdog_stalled && !decoder_failed {
+                hw_decoder_mark_failed(handle);
+            }
+            let failure = if decoder_failed {
+                "reported a codec error"
+            } else {
+                "stalled without producing frames"
+            };
+            log::warn!(
+                "[{uid}] MediaCodec {} decoder {failure} (received {received} encoded units, queued {pushed}); trying the next codec...",
+                codec.label()
+            );
             hw_decoder_release(handle);
-            handle = hw_decoder_create(width, height);
+            handle = hw_decoder_create(width, height, codec);
             if handle == 0 {
                 log::error!("[{uid}] decoder recreation failed");
-                break;
+                return false;
             }
-            last_frame_out = Instant::now();
+            decoder_progress_at = None;
+            last_input_at = None;
+            last_failure_check = Instant::now();
             log::info!("[{uid}] decoder recreated");
         }
     }
@@ -650,43 +629,4 @@ fn decode_loop_android_hw(
         frame_count as f64 / total_s.max(0.001)
     );
     frame_count > 0
-}
-
-fn remove_epb(data: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len());
-    let mut i = 0;
-    while i < data.len() {
-        if i + 2 < data.len() && data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 3 {
-            out.push(0);
-            out.push(0);
-            i += 3;
-        } else {
-            out.push(data[i]);
-            i += 1;
-        }
-    }
-    out
-}
-
-fn yuv_to_rgba(y: &[u8], u: &[u8], v: &[u8], width: usize, height: usize) -> Vec<u8> {
-    let mut rgba = vec![0u8; width * height * 4];
-    for row in 0..height {
-        for col in 0..width {
-            let yi = row * width + col;
-            let ui = (row / 2) * (width / 2) + (col / 2);
-            let vi = ui;
-            let y_val = y[yi] as f32;
-            let u_val = u[ui] as f32 - 128.0;
-            let v_val = v[vi] as f32 - 128.0;
-            let r = (y_val + 1.402 * v_val).clamp(0.0, 255.0) as u8;
-            let g = (y_val - 0.344 * u_val - 0.714 * v_val).clamp(0.0, 255.0) as u8;
-            let b = (y_val + 1.772 * u_val).clamp(0.0, 255.0) as u8;
-            let off = yi * 4;
-            rgba[off] = r;
-            rgba[off + 1] = g;
-            rgba[off + 2] = b;
-            rgba[off + 3] = 255;
-        }
-    }
-    rgba
 }

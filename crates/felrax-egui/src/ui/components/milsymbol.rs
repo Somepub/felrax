@@ -450,7 +450,7 @@ impl MilSymbolBuilder {
         let pixel_height = symbol.height().ceil().max(1.0) as u32;
 
         let Some(rendered) = rasterize_symbol_rgba(
-            &svg_markup,
+            svg_markup,
             pixel_width,
             pixel_height,
             ui.ctx().pixels_per_point(),
@@ -777,7 +777,7 @@ fn value_combo_char(
 
     let selected_text = variants
         .iter()
-        .find(|value| value.value.chars().next() == Some(*current))
+        .find(|value| value.value.starts_with(*current))
         .map(|value| value.text.as_str())
         .unwrap_or("Unknown");
 
@@ -912,7 +912,12 @@ fn normalize_main_icon_selection(state: &mut MilSymbolBuilderState) -> bool {
 }
 
 fn shorten(text: &str, max: usize) -> String {
-    let compact = text.split('/').last().unwrap_or(text).trim().to_string();
+    let compact = text
+        .split('/')
+        .next_back()
+        .unwrap_or(text)
+        .trim()
+        .to_string();
 
     if compact.chars().count() <= max {
         return compact;

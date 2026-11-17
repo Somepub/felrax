@@ -1,5 +1,6 @@
 [package]
 name = "felrax-wasm-sdk"
+authors.workspace = true
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,13 +9,17 @@ license.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = []
+default = ["native", "codec-av1", "codec-vp8"]
+native = ["felrax-core/native", "felrax-egui/native"]
+codec-av1 = ["felrax-core/codec-av1", "felrax-egui/codec-av1"]
+codec-vp8 = ["felrax-core/codec-vp8", "felrax-egui/codec-vp8"]
+codec-h264 = ["felrax-core/codec-h264", "felrax-egui/codec-h264"]
 transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
 milgraphics = ["felrax-core/milgraphics", "felrax-egui/milgraphics"]
 
 [dependencies]
-felrax-core = { workspace = true }
-felrax-egui = { workspace = true }
+felrax-core = { workspace = true, default-features = false }
+felrax-egui = { workspace = true, default-features = false }
 felrax-network-engine = { workspace = true }
 felrax-network-plugin = { workspace = true }
 

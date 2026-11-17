@@ -137,7 +137,12 @@ impl FelraxUi {
                                 );
                             }
                             PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => {
-                                let size = MapSymbolSize::FeaturePhosphorIcon.display_points();
+                                let size = match style {
+                                    PliSymbolStyle::VehicleModel => {
+                                        MapSymbolSize::PliVehicleModel.display_points()
+                                    }
+                                    _ => MapSymbolSize::PliPhosphorIcon.display_points(),
+                                };
                                 paint_selected_frame(
                                     ui,
                                     Rect::from_center_size(center, vec2(size, size)),
@@ -274,7 +279,7 @@ impl FelraxUi {
                         {
                             let size = MapSymbolSize::render_points_at_points(
                                 MapSymbolSize::phosphor_icon_points(icon.size_points),
-                            ) * 1.15;
+                            ) * MapSymbolSize::FeatureIconSelectionScale.points();
                             paint_selected_frame(
                                 ui,
                                 Rect::from_center_size(center, vec2(size, size)),
@@ -300,7 +305,7 @@ impl FelraxUi {
                         } else if let Some((lat, lon)) = info.position()
                             && let Some(center) = lat_lon_to_screen(lat, lon)
                         {
-                            let icon_size = MapSymbolSize::FeaturePhosphorIcon.display_points();
+                            let icon_size = MapSymbolSize::FeatureImageIcon.display_points();
                             paint_selected_frame(
                                 ui,
                                 Rect::from_center_size(center, vec2(icon_size, icon_size)),

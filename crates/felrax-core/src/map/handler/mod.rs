@@ -7,8 +7,7 @@ mod selection;
 
 pub use drawing::{DrawMode, DrawingHandler, DrawingStateHandle, create_draw_handler};
 pub use marker::{
-    FEATURE_ICON_SIZE_POINTS, MarkerHandler, MarkerLabelSize, MarkerMode, MarkerStateHandle,
-    create_marker_handler,
+    MarkerHandler, MarkerLabelSize, MarkerMode, MarkerStateHandle, create_marker_handler,
 };
 pub use milgraphic::{
     GraphicMetaHandle, GraphicMode, MilGraphicHandler, create_graphic_handler,

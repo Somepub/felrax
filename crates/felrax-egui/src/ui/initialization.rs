@@ -4,15 +4,12 @@ use felrax_core::platform::try_get_platform_context;
 
 use felrax_core::map::MaintenanceInput;
 
-use super::{
-    app::{AddMapFlow, FelraxUi},
-    tiles::{decode_base_tile, encode_base_tile},
-};
+use super::app::{AddMapFlow, FelraxUi};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::panels::PowerProfilerPanel;
 use crate::ui_runtime::UiRuntime;
 use crate::{
-    map::{BaseTile, LocalTileSource, switch_base_layer, switch_local_base_layer},
+    map::{LocalTileSource, restore_active_tile},
     register_shutdown_context,
     ui::{
         components::ComponentIcons,
@@ -30,10 +27,8 @@ use eframe::{
     CreationContext,
     egui::{self, Align2, Id, Rect, pos2},
 };
+use felrax_core::platform::plugins::PluginManager;
 use felrax_core::ui_profile;
-use felrax_core::{
-    map::FeatureInput, platform::plugins::PluginManager, profile::MapTilePreference,
-};
 use galileo::Map;
 use galileo_egui::EguiMapState;
 use parking_lot::RwLock;
@@ -121,78 +116,25 @@ impl FelraxUi {
         egui_ctx.data_mut(|data| {
             data.insert_temp(Id::unique(LOCAL_TILES_ID), local_tile_sources);
         });
-        let saved_tile_preference = profile_store
-            .profile()
-            .read()
-            .settings
-            .active_map_tile
-            .clone();
-        let saved_online_tile = match saved_tile_preference.as_ref() {
-            Some(MapTilePreference::Online(tile)) => decode_base_tile(tile),
-            _ => None,
-        };
-        let saved_local_tile = match saved_tile_preference.as_ref() {
-            Some(MapTilePreference::Local(id)) => Some(id.clone()),
-            _ => None,
-        };
-        let has_profile_tile = saved_tile_preference.is_some();
-
-        let mut base_tile = saved_online_tile.unwrap_or_default();
-        let custom = profile_store.profile().read().settings.online_map_sources.iter().find(|source| matches!(base_tile, BaseTile::Custom(id) | BaseTile::CustomOverlay(id) if id == source.id)).cloned();
-        if let Some(source) = &custom {
-            base_tile = if source.overlay {
-                BaseTile::CustomOverlay(source.id)
-            } else {
-                BaseTile::Custom(source.id)
-            };
-        } else if matches!(base_tile, BaseTile::Custom(_) | BaseTile::CustomOverlay(_)) {
-            base_tile = BaseTile::default();
-        }
         let persisted_active_local = egui_ctx.data_mut(|data| {
             data.get_temp::<Option<String>>(Id::unique(ACTIVE_LOCAL_TILE_ID))
                 .flatten()
         });
-        let mut active_local_tile = if has_profile_tile {
-            saved_local_tile
-        } else {
-            persisted_active_local
-        };
-        let restored_local = active_local_tile.as_deref().and_then(|active_id| {
-            egui_ctx.data_mut(|data| {
-                data.get_temp::<Vec<LocalTileSource>>(Id::unique(LOCAL_TILES_ID))
-                    .unwrap_or_default()
-                    .into_iter()
-                    .find(|source| source.id == active_id)
-            })
+        let local_sources = egui_ctx.data_mut(|data| {
+            data.get_temp::<Vec<LocalTileSource>>(Id::unique(LOCAL_TILES_ID))
+                .unwrap_or_default()
         });
-        let tile_restore = if let Some(source) = restored_local {
-            switch_local_base_layer(&mut map_state, &source, 1).map_err(|error| error.to_string())
-        } else {
-            active_local_tile = None;
-            switch_base_layer(
-                &mut map_state,
-                base_tile,
-                1,
-                Some(tile_cache_dir.as_path()),
-                profile_store.profile().read().settings.tile_cache_limit,
-                custom.as_ref(),
-            )
-            .map(|_| ())
-            .map_err(|error| error.to_string())
-        };
-        if let Err(error) = tile_restore {
+        let (tile_selection, tile_restore_error) = restore_active_tile(
+            &mut map_state,
+            &profile_store,
+            &tile_cache_dir,
+            &local_sources,
+            persisted_active_local,
+        );
+        let base_tile = tile_selection.base;
+        let active_local_tile = tile_selection.local_id;
+        if let Some(error) = tile_restore_error {
             log::error!("Failed to restore saved map tile: {error}");
-            base_tile = BaseTile::Osm;
-            active_local_tile = None;
-        }
-        let restored_preference = active_local_tile
-            .clone()
-            .map(MapTilePreference::Local)
-            .unwrap_or_else(|| MapTilePreference::Online(encode_base_tile(base_tile)));
-        if saved_tile_preference.as_ref() != Some(&restored_preference) {
-            profile_store.edit(|profile| {
-                profile.settings.active_map_tile = Some(restored_preference);
-            });
         }
 
         let toast_top = if embedded_layout {
@@ -216,21 +158,21 @@ impl FelraxUi {
                 storage.enable_plugin(plugin.id.clone());
             }
             if plugin.development && storage.is_plugin_enabled(&plugin.id) {
-                match PluginManager::activate_development(&plugin) {
+                match PluginManager::activate_development(plugin) {
                     Ok(()) => log::info!("activated development plugin {}", plugin.id),
                     Err(error) => log::error!(
                         "Failed to prepare development plugin {}: {error}",
                         plugin.id
                     ),
                 }
-            } else if storage.is_plugin_enabled(&plugin.id) {
-                if let Err(error) = PluginManager::start(&plugin) {
-                    log::error!("Failed to start enabled plugin {}: {error}", plugin.id);
-                    toasts.add(Toast::error(format!(
-                        "Failed to start {}: {error}",
-                        plugin.name
-                    )));
-                }
+            } else if storage.is_plugin_enabled(&plugin.id)
+                && let Err(error) = PluginManager::start(plugin)
+            {
+                log::error!("Failed to start enabled plugin {}: {error}", plugin.id);
+                toasts.add(Toast::error(format!(
+                    "Failed to start {}: {error}",
+                    plugin.name
+                )));
             }
         }
 
@@ -262,18 +204,7 @@ impl FelraxUi {
             .read()
             .map_camera
             .filter(|camera| camera.is_valid());
-        let pending_initial_location = saved_camera.is_none().then(Instant::now);
-
-        {
-            let state = map_state_handle.read();
-            state
-                .hidden_feature_uids
-                .write()
-                .extend(storage.deleted_feature_uids.iter().cloned());
-        }
-        for uid in &storage.deleted_feature_uids {
-            dispatcher.dispatch_feature(FeatureInput::Remove { uid: uid.clone() });
-        }
+        let camera_startup = felrax_core::map::MapCameraStartup::new(saved_camera, Instant::now());
 
         let (drawing, marker_meta, graphic_meta) = {
             let state = map_state_handle.read();
@@ -375,8 +306,7 @@ impl FelraxUi {
             ),
             profile_store,
             last_saved_camera: saved_camera,
-            pending_camera_restore: saved_camera,
-            pending_initial_location,
+            camera_startup,
             last_camera_save_at: Instant::now(),
             last_map_dpi,
             last_ui_perf_log_at: Instant::now(),

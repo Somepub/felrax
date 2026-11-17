@@ -120,10 +120,10 @@ impl Toasts {
         if self.known.contains(&key) {
             return self;
         }
-        if self.queued.len() >= MAX_QUEUED_TOASTS {
-            if let Some(dropped) = self.queued.pop_front() {
-                self.known.remove(&dropped.key());
-            }
+        if self.queued.len() >= MAX_QUEUED_TOASTS
+            && let Some(dropped) = self.queued.pop_front()
+        {
+            self.known.remove(&dropped.key());
         }
         self.known.insert(key);
         self.queued.push_back(toast);

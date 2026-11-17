@@ -1,0 +1,10 @@
+package app.felrax.ipc;
+
+import app.felrax.ipc.IFelraxPluginEventCallback;
+
+interface IFelraxBus {
+    boolean registerTrustedWebUi(long busHandle, String pluginId);
+    byte[] sendPluginRequest(long busHandle, in byte[] request);
+    void subscribePluginEvents(long busHandle, long sessionId, IFelraxPluginEventCallback callback);
+    void unsubscribePluginEvents(IFelraxPluginEventCallback callback);
+}

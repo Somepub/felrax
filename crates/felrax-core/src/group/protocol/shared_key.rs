@@ -61,7 +61,7 @@ impl SharedGroupKey {
                 &nonce,
                 Payload {
                     msg: plaintext,
-                    aad: &aad(group_id, &sender_device_id, sequence, self),
+                    aad: &aad(group_id, sender_device_id, sequence, self),
                 },
             )
             .map_err(|_| anyhow::anyhow!("static group encryption failed"))?;

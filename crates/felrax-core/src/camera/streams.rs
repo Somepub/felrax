@@ -1,0 +1,434 @@
+use super::{RgbaFrame, StreamViewer, VideoCodec};
+use crate::camera::{IrohStream, RtpStream, rtp::SrtpCredentials};
+use crate::felrax_message::{CameraSignalType, StreamAnnounce, StreamTransport};
+use crate::group::GroupId;
+use crate::map::{CameraUiEvent, MapStateHandle};
+use crate::profile::Identity;
+use std::collections::{HashMap, HashSet};
+use web_time::{Duration, Instant};
+
+const MAX_WATCHED_STREAMS: usize = 8;
+const STREAM_FRAME_STALE_AFTER: Duration = Duration::from_secs(10);
+
+#[derive(Clone)]
+pub struct StreamInfo {
+    pub stream_uid: String,
+    pub is_rtp: bool,
+    pub multicast_group: String,
+    pub rtp_port: i32,
+    pub callsign: String,
+    pub codec: VideoCodec,
+}
+
+pub struct ReceivedCameraFrame {
+    pub stream_uid: String,
+    pub generation: u64,
+    pub frame: RgbaFrame,
+    pub frames_received: u64,
+}
+
+struct ViewerSession {
+    viewer: StreamViewer,
+    generation: u64,
+    last_frame_time: Instant,
+}
+
+impl ViewerSession {
+    fn new(viewer: StreamViewer, generation: u64) -> Self {
+        Self {
+            viewer,
+            generation,
+            last_frame_time: Instant::now(),
+        }
+    }
+
+    fn is_receiving(&self) -> bool {
+        self.viewer.decoder_error().is_some()
+            || (self.viewer.is_running()
+                && self.last_frame_time.elapsed() < STREAM_FRAME_STALE_AFTER)
+    }
+}
+
+#[derive(Default)]
+pub struct CameraStreamManager {
+    streams: HashMap<String, StreamInfo>,
+    viewers: HashMap<String, ViewerSession>,
+    callsigns: HashMap<String, String>,
+    pending_removal: HashMap<String, Instant>,
+    stream_groups: HashMap<String, HashSet<GroupId>>,
+    active_tickets: HashMap<String, Vec<u8>>,
+    rtp_credentials: HashMap<(String, GroupId), SrtpCredentials>,
+    next_generation: u64,
+}
+
+impl CameraStreamManager {
+    pub fn streams(&self) -> impl Iterator<Item = &StreamInfo> {
+        self.streams.values()
+    }
+
+    pub fn stream_count(&self) -> usize {
+        self.streams.len()
+    }
+
+    pub fn streams_empty(&self) -> bool {
+        self.streams.is_empty()
+    }
+
+    pub fn has_active_viewers(&self) -> bool {
+        !self.viewers.is_empty()
+    }
+
+    pub fn viewer_generation(&self, stream_uid: &str) -> Option<u64> {
+        self.viewers
+            .get(stream_uid)
+            .map(|session| session.generation)
+    }
+
+    fn insert_viewer(&mut self, stream_uid: String, viewer: StreamViewer) {
+        self.next_generation = self.next_generation.wrapping_add(1).max(1);
+        self.viewers
+            .insert(stream_uid, ViewerSession::new(viewer, self.next_generation));
+    }
+
+    pub fn decoder_error(&self, stream_uid: &str) -> Option<String> {
+        self.viewers
+            .get(stream_uid)
+            .and_then(|session| session.viewer.decoder_error())
+    }
+
+    pub fn poll_frames(&mut self) -> Vec<ReceivedCameraFrame> {
+        let mut updates = Vec::new();
+        for (stream_uid, session) in &mut self.viewers {
+            let mut latest = None;
+            let mut frames_received = 0;
+            while let Ok(frame) = session.viewer.frame_rx.try_recv() {
+                latest = Some(frame);
+                frames_received += 1;
+            }
+            if let Some(frame) = latest {
+                session.last_frame_time = Instant::now();
+                updates.push(ReceivedCameraFrame {
+                    stream_uid: stream_uid.clone(),
+                    generation: session.generation,
+                    frame,
+                    frames_received,
+                });
+            }
+        }
+        updates
+    }
+
+    pub fn poll_network_events(&mut self, map_state: &MapStateHandle, identity: Identity) {
+        let events = map_state.write().take_camera_ui_events();
+        for event in events {
+            match event {
+                CameraUiEvent::Stream { group_id, stream } => {
+                    self.upsert_stream(group_id, &stream);
+                }
+                CameraUiEvent::IrohOffer { group_id, signal } => {
+                    if CameraSignalType::try_from(signal.r#type).ok()
+                        != Some(CameraSignalType::Offer)
+                    {
+                        continue;
+                    }
+                    use base64::Engine as _;
+                    if signal.payload.starts_with("SRTP1:") {
+                        if let Err(error) = self.on_srtp_offer(
+                            group_id,
+                            &signal.from_uid,
+                            &signal.payload,
+                            VideoCodec::from_wire(signal.video_codec),
+                        ) {
+                            log::warn!(
+                                "Ignoring invalid SRTP camera offer from={}: {error}",
+                                signal.from_uid
+                            );
+                        }
+                        continue;
+                    }
+                    match base64::engine::general_purpose::STANDARD.decode(signal.payload) {
+                        Ok(ticket) => self.on_iroh_offer(
+                            ticket,
+                            &signal.from_uid,
+                            &signal.from_uid,
+                            identity.clone(),
+                            VideoCodec::from_wire(signal.video_codec),
+                        ),
+                        Err(error) => log::warn!(
+                            "Ignoring invalid camera stream offer from={}: {error}",
+                            signal.from_uid
+                        ),
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn tick_removals(&mut self) {
+        let now = Instant::now();
+        self.pending_removal.retain(|stream_uid, since| {
+            if now.duration_since(*since).as_secs() < 1 {
+                return true;
+            }
+            if let Some(session) = self.viewers.get(stream_uid) {
+                session.viewer.stop();
+            }
+            self.streams.remove(stream_uid);
+            self.viewers.remove(stream_uid);
+            self.active_tickets.remove(stream_uid);
+            self.stream_groups.remove(stream_uid);
+            self.rtp_credentials.retain(|(uid, _), _| uid != stream_uid);
+            log::info!("Stream {stream_uid} deactivated removed");
+            false
+        });
+    }
+
+    fn upsert_stream(&mut self, group_id: GroupId, stream: &StreamAnnounce) {
+        if stream.active {
+            self.stream_groups
+                .entry(stream.stream_uid.clone())
+                .or_default()
+                .insert(group_id);
+            self.upsert_active_stream(group_id, stream);
+        } else {
+            self.rtp_credentials
+                .remove(&(stream.stream_uid.clone(), group_id));
+            if let Some(groups) = self.stream_groups.get_mut(&stream.stream_uid) {
+                groups.remove(&group_id);
+                if groups.is_empty() {
+                    self.stream_groups.remove(&stream.stream_uid);
+                    self.pending_removal
+                        .entry(stream.stream_uid.clone())
+                        .or_insert_with(Instant::now);
+                }
+            } else {
+                self.pending_removal
+                    .entry(stream.stream_uid.clone())
+                    .or_insert_with(Instant::now);
+            }
+        }
+    }
+
+    fn on_iroh_offer(
+        &mut self,
+        ticket_bytes: Vec<u8>,
+        from_uid: &str,
+        callsign: &str,
+        identity: Identity,
+        codec: VideoCodec,
+    ) {
+        self.pending_removal.remove(from_uid);
+        if self.active_tickets.get(from_uid) == Some(&ticket_bytes)
+            && self
+                .viewers
+                .get(from_uid)
+                .is_some_and(ViewerSession::is_receiving)
+        {
+            return;
+        }
+        if !self.viewers.contains_key(from_uid) && self.viewers.len() >= MAX_WATCHED_STREAMS {
+            log::warn!("Camera viewer limit reached; ignoring Iroh offer from={from_uid}");
+            return;
+        }
+
+        log::info!("IROH offer from={from_uid}");
+        if let Some(existing) = self.viewers.remove(from_uid) {
+            existing.viewer.stop();
+            log::info!("IROH stopping old stream from {from_uid}");
+        }
+        self.callsigns
+            .insert(from_uid.to_owned(), callsign.to_owned());
+        self.active_tickets
+            .insert(from_uid.to_owned(), ticket_bytes.clone());
+        self.streams
+            .entry(from_uid.to_owned())
+            .or_insert(StreamInfo {
+                stream_uid: from_uid.to_owned(),
+                is_rtp: false,
+                multicast_group: String::new(),
+                rtp_port: 0,
+                callsign: callsign.to_owned(),
+                codec,
+            });
+        if let Some(stream) = self.streams.get_mut(from_uid) {
+            stream.codec = codec;
+        }
+        self.open_iroh(ticket_bytes, from_uid, identity, codec);
+    }
+
+    fn open_iroh(
+        &mut self,
+        ticket_bytes: Vec<u8>,
+        sender_uid: &str,
+        identity: Identity,
+        codec: VideoCodec,
+    ) {
+        if !self.viewers.contains_key(sender_uid) && self.viewers.len() >= MAX_WATCHED_STREAMS {
+            log::warn!("Camera viewer limit reached; not opening Iroh stream {sender_uid}");
+            return;
+        }
+        let transport = Box::new(IrohStream::new(
+            ticket_bytes,
+            sender_uid.to_owned(),
+            identity,
+            codec,
+        ));
+        let viewer = StreamViewer::start(transport, sender_uid, codec);
+        self.insert_viewer(sender_uid.to_owned(), viewer);
+    }
+
+    fn on_srtp_offer(
+        &mut self,
+        group_id: GroupId,
+        from_uid: &str,
+        payload: &str,
+        codec: VideoCodec,
+    ) -> Result<(), String> {
+        use base64::Engine as _;
+
+        let encoded = payload
+            .strip_prefix("SRTP1:")
+            .ok_or_else(|| "missing SRTP offer version".to_owned())?;
+        let mut material = base64::engine::general_purpose::STANDARD
+            .decode(encoded)
+            .map_err(|error| format!("invalid SRTP offer encoding: {error}"))?;
+        if material.len() != 36 {
+            material.fill(0);
+            return Err("invalid SRTP AES-128-GCM key material length".to_owned());
+        }
+        let mut key = [0; 16];
+        let mut salt = [0; 12];
+        key.copy_from_slice(&material[..16]);
+        salt.copy_from_slice(&material[16..28]);
+        let ssrc = u32::from_be_bytes(material[28..32].try_into().unwrap());
+        let rollover_counter = u32::from_be_bytes(material[32..36].try_into().unwrap());
+        material.fill(0);
+        let credentials = SrtpCredentials::new(key, salt, ssrc, rollover_counter);
+        let credential_key = (from_uid.to_owned(), group_id);
+        if self
+            .rtp_credentials
+            .get(&credential_key)
+            .is_some_and(|current| {
+                current.same_media_key(&credentials)
+                    && current.rollover_counter() > credentials.rollover_counter()
+            })
+        {
+            return Ok(());
+        }
+        self.rtp_credentials
+            .insert(credential_key, credentials.clone());
+        if let Some(stream) = self.streams.get_mut(from_uid) {
+            stream.codec = codec;
+        }
+        if let Some(stream) = self.streams.get(from_uid).cloned()
+            && stream.is_rtp
+            && self
+                .stream_groups
+                .get(from_uid)
+                .is_some_and(|groups| groups.contains(&group_id))
+        {
+            self.open_rtp(stream, credentials);
+        }
+        Ok(())
+    }
+
+    fn open_rtp(&mut self, stream: StreamInfo, credentials: SrtpCredentials) {
+        let Ok(port) = u16::try_from(stream.rtp_port) else {
+            log::warn!("Ignoring RTP stream with invalid port {}", stream.rtp_port);
+            return;
+        };
+        if port < 1024 {
+            log::warn!("Ignoring RTP stream with invalid port {port}");
+            return;
+        }
+        let ssrc = credentials.ssrc().to_be_bytes();
+        let rollover_counter = credentials.rollover_counter().to_be_bytes();
+        let ticket = [
+            credentials.key().as_slice(),
+            credentials.salt().as_slice(),
+            &ssrc,
+            &rollover_counter,
+        ]
+        .concat();
+        if self.active_tickets.get(&stream.stream_uid) == Some(&ticket)
+            && self
+                .viewers
+                .get(&stream.stream_uid)
+                .is_some_and(ViewerSession::is_receiving)
+        {
+            return;
+        }
+        if let Some(current) = self.active_tickets.get(&stream.stream_uid)
+            && current.len() == 36
+            && current[..32] == ticket[..32]
+            && self
+                .viewers
+                .get(&stream.stream_uid)
+                .is_some_and(ViewerSession::is_receiving)
+        {
+            self.active_tickets
+                .insert(stream.stream_uid.clone(), ticket);
+            return;
+        }
+        if !self.viewers.contains_key(&stream.stream_uid)
+            && self.viewers.len() >= MAX_WATCHED_STREAMS
+        {
+            log::warn!(
+                "Camera viewer limit reached; not opening RTP stream {}",
+                stream.stream_uid
+            );
+            return;
+        }
+        if let Some(existing) = self.viewers.remove(&stream.stream_uid) {
+            existing.viewer.stop();
+        }
+        let transport = Box::new(RtpStream::new(
+            &stream.multicast_group,
+            port,
+            credentials,
+            stream.codec,
+        ));
+        let viewer = StreamViewer::start(transport, &stream.stream_uid, stream.codec);
+        self.insert_viewer(stream.stream_uid.clone(), viewer);
+        self.active_tickets.insert(stream.stream_uid, ticket);
+    }
+
+    fn upsert_active_stream(&mut self, group_id: GroupId, stream: &StreamAnnounce) {
+        self.pending_removal.remove(&stream.stream_uid);
+        let is_rtp = stream.transport == StreamTransport::RtpUdp as i32;
+        let callsign = self
+            .callsigns
+            .get(&stream.stream_uid)
+            .cloned()
+            .unwrap_or_else(|| stream.stream_uid.clone());
+        self.streams.insert(
+            stream.stream_uid.clone(),
+            StreamInfo {
+                stream_uid: stream.stream_uid.clone(),
+                is_rtp,
+                multicast_group: stream.multicast_group.clone(),
+                rtp_port: stream.rtp_port,
+                callsign,
+                codec: VideoCodec::from_wire(stream.video_codec),
+            },
+        );
+        if is_rtp
+            && let Some(credentials) = self
+                .rtp_credentials
+                .get(&(stream.stream_uid.clone(), group_id))
+                .cloned()
+            && let Some(info) = self.streams.get(&stream.stream_uid).cloned()
+        {
+            self.open_rtp(info, credentials);
+        }
+    }
+}
+
+impl Drop for CameraStreamManager {
+    fn drop(&mut self) {
+        for session in self.viewers.values() {
+            session.viewer.stop();
+        }
+        self.viewers.clear();
+    }
+}

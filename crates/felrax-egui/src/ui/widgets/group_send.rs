@@ -25,20 +25,11 @@ use felrax_core::{
 };
 use std::collections::HashSet;
 
+#[derive(Default)]
 pub struct GroupSendWidget {
     current: Option<Feature>,
     selected_groups: HashSet<GroupId>,
     selected_tak_destinations: HashSet<TakDeliveryDestination>,
-}
-
-impl Default for GroupSendWidget {
-    fn default() -> Self {
-        Self {
-            current: None,
-            selected_groups: HashSet::new(),
-            selected_tak_destinations: HashSet::new(),
-        }
-    }
 }
 
 impl GroupSendWidget {
@@ -77,7 +68,7 @@ impl GroupSendWidget {
             let profile = profile_store.profile();
             let profile = profile.read();
             let mut groups = profile.groups.entries.values().cloned().collect::<Vec<_>>();
-            groups.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            groups.sort_by_key(|a| a.name.to_lowercase());
             let mut tak_servers = profile
                 .settings
                 .tak_servers
@@ -85,7 +76,7 @@ impl GroupSendWidget {
                 .filter(|server| server.enabled)
                 .cloned()
                 .collect::<Vec<_>>();
-            tak_servers.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+            tak_servers.sort_by_key(|a| a.name.to_lowercase());
             (groups, tak_servers)
         };
         let tak_destinations = tak_servers
@@ -241,11 +232,10 @@ impl GroupSendWidget {
                                                     active,
                                                     disabled_reason,
                                                 );
-                                                if can_send && response.clicked() {
-                                                    if !self.selected_groups.insert(group.id) {
+                                                if can_send && response.clicked()
+                                                    && !self.selected_groups.insert(group.id) {
                                                         self.selected_groups.remove(&group.id);
                                                     }
-                                                }
                                             }
                                         }
                                         if !tak_servers.is_empty() {
@@ -262,11 +252,10 @@ impl GroupSendWidget {
                                                     server_name,
                                                     active,
                                                 );
-                                                if response.clicked() {
-                                                    if !self.selected_tak_destinations.insert(destination.clone()) {
+                                                if response.clicked()
+                                                    && !self.selected_tak_destinations.insert(destination.clone()) {
                                                         self.selected_tak_destinations.remove(destination);
                                                     }
-                                                }
                                             }
                                             if tak_destinations.is_empty() {
                                                 ui.label(

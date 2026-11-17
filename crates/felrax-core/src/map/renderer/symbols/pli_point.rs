@@ -1,14 +1,17 @@
 //! Pli point handling for renderer symbols.
 
-use crate::map::renderer::{VehicleModelCategory, VehicleModelIdentity};
+use crate::map::{
+    MapSymbolSize,
+    renderer::{VehicleModelCategory, VehicleModelIdentity},
+};
 use crate::text::usvg_fontdb;
 use crate::{
+    map::pli::PliSymbolAppearance,
     map::renderer::{
         RasterizedMilSymbol, pli::PliRenderFeature, rasterize_milsymbol_with_outline,
         rasterize_milsymbol_with_outline_stale, rasterize_phosphor_icon_with_outline,
         rasterize_phosphor_unread_icon, rasterize_vehicle_model_with_outline,
     },
-    map::pli::PliSymbolAppearance,
     milsymbol::{MilSymbol, MilSymbolOptions},
     profile::PliSymbolStyle,
     ui_profile::map_render_target_scale,
@@ -35,15 +38,8 @@ use tiny_skia::{Pixmap, Transform};
 
 const PLI_OUTLINE_COLOR: [u8; 4] = [192, 132, 252, 255];
 const PLI_STALE_OUTLINE_COLOR: [u8; 4] = [210, 210, 210, 235];
-const PLI_SYMBOL_OUTLINE_WIDTH_PX: f32 = 2.5;
-const PLI_VEHICLE_MODEL_SCALE: f32 = 1.5;
-pub const PLI_COURSE_ARROW_LENGTH_PX: f32 = 10.0;
 const PLI_LABEL_CACHE_ENTRIES: usize = 512;
 const PLI_SYMBOL_CACHE_ENTRIES: usize = 256;
-#[cfg(target_os = "android")]
-const CHAT_BADGE_VISIBLE_SCALE: f32 = 1.5;
-#[cfg(not(target_os = "android"))]
-const CHAT_BADGE_VISIBLE_SCALE: f32 = 1.0;
 
 struct BoundedCache<K, V> {
     entries: HashMap<K, V>,
@@ -113,6 +109,7 @@ pub struct PliArrowSymbol {
     milsymbol_size_px: f32,
     milsymbol_raster_scale: f32,
     icon_size_px: f32,
+    vehicle_model_size_px: f32,
     label_size_px: f32,
     label_outline_px: f32,
     label_cache: Mutex<BoundedCache<String, PliLabelImage>>,
@@ -127,6 +124,7 @@ impl PliArrowSymbol {
         milsymbol_size_px: f32,
         milsymbol_raster_scale: f32,
         icon_size_px: f32,
+        vehicle_model_size_px: f32,
         chat_size_px: f32,
         label_size_px: f32,
         label_outline_px: f32,
@@ -142,6 +140,7 @@ impl PliArrowSymbol {
             milsymbol_size_px,
             milsymbol_raster_scale,
             icon_size_px,
+            vehicle_model_size_px,
             label_size_px,
             label_outline_px,
             label_cache: Mutex::new(BoundedCache::new(PLI_LABEL_CACHE_ENTRIES)),
@@ -155,7 +154,10 @@ impl PliArrowSymbol {
 }
 
 fn chat_badge_render_size(display_size: f32, render_scale: f32, visible_scale: f32) -> u32 {
-    ((display_size * 1.16).clamp(18.0 * render_scale, 32.0 * render_scale) * visible_scale)
+    ((display_size * MapSymbolSize::PliChatBadgeScale.points()).clamp(
+        MapSymbolSize::PliChatBadgeMin.points() * render_scale,
+        MapSymbolSize::PliChatBadgeMax.points() * render_scale,
+    ) * visible_scale)
         .round()
         .max(1.0) as u32
 }
@@ -186,8 +188,11 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
             && let Some(chat_image) = &self.chat_image
         {
             let render_scale = map_render_target_scale();
-            let badge_size =
-                chat_badge_render_size(display_size, render_scale, CHAT_BADGE_VISIBLE_SCALE);
+            let badge_size = chat_badge_render_size(
+                display_size,
+                render_scale,
+                MapSymbolSize::PliChatBadgeVisibleScale.points(),
+            );
             let badge_size = Size::new(badge_size, badge_size);
             let offset = display_size * 0.3;
             bundle.add_marker(
@@ -226,7 +231,10 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
             }
         }
 
-        let label_gap = (self.label_size_px * 0.22).clamp(3.0, 8.0);
+        let label_gap = (self.label_size_px * MapSymbolSize::PliLabelGapScale.points()).clamp(
+            MapSymbolSize::PliLabelGap.points(),
+            MapSymbolSize::PliLabelGapMax.points(),
+        );
         if let Some(label) = self.label_image(&feature.callsign) {
             let heading_clearance = if style == PliSymbolStyle::VehicleModel {
                 0.0
@@ -235,7 +243,8 @@ impl Symbol<PliRenderFeature> for PliArrowSymbol {
                     .course_degrees
                     .filter(|course| course.is_finite())
                     .map(|course| {
-                        (course.to_radians().cos().max(0.0) * PLI_COURSE_ARROW_LENGTH_PX as f64)
+                        (course.to_radians().cos().max(0.0)
+                            * MapSymbolSize::PliCourseArrowLength.points() as f64)
                             as f32
                     })
                     .unwrap_or(0.0)
@@ -284,7 +293,7 @@ impl PliArrowSymbol {
             PliSymbolStyle::Dot => self.dot_size_px,
             PliSymbolStyle::Milsymbol => self.milsymbol_size_px,
             PliSymbolStyle::PhosphorIcon => self.icon_size_px,
-            PliSymbolStyle::VehicleModel => self.icon_size_px * PLI_VEHICLE_MODEL_SCALE,
+            PliSymbolStyle::VehicleModel => self.vehicle_model_size_px,
         }
     }
 
@@ -319,7 +328,7 @@ impl PliArrowSymbol {
             &self.shape_pts,
             self.hexagon_size_px,
             fill,
-            Some((3.0, rgba8(outline))),
+            Some((MapSymbolSize::PliHexagonOutline.points(), rgba8(outline))),
             Vector2::new(0.0, 0.0),
             false,
         );
@@ -338,7 +347,7 @@ impl PliArrowSymbol {
             &self.dot_shape_pts,
             self.dot_size_px,
             fill,
-            Some((PLI_SYMBOL_OUTLINE_WIDTH_PX, rgba8(outline))),
+            Some((MapSymbolSize::PliSymbolOutline.points(), rgba8(outline))),
             Vector2::new(0.0, 0.0),
             false,
         );
@@ -365,7 +374,10 @@ impl PliArrowSymbol {
                 .map(|image| image_edge_distance(&image, dx, dy))
                 .unwrap_or_else(|| self.display_size(style) * 0.5),
         };
-        let arrow = course_arrow_shape(course_degrees, edge_distance + 0.5);
+        let arrow = course_arrow_shape(
+            course_degrees,
+            edge_distance + MapSymbolSize::PliCourseArrowOverlap.points(),
+        );
         let fill = if stale {
             [185, 185, 185, 255]
         } else {
@@ -376,7 +388,10 @@ impl PliArrowSymbol {
             &arrow,
             1.0,
             fill,
-            Some((1.25, [12, 12, 18, 255])),
+            Some((
+                MapSymbolSize::PliCourseArrowOutline.points(),
+                [12, 12, 18, 255],
+            )),
             Vector2::new(0.0, 0.0),
             false,
         );
@@ -405,7 +420,7 @@ impl PliArrowSymbol {
                     rasterize_milsymbol_with_outline_stale(
                         &milsymbol,
                         self.milsymbol_raster_scale,
-                        PLI_SYMBOL_OUTLINE_WIDTH_PX,
+                        MapSymbolSize::PliSymbolOutline.points(),
                         outline_color,
                         true,
                     )
@@ -413,7 +428,7 @@ impl PliArrowSymbol {
                     rasterize_milsymbol_with_outline(
                         &milsymbol,
                         self.milsymbol_raster_scale,
-                        PLI_SYMBOL_OUTLINE_WIDTH_PX,
+                        MapSymbolSize::PliSymbolOutline.points(),
                         outline_color,
                     )
                 }
@@ -432,7 +447,7 @@ impl PliArrowSymbol {
                         &model,
                         color,
                         size,
-                        PLI_SYMBOL_OUTLINE_WIDTH_PX,
+                        MapSymbolSize::PliSymbolOutline.points(),
                         outline_color,
                         stale,
                     )
@@ -441,7 +456,7 @@ impl PliArrowSymbol {
                         symbol.phosphor_icon.trim(),
                         color,
                         size,
-                        PLI_SYMBOL_OUTLINE_WIDTH_PX,
+                        MapSymbolSize::PliSymbolOutline.points(),
                         outline_color,
                     )
                 }
@@ -459,10 +474,8 @@ impl PliArrowSymbol {
                 rasterize_vehicle_model_with_outline(
                     &model,
                     color,
-                    (self.icon_size_px * PLI_VEHICLE_MODEL_SCALE)
-                        .ceil()
-                        .max(1.0) as u32,
-                    PLI_SYMBOL_OUTLINE_WIDTH_PX,
+                    self.vehicle_model_size_px.ceil().max(1.0) as u32,
+                    MapSymbolSize::PliSymbolOutline.points(),
                     outline_color,
                     stale,
                 )
@@ -490,10 +503,10 @@ pub(crate) fn course_arrow_shape(course_degrees: f64, start_distance: f32) -> [(
     let angle = course_degrees.to_radians() as f32;
     let direction = (angle.sin(), -angle.cos());
     let perpendicular = (angle.cos(), angle.sin());
-    let tip_distance = start_distance + PLI_COURSE_ARROW_LENGTH_PX;
-    let head_base_distance = tip_distance - 3.5;
-    let shaft_half_width = 0.8;
-    let head_half_width = 2.6;
+    let tip_distance = start_distance + MapSymbolSize::PliCourseArrowLength.points();
+    let head_base_distance = tip_distance - MapSymbolSize::PliCourseArrowHeadLength.points();
+    let shaft_half_width = MapSymbolSize::PliCourseArrowShaftHalfWidth.points();
+    let head_half_width = MapSymbolSize::PliCourseArrowHeadHalfWidth.points();
     let point = |distance: f32, side: f32| {
         (
             direction.0 * distance + perpendicular.0 * side,
@@ -584,12 +597,14 @@ fn rasterize_pli_label(
     font_size_px: f32,
     outline_px: f32,
 ) -> Option<PliLabelImage> {
-    let scale = 3.0;
-    let padding = outline_px + 3.0;
+    let scale = MapSymbolSize::PliLabelRasterScale.points();
+    let padding = outline_px + MapSymbolSize::PliLabelRasterPadding.points();
     let width = (callsign.chars().count() as f32 * font_size_px + padding * 2.0)
         .ceil()
         .max(1.0) as u32;
-    let height = (font_size_px * 1.8 + padding * 2.0).ceil().max(1.0) as u32;
+    let height = (font_size_px * MapSymbolSize::PliLabelRasterHeight.points() + padding * 2.0)
+        .ceil()
+        .max(1.0) as u32;
     let baseline = padding + font_size_px;
     let text = escape_xml(callsign);
     let svg = format!(

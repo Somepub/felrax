@@ -70,12 +70,8 @@ impl LayerRegistry {
         };
 
         let layer = Arc::new(RwLock::new(
-            FeatureLayer::new(
-                Vec::<ShapeFeature>::new(),
-                ShapeSymbol::default(),
-                Crs::EPSG3857,
-            )
-            .with_options(opts),
+            FeatureLayer::new(Vec::<ShapeFeature>::new(), ShapeSymbol, Crs::EPSG3857)
+                .with_options(opts),
         ));
 
         map.add_layer(layer.clone());
@@ -92,7 +88,7 @@ impl LayerRegistry {
 
         let layer = Arc::new(RwLock::new(FeatureLayer::new(
             Vec::<ShapeFeature>::new(),
-            ShapeSymbol::default(),
+            ShapeSymbol,
             Crs::EPSG3857,
         )));
 
@@ -116,12 +112,8 @@ impl LayerRegistry {
         };
 
         let layer = Arc::new(RwLock::new(
-            FeatureLayer::new(
-                Vec::<ShapeFeature>::new(),
-                ShapeSymbol::default(),
-                Crs::EPSG3857,
-            )
-            .with_options(opts),
+            FeatureLayer::new(Vec::<ShapeFeature>::new(), ShapeSymbol, Crs::EPSG3857)
+                .with_options(opts),
         ));
 
         map.add_layer(layer.clone());
@@ -142,12 +134,8 @@ impl LayerRegistry {
             use_antialiasing: true,
         };
         let layer = Arc::new(RwLock::new(
-            FeatureLayer::new(
-                Vec::<ShapeFeature>::new(),
-                ShapeSymbol::default(),
-                Crs::EPSG3857,
-            )
-            .with_options(opts),
+            FeatureLayer::new(Vec::<ShapeFeature>::new(), ShapeSymbol, Crs::EPSG3857)
+                .with_options(opts),
         ));
         map.add_layer(layer.clone());
         self.layers.write().background_images = Some(layer.clone());

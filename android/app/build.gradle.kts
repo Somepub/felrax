@@ -14,11 +14,11 @@ val copyThirdPartyNotices = tasks.register<Copy>("copyThirdPartyNotices") {
 }
 
 android {
-    namespace = "ee.felrax.android"
+    namespace = "app.felrax"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "ee.felrax.android"
+        applicationId = "app.felrax"
         minSdk = 24
         targetSdk = 37
         versionCode = providers.gradleProperty("androidVersionCode").orNull?.toIntOrNull() ?: 1

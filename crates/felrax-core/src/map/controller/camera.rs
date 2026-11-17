@@ -1,6 +1,7 @@
 //! Camera behavior for map controller.
 
 use crate::{
+    camera::VideoCodec,
     felrax_message::{CameraSignal, CameraSignalType, StreamAnnounce, StreamTransport},
     group::GroupId,
     map::{
@@ -16,6 +17,7 @@ pub enum CameraInput {
     StartStreaming {
         groups: Vec<GroupId>,
         transport: StreamTransport,
+        codec: VideoCodec,
         width: u32,
         height: u32,
         fps: u32,
@@ -27,6 +29,7 @@ pub enum CameraInput {
     },
     StopStreaming {
         transport: StreamTransport,
+        codec: VideoCodec,
     },
 }
 
@@ -80,6 +83,19 @@ impl MapController {
         }
 
         if signal.from_uid == profile.identity.uid {
+            return Ok(ControllerResult::unchanged());
+        }
+
+        if signal.payload.starts_with("SRTP1:")
+            && !profile.groups.entries.values().any(|group| {
+                group.id == group_id
+                    && group.protocol == crate::group::GroupProtocol::StaticGroupKey
+            })
+        {
+            log::warn!(
+                "Ignoring SRTP key offer outside an encrypted Felrax group sender={}",
+                signal.from_uid
+            );
             return Ok(ControllerResult::unchanged());
         }
 

@@ -139,4 +139,4 @@ Incoming CoT is mapped into Felrax objects. Outgoing Felrax objects and PLI use 
 
 ![Camera signaling and media](camera-01.svg)
 
-Group commands advertise or signal a stream; encoded video frames follow RTP multicast or Iroh. Felrax group encryption applies to the signaling command, not automatically to those media bytes.
+Group commands advertise or signal a stream; encoded video frames follow SRTP-protected RTP multicast or Iroh. RTP session keys are carried only inside encrypted Felrax group messages.

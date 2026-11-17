@@ -232,9 +232,8 @@ fn run_manager(
         // authentication, so recycle the stream after the watcher sees a change.
         let changed_group_ids: Vec<String> = group_watchers
             .iter()
-            .filter_map(|(id, (_, _, changed, _, _))| {
-                changed.swap(false, Ordering::SeqCst).then(|| id.clone())
-            })
+            .filter(|&(_id, (_, _, changed, _, _))| changed.swap(false, Ordering::SeqCst))
+            .map(|(id, (_, _, _changed, _, _))| id.clone())
             .collect();
         for id in changed_group_ids {
             if let Some((_, worker_stop, _, _, worker)) = active.remove(&id) {
@@ -1059,7 +1058,7 @@ fn run_server(
         );
         let result = match server.protocol {
             TakServerProtocol::Tcp => connect_tcp(&server).and_then(|mut stream| {
-                let result = (|| {
+                (|| {
                     send_event_subscription(&mut stream, &server)?;
                     note_connection_up(&status, &server.id);
                     connected.store(true, Ordering::SeqCst);
@@ -1076,11 +1075,10 @@ fn run_server(
                         &status,
                         server.receive_from_tak,
                     )
-                })();
-                result
+                })()
             }),
             TakServerProtocol::Ssl => connect_tls(&server).and_then(|mut stream| {
-                let result = (|| {
+                (|| {
                     send_event_subscription(&mut stream, &server)?;
                     note_connection_up(&status, &server.id);
                     connected.store(true, Ordering::SeqCst);
@@ -1097,8 +1095,7 @@ fn run_server(
                         &status,
                         server.receive_from_tak,
                     )
-                })();
-                result
+                })()
             }),
             TakServerProtocol::Quic => run_quic(
                 &server,
@@ -1549,7 +1546,8 @@ fn run_quic(
         .enable_all()
         .build()
         .map_err(|error| format!("create QUIC runtime failed: {error}"))?;
-    let result = runtime.block_on(run_quic_async(
+
+    runtime.block_on(run_quic_async(
         server,
         dispatcher,
         stop,
@@ -1557,8 +1555,7 @@ fn run_quic(
         status,
         delivery_ack_tx,
         outbound_rx,
-    ));
-    result
+    ))
 }
 
 async fn run_quic_async(

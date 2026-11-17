@@ -1,4 +1,7 @@
 import "./style.css";
+import { installBrowserNotifications } from "./browser-notifications.js";
+
+installBrowserNotifications();
 
 const runtimePromise = __FELRAX_HOSTED__
   ? import("./runtime.js").then(({ connectRuntime }) => connectRuntime())

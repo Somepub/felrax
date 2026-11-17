@@ -56,7 +56,7 @@ sudo apt install \
 
 - Android development also needs Android Studio with Android SDK Platform 37, JDK 21, and a connected device or emulator for installation.
 
-- The WebView workflow needs Node.js and npm/yarn/pnpm.
+- Web development needs Node.js and Yarn.
 
 ### Install the development CLI
 
@@ -70,25 +70,13 @@ cargo install --path crates/felrax-cli --locked --force
 
 ```sh
 felrax start
-felrax start --webview
-felrax start --android
+felrax start desktop
+felrax start android
+felrax start web
 felrax server
 ```
 
-`felrax start` launches the native desktop app. Use `--webview` to run the desktop WebView app or `--android` to build, install, and launch the Android app. `felrax server` runs the server locally.
-
-Run the standalone WASM web app through Vite so CSS imports and WASM assets are
-served correctly:
-
-```sh
-felrax build wasm --fast --standalone
-cd web/felrax-web
-yarn install --frozen-lockfile
-yarn dev --host 0.0.0.0 --port 7090
-```
-
-Do not serve the source directory with `python -m http.server`; the browser
-cannot load the app's CSS import as a JavaScript module from a plain file server.
+`felrax start` defaults to the native desktop app. `felrax start desktop` is the explicit equivalent. `felrax start android` builds, installs, and launches Android. `felrax start web` builds the standalone WASM app and starts its Vite server on port 7090. `felrax server` runs the server locally.
 
 ### Build SDK artifacts
 
@@ -99,11 +87,9 @@ felrax build wasm --fast
 felrax build npm --fast
 felrax build android --debug --full
 felrax build android --debug --plugin
-felrax build android --debug --webview
 felrax build android --debug --all
 felrax build desktop --debug
 felrax build desktop --release
-felrax build desktop --release --webview
 ```
 
 ### Build applications and installers directly

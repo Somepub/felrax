@@ -1,15 +1,20 @@
 //! Android handling for Felrax core camera.
 
+use crate::platform::try_get_platform_context;
 use crate::{
-    camera::push_preview_nal,
-    group::GroupId,
+    camera::{VideoCodec, push_preview_nal},
+    group::{GroupId, MemberStatus},
     platform::jni::{find_app_class, with_activity, with_env, with_unowned_env},
 };
+#[cfg(target_os = "android")]
+use libsrtp::SendSession;
 use std::sync::OnceLock;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
+#[cfg(target_os = "android")]
+use zeroize::Zeroize;
 
 #[cfg(target_os = "android")]
 use iroh::Watcher as _;
@@ -17,14 +22,16 @@ use iroh::Watcher as _;
 use jni::{
     EnvUnowned,
     objects::{Global, JByteArray, JClass, JValue},
-    sys::jbyteArray,
+    sys::{JNI_FALSE, JNI_TRUE, jboolean, jbyteArray, jint},
 };
 
 static IROH_RT: std::sync::LazyLock<Option<tokio::runtime::Runtime>> =
     std::sync::LazyLock::new(|| tokio::runtime::Runtime::new().ok());
 
+// this might change
 #[cfg(target_os = "android")]
-const MAX_CAMERA_VIEWERS: usize = 4;
+const MAX_CAMERA_VIEWERS: usize = 40;
+
 #[cfg(target_os = "android")]
 const CAMERA_VIEWER_QUEUE_CAPACITY: usize = 8;
 
@@ -36,6 +43,7 @@ pub struct IrohSettings {
     pub height: i32,
     pub front_camera: bool,
     pub iframe_interval: i32,
+    pub video_codec: i32,
 }
 
 struct AndroidCameraState {
@@ -49,6 +57,14 @@ struct AndroidCameraState {
 
 static CAMERA_STATE: OnceLock<Mutex<AndroidCameraState>> = OnceLock::new();
 
+#[cfg(target_os = "android")]
+static RTP_SRTP_SENDER: OnceLock<Mutex<Option<SendSession>>> = OnceLock::new();
+
+#[cfg(target_os = "android")]
+fn rtp_srtp_sender() -> &'static Mutex<Option<SendSession>> {
+    RTP_SRTP_SENDER.get_or_init(|| Mutex::new(None))
+}
+
 fn camera_state() -> &'static Mutex<AndroidCameraState> {
     CAMERA_STATE.get_or_init(|| {
         Mutex::new(AndroidCameraState {
@@ -61,6 +77,7 @@ fn camera_state() -> &'static Mutex<AndroidCameraState> {
                 height: 360,
                 front_camera: false,
                 iframe_interval: 1,
+                video_codec: VideoCodec::default_codec() as i32,
             },
             sender: None,
             max_fps: 30,
@@ -83,6 +100,13 @@ pub fn stream_groups() -> Vec<GroupId> {
         .unwrap_or_default()
 }
 
+pub fn video_codec() -> i32 {
+    camera_state()
+        .lock()
+        .map(|state| state.settings.video_codec)
+        .unwrap_or(0)
+}
+
 #[cfg(target_os = "android")]
 struct SenderState {
     viewers: Vec<ViewerQueue>,
@@ -90,12 +114,15 @@ struct SenderState {
     sps: Option<Vec<u8>>,
     pps: Option<Vec<u8>>,
     sent_count: u64,
+    codec: VideoCodec,
     shutdown: Arc<AtomicBool>,
 }
 
 #[cfg(target_os = "android")]
 struct ViewerQueue {
     id: u64,
+    remote_id: [u8; 32],
+    connection: iroh::endpoint::Connection,
     tx: crossbeam_channel::Sender<Vec<u8>>,
     rx: crossbeam_channel::Receiver<Vec<u8>>,
     waiting_for_keyframe: bool,
@@ -103,17 +130,34 @@ struct ViewerQueue {
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
+pub extern "system" fn Java_app_felrax_CameraSender_startNode(
     mut env: EnvUnowned<'_>,
     _class: JClass,
 ) -> jbyteArray {
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let Some(rt) = IROH_RT.as_ref() else {
-            return Err("unable to initialize camera async runtime".to_owned());
-        };
-        let addr_json = rt.block_on(async {
+    let result =
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let Some(context) = try_get_platform_context() else {
+                return Err("Felrax platform context is unavailable".to_owned());
+            };
+            let (mut identity_secret, identity_public) = {
+                let profile = context.profile.read();
+                (
+                    profile.identity.signing_secret,
+                    profile.identity.signing_public_key(),
+                )
+            };
+            let Some(rt) = IROH_RT.as_ref() else {
+                return Err("unable to initialize camera async runtime".to_owned());
+            };
+            let addr_json = rt.block_on(async {
+            let secret_key = iroh::SecretKey::from_bytes(&identity_secret);
+            identity_secret.fill(0);
+            if secret_key.public().as_bytes() != &identity_public {
+                return Err("Felrax and Iroh identity keys do not match".to_owned());
+            }
             let ep = tokio::time::timeout(web_time::Duration::from_secs(15), async {
                 iroh::endpoint::Endpoint::builder(iroh::endpoint::presets::N0)
+                    .secret_key(secret_key)
                     .clear_address_lookup()
                     .alpns(vec![b"felrax-video".to_vec()])
                     .bind()
@@ -122,6 +166,9 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
             .await
             .map_err(|_| "bind timed out (15s)".to_string())?
             .map_err(|e| format!("bind: {e}"))?;
+            if ep.id().as_bytes() != &identity_public {
+                return Err("Iroh endpoint identity does not match the Felrax identity".to_owned());
+            }
 
             let addr = tokio::time::timeout(web_time::Duration::from_secs(8), async {
                 let mut watcher = ep.watch_addr();
@@ -163,12 +210,14 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
                 let mut guard = camera_state()
                     .lock()
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
+                let codec = VideoCodec::from_wire(guard.settings.video_codec);
                 guard.sender = Some(SenderState {
                     viewers: Vec::new(),
                     next_viewer_id: 0,
                     sps: None,
                     pps: None,
                     sent_count: 0,
+                    codec,
                     shutdown: shutdown.clone(),
                 });
             }
@@ -177,6 +226,8 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
             let current_gen = session_gen;
             tokio::spawn(async move {
                 log::info!("iroh sender: accept loop started (gen={current_gen})");
+                let mut authorization_refresh =
+                    tokio::time::interval(web_time::Duration::from_secs(1));
                 loop {
                     if shut.load(Ordering::Relaxed)
                         || camera_state()
@@ -190,6 +241,10 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
                     }
                     let incoming = match tokio::select! {
                         _ = wait_for_shutdown(&shut) => break,
+                        _ = authorization_refresh.tick() => {
+                            close_unauthorized_viewers();
+                            continue;
+                        },
                         incoming = ep.accept() => incoming,
                     } {
                         Some(inc) => {
@@ -212,6 +267,15 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
                         "iroh sender: viewer connected, remote={}",
                         conn.remote_id().fmt_short()
                     );
+                    let remote_id = *conn.remote_id().as_bytes();
+                    if !is_authorized_camera_viewer(&remote_id) {
+                        log::warn!(
+                            "iroh sender: rejected viewer not in a selected Felrax group remote={}",
+                            conn.remote_id().fmt_short()
+                        );
+                        conn.close(0u32.into(), b"not an active member of a selected Felrax group");
+                        continue;
+                    }
                     let can_accept_viewer = camera_state()
                         .lock()
                         .ok()
@@ -252,6 +316,8 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
                         sender.next_viewer_id = sender.next_viewer_id.wrapping_add(1);
                         sender.viewers.push(ViewerQueue {
                             id: viewer_id,
+                            remote_id,
+                            connection: conn.clone(),
                             tx: nal_tx.clone(),
                             rx: nal_rx.clone(),
                             waiting_for_keyframe: true,
@@ -308,8 +374,8 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
 
             Ok::<_, String>(addr_json)
         })?;
-        Ok::<_, String>(addr_json)
-    }));
+            Ok::<_, String>(addr_json)
+        }));
     match result {
         Ok(Ok(bytes)) => with_unowned_env(&mut env, |env| {
             env.byte_array_from_slice(&bytes)
@@ -327,8 +393,59 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_startNode(
 }
 
 #[cfg(target_os = "android")]
+fn selected_group_member_ids() -> Vec<[u8; 32]> {
+    let groups = camera_state()
+        .lock()
+        .map(|state| state.stream_groups.clone())
+        .unwrap_or_default();
+    let Some(context) = try_get_platform_context() else {
+        return Vec::new();
+    };
+    let profile = context.profile.read();
+    let mut members = Vec::new();
+    for group_id in groups {
+        if let Some(group) = profile.groups.send_group(group_id) {
+            members.extend(
+                group
+                    .members
+                    .values()
+                    .filter(|member| member.status == MemberStatus::Active)
+                    .map(|member| member.signing_public_key),
+            );
+        }
+    }
+    members.sort_unstable();
+    members.dedup();
+    members
+}
+
+#[cfg(target_os = "android")]
+fn is_authorized_camera_viewer(remote_id: &[u8; 32]) -> bool {
+    selected_group_member_ids().contains(remote_id)
+}
+
+#[cfg(target_os = "android")]
+fn close_unauthorized_viewers() {
+    let allowed = selected_group_member_ids();
+    if let Ok(mut state) = camera_state().lock()
+        && let Some(sender) = state.sender.as_mut()
+    {
+        sender.viewers.retain(|viewer| {
+            if allowed.contains(&viewer.remote_id) {
+                true
+            } else {
+                viewer
+                    .connection
+                    .close(0u32.into(), b"Felrax group access revoked");
+                false
+            }
+        });
+    }
+}
+
+#[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraSender_stopNode(
+pub extern "system" fn Java_app_felrax_CameraSender_stopNode(
     _env: EnvUnowned<'_>,
     _class: JClass<'_>,
 ) {
@@ -344,7 +461,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_stopNode(
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraSender_sendNalNative(
+pub extern "system" fn Java_app_felrax_CameraSender_sendNalNative(
     mut env: EnvUnowned<'_>,
     _class: JClass<'_>,
     bytes: JByteArray,
@@ -360,48 +477,184 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_sendNalNative(
             if count == 0 || count % 100 == 0 {
                 log::info!("iroh sender: queue NAL #{count} ({} bytes)", nal.len());
             }
-            let kind = nal[0] & 0x1f;
-            match kind {
-                7 => s.sps = Some(nal.clone()),
-                8 => s.pps = Some(nal.clone()),
-                _ => {}
-            }
-            let sps = s.sps.clone();
-            let pps = s.pps.clone();
-            s.viewers.retain_mut(|viewer| {
-                if viewer.waiting_for_keyframe {
-                    if kind != 5 {
+            if s.codec.is_av1() {
+                if let Some(sequence_header) = super::av1::SequenceHeader::find(&nal) {
+                    s.sps = Some(sequence_header.as_temporal_unit());
+                }
+                let config = s.sps.clone();
+                s.viewers.retain_mut(|viewer| {
+                    if viewer.waiting_for_keyframe {
+                        clear_viewer_queue(viewer);
+                        let queued = config
+                            .as_deref()
+                            .is_none_or(|header| queue_viewer_nal(viewer, header))
+                            && queue_viewer_nal(viewer, &nal);
+                        viewer.waiting_for_keyframe = !queued;
+                        if !queued {
+                            clear_viewer_queue(viewer);
+                        }
                         return true;
                     }
-                    clear_viewer_queue(viewer);
-                    let queued = sps
-                        .as_deref()
-                        .is_none_or(|unit| queue_viewer_nal(viewer, unit))
-                        && pps
+                    if queue_viewer_nal(viewer, &nal) {
+                        true
+                    } else {
+                        clear_viewer_queue(viewer);
+                        viewer.waiting_for_keyframe = true;
+                        request_sync_frame = true;
+                        true
+                    }
+                });
+            } else if s.codec.is_vp8() {
+                let keyframe = super::vp8::Vp8Frame::new(&nal).is_keyframe();
+                s.viewers.retain_mut(|viewer| {
+                    if viewer.waiting_for_keyframe {
+                        if !keyframe {
+                            return true;
+                        }
+                        clear_viewer_queue(viewer);
+                        let queued = queue_viewer_nal(viewer, &nal);
+                        viewer.waiting_for_keyframe = !queued;
+                        if !queued {
+                            clear_viewer_queue(viewer);
+                        }
+                        return true;
+                    }
+
+                    if queue_viewer_nal(viewer, &nal) {
+                        true
+                    } else {
+                        clear_viewer_queue(viewer);
+                        viewer.waiting_for_keyframe = true;
+                        request_sync_frame = true;
+                        true
+                    }
+                });
+            } else {
+                let kind = nal[0] & 0x1f;
+                match kind {
+                    7 => s.sps = Some(nal.clone()),
+                    8 => s.pps = Some(nal.clone()),
+                    _ => {}
+                }
+                let sps = s.sps.clone();
+                let pps = s.pps.clone();
+                s.viewers.retain_mut(|viewer| {
+                    if viewer.waiting_for_keyframe {
+                        if kind != 5 {
+                            return true;
+                        }
+                        clear_viewer_queue(viewer);
+                        let queued = sps
                             .as_deref()
                             .is_none_or(|unit| queue_viewer_nal(viewer, unit))
-                        && queue_viewer_nal(viewer, &nal);
-                    viewer.waiting_for_keyframe = !queued;
-                    if !queued {
-                        clear_viewer_queue(viewer);
+                            && pps
+                                .as_deref()
+                                .is_none_or(|unit| queue_viewer_nal(viewer, unit))
+                            && queue_viewer_nal(viewer, &nal);
+                        viewer.waiting_for_keyframe = !queued;
+                        if !queued {
+                            clear_viewer_queue(viewer);
+                        }
+                        return true;
                     }
-                    return true;
-                }
 
-                if queue_viewer_nal(viewer, &nal) {
-                    true
-                } else {
-                    clear_viewer_queue(viewer);
-                    viewer.waiting_for_keyframe = true;
-                    request_sync_frame = true;
-                    true
-                }
-            });
+                    if queue_viewer_nal(viewer, &nal) {
+                        true
+                    } else {
+                        clear_viewer_queue(viewer);
+                        viewer.waiting_for_keyframe = true;
+                        request_sync_frame = true;
+                        true
+                    }
+                });
+            }
             s.sent_count = count + 1;
         }
     }
     if request_sync_frame {
         request_keyframe();
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_felrax_CameraSender_configureRtpSrtp(
+    mut env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    key: JByteArray<'_>,
+    salt: JByteArray<'_>,
+    ssrc: jint,
+) -> jboolean {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let mut key = with_unowned_env(&mut env, |env| env.convert_byte_array(&key));
+        let mut salt = with_unowned_env(&mut env, |env| env.convert_byte_array(&salt));
+        if key.len() != 16 || salt.len() != 12 {
+            key.zeroize();
+            salt.zeroize();
+            log::warn!("invalid SRTP AES-128-GCM key material");
+            return false;
+        }
+        let session = super::rtp::new_srtp_sender(&key, &salt, ssrc as u32);
+        key.zeroize();
+        salt.zeroize();
+        let session = match session {
+            Ok(session) => session,
+            Err(error) => {
+                log::error!("unable to configure RTP encryption: {error}");
+                return false;
+            }
+        };
+        if let Ok(mut sender) = rtp_srtp_sender().lock() {
+            *sender = Some(session);
+            true
+        } else {
+            false
+        }
+    }));
+    match result {
+        Ok(true) => JNI_TRUE,
+        _ => JNI_FALSE,
+    }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_felrax_CameraSender_protectRtpPacket(
+    mut env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    packet: JByteArray<'_>,
+) -> jbyteArray {
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let packet = with_unowned_env(&mut env, |env| env.convert_byte_array(&packet));
+        let Ok(mut sender) = rtp_srtp_sender().lock() else {
+            return std::ptr::null_mut();
+        };
+        let Some(sender) = sender.as_mut() else {
+            return std::ptr::null_mut();
+        };
+        let protected = match sender.rtp_protect(packet) {
+            Ok(packet) => packet,
+            Err(error) => {
+                log::warn!("unable to protect RTP packet: {error}");
+                return std::ptr::null_mut();
+            }
+        };
+        with_unowned_env(&mut env, |env| {
+            env.byte_array_from_slice(&protected)
+                .map(|array| array.into_raw())
+        })
+    }));
+    result.unwrap_or(std::ptr::null_mut())
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_felrax_CameraSender_clearRtpSrtp(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+) {
+    if let Ok(mut sender) = rtp_srtp_sender().lock() {
+        *sender = None;
     }
 }
 
@@ -418,7 +671,7 @@ fn clear_viewer_queue(viewer: &ViewerQueue) {
 #[cfg(target_os = "android")]
 fn request_keyframe() {
     if let Err(error) = with_env(|env| {
-        let class = find_app_class(env, "ee.felrax.android.CameraSender")?;
+        let class = find_app_class(env, "app.felrax.CameraSender")?;
         env.call_static_method(
             class,
             jni::jni_str!("requestKeyFrame"),
@@ -441,7 +694,7 @@ async fn wait_for_shutdown(shutdown: &AtomicBool) {
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetFps(
+pub extern "system" fn Java_app_felrax_CameraSender_getTargetFps(
     _env: EnvUnowned<'_>,
     _class: JClass<'_>,
 ) -> i32 {
@@ -454,7 +707,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetFps(
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetBitrate(
+pub extern "system" fn Java_app_felrax_CameraSender_getTargetBitrate(
     _env: EnvUnowned<'_>,
     _class: JClass<'_>,
 ) -> i32 {
@@ -467,7 +720,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetBitrate(
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetWidth(
+pub extern "system" fn Java_app_felrax_CameraSender_getTargetWidth(
     _env: EnvUnowned<'_>,
     _class: JClass<'_>,
 ) -> i32 {
@@ -480,7 +733,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetWidth(
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetHeight(
+pub extern "system" fn Java_app_felrax_CameraSender_getTargetHeight(
     _env: EnvUnowned<'_>,
     _class: JClass<'_>,
 ) -> i32 {
@@ -493,7 +746,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_getTargetHeight(
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraSender_isFrontCamera(
+pub extern "system" fn Java_app_felrax_CameraSender_isFrontCamera(
     _env: EnvUnowned<'_>,
     _class: JClass<'_>,
 ) -> bool {
@@ -506,7 +759,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_isFrontCamera(
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraSender_getIFrameInterval(
+pub extern "system" fn Java_app_felrax_CameraSender_getIFrameInterval(
     _env: EnvUnowned<'_>,
     _class: JClass<'_>,
 ) -> i32 {
@@ -518,7 +771,28 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_getIFrameInterval(
 }
 
 #[cfg(target_os = "android")]
-pub fn configure_camera(fps: i32, bitrate: i32, width: i32, height: i32, front: bool, iframe: i32) {
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_felrax_CameraSender_getVideoCodec(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+) -> i32 {
+    camera_state()
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .settings
+        .video_codec
+}
+
+#[cfg(target_os = "android")]
+pub fn configure_camera(
+    fps: i32,
+    bitrate: i32,
+    width: i32,
+    height: i32,
+    front: bool,
+    iframe: i32,
+    video_codec: i32,
+) {
     let mut s = camera_state()
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -528,11 +802,12 @@ pub fn configure_camera(fps: i32, bitrate: i32, width: i32, height: i32, front: 
     s.settings.height = height;
     s.settings.front_camera = front;
     s.settings.iframe_interval = iframe;
+    s.settings.video_codec = video_codec;
 }
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraSender_setMaxFps(
+pub extern "system" fn Java_app_felrax_CameraSender_setMaxFps(
     _env: EnvUnowned<'_>,
     _class: JClass<'_>,
     max_fps: i32,
@@ -560,7 +835,7 @@ pub fn get_max_fps() -> i32 {
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraSender_pushPreviewNal(
+pub extern "system" fn Java_app_felrax_CameraSender_pushPreviewNal(
     mut env: EnvUnowned<'_>,
     _class: JClass<'_>,
     nal: jni::objects::JByteArray,
@@ -571,7 +846,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_pushPreviewNal(
 
 #[cfg(target_os = "android")]
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraSender_storeDecoderClass(
+pub extern "system" fn Java_app_felrax_CameraSender_storeDecoderClass(
     mut env: EnvUnowned<'_>,
     _class: JClass<'_>,
     cls: JClass,
@@ -588,7 +863,7 @@ pub extern "system" fn Java_ee_felrax_android_CameraSender_storeDecoderClass(
 }
 
 #[cfg(target_os = "android")]
-pub fn hw_decoder_create(width: i32, height: i32) -> i64 {
+pub fn hw_decoder_create(width: i32, height: i32, codec: VideoCodec) -> i64 {
     let cls = match camera_state()
         .lock()
         .ok()
@@ -605,8 +880,8 @@ pub fn hw_decoder_create(width: i32, height: i32) -> i64 {
             match env.call_static_method(
                 &*cls,
                 jni::jni_str!("create"),
-                jni::jni_sig!("(II)J"),
-                &[width.into(), height.into()],
+                jni::jni_sig!("(III)J"),
+                &[width.into(), height.into(), (codec as i32).into()],
             ) {
                 Ok(v) => v.j().unwrap_or(0),
                 Err(e) => {
@@ -637,7 +912,7 @@ pub fn hw_decoder_push(handle: i64, nal: &[u8]) -> bool {
         Ok(
             match env.call_static_method(
                 &*cls,
-                jni::jni_str!("pushNal"),
+                jni::jni_str!("pushFrame"),
                 jni::jni_sig!("(J[B)Z"),
                 &[handle.into(), (&jnal).into()],
             ) {
@@ -677,6 +952,56 @@ pub fn hw_decoder_pull(handle: i64) -> Option<Vec<u8>> {
     })
     .ok()
     .flatten()
+}
+
+#[cfg(target_os = "android")]
+pub fn hw_decoder_failed(handle: i64) -> bool {
+    let cls = match camera_state()
+        .lock()
+        .ok()
+        .and_then(|state| state.decoder_class.clone())
+    {
+        Some(c) => c,
+        None => return true,
+    };
+    with_env(|env| {
+        Ok(
+            match env.call_static_method(
+                &*cls,
+                jni::jni_str!("isFailed"),
+                jni::jni_sig!("(J)Z"),
+                &[handle.into()],
+            ) {
+                Ok(value) => value.z().unwrap_or(true),
+                Err(error) => {
+                    log::error!("hw_decoder: failure-state query failed: {error}");
+                    true
+                }
+            },
+        )
+    })
+    .unwrap_or(true)
+}
+
+#[cfg(target_os = "android")]
+pub fn hw_decoder_mark_failed(handle: i64) {
+    let cls = match camera_state()
+        .lock()
+        .ok()
+        .and_then(|state| state.decoder_class.clone())
+    {
+        Some(c) => c,
+        None => return,
+    };
+    let _ = with_env(|env| {
+        let _ = env.call_static_method(
+            &*cls,
+            jni::jni_str!("markFailed"),
+            jni::jni_sig!("(J)V"),
+            &[handle.into()],
+        );
+        Ok(())
+    });
 }
 
 #[cfg(target_os = "android")]
@@ -745,7 +1070,7 @@ pub fn stop_capture(mode: &str) {
 #[cfg(target_os = "android")]
 fn call_capture(method: &str, args: Option<(&str, &str, &str)>) -> Result<(), String> {
     with_activity(|env, activity| {
-        let class = find_app_class(env, "ee.felrax.android.CameraCapture")?;
+        let class = find_app_class(env, "app.felrax.CameraCapture")?;
         match args {
             Some((uid_or_mode, mode, multicast_group)) if method == "start" => {
                 let mode_jstr = env.new_string(mode).map_err(|e| format!("{e:?}"))?;

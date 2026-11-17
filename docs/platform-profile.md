@@ -1,8 +1,10 @@
 # Platform services, profiles and identity
 
-The same domain runtime runs behind platform-specific adapters. `PlatformConfig`
-selects GPS, discovery, IPC namespace and default group protocol. `PlatformContext`
-then exposes shared services to runtime workers, plugins and the UI.
+The same domain runtime runs behind platform-specific adapters. The standard native
+initializer takes only the default group protocol, applies saved location settings,
+and enables host IPC and local discovery. Hosted browser startup uses an in-memory
+profile and disables local discovery. `PlatformContext` exposes shared services to
+runtime workers, plugins and the UI.
 
 ![Start with the local profile](diagrams/platform-profile-01.svg)
 
@@ -66,7 +68,7 @@ second independently persisted identity for the same UI session.
 
 ## Source
 
-- [Platform context and config](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/platform/runtime.rs)
+- [Platform context and initialization](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/platform/runtime.rs)
 - [Identity generation and UID mapping](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/profile/identity.rs)
 - [Profile model](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/profile/mod.rs)
 - [Profile store, sequence reservations and recovery](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/profile/storage.rs)

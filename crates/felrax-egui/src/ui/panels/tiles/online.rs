@@ -212,7 +212,7 @@ pub(super) fn local_empty_state(ui: &mut Ui, theme: UiTheme) {
 
                 ui.label(
                     RichText::new(
-                        "Add an MBTiles, PMTiles, or XYZ tile directory to view maps offline.",
+                        "Add an MBTiles or PMTiles file to view maps offline. XYZ folder import is temporarily unavailable.",
                     )
                     .size(FS)
                     .color(theme.text_muted),

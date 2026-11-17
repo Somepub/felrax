@@ -288,10 +288,10 @@ impl<'a> SymbolBuilder<'a> {
             self.frame_col.into()
         });
         fr.stroke_width = Some(self.stroke_width);
-        if let Some(da) = self.meta.not_present {
-            if self.opts.mono_color || !self.opts.fill {
-                fr.dasharray = Some(da);
-            }
+        if let Some(da) = self.meta.not_present
+            && (self.opts.mono_color || !self.opts.fill)
+        {
+            fr.dasharray = Some(da);
         }
         self.push(fr);
         self
@@ -318,16 +318,17 @@ impl<'a> SymbolBuilder<'a> {
     }
 
     pub fn not_present_overlay(&mut self) -> &mut Self {
-        if self.meta.fill && self.meta.frame {
-            if let Some(da) = self.meta.not_present {
-                self.push(
-                    shape_to_elem(&self.geom.shape)
-                        .with_fill("")
-                        .with_stroke("rgb(239,239,239)")
-                        .with_stroke_width(self.opts.stroke_width + 1.0)
-                        .with_dasharray(da),
-                );
-            }
+        if self.meta.fill
+            && self.meta.frame
+            && let Some(da) = self.meta.not_present
+        {
+            self.push(
+                shape_to_elem(&self.geom.shape)
+                    .with_fill("")
+                    .with_stroke("rgb(239,239,239)")
+                    .with_stroke_width(self.opts.stroke_width + 1.0)
+                    .with_dasharray(da),
+            );
         }
         self
     }

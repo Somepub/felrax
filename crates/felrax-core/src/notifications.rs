@@ -13,6 +13,7 @@ use std::{
 
 const NOTIFICATION_QUEUE_CAPACITY: usize = 128;
 const NOTIFICATION_HISTORY_CAPACITY: usize = 100;
+const MAX_NOTIFICATION_AGE_SECS: u64 = 15 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -37,11 +38,13 @@ impl NotificationKind {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NotificationEvent {
     pub id: String,
     pub kind: NotificationKind,
     pub title: String,
     pub body: String,
+    pub created_at: u64,
 }
 
 #[derive(Debug, Default)]
@@ -110,6 +113,18 @@ impl NotificationCenter {
     }
 
     pub fn publish(&self, event: NotificationEvent) {
+        let now = crate::time::now_ts().seconds.max(0) as u64;
+        let age = now.saturating_sub(event.created_at);
+        if event.created_at == 0 || age > MAX_NOTIFICATION_AGE_SECS {
+            log::debug!(
+                "Dropping stale notification kind={} title={:?} age={}s",
+                event.kind.settings_label(),
+                event.title,
+                age
+            );
+            return;
+        }
+
         let mut subscribers = self.subscribers.lock();
         let kind = event.kind.settings_label();
         let title = event.title.clone();

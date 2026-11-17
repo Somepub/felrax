@@ -1,5 +1,6 @@
 [package]
 name = "felrax-egui"
+authors.workspace = true
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -7,14 +8,18 @@ repository.workspace = true
 description = "egui integration for the Felrax SDK"
 
 [features]
-default = []
+default = ["native", "codec-av1", "codec-vp8"]
+native = ["felrax-core/native"]
+codec-av1 = ["felrax-core/codec-av1"]
+codec-vp8 = ["felrax-core/codec-vp8"]
+codec-h264 = ["felrax-core/codec-h264"]
 transport-only = ["felrax-core/transport-only"]
 hotreload = ["dep:dioxus-devtools", "dep:subsecond"]
 milgraphics = ["felrax-core/milgraphics"]
 desktop-tray = ["dep:tray-icon"]
 
 [dependencies]
-felrax-core = { workspace = true }
+felrax-core = { workspace = true, default-features = false }
 
 galileo = { workspace = true }
 galileo-egui = { workspace = true }
@@ -51,16 +56,9 @@ workspace = true
 libc = "0.2.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-async-trait = "0.1.0"
-bytes = "1.0.0"
-futures = "0.3.0"
 js-sys = "0.3.0"
-pmtiles2 = "0.3.2"
-rusqlite = { version = "0.42.0", default-features = false, features = ["ffi-sqlite-wasm-rs", "serialize"] }
-sqlite-wasm-rs = { version = "0.6.3", features = ["wasm-bindgen"] }
 wasm-bindgen = "0.2.130"
 wasm-bindgen-futures = "0.4.0"
-zip = { version = "9.0.0", default-features = false, features = ["deflate"] }
 web-sys = { version = "0.3.0", features = [
     "Blob",
     "Document",
@@ -82,13 +80,4 @@ subsecond = { version = "0.8.0-alpha.3", optional = true }
 tray-icon = { version = "0.26.1", default-features = false, features = ["ksni"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-flate2.workspace = true
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "gzip", "stream"] }
-galileo-mvt = { path = "../../galileo/galileo-mvt", version = "0.2.1" }
-async-trait = "0.1.0"
-roxmltree = "0.21.0"
-bytes = "1.0.0"
-pmtiles2 = "0.3.2"
-rusqlite = { version = "0.42.0", features = ["bundled"] }
-sysinfo = "0.40.0"
-zip = { version = "9.0.0", default-features = false, features = ["deflate"] }
+sysinfo = { version = "0.40.0", default-features = false, features = ["system"] }

@@ -1,7 +1,9 @@
 //! PLI state and updates for the map model.
 
 use crate::{
-    felrax_message::PliSymbolKind, map::renderer::{VehicleModelCategory, VehicleModelIdentity}, profile::{PliSymbolSettings, PliSymbolStyle},
+    felrax_message::PliSymbolKind,
+    map::renderer::{VehicleModelCategory, VehicleModelIdentity},
+    profile::{PliSymbolSettings, PliSymbolStyle},
 };
 use parking_lot::RwLock;
 use std::{collections::HashMap, sync::Arc};
@@ -20,7 +22,7 @@ pub enum PliFreshness {
 impl PliFreshness {
     pub fn at(timestamp: u64, now: u64) -> Self {
         match now.saturating_sub(timestamp) {
-            age if age > PLI_REMOVE_AFTER_SECS => Self::Expired,
+            age if age >= PLI_REMOVE_AFTER_SECS => Self::Expired,
             age if age >= PLI_STALE_AFTER_SECS => Self::Stale,
             _ => Self::Fresh,
         }
@@ -355,10 +357,6 @@ mod tests {
         );
         assert_eq!(
             PliFreshness::at(now - PLI_REMOVE_AFTER_SECS, now),
-            PliFreshness::Stale
-        );
-        assert_eq!(
-            PliFreshness::at(now - PLI_REMOVE_AFTER_SECS - 1, now),
             PliFreshness::Expired
         );
     }
@@ -372,7 +370,7 @@ mod tests {
         assert_eq!(stale.stale_changed, vec![("peer".to_owned(), true)]);
         assert!(stale.removed.is_empty());
 
-        let expired = state.tick_at(10_000 + PLI_REMOVE_AFTER_SECS + 1);
+        let expired = state.tick_at(10_000 + PLI_REMOVE_AFTER_SECS);
         assert_eq!(expired.removed, vec!["peer".to_owned()]);
         assert!(state.get("peer").is_none());
     }

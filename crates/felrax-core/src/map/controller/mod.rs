@@ -26,7 +26,7 @@ use crate::{
     },
     group::{
         self, GroupId, MemberStatus, discovery, display_group_id,
-        presence::DEFAULT_PRESENCE_TTL_SECS,
+        presence::{DEFAULT_PRESENCE_TTL_SECS, PRESENCE_LIVE_WINDOW_SECS},
     },
     map::{
         LocalMapCheckpointStore, LocalMapStore, LocalPersistenceSnapshot, MapError, MapObjectInfo,
@@ -189,13 +189,7 @@ impl MapController {
             profile_store.is_persistent(),
             map_state.read().routes.clone(),
         );
-        {
-            let state = map_state.read();
-            let mut routes = state.routes.write();
-            route_history.restore(&mut routes);
-        }
         map_state.write().attach_route_history(route_history);
-        chat_history.restore(&mut map_state.read().chat.write());
         Self {
             map_state,
             renderer: RendererHandle::default(),
@@ -231,6 +225,15 @@ impl MapController {
             state.chat.read().clone()
         };
         self.chat_history.save(&chat);
+    }
+
+    pub(super) fn persist_chat_history_immediately(&self, read_uid: &str) {
+        self.chat_history.mark_read_for_restore(read_uid);
+        let chat = {
+            let state = self.map_state.read();
+            state.chat.read().clone()
+        };
+        self.chat_history.save_immediately(&chat);
     }
 
     pub fn set_feature_forwarder(&mut self, forwarder: crossbeam_channel::Sender<FeatureInput>) {

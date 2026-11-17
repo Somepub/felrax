@@ -108,10 +108,7 @@ impl ClientInner {
         }
 
         #[allow(unreachable_code)]
-        Err(std::io::Error::new(
-            std::io::ErrorKind::Other,
-            "unsupported platform",
-        ))
+        Err(std::io::Error::other("unsupported platform"))
     }
 
     pub fn send_plugin_request(&mut self, bytes: &[u8]) -> std::io::Result<Vec<u8>> {

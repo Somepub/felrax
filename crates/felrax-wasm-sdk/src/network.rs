@@ -6,6 +6,7 @@ use felrax_core::{
         bus::{NetworkBus, ServerConnectionState},
         monitor::NetworkIngressSource,
     },
+    notifications::NotificationEvent,
     platform::try_get_platform_context,
 };
 use felrax_network_engine::proto::message::{Envelope, ReplayCache, envelope};
@@ -74,6 +75,31 @@ pub struct NetworkHandle {
     network: Arc<NetworkBus>,
     transport_id: u64,
     stopped: Rc<Cell<bool>>,
+    notifications: crossbeam_channel::Receiver<NotificationEvent>,
+}
+
+#[wasm_bindgen(js_name = configureBrowserServer)]
+pub fn configure_browser_server(name: &str, endpoint: &str) -> Result<(), JsValue> {
+    let name = name.trim();
+    let endpoint = endpoint.trim();
+    if name.is_empty() || !(endpoint.starts_with("https://") || endpoint.starts_with("http://")) {
+        return Err(JsValue::from_str("invalid browser server name or endpoint"));
+    }
+    let context =
+        try_get_platform_context().ok_or_else(|| JsValue::from_str("Felrax is not initialized"))?;
+    context.profile_store.edit(|profile| {
+        profile.settings.ensure_public_felrax_server();
+        if let Some(server) = profile
+            .settings
+            .felrax_servers
+            .iter_mut()
+            .find(|server| server.is_public_server())
+        {
+            server.name = name.to_owned();
+            server.endpoint = endpoint.to_owned();
+        }
+    });
+    Ok(())
 }
 
 #[wasm_bindgen(js_name = getServerGroupFilter)]
@@ -110,6 +136,13 @@ pub fn is_public_server_enabled() -> bool {
 
 #[wasm_bindgen]
 impl NetworkHandle {
+    #[wasm_bindgen(js_name = drainNotifications)]
+    pub fn drain_notifications(&self) -> Result<JsValue, JsValue> {
+        let notifications = self.notifications.try_iter().take(128).collect::<Vec<_>>();
+        serde_wasm_bindgen::to_value(&notifications)
+            .map_err(|error| js_error("unable to encode browser notifications", error))
+    }
+
     #[wasm_bindgen(js_name = deliverEnvelope)]
     pub fn deliver_envelope(&self, bytes: &[u8]) {
         self.runtime.deliver_inbound_bytes(bytes);
@@ -168,6 +201,7 @@ pub async fn start_network(transport: JsValue) -> Result<NetworkHandle, JsValue>
     let context =
         try_get_platform_context().ok_or_else(|| JsValue::from_str("Felrax is not initialized"))?;
     let network = context.network.clone();
+    let notifications = context.notifications.subscribe();
     let initial_cache = context
         .replay_checkpoint(SERVER_CHECKPOINT_ID)
         .and_then(|bytes| ReplayCache::decode(bytes.as_slice()).ok());
@@ -197,6 +231,7 @@ pub async fn start_network(transport: JsValue) -> Result<NetworkHandle, JsValue>
         network,
         transport_id,
         stopped,
+        notifications,
     })
 }
 

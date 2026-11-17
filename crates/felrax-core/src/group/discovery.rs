@@ -4,7 +4,7 @@ use crate::{
     diagnostics::short_binary_id,
     envelope::random_message_id,
     felrax_discovery::{
-        DeviceAnnouncement, DiscoveryPacket, GroupInvite, GroupMemberSnapshot,
+        DeviceAnnouncement, DiscoveryPacket, GroupEvent, GroupInvite, GroupMemberSnapshot,
         GroupPresence as WireGroupPresence, InviteDecision, StaticGroupKeyPackage,
         discovery_packet,
     },
@@ -63,3 +63,64 @@ pub use registry::DiscoveryRegistry;
 pub(crate) use registry::{
     capability_flags, device_from_announcement, uuid_bytes, uuid_string, valid_display_name,
 };
+
+pub(crate) fn request_group_roster(
+    profile_store: &ProfileStoreHandle,
+    service: &DiscoveryService,
+    group_id: GroupId,
+    now: u64,
+) {
+    if !service.allow_roster_request(group_id, now) {
+        return;
+    }
+
+    let target_device_id = {
+        let profile = profile_store.profile();
+        let profile = profile.read();
+        let local_device_id = profile.identity.device_id();
+        profile
+            .groups
+            .entries
+            .values()
+            .find(|group| group.id == group_id)
+            .and_then(|group| {
+                group
+                    .members
+                    .get(&group.owner_device_id)
+                    .filter(|member| {
+                        member.device_id != local_device_id
+                            && member.status == MemberStatus::Active
+                            && member.role.can_manage_members()
+                    })
+                    .or_else(|| {
+                        group.members.values().find(|member| {
+                            member.device_id != local_device_id
+                                && member.status == MemberStatus::Active
+                                && member.role.can_manage_members()
+                        })
+                    })
+                    .map(|member| member.device_id.clone())
+            })
+    };
+
+    let Some(target_device_id) = target_device_id else {
+        log::debug!(
+            "Unable to request group roster: no other active group admin group={}",
+            group::display_group_id(group_id)
+        );
+        return;
+    };
+
+    if let Err(error) = GroupEvent::roster_request(profile_store, group_id, &target_device_id) {
+        log::warn!(
+            "Unable to request group roster group={}: {error}",
+            group::display_group_id(group_id)
+        );
+    } else {
+        log::debug!(
+            "Requested full group roster group={} manager={}",
+            group::display_group_id(group_id),
+            short_binary_id(target_device_id.as_bytes())
+        );
+    }
+}

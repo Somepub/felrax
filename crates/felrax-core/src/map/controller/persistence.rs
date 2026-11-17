@@ -48,9 +48,14 @@ impl MapController {
         self.local_map_store.poll_flush();
     }
 
-    pub fn poll_local_restore(&mut self) {
+    pub fn poll_local_restore(&mut self) -> bool {
+        let state = self.map_state.read();
+        let chat_restored = self.chat_history.poll_restore(&mut state.chat.write());
+        let routes_restored = state.route_history.poll_restore(&mut state.routes.write());
+        drop(state);
+        let mut changed = chat_restored || routes_restored;
         let Some(objects) = self.local_map_store.take_restored_objects() else {
-            return;
+            return changed;
         };
         let own_uid = self.profile.read().identity.uid.clone();
         self.local_restore =
@@ -73,6 +78,8 @@ impl MapController {
             })
             .flatten()
             .collect();
+        changed |= !self.local_restore.is_empty();
+        changed
     }
 
     pub fn local_restore_remaining(&self) -> usize {
@@ -172,6 +179,11 @@ impl MapController {
                 )?;
             }
             MapObjectPayload::Pli(pli) => {
+                let now = now_ts().seconds.max(0) as u64;
+                if PliFreshness::at(pli.ts, now) == PliFreshness::Expired {
+                    self.local_map_store.remove(&info.object_id);
+                    return Ok(());
+                }
                 let Some(position) = pli.pos.as_ref() else {
                     self.local_map_store.remove(&info.object_id);
                     return Ok(());

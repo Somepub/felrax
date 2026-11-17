@@ -28,16 +28,11 @@ use serde::{Deserialize, Serialize};
 
 const MAX_FAVORITES: usize = 10;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum SidebarEdge {
     Left,
+    #[default]
     Right,
-}
-
-impl Default for SidebarEdge {
-    fn default() -> Self {
-        Self::Right
-    }
 }
 
 impl SidebarEdge {
@@ -243,61 +238,53 @@ impl FavoritesWidget {
         let mut result = selection
             .cancelled
             .then_some(FavoritesWidgetResult::Cancelled);
-        if let Some(index) = selection.item_index {
-            if let Some(item) = self.items.get(index) {
-                if let Some(action) = item.action() {
-                    if selection_mode {
-                        ui.ctx().data_mut(|data| {
-                            data.insert_temp(Id::unique("smart_sidebar_main").with("open"), false)
-                        });
-                        result = Some(FavoritesWidgetResult::Selected(action));
-                    } else {
-                        match action {
-                            AddMapAction::MilSymbolPreset {
-                                sidc, text_fields, ..
-                            } => {
-                                let mut meta = marker_meta.write();
-                                let mut builder =
-                                    meta.milsymbol_builder.clone().unwrap_or_default();
+        if let Some(index) = selection.item_index
+            && let Some(item) = self.items.get(index)
+            && let Some(action) = item.action()
+        {
+            if selection_mode {
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(Id::unique("smart_sidebar_main").with("open"), false)
+                });
+                result = Some(FavoritesWidgetResult::Selected(action));
+            } else {
+                match action {
+                    AddMapAction::MilSymbolPreset {
+                        sidc, text_fields, ..
+                    } => {
+                        let mut meta = marker_meta.write();
+                        let mut builder = meta.milsymbol_builder.clone().unwrap_or_default();
 
-                                meta.mode = MarkerMode::MilSymbol;
-                                meta.sidc = Some(sidc);
-                                builder.text = MilSymbolTextState::from_map(&text_fields);
-                                meta.milsymbol_builder = Some(builder);
-                            }
-                            AddMapAction::PhosphorIconPreset {
-                                name,
-                                label,
-                                label_rgba,
-                                label_size,
-                                size_points: _,
-                                rgba,
-                            } => {
-                                let mut meta = marker_meta.write();
-                                let is_vehicle_model =
-                                    VehicleModelIdentity::is_icon_identifier(&name);
-                                if is_vehicle_model {
-                                    meta.phosphor_icon = Some(name);
-                                    meta.select_vehicle_model();
-                                } else {
-                                    meta.select_phosphor_icon(name);
-                                }
-                                meta.phosphor_label = label;
-                                meta.phosphor_label_color =
-                                    label_rgba.map_or(Color32::WHITE, |rgba| {
-                                        Color32::from_rgba_unmultiplied(
-                                            rgba[0], rgba[1], rgba[2], rgba[3],
-                                        )
-                                    });
-                                meta.phosphor_label_size =
-                                    MarkerLabelSize::from_wire_value(label_size);
-                                meta.style.color = Color32::from_rgba_unmultiplied(
-                                    rgba[0], rgba[1], rgba[2], rgba[3],
-                                );
-                            }
-                            _ => {}
-                        }
+                        meta.mode = MarkerMode::MilSymbol;
+                        meta.sidc = Some(sidc);
+                        builder.text = MilSymbolTextState::from_map(&text_fields);
+                        meta.milsymbol_builder = Some(builder);
                     }
+                    AddMapAction::PhosphorIconPreset {
+                        name,
+                        label,
+                        label_rgba,
+                        label_size,
+                        size_points: _,
+                        rgba,
+                    } => {
+                        let mut meta = marker_meta.write();
+                        let is_vehicle_model = VehicleModelIdentity::is_icon_identifier(&name);
+                        if is_vehicle_model {
+                            meta.phosphor_icon = Some(name);
+                            meta.select_vehicle_model();
+                        } else {
+                            meta.select_phosphor_icon(name);
+                        }
+                        meta.phosphor_label = label;
+                        meta.phosphor_label_color = label_rgba.map_or(Color32::WHITE, |rgba| {
+                            Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3])
+                        });
+                        meta.phosphor_label_size = MarkerLabelSize::from_wire_value(label_size);
+                        meta.style.color =
+                            Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3]);
+                    }
+                    _ => {}
                 }
             }
         }
@@ -334,14 +321,13 @@ impl FavoritesWidget {
 
         let action = if let Some(action) = response.dnd_release_payload::<AddMapAction>() {
             (*action).clone()
-        } else if let Some(payload) = response.dnd_release_payload::<MilSymbolDragPayload>() {
+        } else {
+            let payload = response.dnd_release_payload::<MilSymbolDragPayload>()?;
             AddMapAction::MilSymbolPreset {
                 sidc: payload.sidc.clone(),
                 label: payload.label.clone(),
                 text_fields: payload.text_fields.clone(),
             }
-        } else {
-            return None;
         };
 
         let Some(pointer_pos) = ui.input(|input| input.pointer.interact_pos()) else {

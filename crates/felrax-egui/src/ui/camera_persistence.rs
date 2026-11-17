@@ -2,19 +2,16 @@
 
 use crate::ui::app::FelraxUi;
 use eframe::egui::Context;
+#[cfg(not(target_arch = "wasm32"))]
+use felrax_core::profile::ProfileStoreHandle;
 use felrax_core::{
-    map::{web_mercator_resolution_for_zoom, web_mercator_zoom_for_resolution},
-    platform::gps::GpsOrigin,
-    profile::{LocationMode, MapCamera, ProfileStoreHandle},
+    map::{
+        CameraStartupAction, web_mercator_resolution_for_zoom, web_mercator_zoom_for_resolution,
+    },
+    profile::{LocationMode, MapCamera},
 };
 use galileo_types::geo::{GeoPoint as _, NewGeoPoint as _, impls::GeoPoint2d};
-use web_time::Duration;
-
-const INITIAL_WORLD_LATITUDE: f64 = 20.0;
-const INITIAL_WORLD_LONGITUDE: f64 = 0.0;
-const INITIAL_WORLD_ZOOM: f64 = 2.0;
-const INITIAL_LOCATION_ZOOM: f64 = 8.0;
-const INITIAL_LOCATION_WAIT: Duration = Duration::from_secs(1);
+use web_time::{Duration, Instant};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn spawn_camera_save_worker(
@@ -42,110 +39,67 @@ pub(crate) fn spawn_camera_save_worker(
 
 impl FelraxUi {
     pub(crate) fn restore_saved_camera(&mut self, ctx: &Context) {
-        if let Some(camera) = self.pending_camera_restore.take() {
-            let map_handle = self.runtime.map();
-            let mut map = map_handle.write();
-            let size = map.view().size();
-            if size.width() <= 1.0 || size.height() <= 1.0 {
-                self.pending_camera_restore = Some(camera);
-                ctx.request_repaint_after(Duration::from_millis(250));
-                return;
-            }
-
-            let dpi = map.view().dpi_scale_factor().max(1.0) as f64;
-            let resolution = web_mercator_resolution_for_zoom(camera.zoom, dpi);
-            let target = map
-                .view()
-                .clone()
-                .with_position(&GeoPoint2d::latlon(camera.latitude, camera.longitude))
-                .with_resolution(resolution);
-            log::debug!(
-                "Restoring map camera lat={} lon={} zoom={}",
-                camera.latitude,
-                camera.longitude,
-                camera.zoom
-            );
-            map.animate_to(target, Duration::from_millis(650));
-            map.redraw();
+        if !self.camera_startup.is_pending() {
             return;
         }
-
-        let Some(started_at) = self.pending_initial_location else {
-            return;
-        };
-
         let map_handle = self.runtime.map();
-        let Some(map) = map_handle.try_read() else {
-            ctx.request_repaint_after(Duration::from_millis(250));
-            return;
-        };
-        let size = map.view().size();
-        if size.width() <= 1.0 || size.height() <= 1.0 {
-            ctx.request_repaint_after(Duration::from_millis(250));
-            return;
-        }
-        drop(map);
-
-        let Some(camera) = self.current_map_camera() else {
-            ctx.request_repaint_after(Duration::from_millis(250));
-            return;
-        };
-        let still_at_initial_world = (camera.latitude - INITIAL_WORLD_LATITUDE).abs() < 0.00001
-            && (camera.longitude - INITIAL_WORLD_LONGITUDE).abs() < 0.00001
-            && (camera.zoom - INITIAL_WORLD_ZOOM).abs() < 0.001;
-        if !still_at_initial_world {
-            self.pending_initial_location = None;
-            return;
-        }
-
+        let map_ready = map_handle.try_read().is_some_and(|map| {
+            let size = map.view().size();
+            size.width() > 1.0 && size.height() > 1.0
+        });
+        let current_camera = map_ready.then(|| self.current_map_camera()).flatten();
         let location_enabled = {
             let profile = self.runtime.profile();
             let profile = profile.read();
             profile.settings.location_enabled
                 && profile.settings.location_mode != LocationMode::Manual
         };
-        if !location_enabled {
-            self.pending_initial_location = None;
-            return;
-        }
-
         let map_state = self.runtime.map_state();
         let state = map_state.read();
         let current_gps = state.current_gps.read().clone();
         let current_gps_cached = state.is_current_gps_cached();
         drop(state);
-        if let Some(location) = current_gps.filter(|location| {
-            !current_gps_cached
-                && location.origin == GpsOrigin::Device
-                && (MapCamera {
-                    latitude: location.latitude,
-                    longitude: location.longitude,
-                    zoom: INITIAL_LOCATION_ZOOM,
-                })
-                .is_valid()
-        }) {
-            let mut map = map_handle.write();
-            let dpi = map.view().dpi_scale_factor().max(1.0) as f64;
-            let resolution = web_mercator_resolution_for_zoom(INITIAL_LOCATION_ZOOM, dpi);
-            let target = map
-                .view()
-                .clone()
-                .with_position(&GeoPoint2d::latlon(location.latitude, location.longitude))
-                .with_resolution(resolution);
-            map.animate_to(target, Duration::from_millis(650));
-            map.redraw();
-            log::info!("Centered first map view on an available location fix");
-            self.pending_initial_location = None;
-            return;
+        let action = self.camera_startup.advance(
+            Instant::now(),
+            map_ready,
+            current_camera,
+            location_enabled,
+            current_gps,
+            current_gps_cached,
+        );
+        match action {
+            CameraStartupAction::Restore(camera) => {
+                log::debug!(
+                    "Restoring map camera lat={} lon={} zoom={}",
+                    camera.latitude,
+                    camera.longitude,
+                    camera.zoom
+                );
+                self.animate_camera(camera);
+            }
+            CameraStartupAction::Center(camera) => {
+                log::info!("Centered first map view on an available location fix");
+                self.animate_camera(camera);
+            }
+            CameraStartupAction::Retry(delay) => ctx.request_repaint_after(delay),
+            CameraStartupAction::KeepCurrent => {
+                log::debug!("Keeping the initial map view");
+            }
         }
+    }
 
-        if started_at.elapsed() >= INITIAL_LOCATION_WAIT {
-            log::debug!("No location fix available for first map view; keeping world view");
-            self.pending_initial_location = None;
-            return;
-        }
-
-        ctx.request_repaint_after(Duration::from_millis(250));
+    fn animate_camera(&mut self, camera: MapCamera) {
+        let map_handle = self.runtime.map();
+        let mut map = map_handle.write();
+        let dpi = map.view().dpi_scale_factor().max(1.0) as f64;
+        let resolution = web_mercator_resolution_for_zoom(camera.zoom, dpi);
+        let target = map
+            .view()
+            .clone()
+            .with_position(&GeoPoint2d::latlon(camera.latitude, camera.longitude))
+            .with_resolution(resolution);
+        map.animate_to(target, Duration::from_millis(650));
+        map.redraw();
     }
 
     pub(crate) fn save_map_camera(&mut self) {
@@ -153,7 +107,7 @@ impl FelraxUi {
     }
 
     pub(crate) fn persist_map_camera(&mut self, force: bool) {
-        if self.pending_initial_location.is_some() || self.pending_camera_restore.is_some() {
+        if self.camera_startup.is_pending() {
             return;
         }
         if !force && self.last_camera_save_at.elapsed() < Duration::from_secs(2) {

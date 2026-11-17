@@ -49,6 +49,15 @@ impl AboutPanel {
                 ui.add_space(16.0);
 
                 ui.collapsing(RichText::new("Third-party notices").color(theme.text), |ui| {
+                    license_notice(ui, theme, "Iroh 1.4.1", "MIT",
+                        "Peer-to-peer QUIC networking. Felrax uses Iroh's MIT license option.",
+                        include_str!("../../../../../third_party_licenses/Iroh-MIT.txt"));
+                    license_notice(ui, theme, "Iroh-derived socket code", "BSD 3-Clause",
+                        "Socket code in Iroh derived from Tailscale. Copyright 2020 Tailscale Inc. and contributors.",
+                        include_str!("../../../../../third_party_licenses/Iroh-derived-sockets-BSD3.txt"));
+                    license_notice(ui, theme, "libsrtp 0.1.0", "MIT",
+                        "SRTP encryption, authentication, and replay protection for local RTP camera streams.",
+                        include_str!("../../../../../third_party_licenses/libsrtp-MIT.txt"));
                     license_notice(ui, theme, "Galileo (Felrax-modified fork)", "MIT",
                         "Originally developed by The GeoRust Project Developers. Felrax distributes its modified fork under the MIT license option.",
                         include_str!("../../../../../third_party_licenses/Galileo-MIT.txt"));

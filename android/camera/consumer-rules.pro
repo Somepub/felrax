@@ -1,1 +1,1 @@
--keep class ee.felrax.android.HardwareDecoder { *; }
+-keep class app.felrax.HardwareDecoder { *; }
