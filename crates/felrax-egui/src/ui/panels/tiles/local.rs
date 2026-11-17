@@ -75,12 +75,21 @@ pub(super) fn local_tile_row(
         theme.text,
     );
 
+    let source_description = if tile.format == LocalTileFormat::Directory {
+        "XYZ folder import is temporarily unavailable"
+    } else {
+        &short_path(&tile.path, 44)
+    };
     painter.with_clip_rect(clip).text(
         pos2(text_left, rect.top() + 38.0),
         Align2::LEFT_CENTER,
-        short_path(&tile.path, 44),
+        source_description,
         FontId::monospace(11.0),
-        theme.text_muted,
+        if tile.format == LocalTileFormat::Directory {
+            theme.danger
+        } else {
+            theme.text_muted
+        },
     );
 
     let tag_width = match tile.format {

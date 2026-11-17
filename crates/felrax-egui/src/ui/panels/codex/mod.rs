@@ -677,7 +677,7 @@ fn codex_link(
     panel: Panel,
     menu_state: &UiStateHandle,
 ) {
-    let width = ui.available_width().min(260.0).max(1.0);
+    let width = ui.available_width().clamp(1.0, 260.0);
     let (rect, _) = ui.allocate_exact_size(vec2(width, BUTTON_H_REGULAR), Sense::hover());
     if ComponentButtons::button(
         ui,

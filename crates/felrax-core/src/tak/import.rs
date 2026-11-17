@@ -126,7 +126,7 @@ fn import_data_package(bytes: &[u8], password: &str) -> Result<Vec<TakServerImpo
                     .map_err(|error| format!("cannot read TAK identity {file_name}: {error}"))?;
                 client_certificate_pem = certificate;
                 client_private_key_pem = key;
-                chain_certificates.extend(chain.into_iter());
+                chain_certificates.extend(chain);
                 if callsign.is_none() {
                     callsign = common_name;
                 }
@@ -214,10 +214,10 @@ fn parse_authority(authority: &str) -> Option<(String, Option<u16>)> {
             .and_then(|value| value.parse().ok());
         return (!host.is_empty()).then(|| (host.to_owned(), port));
     }
-    if let Some((host, port)) = authority.rsplit_once(':') {
-        if let Ok(port) = port.parse() {
-            return (!host.is_empty()).then(|| (host.to_owned(), Some(port)));
-        }
+    if let Some((host, port)) = authority.rsplit_once(':')
+        && let Ok(port) = port.parse()
+    {
+        return (!host.is_empty()).then(|| (host.to_owned(), Some(port)));
     }
     (!authority.is_empty()).then(|| (authority.to_owned(), None))
 }

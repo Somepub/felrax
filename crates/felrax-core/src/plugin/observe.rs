@@ -259,6 +259,7 @@ impl PluginHost {
                         "{sender_callsign} invited you to join {}",
                         invite.group_name
                     ),
+                    created_at: invite.expires_at.saturating_sub(10 * 60),
                 });
             }
             PluginEvent::ChatUpdated { chats } => {
@@ -310,6 +311,7 @@ impl PluginHost {
                             } else {
                                 message.text.clone()
                             },
+                            created_at: message.ts,
                         });
                     }
                 }

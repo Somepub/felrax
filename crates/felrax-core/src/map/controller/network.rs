@@ -18,6 +18,7 @@ use crate::{
         pli::{PliFreshness, PliLocationUpdate},
         renderer::{RenderEvent, RenderReceiver},
     },
+    network::monitor::NetworkIngressSource,
     network::protocol_worker::DecodedGroupApplication,
     notifications::{NotificationEvent, NotificationKind},
     platform,
@@ -153,6 +154,7 @@ impl GroupApplicationReceiver for MapController {
                         &feature,
                         &notification_group_name,
                         &sender_callsign,
+                        content_timestamp(&content_clone),
                     ));
                 }
 
@@ -215,6 +217,7 @@ impl GroupApplicationReceiver for MapController {
                         &feature,
                         &notification_group_name,
                         &sender_callsign,
+                        content_timestamp(&content_clone),
                     ));
                 }
 
@@ -293,6 +296,7 @@ impl GroupApplicationReceiver for MapController {
                             "{sender_callsign} removed {} from {notification_group_name}",
                             notification_object_noun(&removed_description)
                         ),
+                        created_at: timestamp,
                     });
                 }
                 Ok(result)
@@ -546,6 +550,7 @@ impl GroupApplicationReceiver for MapController {
                         kind: NotificationKind::VideoStream,
                         title: "Video stream available".to_owned(),
                         body: format!("Stream from {sender_callsign} in {notification_group_name}"),
+                        created_at: content_timestamp(&content_clone),
                     });
                 }
 
@@ -607,6 +612,7 @@ fn map_feature_notification(
     feature: &Feature,
     group_name: &str,
     sender_callsign: &str,
+    created_at: u64,
 ) -> NotificationEvent {
     let (description, detail) = map_feature_description(feature);
     let verb = action_lower(action);
@@ -621,6 +627,7 @@ fn map_feature_notification(
         kind: NotificationKind::MapObject,
         title: format!("{action} {description}"),
         body: format!("{sender_callsign} {verb} {object} {preposition} {group_name}"),
+        created_at,
     }
 }
 
@@ -704,6 +711,7 @@ impl MapController {
     pub(crate) fn receive_network_control(
         &mut self,
         env: Envelope,
+        source: NetworkIngressSource,
     ) -> Result<ControllerResult, MapError> {
         log::trace!(
             "Network receive entered message={} body={}",
@@ -719,7 +727,7 @@ impl MapController {
         }
 
         if let Some(Body::Discovery(payload)) = env.body.as_ref() {
-            return self.receive_discovery(payload);
+            return self.receive_discovery(payload, source);
         }
 
         log::warn!(

@@ -7,7 +7,6 @@ use std::sync::Arc;
 pub(crate) struct UiSessionState {
     pub enabled_plugins: HashSet<String>,
     pub disabled_plugins: HashSet<String>,
-    pub deleted_feature_uids: HashSet<String>,
     pub settings_open_sections: u8,
 }
 
@@ -16,7 +15,6 @@ impl Default for UiSessionState {
         Self {
             enabled_plugins: HashSet::new(),
             disabled_plugins: HashSet::new(),
-            deleted_feature_uids: HashSet::new(),
             settings_open_sections: 0b0000_0011,
         }
     }

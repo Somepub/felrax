@@ -157,16 +157,16 @@ pub(super) fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
     let symbol = MilSymbol::with_options(sidc, options);
     let svg = symbol.as_svg();
 
-    let image = rasterize_symbol_rgba_contained(
-        &svg,
-        render_size,
-        render_size,
-        ui.ctx().pixels_per_point(),
-    )
-    .map(|rendered| {
-        ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba)
-    })
-    .unwrap_or_else(|| ComponentMedia::transparent_color_image(render_size, render_size));
+    let image =
+        rasterize_symbol_rgba_contained(svg, render_size, render_size, ui.ctx().pixels_per_point())
+            .map(|rendered| {
+                ComponentMedia::color_image_from_rgba(
+                    rendered.width,
+                    rendered.height,
+                    &rendered.rgba,
+                )
+            })
+            .unwrap_or_else(|| ComponentMedia::transparent_color_image(render_size, render_size));
 
     let texture = ui.ctx().load_texture(
         format!("smart_sidebar_thumb:{sidc}"),

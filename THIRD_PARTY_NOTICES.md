@@ -5,6 +5,9 @@ Felrax, in addition to the license selected for Felrax source code.
 
 | Component | Included content | License text |
 | --- | --- | --- |
+| Iroh 1.4.1 | Peer-to-peer QUIC networking crate; Felrax uses its MIT license option | [`third_party_licenses/Iroh-MIT.txt`](third_party_licenses/Iroh-MIT.txt) |
+| Iroh-derived socket code | Socket code derived from Tailscale in Iroh's `src/socket/` | [`third_party_licenses/Iroh-derived-sockets-BSD3.txt`](third_party_licenses/Iroh-derived-sockets-BSD3.txt) |
+| libsrtp 0.1.0 | SRTP packet protection for local RTP camera streams | [`third_party_licenses/libsrtp-MIT.txt`](third_party_licenses/libsrtp-MIT.txt) |
 | Galileo (Felrax-modified fork) | Map engine source in `galileo/`, compiled into Felrax | [`third_party_licenses/Galileo-MIT.txt`](third_party_licenses/Galileo-MIT.txt) |
 | Noto Sans | Regular and bold font files in `crates/felrax-core/assets/fonts/` | [`third_party_licenses/NotoSans-OFL.txt`](third_party_licenses/NotoSans-OFL.txt) |
 | Phosphor Icons | `crates/felrax-core/assets/fonts/Phosphor.ttf` | [`third_party_licenses/Phosphor-MIT.txt`](third_party_licenses/Phosphor-MIT.txt) |

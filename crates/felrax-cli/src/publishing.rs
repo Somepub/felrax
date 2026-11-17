@@ -174,6 +174,10 @@ fn cargo_index_url(url: &str) -> String {
     }
 }
 
+fn python_command() -> &'static str {
+    if cfg!(windows) { "python" } else { "python3" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::cargo_index_url;
@@ -193,8 +197,4 @@ mod tests {
             "git+https://example.com/index/"
         );
     }
-}
-
-fn python_command() -> &'static str {
-    if cfg!(windows) { "python" } else { "python3" }
 }

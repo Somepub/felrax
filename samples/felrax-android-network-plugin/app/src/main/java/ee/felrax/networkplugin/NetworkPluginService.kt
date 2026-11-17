@@ -246,7 +246,7 @@ class NetworkPluginService : Service() {
         pluginId = intent?.getStringExtra("felrax.plugin.id") ?: "network"
         pluginToken = intent?.getStringExtra("felrax.plugin.token")
         val hostPackage = intent?.getStringExtra("felrax.host.package")
-            ?: "ee.felrax.android"
+            ?: "app.felrax"
         connectHostBus(hostPackage)
         return Binder()
     }

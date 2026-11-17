@@ -96,10 +96,7 @@ pub(crate) fn is_window_available() -> bool {
     };
     ctx.input(|input| {
         let viewport = input.viewport();
-        // egui/winit focus can be unknown or stale on Linux window managers.
-        // A visible, non-minimized Felrax window is already available to the user,
-        // so don't raise a system notification over it.
-        viewport.minimized != Some(true) && viewport.visible() != Some(false)
+        input.focused && viewport.minimized != Some(true) && viewport.visible() != Some(false)
     })
 }
 

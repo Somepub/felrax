@@ -240,14 +240,14 @@ pub fn run(config: &StressConfig) -> StressReport {
         checks: Vec::new(),
     };
 
-    if config.mode == StressMode::All || config.mode == StressMode::Cache {
-        if let Some(directory) = &config.fixture_dir {
-            report.scenarios.push(fixture_scenario(
-                directory,
-                config.fixture_objects,
-                config.seed,
-            ));
-        }
+    if (config.mode == StressMode::All || config.mode == StressMode::Cache)
+        && let Some(directory) = &config.fixture_dir
+    {
+        report.scenarios.push(fixture_scenario(
+            directory,
+            config.fixture_objects,
+            config.seed,
+        ));
     }
 
     for &count in &config.message_counts {
@@ -656,7 +656,7 @@ fn synthetic_envelope(sequence: u64, group: GroupId) -> (Envelope, Vec<u8>) {
 
 fn synthetic_object(index: usize, seed: u64) -> MapObjectInfo {
     let latitude = 59.30 + ((index as u64 ^ seed) % 2_000_000) as f64 / 10_000_000.0;
-    let longitude = 24.55 + ((index as u64 * 31 ^ seed) % 4_000_000) as f64 / 10_000_000.0;
+    let longitude = 24.55 + (((index as u64 * 31) ^ seed) % 4_000_000) as f64 / 10_000_000.0;
     let feature = felrax_message::Feature {
         uid: format!("object-{index}"),
         pos: Some(Point {

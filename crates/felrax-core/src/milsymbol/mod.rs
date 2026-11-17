@@ -18,7 +18,6 @@ pub use tables::*;
 
 use std::fmt::Write as _;
 
-use colors::*;
 use geo::*;
 use meta::*;
 
@@ -124,7 +123,7 @@ pub(crate) fn lookup_icon(
 }
 use render::*;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct TextFields {
     pub quantity: Option<String>,
     pub reinforced_reduced: Option<String>,
@@ -157,44 +156,6 @@ pub struct TextFields {
     pub installation_composition: Option<String>,
     pub guarded_unit: Option<String>,
     pub special_designator: Option<String>,
-}
-
-impl Default for TextFields {
-    fn default() -> Self {
-        Self {
-            quantity: None,
-            reinforced_reduced: None,
-            staff_comments: None,
-            additional_information: None,
-            evaluation_rating: None,
-            combat_effectiveness: None,
-            signature_equipment: None,
-            higher_formation: None,
-            iff_sif: None,
-            sigint_mobility: None,
-            unique_designation: None,
-            type_: None,
-            dtg: None,
-            dtg_period: None,
-            altitude_depth: None,
-            location: None,
-            speed: None,
-            special_headquarters: None,
-            engagement_bar_text: None,
-            unlisted_point_information: None,
-            boundary_unique_identifier: None,
-            controlling_headquarters: None,
-            platform_type: None,
-            equipment_teardown_time: None,
-            common_identifier: None,
-            installation_capacity: None,
-            network_identifier: None,
-            headquarters_element: None,
-            installation_composition: None,
-            guarded_unit: None,
-            special_designator: None,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -323,7 +284,7 @@ impl MainIconThumbKey {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Default)]
 pub struct MilSymbolTextState {
     pub quantity: String,
     pub reinforced_reduced: String,
@@ -356,44 +317,6 @@ pub struct MilSymbolTextState {
     pub installation_composition: String,
     pub guarded_unit: String,
     pub special_designator: String,
-}
-
-impl Default for MilSymbolTextState {
-    fn default() -> Self {
-        Self {
-            quantity: String::new(),
-            reinforced_reduced: String::new(),
-            staff_comments: String::new(),
-            additional_information: String::new(),
-            evaluation_rating: String::new(),
-            combat_effectiveness: String::new(),
-            signature_equipment: String::new(),
-            higher_formation: String::new(),
-            iff_sif: String::new(),
-            sigint_mobility: String::new(),
-            unique_designation: String::new(),
-            type_: String::new(),
-            dtg: String::new(),
-            dtg_period: String::new(),
-            altitude_depth: String::new(),
-            location: String::new(),
-            speed: String::new(),
-            special_headquarters: String::new(),
-            engagement_bar_text: String::new(),
-            unlisted_point_information: String::new(),
-            boundary_unique_identifier: String::new(),
-            controlling_headquarters: String::new(),
-            platform_type: String::new(),
-            equipment_teardown_time: String::new(),
-            common_identifier: String::new(),
-            installation_capacity: String::new(),
-            network_identifier: String::new(),
-            headquarters_element: String::new(),
-            installation_composition: String::new(),
-            guarded_unit: String::new(),
-            special_designator: String::new(),
-        }
-    }
 }
 
 fn non_empty(value: &str) -> Option<String> {

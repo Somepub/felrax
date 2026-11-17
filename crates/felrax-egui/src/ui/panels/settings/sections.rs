@@ -9,6 +9,8 @@ use felrax_core::profile::{NativeLocationPlatform, PliSymbolSettings, Settings};
 
 use super::*;
 use crate::ui::panels::paint_pli_symbol_preview;
+#[cfg(target_arch = "wasm32")]
+use wasm_bindgen::JsCast;
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::ui::components::InputWidth;
@@ -27,8 +29,19 @@ impl SettingsPanel {
         let mut profile = profile_handle.write();
         let previous_tile_cache_limit = profile.settings.tile_cache_limit;
         let previous_pli_symbol = profile.settings.pli_symbol.clone();
+        #[cfg(target_arch = "wasm32")]
+        if !self.browser_notification_default_initialized {
+            self.browser_notification_default_initialized = true;
+            if browser_notification_permission() != "granted"
+                && profile.settings.notifications.enabled
+            {
+                profile.settings.notifications.enabled = false;
+                changed = true;
+            }
+        }
 
         let callsign_draft = &mut self.callsign_draft;
+        #[cfg(not(target_arch = "wasm32"))]
         let radio_gnss_port_draft = &mut self.radio_gnss_port_draft;
         let pli_icon_search = &mut self.pli_icon_search;
         let pli_vehicle_search = &mut self.pli_vehicle_search;
@@ -685,13 +698,52 @@ impl SettingsPanel {
             UiIcon::Alert,
             "NOTIFICATIONS",
             |ui| {
-                changed |= setting_toggle_card(
-                    ui,
-                    theme,
-                    "Notifications",
-                    "Allow Felrax to deliver notifications while the app is in the background",
-                    &mut profile.settings.notifications.enabled,
-                );
+                #[cfg(target_arch = "wasm32")]
+                let notifications_were_enabled = profile.settings.notifications.enabled;
+                #[cfg(target_arch = "wasm32")]
+                let (notifications_changed, notifications_rect) =
+                    ComponentRows::toggle_card_with_rect(
+                        ui,
+                        theme,
+                        "Notifications",
+                        "Allow Felrax to deliver notifications while the app is in the background",
+                        &mut profile.settings.notifications.enabled,
+                        58.0,
+                        false,
+                    );
+                #[cfg(target_arch = "wasm32")]
+                {
+                    changed |= notifications_changed;
+                    if ui.is_rect_visible(notifications_rect) {
+                        position_browser_notification_toggle(
+                            notifications_rect,
+                            !notifications_were_enabled,
+                        );
+                    } else {
+                        hide_browser_notification_toggle();
+                    }
+                    ui.add_space(S4);
+                    let permission = browser_notification_permission();
+                    let status = match permission.as_str() {
+                        "granted" => "Browser permission is allowed.",
+                        "denied" => {
+                            "Blocked by the browser. Allow notifications for this site in browser settings."
+                        }
+                        "default" => "Turn this on to ask the browser for notification permission.",
+                        _ => "Browser notifications are unavailable in this browser.",
+                    };
+                    ui.label(RichText::new(status).color(theme.text_muted));
+                }
+                #[cfg(not(target_arch = "wasm32"))]
+                {
+                    changed |= setting_toggle_card(
+                        ui,
+                        theme,
+                        "Notifications",
+                        "Allow Felrax to deliver notifications while the app is in the background",
+                        &mut profile.settings.notifications.enabled,
+                    );
+                }
                 ui.add_space(S8);
                 changed |= setting_toggle_card(
                     ui,
@@ -872,16 +924,18 @@ impl SettingsPanel {
             let location_settings = profile.settings.clone();
             let pli_symbol_changed = location_settings.pli_symbol != previous_pli_symbol;
             let map_camera = profile.map_camera;
-            let callsign_group_ids = callsign_saved
-                .then(|| {
+            let callsign_group_ids = if callsign_saved {
+                {
                     profile
                         .groups
                         .entries
                         .values()
                         .map(|group| group.id)
                         .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
+                }
+            } else {
+                Default::default()
+            };
 
             drop(profile);
 
@@ -920,6 +974,56 @@ impl SettingsPanel {
         }
         self.open_sections = open_sections;
         None
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+fn call_browser_notification_api(name: &str) -> Option<wasm_bindgen::JsValue> {
+    let global = js_sys::global();
+    let function = js_sys::Reflect::get(&global, &name.into())
+        .ok()?
+        .dyn_into::<js_sys::Function>()
+        .ok()?;
+    function.call0(&global).ok()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn browser_notification_permission() -> String {
+    call_browser_notification_api("felraxBrowserNotificationPermission")
+        .and_then(|value| value.as_string())
+        .unwrap_or_else(|| "unsupported".to_owned())
+}
+
+#[cfg(target_arch = "wasm32")]
+fn position_browser_notification_toggle(
+    rect: eframe::egui::Rect,
+    request_permission_on_click: bool,
+) {
+    let global = js_sys::global();
+    let function = js_sys::Reflect::get(&global, &"felraxPositionBrowserNotificationToggle".into())
+        .ok()
+        .and_then(|value| value.dyn_into::<js_sys::Function>().ok());
+    let Some(function) = function else {
+        return;
+    };
+    let _ = function.call5(
+        &global,
+        &wasm_bindgen::JsValue::from_f64(rect.left() as f64),
+        &wasm_bindgen::JsValue::from_f64(rect.top() as f64),
+        &wasm_bindgen::JsValue::from_f64(rect.width() as f64),
+        &wasm_bindgen::JsValue::from_f64(rect.height() as f64),
+        &wasm_bindgen::JsValue::from_bool(request_permission_on_click),
+    );
+}
+
+#[cfg(target_arch = "wasm32")]
+fn hide_browser_notification_toggle() {
+    let global = js_sys::global();
+    let function = js_sys::Reflect::get(&global, &"felraxHideBrowserNotificationToggle".into())
+        .ok()
+        .and_then(|value| value.dyn_into::<js_sys::Function>().ok());
+    if let Some(function) = function {
+        let _ = function.call0(&global);
     }
 }
 

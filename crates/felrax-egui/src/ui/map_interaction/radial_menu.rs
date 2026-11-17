@@ -265,19 +265,18 @@ impl FelraxUi {
                 true
             }
             Some(RadialAction::Edit) if editable_feature.is_some() => {
-                if let Some(feature) = editable_feature {
-                    if self.feature_tools.start_icon_editor(&feature) {
-                        if let Some((latitude, longitude)) = object_position {
-                            self.add_map_context = Some(MapClickContext {
-                                screen_position: position,
-                                latitude,
-                                longitude,
-                            });
-                            self.add_map_flow = AddMapFlow::FeaturePicker;
-                            self.editing_feature_uid = Some(uid.clone());
-                            self.menu_state.write().open_panel(Panel::Marker);
-                        }
-                    }
+                if let Some(feature) = editable_feature
+                    && self.feature_tools.start_icon_editor(&feature)
+                    && let Some((latitude, longitude)) = object_position
+                {
+                    self.add_map_context = Some(MapClickContext {
+                        screen_position: position,
+                        latitude,
+                        longitude,
+                    });
+                    self.add_map_flow = AddMapFlow::FeaturePicker;
+                    self.editing_feature_uid = Some(uid.clone());
+                    self.menu_state.write().open_panel(Panel::Marker);
                 }
                 true
             }
@@ -304,24 +303,6 @@ impl FelraxUi {
     }
 
     pub(crate) fn delete_map_object(&mut self, uid: &str, dispatcher: &DispatcherHandle) {
-        let self_uid = self.runtime.profile().read().identity.uid.clone();
-        let map_state = self.runtime.map_state();
-        let hide_remote_feature = {
-            let state = map_state.read();
-            state
-                .object_info
-                .read()
-                .get(uid)
-                .is_some_and(|info| info.is_remote_feature(&self_uid))
-        };
-
-        if hide_remote_feature {
-            self.storage.deleted_feature_uids.insert(uid.to_owned());
-            log::trace!("Radial menu locally deleting remote object uid={uid}");
-        } else {
-            self.storage.deleted_feature_uids.remove(uid);
-            log::trace!("Radial menu deleting owned feature uid={uid}");
-        }
         dispatcher.dispatch_feature(FeatureInput::Remove {
             uid: uid.to_owned(),
         });

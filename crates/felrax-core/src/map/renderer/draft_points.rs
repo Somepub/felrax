@@ -182,7 +182,7 @@ fn build_draft_milgraphic(map: &Map, points: &[Point2], sidc: &str) -> Option<Sh
             Point { lat, lon }
         })
         .collect::<Vec<_>>();
-    let first_point = control_points.first()?.clone();
+    let first_point = *control_points.first()?;
     ShapeFeatureBuilder::from_proto(
         Feature {
             pos: Some(first_point),

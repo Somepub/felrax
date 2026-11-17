@@ -1,13 +1,17 @@
 [package]
 name = "felrax-core"
+authors.workspace = true
 version.workspace = true
 edition.workspace = true
 repository.workspace = true
 description = "Core runtime for the Felrax SDK"
 
 [features]
-default = ["native"]
+default = ["native", "codec-av1", "codec-vp8"]
 native = []
+codec-av1 = []
+codec-vp8 = []
+codec-h264 = []
 transport-only = []
 milgraphics = []
 stress-visual = []
@@ -17,10 +21,8 @@ galileo = { workspace = true }
 galileo-egui = { workspace = true }
 galileo-types = { workspace = true }
 
-eframe = { workspace = true }
 egui = { workspace = true }
 egui_phosphor_icons = { workspace = true }
-wgpu = { workspace = true }
 
 anyhow = { workspace = true }
 flate2 = { workspace = true }
@@ -38,6 +40,7 @@ aes-gcm = "0.11.1"
 ahash = "0.8.0"
 avif-rust = "0.3.0"
 base64 = "0.23.0"
+image = { version = "0.25.0", default-features = false, features = ["avif", "jpeg", "png", "webp"] }
 chrono = { version = "0.4.45", features = ["serde"] }
 crossbeam-channel = "0.5.17"
 ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
@@ -53,6 +56,10 @@ tiny-skia = "0.12.0"
 url = "2.5.8"
 x25519-dalek = { version = "3.0.0", features = ["static_secrets"] }
 zeroize = { version = "1.9.0", features = ["derive", "serde"] }
+bytes = "1.0.0"
+async-trait = "0.1.0"
+galileo-mvt = { path = "../../galileo/galileo-mvt", version = "0.2.1" }
+pmtiles2 = "0.3.2"
 
 [target.'cfg(target_os = "android")'.dependencies]
 android-activity = { version = "0.6.0", features = ["native-activity"] }
@@ -62,9 +69,9 @@ ndk-context = "0.1.1"
 ndk-sys = "0.6.0"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-irox-winlocation-api = "0.6.0"
 named_pipe = "0.4.1"
 serialport = "4.10.1"
+windows = { version = "0.59.0", features = ["Devices_Geolocation", "Foundation"] }
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_Security",
@@ -83,18 +90,19 @@ is_executable = "1.0.6"
 keyring = "4.2.0"
 serialport = "4.10.1"
 
-[target.'cfg(any(target_os = "windows", target_os = "linux"))'.dependencies]
-openh264 = "0.9.10"
+[target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
+ffmpeg-sidecar = "2.7.0"
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
-ffmpeg-sidecar = "2.7.0"
 nokhwa = { version = "0.10.11", features = ["input-native"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 felrax-network-engine = { workspace = true }
 felrax-network-plugin = { workspace = true }
+libsrtp = "0.1.0"
 
-tokio = { workspace = true, features = ["rt-multi-thread", "time"] }
+tokio = { workspace = true, features = ["rt-multi-thread", "time", "sync"] }
+rusqlite = { version = "0.42.0", features = ["bundled"] }
 
 cbc = { version = "0.2.0", features = ["alloc", "block-padding"] }
 cms = "0.2.0"
@@ -108,9 +116,8 @@ pkcs12 = { version = "0.1.0", features = ["kdf"] }
 pkcs5 = { version = "0.8.0", features = ["alloc", "pbes2", "3des"] }
 quinn = { version = "0.11.12", default-features = true }
 rc2 = "0.9.0"
-reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["blocking", "json", "rustls", "gzip", "stream"] }
 roxmltree = "0.21.0"
-rust_h264 = "0.6.0"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
 sha1 = "0.11.0"
@@ -121,6 +128,10 @@ x509-cert = { version = "0.2.0", default-features = false }
 zip = { version = "9.0.0", default-features = false, features = ["deflate"] }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "=0.4.3", features = ["wasm_js"] }
+futures = "0.3.0"
+pmtiles2 = { version = "0.3.2", features = ["async"] }
+rusqlite = { version = "0.42.0", default-features = false, features = ["ffi-sqlite-wasm-rs", "serialize"] }
+sqlite-wasm-rs = { version = "0.6.3", features = ["wasm-bindgen"] }
 getrandom_legacy = { package = "getrandom", version = "0.3.4", features = ["wasm_js"] }
 js-sys = "0.3.0"
 wasm-bindgen = "0.2.130"

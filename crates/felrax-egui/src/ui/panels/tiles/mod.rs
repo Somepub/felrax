@@ -1,5 +1,6 @@
 //! Map tile sources, loaders, and cache setup.
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::map;
 use crate::ui::components::tokens::*;
 
@@ -12,7 +13,7 @@ mod online;
 mod server_maps;
 
 use crate::{
-    map::{BaseTile, LocalTileFormat, LocalTileSource},
+    map::{BaseTile, BrowserTileArchiveDescriptor, LocalTileFormat, LocalTileSource},
     ui::{
         components::{
             ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, ComponentLayout,
@@ -348,10 +349,20 @@ where
             let active = active_local.as_deref() == Some(tile.id.as_str());
             match local_tile_row(ui, theme, tile, active) {
                 LocalTileAction::Select => {
-                    active_local = Some(tile.id.clone());
-                    selected_source = Some(tile.clone());
-                    ui.ctx()
-                        .data_mut(|data| data.insert_temp(active_local_id, active_local.clone()));
+                    if tile.format == LocalTileFormat::Directory {
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(
+                                Id::unique("tiles_local_error"),
+                                "XYZ folder import is temporarily unavailable. Use an MBTiles or PMTiles file.".to_owned(),
+                            );
+                        });
+                    } else {
+                        active_local = Some(tile.id.clone());
+                        selected_source = Some(tile.clone());
+                        ui.ctx().data_mut(|data| {
+                            data.insert_temp(active_local_id, active_local.clone());
+                        });
+                    }
                 }
                 LocalTileAction::Remove => remove_id = Some(tile.id.clone()),
                 LocalTileAction::None => {}
@@ -360,6 +371,9 @@ where
         }
 
         if let Some(id) = remove_id {
+            if let Some(source) = local_tiles.iter().find(|tile| tile.id == id) {
+                platform_tiles::remove_source(source);
+            }
             local_tiles.retain(|tile| tile.id != id);
 
             if active_local.as_deref() == Some(id.as_str()) {

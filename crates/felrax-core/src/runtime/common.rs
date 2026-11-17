@@ -42,10 +42,16 @@ const DISPATCH_BUDGET: usize = 256;
 const DISPATCH_BUDGET: usize = 16;
 
 #[cfg(not(target_arch = "wasm32"))]
-const LOCAL_RESTORE_BUDGET: usize = 64;
+const LOCAL_RESTORE_BUDGET: usize = 8;
 
 #[cfg(target_arch = "wasm32")]
-const LOCAL_RESTORE_BUDGET: usize = 16;
+const LOCAL_RESTORE_BUDGET: usize = 8;
+
+#[cfg(not(target_arch = "wasm32"))]
+const LOCAL_RESTORE_WORK_BUDGET: Duration = Duration::from_millis(2);
+
+#[cfg(target_arch = "wasm32")]
+const LOCAL_RESTORE_WORK_BUDGET: Duration = Duration::from_millis(2);
 
 #[cfg(not(target_arch = "wasm32"))]
 const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(4);
@@ -66,7 +72,7 @@ pub(crate) fn process_runtime_once(
 ) {
     platform.context.plugins.maintain();
     platform.protocol_worker.pump();
-    platform.dispatcher.poll_local_restore();
+    let auxiliary_restore_changed = platform.dispatcher.poll_local_restore();
     for (group_id, sender_uid, timestamp) in platform.dispatcher.take_local_restore_watermarks() {
         platform
             .cache_transient_watermarks
@@ -134,6 +140,7 @@ pub(crate) fn process_runtime_once(
     let has_local_restore = platform.dispatcher.has_local_restore();
     if !has_queued
         && !has_local_restore
+        && !auxiliary_restore_changed
         && !pli_maintenance_due
         && !location_maintenance_due
         && !pli_send_due
@@ -153,6 +160,7 @@ pub(crate) fn process_runtime_once(
 
     let result = (|| {
         let mut result = ControllerResult::unchanged();
+        result.ui_changed = auxiliary_restore_changed;
         if has_local_restore {
             let restore_before = platform.dispatcher.local_restore_remaining();
             let restore_total = platform.dispatcher.local_restore_total();
@@ -164,9 +172,9 @@ pub(crate) fn process_runtime_once(
                     .record_cache_restore(restore_total);
             }
             result.merge(platform.dispatcher.restore_local_page(
-                &mut *map_guard,
+                &mut map_guard,
                 LOCAL_RESTORE_BUDGET,
-                MAP_LOCK_WORK_BUDGET,
+                LOCAL_RESTORE_WORK_BUDGET,
             )?);
             let monitor = platform.context.network.monitor();
             for item in platform.dispatcher.take_local_restore_events() {
@@ -189,16 +197,16 @@ pub(crate) fn process_runtime_once(
         }
         if has_queued {
             result.merge(platform.dispatcher.process_queued(
-                &mut *map_guard,
+                &mut map_guard,
                 DISPATCH_BUDGET,
                 MAP_LOCK_WORK_BUDGET,
             )?);
         }
         if pli_maintenance_due {
-            result.merge(platform.dispatcher.tick_pli(&mut *map_guard)?);
+            result.merge(platform.dispatcher.tick_pli(&mut map_guard)?);
         }
         if location_maintenance_due {
-            result.merge(platform.dispatcher.tick_location(&mut *map_guard)?);
+            result.merge(platform.dispatcher.tick_location(&mut map_guard)?);
         }
         Ok::<_, MapError>(result)
     })();
@@ -365,7 +373,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             continue;
         }
         if matches!(env.body, Some(Body::Discovery(_))) {
-            if !dispatcher.dispatch(DispatcherEvent::NetworkControl(env)) {
+            if !dispatcher.dispatch(DispatcherEvent::NetworkControl { envelope: env, source }) {
                 log::error!("Runtime failed to queue discovery message");
             }
             continue;
@@ -374,7 +382,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             if !platform
                 .protocol_worker
                 .handle()
-                .submit_inbound(env.clone(), source.clone())
+                .submit_inbound(env.clone(), source)
             {
                 platform.deferred_groups.push_front(DeferredGroupEnvelope {
                     inbound: InboundEnvelope {
@@ -401,7 +409,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             }
         );
 
-        dispatcher.dispatch(DispatcherEvent::NetworkControl(env));
+        dispatcher.dispatch(DispatcherEvent::NetworkControl { envelope: env, source });
     }
     platform.context.network.has_inbound() || !platform.deferred_groups.is_empty()
 }
@@ -625,30 +633,27 @@ fn collect_route_samples(
         _ => map::RoutePointSource::Live,
     };
     let received_at = now_ts().seconds.max(0) as u64;
-    match command {
-        Cmd::UpdatePli(update) => {
-            let Some(location) = update.location.as_ref() else {
-                return;
-            };
-            samples.push((
-                PliLocationUpdate {
-                    uid: application.sender_device_id.clone(),
-                    callsign: location.callsign.clone(),
-                    lat: location.latitude_e7 as f64 / 10_000_000.0,
-                    lon: location.longitude_e7 as f64 / 10_000_000.0,
-                    ts: location.ts,
-                    received_at,
-                    accuracy: location.accuracy_m,
-                    speed_mps: location.speed_mps,
-                    course_degrees: location.course_degrees,
-                    provider: None,
-                    elapsed_realtime_ns: None,
-                    symbol: None,
-                },
-                source,
-            ));
-        }
-        _ => {}
+    if let Cmd::UpdatePli(update) = command {
+        let Some(location) = update.location.as_ref() else {
+            return;
+        };
+        samples.push((
+            PliLocationUpdate {
+                uid: application.sender_device_id.clone(),
+                callsign: location.callsign.clone(),
+                lat: location.latitude_e7 as f64 / 10_000_000.0,
+                lon: location.longitude_e7 as f64 / 10_000_000.0,
+                ts: location.ts,
+                received_at,
+                accuracy: location.accuracy_m,
+                speed_mps: location.speed_mps,
+                course_degrees: location.course_degrees,
+                provider: None,
+                elapsed_realtime_ns: None,
+                symbol: None,
+            },
+            source,
+        ));
     }
 }
 

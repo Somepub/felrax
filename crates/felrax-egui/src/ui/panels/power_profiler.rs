@@ -1,6 +1,8 @@
 //! Power and resource monitor panel.
 
-use felrax_core::platform::{activity_state, battery_percent, gpu_percent};
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use felrax_core::platform::gpu_percent;
+use felrax_core::platform::{activity_state, battery_percent};
 
 use felrax_core::network::monitor::NetworkIngressSource;
 use felrax_core::platform::PowerActivityState;

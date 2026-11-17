@@ -96,7 +96,7 @@ impl RuntimeHost {
 
             platform
                 .dispatcher
-                .initialize(&mut *map_guard)
+                .initialize(&mut map_guard)
                 .map_err(|err| format!("Failed to initialize dispatcher: {err}"))?;
         }
 

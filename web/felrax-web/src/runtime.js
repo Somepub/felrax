@@ -1,10 +1,9 @@
 import { detectFelraxHost } from "../../../crates/felrax-wasm-sdk/felrax-host.js";
 import { startFelraxRuntime } from "../../../crates/felrax-wasm-sdk/felrax-runtime.js";
-
-const SERVER_URL = "/api";
+import { loadFelraxWebConfig } from "./web-config.js";
 
 export async function connectRuntime(options = {}) {
-  const config = globalThis.FELRAX_CONFIG ?? {};
+  const config = await loadFelraxWebConfig();
   const query = new URLSearchParams(globalThis.location?.search ?? "");
   const host = query.get("standalone") === "1" ? null : detectFelraxHost();
   const wasmModuleUrl = new URL(
@@ -19,6 +18,7 @@ export async function connectRuntime(options = {}) {
 
   return startFelraxRuntime({
     wasm,
-    serverUrl: SERVER_URL,
+    serverUrl: config.server.proxyPath,
+    server: config.server,
   });
 }

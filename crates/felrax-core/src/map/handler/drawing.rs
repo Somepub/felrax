@@ -7,6 +7,7 @@ use crate::{
         Circle, Drawing as FeatureDrawing, Point, Rectangle, Rgba, Style, drawing, feature::Geom,
     },
     map::{
+        MapSymbolSize,
         controller::{FeatureInput, InteractionInput},
         web_mercator_to_lat_lon,
     },
@@ -61,7 +62,7 @@ impl Default for DrawStyle {
         Self {
             color: Color32::BLACK,
             fill: false,
-            stroke_width: 2.0,
+            stroke_width: MapSymbolSize::FeatureStroke.points(),
         }
     }
 }

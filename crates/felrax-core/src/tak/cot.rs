@@ -791,10 +791,7 @@ pub fn encode_feature(feature: &Feature, updated_at: u64) -> Option<String> {
                 {
                     points.push(points[0]);
                 }
-                let points = points
-                    .into_iter()
-                    .map(|point| (*point).clone())
-                    .collect::<Vec<_>>();
+                let points = points.into_iter().copied().collect::<Vec<_>>();
                 push_drawing_links(&mut detail, &points, false);
                 "u-d-f".to_owned()
             }
@@ -1222,35 +1219,32 @@ fn looks_like_tak_uid(value: &str) -> bool {
 }
 
 fn feature_position(feature: &Feature) -> Option<Point> {
-    feature
-        .pos
-        .clone()
-        .or_else(|| match feature.geom.as_ref()? {
-            feature::Geom::Milgraphic(graphic) if !graphic.control_points.is_empty() => {
-                let (lat, lon) = graphic
-                    .control_points
-                    .iter()
-                    .fold((0.0, 0.0), |(lat, lon), point| {
-                        (lat + point.lat, lon + point.lon)
-                    });
-                let count = graphic.control_points.len() as f64;
-                Some(Point {
-                    lat: lat / count,
-                    lon: lon / count,
-                })
-            }
-            feature::Geom::Drawing(drawing) if !drawing.points.is_empty() => {
-                let (lat, lon) = drawing.points.iter().fold((0.0, 0.0), |(lat, lon), point| {
+    feature.pos.or_else(|| match feature.geom.as_ref()? {
+        feature::Geom::Milgraphic(graphic) if !graphic.control_points.is_empty() => {
+            let (lat, lon) = graphic
+                .control_points
+                .iter()
+                .fold((0.0, 0.0), |(lat, lon), point| {
                     (lat + point.lat, lon + point.lon)
                 });
-                let count = drawing.points.len() as f64;
-                Some(Point {
-                    lat: lat / count,
-                    lon: lon / count,
-                })
-            }
-            _ => None,
-        })
+            let count = graphic.control_points.len() as f64;
+            Some(Point {
+                lat: lat / count,
+                lon: lon / count,
+            })
+        }
+        feature::Geom::Drawing(drawing) if !drawing.points.is_empty() => {
+            let (lat, lon) = drawing.points.iter().fold((0.0, 0.0), |(lat, lon), point| {
+                (lat + point.lat, lon + point.lon)
+            });
+            let count = drawing.points.len() as f64;
+            Some(Point {
+                lat: lat / count,
+                lon: lon / count,
+            })
+        }
+        _ => None,
+    })
 }
 
 fn cot_timestamp(timestamp: u64) -> String {

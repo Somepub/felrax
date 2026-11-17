@@ -223,6 +223,18 @@ impl MapController {
     }
 
     pub fn tick_pli(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
+        let expired = {
+            let state = self.map_state.read();
+            let now = now_ts().seconds.max(0) as u64;
+            state
+                .pli
+                .read()
+                .entries()
+                .values()
+                .filter(|pli| PliFreshness::at(pli.ts, now) == PliFreshness::Expired)
+                .map(|pli| pli.uid.clone())
+                .collect::<Vec<_>>()
+        };
         let current_location = {
             let state = self.map_state.read();
             (!state.is_current_gps_cached())
@@ -236,6 +248,9 @@ impl MapController {
             .renderer
             .write()
             .render(map, &self.map_state, RenderEvent::TickPli)?;
+        for uid in expired {
+            self.local_map_store.remove(&uid);
+        }
         Ok(ControllerResult {
             map_changed: render.map_changed,
             ui_changed: render.map_changed,
@@ -476,7 +491,7 @@ impl MapController {
             None,
             true,
             |identity, group, sequence| {
-                EnvelopeBuilder::pli_command(identity, group, sequence, &gps, &symbol)
+                EnvelopeBuilder::pli_command(identity, group, sequence, gps, &symbol)
             },
         );
         if queued {
@@ -502,10 +517,11 @@ impl MapController {
         &self,
         uid: &str,
         transport: StreamTransport,
+        codec: crate::camera::VideoCodec,
         is_active: bool,
         groups: &[GroupId],
     ) {
-        self.broadcast_to(&groups, |identity, group, sequence| {
+        self.broadcast_to(groups, |identity, group, sequence| {
             let stream = StreamAnnounce {
                 stream_uid: uid.to_string(),
                 active: is_active,
@@ -529,6 +545,7 @@ impl MapController {
                     0
                 },
                 sender_ip: String::new(),
+                video_codec: codec as i32,
             };
 
             EnvelopeBuilder::stream_announce_command(identity, group, sequence, stream)

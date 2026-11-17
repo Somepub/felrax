@@ -32,6 +32,10 @@ android {
     publishing { singleVariant("release") }
 }
 
+dependencies {
+    implementation(libs.androidx.core.ktx)
+}
+
 kotlin {
     compilerOptions {
         jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)

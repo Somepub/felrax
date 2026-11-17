@@ -148,8 +148,8 @@ impl MapObjectsPanel {
         let mut objects = {
             let state = runtime.map_state();
             let state = state.read();
-            let objects = state.object_info.read().all().cloned().collect::<Vec<_>>();
-            objects
+
+            state.object_info.read().all().cloned().collect::<Vec<_>>()
         };
         objects.sort_by_key(object_name);
 

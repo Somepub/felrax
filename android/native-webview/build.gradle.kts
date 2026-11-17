@@ -5,11 +5,11 @@ plugins {
 }
 
 android {
-    namespace = "ee.felrax.android.nativewebview"
+    namespace = "app.felrax.nativewebview"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "ee.felrax.android.nativewebview"
+        applicationId = "app.felrax.nativewebview"
         minSdk = 24
         targetSdk = 37
         versionCode = 1

@@ -62,6 +62,12 @@ checkpoint when fetch completes but before its commands reach local state could
 skip those commands after a restart. This gate establishes processing order;
 asynchronous storage still has its own failure and durability boundaries.
 
+When the server opens an existing database that predates its current history cursor
+epoch, it changes the advertised store identity once without deleting envelopes.
+Clients then perform one authorized replay from the beginning, while retaining
+their local map data. The next restart uses the same identity and resumes from the
+newly persisted checkpoint.
+
 ## Source
 
 - [Profile load, protection, backup and sequence reservation](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/profile/storage.rs)

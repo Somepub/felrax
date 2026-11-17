@@ -3,6 +3,8 @@
 #[cfg(feature = "milgraphics")]
 use felrax_core::envelope::random_object_id;
 
+#[cfg(feature = "milgraphics")]
+use felrax_core::felrax_message::Feature as FeatureProto;
 use felrax_core::felrax_message::Text;
 use felrax_core::map::MapObjectPayload;
 
@@ -17,15 +19,14 @@ use crate::ui::{
 use eframe::egui::{Color32, Rect, Stroke, Ui, Vec2, pos2, vec2};
 use felrax_core::{
     dispatcher::DispatcherHandle,
-    envelope::EnvelopeBuilder,
     felrax_message::{
-        MilSymbol as FeatureMilSymbol, PhosphorIcon as FeaturePhosphorIcon, Rgba, Style,
+        MilSymbol as FeatureMilSymbol, PhosphorIcon as FeaturePhosphorIcon, Rgba,
         feature::Geom as FeatureGeom,
     },
     map::{
-        DrawMode, FEATURE_ICON_SIZE_POINTS, FeatureInput, InteractionInput, MapClickContext,
-        MapFocusViewport, MapSymbolSize, MarkerStateHandle, focus_map_position,
-        lat_lon_to_web_mercator,
+        DrawMode, FeatureInput, InteractionInput, MapClickContext, MapFocusViewport, MapSymbolSize,
+        MarkerStateHandle, build_feature_at, focus_map_position, lat_lon_to_web_mercator,
+        quick_feature_style, quick_phosphor_icon_style,
     },
 };
 #[cfg(feature = "milgraphics")]
@@ -190,7 +191,10 @@ impl FelraxUi {
                         AddMapAction::PhosphorIconPreset { .. } => {
                             MapSymbolSize::FeaturePhosphorIcon.points()
                         }
-                        _ => MapSymbolSize::FeatureMilSymbol.points() * 1.5,
+                        _ => {
+                            MapSymbolSize::FeatureMilSymbol.points()
+                                * MapSymbolSize::FeatureMilSymbolCursorScale.points()
+                        }
                     };
                     paint_add_map_action_preview(
                         ui,
@@ -224,18 +228,28 @@ impl FelraxUi {
                 self.menu_state.write().open_panel(Panel::Marker);
             }
             AddMapAction::QuickMarker { rgba } => {
-                let feature = EnvelopeBuilder::feature_build(
-                    (context.latitude, context.longitude),
+                let feature = build_feature_at(
+                    context.latitude,
+                    context.longitude,
                     FeatureGeom::Dot(Default::default()),
-                    Some(quick_feature_style(rgba, false, 2.0)),
+                    Some(quick_feature_style(
+                        rgba,
+                        false,
+                        MapSymbolSize::FeatureStroke.points(),
+                    )),
                 );
                 dispatcher.dispatch_feature(FeatureInput::Add { feature });
             }
             AddMapAction::QuickText { rgba, value, size } => {
-                let feature = EnvelopeBuilder::feature_build(
-                    (context.latitude, context.longitude),
+                let feature = build_feature_at(
+                    context.latitude,
+                    context.longitude,
                     FeatureGeom::Text(Text { value, size }),
-                    Some(quick_feature_style(rgba, false, 2.0)),
+                    Some(quick_feature_style(
+                        rgba,
+                        false,
+                        MapSymbolSize::FeatureStroke.points(),
+                    )),
                 );
                 dispatcher.dispatch_feature(FeatureInput::Add { feature });
             }
@@ -244,8 +258,9 @@ impl FelraxUi {
                 meta.select_mil_symbol();
                 let builder = meta.milsymbol_builder.clone().unwrap_or_default();
                 let sidc = meta.sidc.clone().unwrap_or_else(|| builder.to_sidc());
-                let feature = EnvelopeBuilder::feature_build(
-                    (context.latitude, context.longitude),
+                let feature = build_feature_at(
+                    context.latitude,
+                    context.longitude,
                     FeatureGeom::Milsymbol(FeatureMilSymbol {
                         sidc,
                         text_fields: builder.text.to_map(),
@@ -261,11 +276,12 @@ impl FelraxUi {
                 label,
                 label_rgba,
                 label_size,
-                size_points: _,
+                size_points,
                 rgba,
             } => {
-                let feature = EnvelopeBuilder::feature_build(
-                    (context.latitude, context.longitude),
+                let feature = build_feature_at(
+                    context.latitude,
+                    context.longitude,
                     FeatureGeom::PhosphorIcon(FeaturePhosphorIcon {
                         name,
                         label,
@@ -276,9 +292,9 @@ impl FelraxUi {
                             a: rgba[3].into(),
                         }),
                         label_size,
-                        size_points: FEATURE_ICON_SIZE_POINTS,
+                        size_points,
                     }),
-                    Some(quick_phosphor_icon_style(rgba, FEATURE_ICON_SIZE_POINTS)),
+                    Some(quick_phosphor_icon_style(rgba, size_points)),
                 );
                 dispatcher.dispatch_feature(FeatureInput::Add { feature });
             }
@@ -287,8 +303,9 @@ impl FelraxUi {
                 let Some(image) = image else {
                     return;
                 };
-                let feature = EnvelopeBuilder::feature_build(
-                    (context.latitude, context.longitude),
+                let feature = build_feature_at(
+                    context.latitude,
+                    context.longitude,
                     FeatureGeom::Image(image),
                     None,
                 );
@@ -328,7 +345,7 @@ impl FelraxUi {
                 min_points,
             } => {
                 if min_points <= 1 {
-                    let feature = Feature {
+                    let feature = FeatureProto {
                         uid: random_object_id(),
                         pos: Some(FeaturePoint {
                             lat: context.latitude,
@@ -379,8 +396,9 @@ impl FelraxUi {
             AddMapAction::MilSymbolPreset {
                 sidc, text_fields, ..
             } => {
-                let feature = EnvelopeBuilder::feature_build(
-                    (context.latitude, context.longitude),
+                let feature = build_feature_at(
+                    context.latitude,
+                    context.longitude,
                     FeatureGeom::Milsymbol(FeatureMilSymbol { sidc, text_fields }),
                     None,
                 );
@@ -408,18 +426,26 @@ impl FelraxUi {
         match action {
             AddMapAction::QuickMarker { rgba } => {
                 feature.geom = Some(FeatureGeom::Dot(Default::default()));
-                feature.style = Some(quick_feature_style(rgba, false, 2.0));
+                feature.style = Some(quick_feature_style(
+                    rgba,
+                    false,
+                    MapSymbolSize::FeatureStroke.points(),
+                ));
             }
             AddMapAction::QuickText { rgba, value, size } => {
                 feature.geom = Some(FeatureGeom::Text(Text { value, size }));
-                feature.style = Some(quick_feature_style(rgba, false, 2.0));
+                feature.style = Some(quick_feature_style(
+                    rgba,
+                    false,
+                    MapSymbolSize::FeatureStroke.points(),
+                ));
             }
             AddMapAction::PhosphorIconPreset {
                 name,
                 label,
                 label_rgba,
                 label_size,
-                size_points: _,
+                size_points,
                 rgba,
             } => {
                 feature.geom = Some(FeatureGeom::PhosphorIcon(FeaturePhosphorIcon {
@@ -432,9 +458,9 @@ impl FelraxUi {
                         a: rgba[3].into(),
                     }),
                     label_size,
-                    size_points: FEATURE_ICON_SIZE_POINTS,
+                    size_points,
                 }));
-                feature.style = Some(quick_phosphor_icon_style(rgba, FEATURE_ICON_SIZE_POINTS));
+                feature.style = Some(quick_phosphor_icon_style(rgba, size_points));
             }
             AddMapAction::MilSymbolPreset {
                 sidc, text_fields, ..
@@ -449,28 +475,6 @@ impl FelraxUi {
         }
         dispatcher.dispatch_feature(FeatureInput::Update { feature });
     }
-}
-
-fn quick_feature_style(rgba: [u8; 4], fill: bool, stroke_width: f32) -> Style {
-    let color = Rgba {
-        r: rgba[0].into(),
-        g: rgba[1].into(),
-        b: rgba[2].into(),
-        a: rgba[3].into(),
-    };
-    Style {
-        rgba: Some(color.clone()),
-        stroke: stroke_width,
-        size: MapSymbolSize::FeatureDot.points(),
-        fill,
-        fill_rgba: fill.then_some(Rgba { a: 40, ..color }),
-    }
-}
-
-fn quick_phosphor_icon_style(rgba: [u8; 4], size_points: u32) -> Style {
-    let mut style = quick_feature_style(rgba, false, 0.0);
-    style.size = MapSymbolSize::phosphor_icon_points(size_points);
-    style
 }
 
 #[cfg(feature = "milgraphics")]

@@ -11,8 +11,7 @@ use felrax_core::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
         create_selection_handler,
     },
-    platform::{PlatformConfig, init_platform_wasm},
-    profile::WasmProfileStorage,
+    platform::{init_hosted_platform_wasm, init_platform_wasm},
     runtime::wasm::WasmRuntime,
     text::init_fonts,
 };
@@ -135,27 +134,15 @@ pub fn set_compact_ui(compact: bool) {
 
 #[wasm_bindgen]
 pub async fn start_map() -> Result<(), JsValue> {
-    start_map_with_config(PlatformConfig::default(), false).await
+    start_map_with_hosted(false).await
 }
 
 #[wasm_bindgen]
 pub async fn start_hosted_map() -> Result<(), JsValue> {
-    start_map_with_config(
-        PlatformConfig {
-            gps: true,
-            defer_gps_start: true,
-            ipc: false,
-            discovery: false,
-            ipc_namespace: "default".to_owned(),
-            default_protocol: GroupProtocol::StaticGroupKey,
-            wasm_storage: WasmProfileStorage::Memory,
-        },
-        true,
-    )
-    .await
+    start_map_with_hosted(true).await
 }
 
-async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(), JsValue> {
+async fn start_map_with_hosted(hosted: bool) -> Result<(), JsValue> {
     web_store::install();
     console_error_panic_hook::set_once();
     logging::init();
@@ -163,9 +150,13 @@ async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(
 
     let _ = init_fonts();
 
-    let mut platform = init_platform_wasm(config)
-        .await
-        .map_err(|err| JsValue::from_str(&err))?;
+    let default_protocol = GroupProtocol::StaticGroupKey;
+    let mut platform = if hosted {
+        init_hosted_platform_wasm(default_protocol).await
+    } else {
+        init_platform_wasm(default_protocol).await
+    }
+    .map_err(|err| JsValue::from_str(&err))?;
 
     let forwarded_features = hosted.then(|| {
         let (sender, receiver) = crossbeam_channel::unbounded();

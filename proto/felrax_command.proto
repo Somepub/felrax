@@ -248,6 +248,12 @@ enum StreamTransport {
   RTP_UDP = 1;
 }
 
+enum VideoCodec {
+  H264 = 0;
+  AV1 = 1;
+  VP8 = 2;
+}
+
 message StreamAnnounce {
   string stream_uid = 1;
   bool active = 2;
@@ -256,6 +262,7 @@ message StreamAnnounce {
   string multicast_group = 5;
   int32 rtp_port = 6;
   string sender_ip = 7;
+  VideoCodec video_codec = 8;
 }
 
 message CameraSignal {
@@ -264,6 +271,7 @@ message CameraSignal {
   CameraSignalType type = 3;
   string payload = 4;
   int64 ts_ms = 5;
+  VideoCodec video_codec = 6;
 }
 
 enum CameraSignalType {

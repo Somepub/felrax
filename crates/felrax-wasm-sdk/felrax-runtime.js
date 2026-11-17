@@ -105,12 +105,19 @@ export async function startFelraxStandaloneRuntime(options = {}) {
   }
 
   if (options.startMap !== false) await options.wasm.start_map();
+  if (options.server) {
+    if (options.startMap === false) {
+      throw new Error("Browser server configuration requires the Felrax map runtime to be initialized");
+    }
+    options.wasm.configureBrowserServer(options.server.name, options.server.endpoint);
+  }
   let network = null;
   let transport = null;
   let closed = false;
   let starting = false;
   let startFailed = false;
   let connectionTimer = null;
+  let notificationTimer = null;
 
   function disconnect() {
     transport?.stop();
@@ -150,6 +157,19 @@ export async function startFelraxStandaloneRuntime(options = {}) {
     }
   }
 
+  notificationTimer = setInterval(() => {
+    if (!network) return;
+    try {
+      for (const notification of network.drainNotifications()) {
+        globalThis.dispatchEvent(new CustomEvent("felrax-notification", {
+          detail: notification,
+        }));
+      }
+    } catch (error) {
+      console.error("Unable to deliver Felrax browser notifications", error);
+    }
+  }, 500);
+
   if (options.serverUrl) {
     await syncConnection();
     connectionTimer = setInterval(() => {
@@ -162,6 +182,7 @@ export async function startFelraxStandaloneRuntime(options = {}) {
   handle.close = () => {
     closed = true;
     if (connectionTimer !== null) clearInterval(connectionTimer);
+    if (notificationTimer !== null) clearInterval(notificationTimer);
     disconnect();
   };
   return handle;
