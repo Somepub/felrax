@@ -4,7 +4,7 @@
 
 use eframe::{
     egui::IconData,
-    egui_wgpu::WgpuSetup,
+    egui_wgpu::{WgpuSetup, WgpuSetupExisting},
     wgpu::{Backends, PowerPreference},
 };
 use felrax_core::{
@@ -22,6 +22,7 @@ use galileo::{
     control::UserEventHandler,
     layer::{data_provider::remove_parameters_modifier, raster_tile_layer::RasterTileLayerBuilder},
 };
+use galileo_egui::{EguiMapOptions, EguiMapState};
 use std::{error::Error, path::PathBuf, sync::Arc};
 
 mod single_instance;
@@ -165,7 +166,6 @@ fn main() -> Result<(), Box<dyn Error>> {
     #[cfg(feature = "stress-visual")]
     felrax_core::stress::start_visual_workload(&runtime, true);
 
-    let handlers = create_handlers(&runtime);
     let menu_state = UiStateHandle::default();
 
     let mut native_options = eframe::NativeOptions::default();
@@ -234,26 +234,48 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
 
     let shared_map = runtime.map();
-    let runtime_for_app = runtime.clone();
-    let cache_path_for_app = cache_path.clone();
 
     log::info!("Starting Felrax desktop application");
 
-    galileo_egui::InitBuilder::new_shared_map(shared_map)
-        .with_native_options(native_options)
-        .with_logging(false)
-        .with_handlers(handlers)
-        .with_app_name(app_name)
-        .with_app_builder(move |map_state, cc| {
-            Box::new(FelraxUi::new(
-                map_state,
-                UiRuntime::embedded(runtime_for_app.clone()),
-                cc,
-                cache_path_for_app.clone(),
-                menu_state.clone(),
-            ))
-        })
-        .init()
+    let mut gpu = None;
+    loop {
+        eframe::run_native(
+            app_name,
+            native_options.clone(),
+            Box::new(|cc| {
+                let render_state = cc
+                    .wgpu_render_state
+                    .clone()
+                    .ok_or("wgpu render state is unavailable")?;
+                gpu = Some(WgpuSetupExisting {
+                    instance: render_state.instance.clone(),
+                    adapter: render_state.adapter.clone(),
+                    device: render_state.device.clone(),
+                    queue: render_state.queue.clone(),
+                });
+                let map_state = EguiMapState::new_shared(
+                    shared_map.clone(),
+                    cc.egui_ctx.clone(),
+                    render_state,
+                    create_handlers(&runtime),
+                    EguiMapOptions::default(),
+                );
+                Ok(Box::new(FelraxUi::new(
+                    map_state,
+                    UiRuntime::embedded(runtime.clone()),
+                    cc,
+                    cache_path.clone(),
+                    menu_state.clone(),
+                )))
+            }),
+        )
         .map_err(|error| format!("Couldn't create desktop window: {error}"))?;
-    Ok(())
+
+        if !felrax_egui::wait_for_window_reopen() {
+            return Ok(());
+        }
+        if let Some(gpu) = gpu.take() {
+            native_options.wgpu_options.wgpu_setup = WgpuSetup::Existing(gpu);
+        }
+    }
 }

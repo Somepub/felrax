@@ -192,13 +192,9 @@ impl FelraxUi {
             egui_ctx.clone(),
         );
         #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-        let desktop_notifications = (!embedded_layout).then(|| {
-            crate::desktop_notifications::DesktopNotificationService::start(
-                platform.notifications.subscribe(),
-                egui_ctx.clone(),
-                platform.notifications.clone(),
-            )
-        });
+        if !embedded_layout {
+            crate::desktop_notifications::start_desktop_notifications(&platform.notifications);
+        }
         let saved_camera = profile_store
             .profile()
             .read()
@@ -334,23 +330,9 @@ impl FelraxUi {
             chat,
             fps_counter: FpsCounter::default(),
             toasts,
-            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-            _desktop_notifications: desktop_notifications,
             notified_group_invites: std::collections::BTreeSet::new(),
             notified_group_events: std::collections::BTreeSet::new(),
             embedded_host,
-            #[cfg(all(
-                feature = "desktop-tray",
-                not(target_os = "android"),
-                not(target_arch = "wasm32")
-            ))]
-            desktop_tray: None,
-            #[cfg(all(
-                feature = "desktop-tray",
-                not(target_os = "android"),
-                not(target_arch = "wasm32")
-            ))]
-            desktop_tray_attempted: false,
             #[cfg(not(target_arch = "wasm32"))]
             camera_feed,
         }
