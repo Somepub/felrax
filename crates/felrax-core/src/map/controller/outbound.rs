@@ -223,6 +223,7 @@ impl MapController {
     }
 
     pub fn tick_pli(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
+        self.refresh_camera_stream_announcement();
         let expired = {
             let state = self.map_state.read();
             let now = now_ts().seconds.max(0) as u64;
@@ -255,6 +256,27 @@ impl MapController {
             map_changed: render.map_changed,
             ui_changed: render.map_changed,
         })
+    }
+
+    fn refresh_camera_stream_announcement(&mut self) {
+        let Some((uid, transport, codec)) = self.active_camera_stream.clone() else {
+            return;
+        };
+        if self
+            .last_camera_stream_announce_at
+            .is_some_and(|last| last.elapsed() < crate::camera::STREAM_ANNOUNCE_INTERVAL)
+        {
+            return;
+        }
+        self.broadcast_stream_announce_to(
+            &uid,
+            transport,
+            codec,
+            true,
+            true,
+            &self.camera_stream_groups,
+        );
+        self.last_camera_stream_announce_at = Some(web_time::Instant::now());
     }
 
     pub fn tick_location(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
@@ -519,6 +541,7 @@ impl MapController {
         transport: StreamTransport,
         codec: crate::camera::VideoCodec,
         is_active: bool,
+        lease_renewal: bool,
         groups: &[GroupId],
     ) {
         self.broadcast_to(groups, |identity, group, sequence| {
@@ -546,6 +569,7 @@ impl MapController {
                 },
                 sender_ip: String::new(),
                 video_codec: codec as i32,
+                lease_renewal,
             };
 
             EnvelopeBuilder::stream_announce_command(identity, group, sequence, stream)

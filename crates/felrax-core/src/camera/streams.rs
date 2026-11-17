@@ -1,14 +1,22 @@
 use super::{RgbaFrame, StreamViewer, VideoCodec};
-use crate::camera::{IrohStream, RtpStream, rtp::SrtpCredentials};
+use crate::camera::{IrohStream, RtpStream, STREAM_ANNOUNCE_STALE_AFTER, rtp::SrtpCredentials};
 use crate::felrax_message::{CameraSignalType, StreamAnnounce, StreamTransport};
 use crate::group::GroupId;
 use crate::map::{CameraUiEvent, MapStateHandle};
 use crate::profile::Identity;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use web_time::{Duration, Instant};
 
 const MAX_WATCHED_STREAMS: usize = 8;
 const STREAM_FRAME_STALE_AFTER: Duration = Duration::from_secs(10);
+
+fn lease_last_seen(sent_at: u64) -> Instant {
+    let now = crate::time::now_ts().seconds.max(0) as u64;
+    let age = now
+        .saturating_sub(sent_at)
+        .min(STREAM_ANNOUNCE_STALE_AFTER.as_secs());
+    Instant::now() - Duration::from_secs(age)
+}
 
 #[derive(Clone)]
 pub struct StreamInfo {
@@ -55,7 +63,7 @@ pub struct CameraStreamManager {
     viewers: HashMap<String, ViewerSession>,
     callsigns: HashMap<String, String>,
     pending_removal: HashMap<String, Instant>,
-    stream_groups: HashMap<String, HashSet<GroupId>>,
+    stream_groups: HashMap<String, HashMap<GroupId, Instant>>,
     active_tickets: HashMap<String, Vec<u8>>,
     rtp_credentials: HashMap<(String, GroupId), SrtpCredentials>,
     next_generation: u64,
@@ -122,16 +130,26 @@ impl CameraStreamManager {
         let events = map_state.write().take_camera_ui_events();
         for event in events {
             match event {
-                CameraUiEvent::Stream { group_id, stream } => {
-                    self.upsert_stream(group_id, &stream);
+                CameraUiEvent::Stream {
+                    group_id,
+                    stream,
+                    callsign,
+                    sent_at,
+                } => {
+                    self.upsert_stream(group_id, &stream, &callsign, sent_at);
                 }
-                CameraUiEvent::IrohOffer { group_id, signal } => {
+                CameraUiEvent::IrohOffer {
+                    group_id,
+                    signal,
+                    callsign,
+                } => {
                     if CameraSignalType::try_from(signal.r#type).ok()
                         != Some(CameraSignalType::Offer)
                     {
                         continue;
                     }
                     use base64::Engine as _;
+                    let sent_at = signal.ts_ms.max(0) as u64 / 1_000;
                     if signal.payload.starts_with("SRTP1:") {
                         if let Err(error) = self.on_srtp_offer(
                             group_id,
@@ -150,7 +168,9 @@ impl CameraStreamManager {
                         Ok(ticket) => self.on_iroh_offer(
                             ticket,
                             &signal.from_uid,
-                            &signal.from_uid,
+                            &callsign,
+                            group_id,
+                            sent_at,
                             identity.clone(),
                             VideoCodec::from_wire(signal.video_codec),
                         ),
@@ -166,6 +186,30 @@ impl CameraStreamManager {
 
     pub fn tick_removals(&mut self) {
         let now = Instant::now();
+        let mut expired_groups = Vec::new();
+        let mut expired_streams = Vec::new();
+        for (stream_uid, groups) in &mut self.stream_groups {
+            groups.retain(|group_id, last_seen| {
+                let active = now.duration_since(*last_seen) < STREAM_ANNOUNCE_STALE_AFTER;
+                if !active {
+                    expired_groups.push((stream_uid.clone(), *group_id));
+                }
+                active
+            });
+            if groups.is_empty() {
+                expired_streams.push(stream_uid.clone());
+            }
+        }
+        for (stream_uid, group_id) in expired_groups {
+            self.rtp_credentials.remove(&(stream_uid, group_id));
+        }
+        for stream_uid in expired_streams {
+            self.stream_groups.remove(&stream_uid);
+            self.pending_removal
+                .entry(stream_uid)
+                .or_insert_with(Instant::now);
+        }
+
         self.pending_removal.retain(|stream_uid, since| {
             if now.duration_since(*since).as_secs() < 1 {
                 return true;
@@ -177,19 +221,41 @@ impl CameraStreamManager {
             self.viewers.remove(stream_uid);
             self.active_tickets.remove(stream_uid);
             self.stream_groups.remove(stream_uid);
+            self.callsigns.remove(stream_uid);
             self.rtp_credentials.retain(|(uid, _), _| uid != stream_uid);
-            log::info!("Stream {stream_uid} deactivated removed");
+            log::info!("Stream {stream_uid} expired or deactivated and was removed");
             false
         });
     }
 
-    fn upsert_stream(&mut self, group_id: GroupId, stream: &StreamAnnounce) {
+    fn upsert_stream(
+        &mut self,
+        group_id: GroupId,
+        stream: &StreamAnnounce,
+        callsign: &str,
+        sent_at: u64,
+    ) {
         if stream.active {
+            let now = crate::time::now_ts().seconds.max(0) as u64;
+            let age = now.saturating_sub(sent_at);
+            if sent_at == 0
+                || age > STREAM_ANNOUNCE_STALE_AFTER.as_secs()
+                || sent_at.saturating_sub(now) > 30
+            {
+                log::debug!(
+                    "Ignoring stale camera stream announcement uid={} age={}s",
+                    stream.stream_uid,
+                    age
+                );
+                return;
+            }
             self.stream_groups
                 .entry(stream.stream_uid.clone())
                 .or_default()
-                .insert(group_id);
-            self.upsert_active_stream(group_id, stream);
+                .insert(group_id, lease_last_seen(sent_at));
+            self.callsigns
+                .insert(stream.stream_uid.clone(), callsign.to_owned());
+            self.upsert_active_stream(group_id, stream, callsign);
         } else {
             self.rtp_credentials
                 .remove(&(stream.stream_uid.clone(), group_id));
@@ -214,10 +280,16 @@ impl CameraStreamManager {
         ticket_bytes: Vec<u8>,
         from_uid: &str,
         callsign: &str,
+        group_id: GroupId,
+        sent_at: u64,
         identity: Identity,
         codec: VideoCodec,
     ) {
         self.pending_removal.remove(from_uid);
+        self.stream_groups
+            .entry(from_uid.to_owned())
+            .or_default()
+            .insert(group_id, lease_last_seen(sent_at));
         if self.active_tickets.get(from_uid) == Some(&ticket_bytes)
             && self
                 .viewers
@@ -251,6 +323,7 @@ impl CameraStreamManager {
                 codec,
             });
         if let Some(stream) = self.streams.get_mut(from_uid) {
+            stream.callsign = callsign.to_owned();
             stream.codec = codec;
         }
         self.open_iroh(ticket_bytes, from_uid, identity, codec);
@@ -325,7 +398,7 @@ impl CameraStreamManager {
             && self
                 .stream_groups
                 .get(from_uid)
-                .is_some_and(|groups| groups.contains(&group_id))
+                .is_some_and(|groups| groups.contains_key(&group_id))
         {
             self.open_rtp(stream, credentials);
         }
@@ -393,14 +466,17 @@ impl CameraStreamManager {
         self.active_tickets.insert(stream.stream_uid, ticket);
     }
 
-    fn upsert_active_stream(&mut self, group_id: GroupId, stream: &StreamAnnounce) {
+    fn upsert_active_stream(&mut self, group_id: GroupId, stream: &StreamAnnounce, callsign: &str) {
         self.pending_removal.remove(&stream.stream_uid);
         let is_rtp = stream.transport == StreamTransport::RtpUdp as i32;
-        let callsign = self
-            .callsigns
-            .get(&stream.stream_uid)
-            .cloned()
-            .unwrap_or_else(|| stream.stream_uid.clone());
+        let callsign = if callsign.trim().is_empty() {
+            self.callsigns
+                .get(&stream.stream_uid)
+                .cloned()
+                .unwrap_or_else(|| "Group member".to_owned())
+        } else {
+            callsign.to_owned()
+        };
         self.streams.insert(
             stream.stream_uid.clone(),
             StreamInfo {
