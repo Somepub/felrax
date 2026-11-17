@@ -544,7 +544,7 @@ impl GroupApplicationReceiver for MapController {
             Some(Cmd::UpdateStream(cmd)) => {
                 let stream = cmd.stream.ok_or(EnvelopeError::InvalidCommand)?;
 
-                if should_notify {
+                if should_notify && stream.active && !stream.lease_renewal {
                     notification = Some(NotificationEvent {
                         id: format!("video-stream:{message_id}"),
                         kind: NotificationKind::VideoStream,
@@ -554,13 +554,28 @@ impl GroupApplicationReceiver for MapController {
                     });
                 }
 
-                self.receive_camera(map, CameraEvent::StreamAnnounce { group_id, stream })
+                self.receive_camera(
+                    map,
+                    CameraEvent::StreamAnnounce {
+                        group_id,
+                        stream,
+                        callsign: sender_callsign.clone(),
+                        sent_at: content_clone.sent_at,
+                    },
+                )
             }
 
             Some(Cmd::PublishCameraSignal(cmd)) => {
                 let signal = cmd.signal.ok_or(EnvelopeError::InvalidCommand)?;
 
-                self.receive_camera(map, CameraEvent::IrohOffer { group_id, signal })
+                self.receive_camera(
+                    map,
+                    CameraEvent::IrohOffer {
+                        group_id,
+                        signal,
+                        callsign: sender_callsign,
+                    },
+                )
             }
 
             Some(Cmd::MoveFeature(_)) => {

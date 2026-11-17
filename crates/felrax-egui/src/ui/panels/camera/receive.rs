@@ -204,14 +204,12 @@ impl StreamPanel {
 
     fn show_stream_group(&mut self, ui: &mut Ui, stream: &StreamInfo) {
         let theme = UiTheme::tactical_dark();
-        let display_name = if stream.callsign != stream.stream_uid {
-            format!("{} Stream", stream.callsign)
-        } else {
-            format!(
-                "{} Stream",
-                &stream.stream_uid[..stream.stream_uid.len().min(8)]
-            )
-        };
+        let display_name =
+            if stream.callsign.trim().is_empty() || stream.callsign == stream.stream_uid {
+                "Camera Stream".to_owned()
+            } else {
+                format!("{} Stream", stream.callsign)
+            };
 
         ui.group(|ui| {
             ui.set_min_width(ui.available_width() - 16.0);

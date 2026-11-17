@@ -1,5 +1,9 @@
 //! Platform camera transports and the shared viewer lifecycle.
 
+pub(crate) const STREAM_ANNOUNCE_INTERVAL: web_time::Duration = web_time::Duration::from_secs(30);
+pub(crate) const STREAM_ANNOUNCE_STALE_AFTER: web_time::Duration =
+    web_time::Duration::from_secs(90);
+
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform;
 #[cfg(target_os = "android")]

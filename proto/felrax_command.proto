@@ -263,6 +263,7 @@ message StreamAnnounce {
   int32 rtp_port = 6;
   string sender_ip = 7;
   VideoCodec video_codec = 8;
+  bool lease_renewal = 9;
 }
 
 message CameraSignal {

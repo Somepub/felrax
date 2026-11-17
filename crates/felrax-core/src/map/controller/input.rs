@@ -475,11 +475,14 @@ impl MapController {
                     };
                     start_capture(&device_uid, mode);
 
+                    self.active_camera_stream = Some((device_uid.clone(), transport, codec));
+                    self.last_camera_stream_announce_at = Some(web_time::Instant::now());
                     self.broadcast_stream_announce_to(
                         &device_uid,
                         transport,
                         codec,
                         true,
+                        false,
                         &self.camera_stream_groups,
                     );
                     return Ok(ControllerResult {
@@ -525,11 +528,15 @@ impl MapController {
                     }) {
                         log::error!("Unable to start desktop camera stream: {error}");
                         self.camera_stream_groups.clear();
+                        self.active_camera_stream = None;
+                        self.last_camera_stream_announce_at = None;
                         return Ok(ControllerResult {
                             map_changed: false,
                             ui_changed: true,
                         });
                     }
+                    self.active_camera_stream = Some((device_uid, transport, codec));
+                    self.last_camera_stream_announce_at = Some(web_time::Instant::now());
                     Ok(ControllerResult {
                         map_changed: false,
                         ui_changed: true,
@@ -573,6 +580,7 @@ impl MapController {
                         transport,
                         codec,
                         false,
+                        false,
                         &groups,
                     );
                 }
@@ -586,10 +594,13 @@ impl MapController {
                         transport,
                         codec,
                         false,
+                        false,
                         &groups,
                     );
                 }
 
+                self.active_camera_stream = None;
+                self.last_camera_stream_announce_at = None;
                 Ok(ControllerResult {
                     map_changed: false,
                     ui_changed: true,
@@ -714,6 +725,7 @@ fn desktop_camera_announce_publisher(
             },
             sender_ip: String::new(),
             video_codec: codec as i32,
+            lease_renewal: false,
         };
         let messages = destinations
             .into_iter()
