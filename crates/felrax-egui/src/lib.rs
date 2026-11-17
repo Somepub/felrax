@@ -14,6 +14,12 @@ mod desktop_notifications;
 ))]
 mod desktop_tray;
 
+#[cfg(all(
+    feature = "desktop-tray",
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
+))]
+pub use crate::desktop_tray::wait_for_window_reopen;
 pub use crate::ui::{FelraxUi, UiState, UiStateHandle};
 pub use crate::ui::{
     KeyboardHost, KeyboardState, clear_keyboard_host, install_keyboard_host,
@@ -23,14 +29,12 @@ pub use crate::ui_runtime::UiRuntime;
 
 use eframe::egui::Ui;
 use galileo::error::GalileoError;
-use std::sync::{
-    OnceLock,
-    atomic::{AtomicBool, AtomicU8, Ordering},
-};
+use parking_lot::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use thiserror::Error;
 
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
-static SHUTDOWN_CONTEXT: OnceLock<eframe::egui::Context> = OnceLock::new();
+static WINDOW_CONTEXT: Mutex<Option<eframe::egui::Context>> = Mutex::new(None);
 static MEMORY_TRIM_REQUEST: AtomicU8 = AtomicU8::new(0);
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 static SHOW_WINDOW_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -51,7 +55,7 @@ pub(crate) fn take_memory_trim_request() -> u8 {
 /// Ask the active Felrax UI to close and stop its runtime.
 pub fn request_shutdown() {
     SHUTDOWN_REQUESTED.store(true, Ordering::Release);
-    if let Some(context) = SHUTDOWN_CONTEXT.get() {
+    if let Some(context) = window_context() {
         context.send_viewport_cmd(eframe::egui::ViewportCommand::Close);
         context.request_repaint();
     }
@@ -60,22 +64,22 @@ pub fn request_shutdown() {
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 /// Show the desktop Felrax window, including when the request arrives before UI startup.
 pub fn request_show_main_window() {
-    if let Some(context) = SHUTDOWN_CONTEXT.get() {
-        desktop_notifications::show_window(context);
+    if let Some(context) = window_context() {
+        desktop_notifications::show_window(&context);
         return;
     }
 
     SHOW_WINDOW_REQUESTED.store(true, Ordering::Release);
-    if let Some(context) = SHUTDOWN_CONTEXT.get()
+    if let Some(context) = window_context()
         && SHOW_WINDOW_REQUESTED.swap(false, Ordering::AcqRel)
     {
-        desktop_notifications::show_window(context);
+        desktop_notifications::show_window(&context);
     }
 }
 
 /// Schedule a repaint of the active Felrax UI, if it has started.
 pub fn request_repaint() {
-    if let Some(context) = SHUTDOWN_CONTEXT.get() {
+    if let Some(context) = window_context() {
         context.request_repaint();
     }
 }
@@ -84,8 +88,30 @@ pub(crate) fn shutdown_requested() -> bool {
     SHUTDOWN_REQUESTED.load(Ordering::Acquire)
 }
 
+pub(crate) fn window_context() -> Option<eframe::egui::Context> {
+    WINDOW_CONTEXT.lock().clone()
+}
+
+#[cfg(all(
+    feature = "desktop-tray",
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) fn clear_window_context() {
+    *WINDOW_CONTEXT.lock() = None;
+}
+
+#[cfg(all(
+    feature = "desktop-tray",
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
+))]
+pub(crate) fn show_window_requested() -> bool {
+    SHOW_WINDOW_REQUESTED.load(Ordering::Acquire)
+}
+
 pub(crate) fn register_shutdown_context(context: eframe::egui::Context) {
-    let _ = SHUTDOWN_CONTEXT.set(context.clone());
+    *WINDOW_CONTEXT.lock() = Some(context.clone());
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     if SHOW_WINDOW_REQUESTED.swap(false, Ordering::AcqRel) {
         desktop_notifications::show_window(&context);
