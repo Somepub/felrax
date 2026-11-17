@@ -6,8 +6,8 @@ use crate::ui::components::{
 use crate::ui::platform::margin::safe_insets;
 use crate::ui::widget_margin::MapWidget;
 use eframe::egui::{
-    Align, Align2, Area, Color32, CornerRadius, Frame, Id, Layout, Margin, RichText, Sense, Stroke,
-    Ui, pos2, vec2,
+    Align, Align2, Area, Color32, CornerRadius, CursorIcon, Frame, Id, Label, Layout, Margin,
+    RichText, Sense, Stroke, Ui, UiBuilder, pos2, vec2,
 };
 use felrax_core::ui_profile;
 use felrax_core::{
@@ -148,7 +148,9 @@ impl Info {
                     -(bottom_gap + bottom_inset + panel_bottom),
                 ],
             )
-            .interactable(can_set_manual || !self.map_credits.is_empty())
+            .interactable(
+                can_set_manual || self.map_credits.iter().any(|credit| credit.url.is_some()),
+            )
             .show(ui.ctx(), |ui| {
                 Frame::new()
                     .fill(theme.toolbar_bg)
@@ -156,7 +158,7 @@ impl Info {
                     .corner_radius(CornerRadius::same(if compact { 10 } else { 12 }))
                     .inner_margin(Margin::ZERO)
                     .show(ui, |ui| {
-                        ui.set_width(if compact { 112.0 } else { 148.0 });
+                        ui.set_width(if compact { 104.0 } else { 148.0 });
                         ui.spacing_mut().item_spacing.y = 0.0;
                         let status_clicked = self.status_row(
                             ui,
@@ -181,7 +183,7 @@ impl Info {
                             ui.add_space(5.0);
                         }
                         ui.scope(|ui| {
-                            ui.spacing_mut().item_spacing.y = if compact { 3.0 } else { 4.0 };
+                            ui.spacing_mut().item_spacing.y = if compact { 1.0 } else { 4.0 };
                             self.data_row(ui, theme, "CAL", &self.callsign, compact);
                             self.data_row(ui, theme, coordinate_labels.0, &values.0, compact);
                             self.data_row(ui, theme, coordinate_labels.1, &values.1, compact);
@@ -241,7 +243,7 @@ impl Info {
         clickable: bool,
         manual_location: bool,
     ) -> bool {
-        let height = if compact { 27.0 } else { 34.0 };
+        let height = if compact { 22.0 } else { 34.0 };
         let (rect, response) = ui.allocate_exact_size(
             vec2(ui.available_width(), height),
             if clickable {
@@ -278,16 +280,16 @@ impl Info {
 
         let icon_rect = eframe::egui::Rect::from_center_size(
             pos2(
-                rect.left() + if compact { 17.0 } else { 20.0 },
+                rect.left() + if compact { 14.0 } else { 20.0 },
                 rect.center().y,
             ),
             vec2(
-                if compact { 21.0 } else { 24.0 },
-                if compact { 21.0 } else { 24.0 },
+                if compact { 17.0 } else { 24.0 },
+                if compact { 17.0 } else { 24.0 },
             ),
         );
         ui.painter()
-            .rect_filled(icon_rect, if compact { 5.0 } else { 6.0 }, bg);
+            .rect_filled(icon_rect, if compact { 4.0 } else { 6.0 }, bg);
         if fix == GpsFix::Acquiring {
             paint_spinning_acquire(ui, icon_rect.center(), source_color, compact);
         } else {
@@ -296,14 +298,14 @@ impl Info {
                 icon_rect.center(),
                 icon,
                 source_color,
-                if compact { 11.0 } else { 13.0 },
+                if compact { 9.0 } else { 13.0 },
             );
         }
         ui.painter().text(
             pos2(icon_rect.right() + 7.0, rect.center().y),
             Align2::LEFT_CENTER,
             source,
-            eframe::egui::FontId::monospace(if compact { 8.0 } else { 10.0 }),
+            eframe::egui::FontId::monospace(if compact { 7.0 } else { 10.0 }),
             source_color,
         );
         if clickable {
@@ -312,7 +314,7 @@ impl Info {
                 pos2(rect.right() - 10.0, rect.center().y),
                 UiIcon::MapPin,
                 theme.text_muted,
-                if compact { 8.0 } else { 10.0 },
+                if compact { 7.0 } else { 10.0 },
             );
         }
         let details = if manual_location {
@@ -325,15 +327,15 @@ impl Info {
 
     fn data_row(&self, ui: &mut Ui, theme: UiTheme, label: &str, value: &str, compact: bool) {
         ui.horizontal(|ui| {
-            ui.add_space(if compact { 8.0 } else { 10.0 });
+            ui.add_space(if compact { 6.0 } else { 10.0 });
             ui.label(
                 RichText::new(label)
                     .strong()
                     .color(theme.info_label.gamma_multiply(0.55))
-                    .size(if compact { 7.0 } else { 9.0 }),
+                    .size(if compact { 6.0 } else { 9.0 }),
             );
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                ui.add_space(if compact { 7.0 } else { 9.0 });
+                ui.add_space(if compact { 6.0 } else { 9.0 });
                 ui.label(
                     RichText::new(value)
                         .monospace()
@@ -342,35 +344,91 @@ impl Info {
                         } else {
                             theme.info_value.gamma_multiply(0.85)
                         })
-                        .size(if compact { 8.0 } else { 10.0 }),
+                        .size(if compact { 7.0 } else { 10.0 }),
                 );
             });
         });
     }
 
     fn show_map_credits(&self, ui: &mut Ui, theme: UiTheme, compact: bool) {
-        if self.map_credits.is_empty() {
-            return;
-        }
         ui.add_space(if compact { 3.0 } else { 5.0 });
         ui.separator();
         ui.add_space(if compact { 2.0 } else { 3.0 });
-        ui.horizontal(|ui| {
-            ui.add_space(if compact { 8.0 } else { 10.0 });
-            ui.vertical(|ui| {
-                ui.spacing_mut().item_spacing.y = if compact { 0.0 } else { 1.0 };
-                for credit in &self.map_credits {
-                    let label = RichText::new(&credit.label)
-                        .size(if compact { 7.0 } else { 10.0 })
-                        .color(theme.text_muted);
-                    if let Some(url) = &credit.url {
-                        ui.hyperlink_to(label, url);
-                    } else {
-                        ui.label(label);
-                    }
+
+        let line_height = if compact { 9.0 } else { 13.0 };
+        let text_size = if compact { 7.0 } else { 10.0 };
+        let left_inset = if compact { 8.0 } else { 10.0 };
+        let (footer_rect, _) = ui.allocate_exact_size(
+            vec2(ui.available_width(), line_height * 2.0),
+            Sense::hover(),
+        );
+        let text_rect = eframe::egui::Rect::from_min_size(
+            pos2(footer_rect.left() + left_inset, footer_rect.top()),
+            vec2(
+                (footer_rect.width() - left_inset).max(0.0),
+                footer_rect.height(),
+            ),
+        );
+
+        ui.scope_builder(
+            UiBuilder::new()
+                .max_rect(text_rect)
+                .layout(Layout::top_down(Align::Min)),
+            |credits_ui| {
+                credits_ui.set_clip_rect(text_rect);
+                for row in 0..2 {
+                    let row_rect = eframe::egui::Rect::from_min_size(
+                        pos2(text_rect.left(), text_rect.top() + line_height * row as f32),
+                        vec2(text_rect.width(), line_height),
+                    );
+                    credits_ui.scope_builder(
+                        UiBuilder::new()
+                            .max_rect(row_rect)
+                            .layout(Layout::left_to_right(Align::Center)),
+                        |row_ui| {
+                            row_ui.set_clip_rect(row_rect);
+                            row_ui.spacing_mut().item_spacing.x = 3.0;
+                            let mut row_count = 0;
+                            for (index, credit) in self.map_credits.iter().enumerate() {
+                                if (row == 0 && index != 0) || (row == 1 && index == 0) {
+                                    continue;
+                                }
+                                if row_count > 0 {
+                                    row_ui.add(
+                                        Label::new(
+                                            RichText::new("·")
+                                                .size(text_size)
+                                                .color(theme.text_muted),
+                                        )
+                                        .truncate(),
+                                    );
+                                }
+                                let label = RichText::new(&credit.label)
+                                    .size(text_size)
+                                    .color(theme.text_muted);
+                                let response = row_ui.add(Label::new(label).truncate().sense(
+                                    if credit.url.is_some() {
+                                        Sense::click()
+                                    } else {
+                                        Sense::hover()
+                                    },
+                                ));
+                                if let Some(url) = &credit.url {
+                                    if response.hovered() {
+                                        row_ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                                    }
+                                    if response.clicked() {
+                                        row_ui.ctx().open_url(eframe::egui::OpenUrl::same_tab(url));
+                                    }
+                                }
+                                let _ = response.on_hover_text(&credit.label);
+                                row_count += 1;
+                            }
+                        },
+                    );
                 }
-            });
-        });
+            },
+        );
     }
 }
 
