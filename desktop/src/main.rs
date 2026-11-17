@@ -12,7 +12,7 @@ use felrax_core::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
         create_selection_handler,
     },
-    platform::{PlatformConfig, init_platform},
+    platform::init_platform,
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
@@ -138,7 +138,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     #[cfg(feature = "hotreload")]
     dioxus_devtools::connect_subsecond();
 
-    let _ = init_fonts();
+    init_fonts();
 
     let profile_dir = felrax_data_dir();
     std::fs::create_dir_all(&profile_dir)?;
@@ -154,15 +154,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let platform = init_platform(
         profile_dir,
-        PlatformConfig {
-            gps: true,
-            defer_gps_start: false,
-            ipc: true,
-            discovery: true,
-            ipc_namespace: std::env::var("FELRAX_IPC_NAMESPACE")
-                .unwrap_or_else(|_| "default".to_owned()),
-            default_protocol: felrax_core::group::GroupProtocol::StaticGroupKey,
-        },
+        felrax_core::group::GroupProtocol::StaticGroupKey,
     )?;
 
     let map = create_map(cache_path.clone())?;
@@ -215,9 +207,8 @@ fn main() -> Result<(), Box<dyn Error>> {
             let adapter = adapters
                 .iter()
                 .filter(|adapter| {
-                    surface.map_or(true, |surface| {
-                        !surface.get_capabilities(adapter).formats.is_empty()
-                    })
+                    surface
+                        .is_none_or(|surface| !surface.get_capabilities(adapter).formats.is_empty())
                 })
                 .min_by_key(|adapter| match adapter.get_info().device_type {
                     eframe::wgpu::DeviceType::DiscreteGpu => 0,

@@ -18,6 +18,7 @@ use crate::{
         pli::{PliFreshness, PliLocationUpdate},
         renderer::{RenderEvent, RenderReceiver},
     },
+    network::monitor::NetworkIngressSource,
     network::protocol_worker::DecodedGroupApplication,
     notifications::{NotificationEvent, NotificationKind},
     platform,
@@ -710,6 +711,7 @@ impl MapController {
     pub(crate) fn receive_network_control(
         &mut self,
         env: Envelope,
+        source: NetworkIngressSource,
     ) -> Result<ControllerResult, MapError> {
         log::trace!(
             "Network receive entered message={} body={}",
@@ -725,7 +727,7 @@ impl MapController {
         }
 
         if let Some(Body::Discovery(payload)) = env.body.as_ref() {
-            return self.receive_discovery(payload);
+            return self.receive_discovery(payload, source);
         }
 
         log::warn!(

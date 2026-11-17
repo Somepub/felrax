@@ -74,7 +74,7 @@ pub fn poll_file_export() -> Option<Result<String, String>> {
 
 pub fn open_map_source_file() -> Result<(), String> {
     android_jni::with_context(|env, context| {
-        let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxLocalTilePicker")?;
+        let class = android_jni::find_app_class(env, "app.felrax.FelraxLocalTilePicker")?;
         env.call_static_method(
             class,
             jni::jni_str!("openMaps"),
@@ -88,7 +88,7 @@ pub fn open_map_source_file() -> Result<(), String> {
 
 pub fn poll_map_source_selection() -> Option<Result<Option<String>, String>> {
     let result = android_jni::with_env(|env| {
-        let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxLocalTilePicker")?;
+        let class = android_jni::find_app_class(env, "app.felrax.FelraxLocalTilePicker")?;
         let value = env
             .call_static_method(
                 class,
@@ -119,7 +119,7 @@ pub fn poll_map_source_selection() -> Option<Result<Option<String>, String>> {
 
 pub fn open_local_tile_file(extensions: &str) -> Result<(), String> {
     android_jni::with_context(|env, context| {
-        let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxLocalTilePicker")?;
+        let class = android_jni::find_app_class(env, "app.felrax.FelraxLocalTilePicker")?;
         let extensions = JObject::from(
             env.new_string(extensions)
                 .map_err(|error| format!("new_string(tile extensions) failed: {error:?}"))?,
@@ -155,7 +155,7 @@ pub fn capture_image_file() -> Result<(), String> {
 
 pub fn poll_image_file_selection() -> Option<Result<String, String>> {
     let value = android_jni::with_env(|env| {
-        let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxImageCapture")?;
+        let class = android_jni::find_app_class(env, "app.felrax.FelraxImageCapture")?;
         let object = env
             .call_static_method(
                 class,
@@ -195,7 +195,7 @@ pub fn poll_image_file_selection() -> Option<Result<String, String>> {
 
 pub fn open_xyz_tile_directory() -> Result<(), String> {
     android_jni::with_context(|env, context| {
-        let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxLocalTilePicker")?;
+        let class = android_jni::find_app_class(env, "app.felrax.FelraxLocalTilePicker")?;
         let args = [JValue::Object(&context)];
         if let Err(error) = env.call_static_method(
             class,
@@ -216,7 +216,7 @@ pub fn open_xyz_tile_directory() -> Result<(), String> {
 
 pub fn poll_local_tile_selection() -> Option<Result<String, String>> {
     let value = android_jni::with_env(|env| {
-        let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxLocalTilePicker")?;
+        let class = android_jni::find_app_class(env, "app.felrax.FelraxLocalTilePicker")?;
         let object = env
             .call_static_method(
                 class,
@@ -256,7 +256,7 @@ pub fn poll_local_tile_selection() -> Option<Result<String, String>> {
 
 pub fn read_xyz_tile(tree_uri: &str, z: u32, x: u32, y: u32) -> Result<Option<Vec<u8>>, String> {
     android_jni::with_context(|env, context| {
-        let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxLocalTilePicker")?;
+        let class = android_jni::find_app_class(env, "app.felrax.FelraxLocalTilePicker")?;
         let tree_uri = JObject::from(
             env.new_string(tree_uri)
                 .map_err(|error| format!("new_string(tile tree URI) failed: {error:?}"))?,
@@ -292,7 +292,7 @@ pub fn read_xyz_tile(tree_uri: &str, z: u32, x: u32, y: u32) -> Result<Option<Ve
 
 pub fn read_xyz_tile_metadata(tree_uri: &str) -> Result<Option<String>, String> {
     android_jni::with_context(|env, context| {
-        let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxLocalTilePicker")?;
+        let class = android_jni::find_app_class(env, "app.felrax.FelraxLocalTilePicker")?;
         let tree_uri = JObject::from(
             env.new_string(tree_uri)
                 .map_err(|error| format!("new_string(tile tree URI) failed: {error:?}"))?,
@@ -341,7 +341,7 @@ fn call_void(name: &str, signature: &str, args: &[JValue<'_>]) -> Result<(), Str
 
 fn call_image_helper(method: &str) -> Result<(), String> {
     android_jni::with_context(|env, context| {
-        let class = android_jni::find_app_class(env, "ee.felrax.android.FelraxImageCapture")?;
+        let class = android_jni::find_app_class(env, "app.felrax.FelraxImageCapture")?;
         let args = [JValue::Object(&context)];
         let method_name = match method {
             "open" => jni::jni_str!("open"),

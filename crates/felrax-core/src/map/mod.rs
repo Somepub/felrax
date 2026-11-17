@@ -1,10 +1,13 @@
 //! Map state, interaction, persistence, and rendering.
 
+mod camera_startup;
 mod chat;
 mod controller;
 mod feature;
+mod feature_factory;
 mod focus;
 mod handler;
+mod image_feature;
 mod object_info;
 mod persistence;
 mod persistence_codec;
@@ -15,8 +18,15 @@ mod renderer;
 mod route;
 mod state;
 mod symbol_size;
+pub mod tiles;
 
-use crate::{envelope::EnvelopeError, map::feature::FeatureError};
+#[cfg(not(target_arch = "wasm32"))]
+pub mod source_import;
+#[cfg(not(target_arch = "wasm32"))]
+mod vector_tiles;
+
+use crate::envelope::EnvelopeError;
+pub use camera_startup::{CameraStartupAction, MapCameraStartup};
 pub use chat::{ChatHandle, ChatMessage, ChatState};
 pub(crate) use controller::RestoredMapObject;
 pub use controller::{
@@ -24,7 +34,11 @@ pub use controller::{
     GpsReceiver, GroupApplicationReceiver, InputEvent, InputReceiver, InteractionInput,
     MaintenanceInput, MapController,
 };
-pub use feature::{MAX_IMAGE_FEATURE_BYTES, MAX_IMAGE_FEATURE_DIMENSION, cache_image_feature_rgba};
+pub use feature::{
+    FeatureError, MAX_IMAGE_FEATURE_BYTES, MAX_IMAGE_FEATURE_DIMENSION, cache_image_feature_rgba,
+    decode_image_feature,
+};
+pub use feature_factory::{build_feature_at, quick_feature_style, quick_phosphor_icon_style};
 pub use focus::{MapFocusViewport, focus_map_object, focus_map_position, map_focus_screen_center};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 pub use handler::{
@@ -32,6 +46,9 @@ pub use handler::{
     MarkerLabelSize, MarkerMode, MarkerStateHandle, MilGraphicHandler, SelectionHandler,
     create_draw_handler, create_graphic_handler, create_marker_handler, create_selection_handler,
     finish_graphic_placement,
+};
+pub use image_feature::{
+    MAX_IMAGE_IMPORT_BYTES, prepare_image_feature, prepare_rgba_image_feature,
 };
 pub use object_info::{
     MapObjectInfo, MapObjectInfoStore, MapObjectPayload, TakDeliveryDestination,
@@ -159,4 +176,13 @@ mod zoom_resolution_tests {
             MIN_MAP_ZOOM
         );
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn map_tiles_loading() -> bool {
+    vector_tiles::is_busy()
+}
+#[cfg(target_arch = "wasm32")]
+pub fn map_tiles_loading() -> bool {
+    false
 }

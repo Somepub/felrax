@@ -1,6 +1,7 @@
 //! Camera behavior for map controller.
 
 use crate::{
+    camera::VideoCodec,
     felrax_message::{CameraSignal, CameraSignalType, StreamAnnounce, StreamTransport},
     group::GroupId,
     map::{
@@ -16,6 +17,7 @@ pub enum CameraInput {
     StartStreaming {
         groups: Vec<GroupId>,
         transport: StreamTransport,
+        codec: VideoCodec,
         width: u32,
         height: u32,
         fps: u32,
@@ -27,6 +29,7 @@ pub enum CameraInput {
     },
     StopStreaming {
         transport: StreamTransport,
+        codec: VideoCodec,
     },
 }
 

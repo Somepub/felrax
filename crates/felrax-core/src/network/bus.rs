@@ -19,11 +19,13 @@ use crate::{
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use parking_lot::{Mutex, RwLock};
 use prost::Message;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::AtomicUsize;
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
 };
 
@@ -149,7 +151,9 @@ struct Inner {
     replay_status: RwLock<ReplayStatus>,
     route_history_requested: AtomicBool,
     chat_history_requested: AtomicBool,
+    #[cfg(not(target_arch = "wasm32"))]
     server_history_reset_generation: AtomicUsize,
+    #[cfg(not(target_arch = "wasm32"))]
     route_history_workers: AtomicUsize,
     route_history_status: RwLock<RouteHistoryStatus>,
     monitor: NetworkMonitor,
@@ -234,7 +238,9 @@ impl NetworkBus {
                 replay_status: RwLock::new(ReplayStatus::default()),
                 route_history_requested: AtomicBool::new(false),
                 chat_history_requested: AtomicBool::new(false),
+                #[cfg(not(target_arch = "wasm32"))]
                 server_history_reset_generation: AtomicUsize::new(0),
+                #[cfg(not(target_arch = "wasm32"))]
                 route_history_workers: AtomicUsize::new(0),
                 route_history_status: RwLock::new(RouteHistoryStatus::default()),
                 monitor: NetworkMonitor::default(),
@@ -376,16 +382,14 @@ impl NetworkBus {
             }
         };
 
-        if source.is_history() {
-            if let Some(server_id) = server_id {
-                self.remember_server_envelope(&env.transport_uid, server_id);
-            }
+        if source.is_history()
+            && let Some(server_id) = server_id
+        {
+            self.remember_server_envelope(&env.transport_uid, server_id);
         }
 
         if !source.is_route_history() {
-            self.inner
-                .monitor
-                .record_inbound(&env, bytes.len(), source.clone());
+            self.inner.monitor.record_inbound(&env, bytes.len(), source);
         }
 
         let inbound_id_reserved = !env.transport_uid.is_empty();
@@ -460,7 +464,7 @@ impl NetworkBus {
         if source.is_route_history() {
             let inbound = InboundEnvelope {
                 envelope: env.clone(),
-                source: source.clone(),
+                source,
             };
             match Self::enqueue_history(&self.inner.tx_inbound, inbound) {
                 Ok(()) => {
@@ -534,10 +538,10 @@ impl NetworkBus {
             return;
         }
         let mut entries = self.inner.server_envelopes.lock();
-        if entries.len() >= INBOUND_DEDUP_CAPACITY {
-            if let Some(oldest) = entries.keys().next().cloned() {
-                entries.remove(&oldest);
-            }
+        if entries.len() >= INBOUND_DEDUP_CAPACITY
+            && let Some(oldest) = entries.keys().next().cloned()
+        {
+            entries.remove(&oldest);
         }
         entries.insert(uid.to_vec(), server_id);
     }
@@ -560,6 +564,7 @@ impl NetworkBus {
         );
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn register_server_replay(&self, server_id: impl Into<String>) {
         self.inner
             .server_replay
@@ -626,23 +631,29 @@ impl NetworkBus {
     }
 
     pub(crate) fn request_server_history_reset(&self) {
-        self.clear_pending_server_checkpoints();
-        self.inner
-            .server_history_reset_generation
-            .fetch_add(1, Ordering::AcqRel);
-        self.wake();
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            self.clear_pending_server_checkpoints();
+            self.inner
+                .server_history_reset_generation
+                .fetch_add(1, Ordering::AcqRel);
+            self.wake();
+        }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn server_history_reset_generation(&self) -> usize {
         self.inner
             .server_history_reset_generation
             .load(Ordering::Acquire)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn clear_pending_server_checkpoints(&self) {
         self.inner.pending_server_checkpoints.lock().clear();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn clear_server_checkpoints(&self, server_id: &str) {
         let prefix = format!("{server_id}::");
         self.inner
@@ -678,7 +689,7 @@ impl NetworkBus {
     }
 
     pub fn replay_status(&self) -> ReplayStatus {
-        self.inner.replay_status.read().clone()
+        *self.inner.replay_status.read()
     }
 
     pub fn request_chat_history(&self) {
@@ -692,6 +703,7 @@ impl NetworkBus {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn chat_history_requested(&self) -> bool {
         self.inner.chat_history_requested.load(Ordering::Acquire)
     }
@@ -721,10 +733,12 @@ impl NetworkBus {
         self.inner.route_history_status.read().clone()
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn route_history_requested(&self) -> bool {
         self.inner.route_history_requested.load(Ordering::Acquire)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn route_history_worker_started(&self) {
         self.inner
             .route_history_workers
@@ -736,6 +750,7 @@ impl NetworkBus {
         self.wake();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn route_history_attempt_started(&self) {
         let mut status = self.inner.route_history_status.write();
         status.active = true;
@@ -747,6 +762,7 @@ impl NetworkBus {
         self.wake();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn route_history_attempt_failed(&self, error: impl Into<String>) {
         let mut status = self.inner.route_history_status.write();
         status.active = false;
@@ -757,6 +773,7 @@ impl NetworkBus {
         self.wake();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn report_route_history_progress(&self, scanned: usize, total: u64) {
         let mut status = self.inner.route_history_status.write();
         status.active = true;
@@ -766,6 +783,7 @@ impl NetworkBus {
         self.wake();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn route_history_worker_finished(&self) {
         let remaining = match self.inner.route_history_workers.try_update(
             Ordering::AcqRel,
@@ -805,7 +823,7 @@ impl NetworkBus {
     }
 
     fn apply_replay_status(&self, status: &ReplayStatus) {
-        *self.inner.replay_status.write() = status.clone();
+        *self.inner.replay_status.write() = *status;
     }
 
     pub fn monitor(&self) -> NetworkMonitor {
@@ -831,10 +849,10 @@ impl NetworkBus {
             return;
         }
         let mut state = self.inner.inbound_ids.lock();
-        if state.values.remove(id) {
-            if let Some(position) = state.order.iter().position(|value| value.as_slice() == id) {
-                state.order.remove(position);
-            }
+        if state.values.remove(id)
+            && let Some(position) = state.order.iter().position(|value| value.as_slice() == id)
+        {
+            state.order.remove(position);
         }
     }
 
@@ -998,6 +1016,12 @@ impl NetworkBus {
             .monitor
             .record_outbound(&env, bytes.len(), status);
         disposition
+    }
+}
+
+impl Default for NetworkBus {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

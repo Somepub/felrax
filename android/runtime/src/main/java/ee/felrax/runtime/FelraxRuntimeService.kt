@@ -19,8 +19,8 @@ import android.os.PowerManager
 import android.util.Log
 import org.json.JSONObject
 import androidx.core.app.NotificationCompat
-import ee.felrax.android.ipc.IFelraxRuntime
-import ee.felrax.android.ipc.IFelraxRuntimeEventCallback
+import app.felrax.ipc.IFelraxRuntime
+import app.felrax.ipc.IFelraxRuntimeEventCallback
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean

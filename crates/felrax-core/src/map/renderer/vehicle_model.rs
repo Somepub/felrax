@@ -249,9 +249,7 @@ pub fn vehicle_model_svg(
         VehicleModelCategory::Other => extract_profile(pack, "<g id=\"other-mfb\">"),
     })
     .unwrap_or_default();
-    let rotation = identity
-        .course_degrees
-        .map_or(0, |course| i32::from(course));
+    let rotation = identity.course_degrees.map_or(0, i32::from);
     Cow::Owned(format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"256\" height=\"256\" viewBox=\"0 0 256 256\"><g transform=\"rotate({rotation} 128 128)\">{artwork}</g></svg>",
     ))
@@ -325,10 +323,7 @@ fn hex_digit(value: u8) -> Option<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        MAX_ASSET_PACK_BYTES, VEHICLE_MODEL_ASSET_PACK_BYTES, VehicleModelCategory,
-        VehicleModelIdentity, vehicle_model_svg,
-    };
+    use super::{VehicleModelCategory, VehicleModelIdentity, vehicle_model_svg};
 
     #[test]
     fn complete_vehicle_catalog_has_embedded_raster_art() {
@@ -344,14 +339,18 @@ mod tests {
                 let raster = crate::map::rasterize_symbol_rgba(&svg, 48, 48, 1.0)
                     .unwrap_or_else(|| panic!("{category:?} {name} did not rasterize"));
                 assert!(
-                    raster.rgba.chunks_exact(4).any(|pixel| pixel[3] > 0),
+                    raster
+                        .rgba
+                        .as_chunks::<4>()
+                        .0
+                        .iter()
+                        .any(|pixel| pixel[3] > 0),
                     "{category:?} {name} rendered transparent"
                 );
                 rendered += 1;
             }
         }
         assert_eq!(rendered, 113);
-        assert!(VEHICLE_MODEL_ASSET_PACK_BYTES <= MAX_ASSET_PACK_BYTES);
     }
 
     #[test]

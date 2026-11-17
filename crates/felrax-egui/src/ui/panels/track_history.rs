@@ -617,17 +617,16 @@ impl TrackHistoryPanel {
                     variant,
                     ButtonContent::Text,
                     true,
-                ) {
-                    if self.time_filter != filter {
-                        if filter == RouteTimeFilter::All && !self.all_history_confirmed {
-                            self.confirm_all_history = true;
-                        } else {
-                            self.time_filter = filter;
-                            self.cursor_at = None;
-                            self.selected_point = None;
-                            if self.clear_playback_marker() {
-                                ui.ctx().request_repaint();
-                            }
+                ) && self.time_filter != filter
+                {
+                    if filter == RouteTimeFilter::All && !self.all_history_confirmed {
+                        self.confirm_all_history = true;
+                    } else {
+                        self.time_filter = filter;
+                        self.cursor_at = None;
+                        self.selected_point = None;
+                        if self.clear_playback_marker() {
+                            ui.ctx().request_repaint();
                         }
                     }
                 }
@@ -953,10 +952,10 @@ fn marker_points(
                     last_position = point.1;
                 }
             }
-            if let Some(last) = segment.last().copied() {
-                if last.1.distance_sq(last_position) >= spacing_sq {
-                    result.push(last);
-                }
+            if let Some(last) = segment.last().copied()
+                && last.1.distance_sq(last_position) >= spacing_sq
+            {
+                result.push(last);
             }
         }
         segment_start = index;
@@ -1136,10 +1135,10 @@ fn decimate(points: &[RoutePoint], max_points: usize) -> Vec<RoutePoint> {
     }
     let stride = points.len().div_ceil(max_points - 1);
     let mut result = points.iter().step_by(stride).copied().collect::<Vec<_>>();
-    if result.last() != points.last() {
-        if let Some(last) = points.last().copied() {
-            result.push(last);
-        }
+    if result.last() != points.last()
+        && let Some(last) = points.last().copied()
+    {
+        result.push(last);
     }
     result
 }

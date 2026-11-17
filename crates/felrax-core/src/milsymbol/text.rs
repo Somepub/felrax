@@ -127,7 +127,7 @@ impl<'a> ModifierCtx<'a> {
         let rx = geom_bbox.x2() + gap;
 
         self.push_text_column(lx, "end", font_size, &[&l1, &l2, &l3, &l4, l5], oc, ow);
-        self.push_text_column(rx, "start", font_size, &[r1, &r2, &r3, r4, &r5], oc, ow);
+        self.push_text_column(rx, "start", font_size, &[r1, r2, r3, r4, &r5], oc, ow);
 
         if let Some(ref s) = tf.guarded_unit {
             self.push_text(lx, geom_bbox.y1() - 10.0, "end", font_size, s, oc, ow);

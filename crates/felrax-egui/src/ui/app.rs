@@ -64,8 +64,7 @@ pub struct FelraxUi {
     pub(super) add_map_flow: AddMapFlow,
     pub(super) profile_store: ProfileStoreHandle,
     pub(super) last_saved_camera: Option<MapCamera>,
-    pub(super) pending_camera_restore: Option<MapCamera>,
-    pub(super) pending_initial_location: Option<Instant>,
+    pub(super) camera_startup: felrax_core::map::MapCameraStartup,
     pub(super) last_camera_save_at: Instant,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) camera_save_tx: std::sync::mpsc::Sender<MapCamera>,
@@ -179,14 +178,6 @@ impl FelraxUi {
         let profile = self.runtime.profile();
 
         self.manual_location_placement = map_state_handle.read().is_manual_location_mode();
-
-        {
-            let state = map_state_handle.read();
-            let hidden = state.hidden_feature_uids.read();
-            self.storage
-                .deleted_feature_uids
-                .retain(|uid| hidden.contains(uid));
-        }
 
         let (callsign, show_map_grid) = {
             let profile = profile.read();
@@ -447,7 +438,6 @@ fn display_scale_changed(previous: f32, current: f32) -> bool {
 mod tests {
     use super::display_scale_changed;
     use crate::map::BaseTile;
-    use crate::ui::tiles::{decode_base_tile, encode_base_tile};
 
     #[test]
     fn display_scale_refresh_ignores_jitter_but_detects_real_dpi_change() {
@@ -458,14 +448,20 @@ mod tests {
     #[test]
     fn base_tile_profile_key_round_trips() {
         let tile = BaseTile::NasaGibsHybrid;
-        assert_eq!(decode_base_tile(&encode_base_tile(tile)), Some(tile));
+        assert_eq!(
+            BaseTile::from_preference_key(&tile.preference_key()),
+            Some(tile)
+        );
     }
 
     #[test]
     fn custom_base_and_overlay_preferences_round_trip() {
         let id = uuid::Uuid::new_v4();
         for tile in [BaseTile::Custom(id), BaseTile::CustomOverlay(id)] {
-            assert_eq!(decode_base_tile(&encode_base_tile(tile)), Some(tile));
+            assert_eq!(
+                BaseTile::from_preference_key(&tile.preference_key()),
+                Some(tile)
+            );
         }
     }
 
@@ -478,7 +474,7 @@ mod tests {
             "BingHybrid",
             "OpenAerialMap",
         ] {
-            assert_eq!(decode_base_tile(source), None);
+            assert_eq!(BaseTile::from_preference_key(source), None);
         }
         assert_eq!(BaseTile::default(), BaseTile::Osm);
     }

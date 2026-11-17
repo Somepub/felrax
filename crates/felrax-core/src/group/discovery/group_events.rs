@@ -7,7 +7,7 @@ use super::presence::publish_packet;
 use super::{INVITE_CLOCK_SKEW_SECONDS, OUTBOUND_INVITE_TTL_SECONDS, uuid_bytes};
 use crate::{
     felrax_discovery::{GroupEvent, GroupEventType, discovery_packet},
-    group::{GroupId, MemberStatus},
+    group::{Group, GroupId, MemberStatus},
     profile::{Identity, ProfileStoreHandle, uid_for_public_key},
     time,
 };
@@ -15,6 +15,15 @@ use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
 use prost::Message;
 
 impl GroupEvent {
+    pub fn for_departure(identity: &Identity, group: &Group, now: u64) -> Self {
+        let event_type = if group.owner_device_id == identity.device_id() {
+            GroupEventType::GroupDeleted
+        } else {
+            GroupEventType::GroupMemberLeft
+        };
+        Self::signed(identity, group.id, event_type, None, now, None)
+    }
+
     pub fn member_joined(
         profile_store: &ProfileStoreHandle,
         group_id: GroupId,

@@ -117,7 +117,7 @@ pub(crate) fn run_radio(dispatcher: DispatcherHandle, port: u16, stop_rx: mpsc::
                     last_sentence_type = sentence
                         .strip_prefix('$')
                         .unwrap_or(sentence)
-                        .split(|character| character == ',' || character == '*')
+                        .split([',', '*'])
                         .next()
                         .unwrap_or("unknown")
                         .chars()

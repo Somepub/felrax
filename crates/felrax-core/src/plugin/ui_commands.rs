@@ -44,9 +44,11 @@ impl PluginHost {
                 PluginGroupSnapshot {
                     group: PluginGroup::from(group),
                     members: group.members.values().cloned().collect(),
-                    audit_log: can_view_audit
-                        .then(|| group.audit_log.clone())
-                        .unwrap_or_default(),
+                    audit_log: if can_view_audit {
+                        group.audit_log.clone()
+                    } else {
+                        Default::default()
+                    },
                 }
             })
             .collect::<Vec<_>>();

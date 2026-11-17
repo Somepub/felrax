@@ -79,7 +79,7 @@ impl FelraxUi {
                 self.runtime.map_state(),
                 self.profile_store.clone(),
                 #[cfg(not(target_arch = "wasm32"))]
-                self.camera_feed.receive.streams.len(),
+                self.camera_feed.receive.stream_count(),
             )
             .show(ui);
         }

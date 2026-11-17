@@ -270,7 +270,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitNotification(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendCameraSignal(
+pub extern "system" fn Java_app_felrax_CameraCapture_sendCameraSignal(
     mut env: EnvUnowned<'_>,
     _class: JClass,
     signal_type: i32,
@@ -328,6 +328,9 @@ pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendCameraSignal(
                 r#type: sig_type as i32,
                 payload: pay,
                 ts_ms: d.as_millis() as i64,
+                video_codec: crate::camera::VideoCodec::from_wire(
+                    crate::camera::android::video_codec(),
+                ) as i32,
             };
 
             let mut messages = Vec::with_capacity(destinations.len());

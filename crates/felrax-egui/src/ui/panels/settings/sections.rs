@@ -924,16 +924,18 @@ impl SettingsPanel {
             let location_settings = profile.settings.clone();
             let pli_symbol_changed = location_settings.pli_symbol != previous_pli_symbol;
             let map_camera = profile.map_camera;
-            let callsign_group_ids = callsign_saved
-                .then(|| {
+            let callsign_group_ids = if callsign_saved {
+                {
                     profile
                         .groups
                         .entries
                         .values()
                         .map(|group| group.id)
                         .collect::<Vec<_>>()
-                })
-                .unwrap_or_default();
+                }
+            } else {
+                Default::default()
+            };
 
             drop(profile);
 

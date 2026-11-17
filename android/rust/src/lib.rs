@@ -16,7 +16,6 @@ use felrax_core::{
     platform::{
         init_platform, jni as platform_jni,
         plugins::{android as android_plugins, PluginManager},
-        PlatformConfig,
     },
     runtime::{HostRuntimeSettings, RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
@@ -100,7 +99,7 @@ fn reset_android_state(clear_runtime: bool) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeRequestRedraw(
+pub extern "system" fn Java_app_felrax_FelraxActivity_nativeRequestRedraw(
     _env: ::jni::EnvUnowned<'_>,
     _activity: ::jni::objects::JObject,
 ) {
@@ -118,7 +117,7 @@ pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeRequestRedraw
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeRequestMemoryTrim(
+pub extern "system" fn Java_app_felrax_FelraxActivity_nativeRequestMemoryTrim(
     _env: ::jni::EnvUnowned<'_>,
     _activity: ::jni::objects::JObject,
     aggressive: jboolean,
@@ -127,7 +126,7 @@ pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeRequestMemory
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeSetRenderingActive(
+pub extern "system" fn Java_app_felrax_FelraxActivity_nativeSetRenderingActive(
     _env: ::jni::EnvUnowned<'_>,
     _activity: ::jni::objects::JObject,
     active: jboolean,
@@ -135,10 +134,13 @@ pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeSetRenderingA
     if let Ok(mut state) = android_state().lock() {
         state.rendering_active = active;
     }
+    if active {
+        felrax_core::camera::notify_android_app_resumed();
+    }
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeSetAppForeground(
+pub extern "system" fn Java_app_felrax_FelraxActivity_nativeSetAppForeground(
     _env: ::jni::EnvUnowned<'_>,
     _activity: ::jni::objects::JObject,
     foreground: jboolean,
@@ -150,7 +152,7 @@ pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeSetAppForegro
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxActivity_nativeResetUiState(
+pub extern "system" fn Java_app_felrax_FelraxActivity_nativeResetUiState(
     _env: ::jni::EnvUnowned<'_>,
     _activity: ::jni::objects::JObject,
 ) {
@@ -423,14 +425,8 @@ fn ensure_android_runtime(
     std::fs::create_dir_all(&tile_cache_dir)
         .map_err(|error| format!("Failed to create tile cache dir: {error}"))?;
 
-    let platform = init_platform(
-        data_dir.clone(),
-        PlatformConfig {
-            default_protocol: settings.default_protocol,
-            ..PlatformConfig::default()
-        },
-    )
-    .map_err(|error| format!("Failed to initialize Android platform: {error:?}"))?;
+    let platform = init_platform(data_dir.clone(), settings.default_protocol)
+        .map_err(|error| format!("Failed to initialize Android platform: {error:?}"))?;
     let map = create_map(tile_cache_dir)?;
     let runtime = RuntimeHost::start(RuntimeOptions::android(), platform, map)
         .map_err(|error| format!("Failed to start Android runtime: {error:?}"))?;

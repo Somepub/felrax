@@ -401,7 +401,7 @@ fn diagonal_hatch_segments(polygon: &[(f64, f64)], spacing: f64) -> Vec<((f64, f
                 .partial_cmp(&(right.0 - right.1))
                 .unwrap_or(std::cmp::Ordering::Equal)
         });
-        for pair in intersections.chunks_exact(2) {
+        for pair in intersections.as_chunks::<2>().0 {
             result.push((pair[0], pair[1]));
         }
         value += delta;

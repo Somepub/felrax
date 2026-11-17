@@ -2,13 +2,15 @@
 
 #[cfg(target_os = "android")]
 use felrax_core::camera::android::configure_camera;
+#[cfg(target_os = "android")]
+use felrax_core::camera::decode_loop;
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 use felrax_core::camera::desktop::{
     capture_error, is_capturing, list_cameras, start_capture,
     start_preview as desktop_start_preview, stop_capture, stop_preview as desktop_stop_preview,
     take_preview_frame,
 };
-use felrax_core::camera::get_max_fps;
+use felrax_core::camera::{VideoCodec, get_max_fps};
 #[cfg(target_os = "android")]
 use felrax_core::camera::{
     start_preview as camera_start_preview, stop_preview as camera_stop_preview,
@@ -18,7 +20,6 @@ use felrax_core::felrax_message::ImageFeature;
 
 pub mod receive;
 
-#[cfg(target_os = "android")]
 use crate::ui::components::ComponentSelection;
 use crate::ui::components::tokens::*;
 use crate::ui::{
@@ -32,7 +33,7 @@ use crate::ui::{
 use eframe::egui::{
     Color32, ColorImage, Context, Id, RichText, TextureHandle, TextureOptions, Ui, vec2,
 };
-#[cfg(target_os = "android")]
+#[cfg(not(target_arch = "wasm32"))]
 use felrax_core::map::CameraInput;
 use felrax_core::{
     dispatcher::DispatcherHandle,
@@ -41,8 +42,6 @@ use felrax_core::{
     map::{MapStateHandle, MarkerStateHandle},
     profile::ProfileStoreHandle,
 };
-#[cfg(target_os = "android")]
-use receive::decode_loop_software;
 use receive::{RgbaFrame, StreamPanel};
 use std::cell::Cell;
 use std::collections::HashSet;
@@ -185,6 +184,8 @@ pub struct CameraPanel {
     tab: CameraTab,
     route_mode: RouteMode,
     active_transport: StreamTransport,
+    codec: VideoCodec,
+    active_codec: VideoCodec,
     selected_groups: HashSet<GroupId>,
 
     streaming: bool,
@@ -192,6 +193,8 @@ pub struct CameraPanel {
     preview_frames: Option<crossbeam_channel::Receiver<RgbaFrame>>,
     #[cfg(target_os = "android")]
     preview_stop: Option<Arc<AtomicBool>>,
+    #[cfg(target_os = "android")]
+    preview_resume_generation: u64,
     preview_texture: Option<TextureHandle>,
     #[cfg(not(target_os = "android"))]
     desktop_preview_active: bool,
@@ -237,6 +240,8 @@ impl CameraPanel {
             tab: CameraTab::Stream,
             route_mode: RouteMode::Iroh,
             active_transport: StreamTransport::Iroh,
+            codec: VideoCodec::default_codec(),
+            active_codec: VideoCodec::default_codec(),
             selected_groups: HashSet::new(),
 
             streaming: false,
@@ -244,6 +249,8 @@ impl CameraPanel {
             preview_frames: None,
             #[cfg(target_os = "android")]
             preview_stop: None,
+            #[cfg(target_os = "android")]
+            preview_resume_generation: felrax_core::camera::android_preview_resume_generation(),
             preview_texture: None,
             #[cfg(not(target_os = "android"))]
             desktop_preview_active: false,
@@ -265,6 +272,20 @@ impl CameraPanel {
 
     pub fn poll_preview(&mut self, ctx: &Context) -> bool {
         let mut changed = false;
+
+        #[cfg(target_os = "android")]
+        {
+            let generation = felrax_core::camera::android_preview_resume_generation();
+            if generation != self.preview_resume_generation {
+                self.preview_resume_generation = generation;
+                if self.streaming && self.preview_open {
+                    log::info!("Restarting Android camera preview decoder after app resume");
+                    self.stop_preview_decoder();
+                    self.start_preview_decoder();
+                    changed = true;
+                }
+            }
+        }
 
         #[cfg(not(target_os = "android"))]
         if self.desktop_preview_active
@@ -354,9 +375,9 @@ impl CameraPanel {
     pub fn poll_network_events(&mut self) {
         let identity = self.profile_store.profile().read().identity.clone();
         self.receive.poll_network_events(&self.map_state, identity);
-        #[cfg(not(target_os = "android"))]
-        if capture_error().is_some() {
-            self.streaming = false;
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+        if self.streaming && capture_error().is_some() {
+            self.stop_streaming();
         }
     }
 
@@ -366,6 +387,11 @@ impl CameraPanel {
                 self.finish_image_capture(false);
             }
             return;
+        }
+
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+        if self.device_list.is_empty() {
+            self.device_list = list_cameras();
         }
 
         if self.menu_state.read().image_capture_requested {
@@ -400,8 +426,13 @@ impl CameraPanel {
             )
         } else if current_tab == CameraTab::Stream {
             let streaming = self.streaming;
-            let can_start =
-                cfg!(target_os = "android") && (streaming || !self.selected_groups.is_empty());
+            #[cfg(target_os = "android")]
+            let camera_available = true;
+            #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+            let camera_available = !self.device_list.is_empty();
+            #[cfg(target_arch = "wasm32")]
+            let camera_available = false;
+            let can_start = streaming || (camera_available && !self.selected_groups.is_empty());
             shell.show_with_header_actions_and_footer(
                 ui,
                 |ui, theme| {
@@ -682,7 +713,7 @@ impl CameraPanel {
     }
 
     fn stream_body(&mut self, ui: &mut Ui, theme: UiTheme) {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(target_arch = "wasm32")]
         {
             ComponentLayout::card(ui, theme, |ui| {
                 ComponentLayout::section_header(
@@ -695,14 +726,14 @@ impl CameraPanel {
                 );
                 ui.add_space(S10);
                 ui.label(
-                    RichText::new("Live camera sending is available on Android. This device can watch Iroh and RTP LAN streams.")
+                    RichText::new("Live camera streaming is unavailable in the web app.")
                         .color(theme.text_muted),
                 );
             });
             return;
         }
 
-        #[cfg(target_os = "android")]
+        #[cfg(not(target_arch = "wasm32"))]
         ComponentLayout::card(ui, theme, |ui| {
             ComponentLayout::section_header(
                 ui,
@@ -749,6 +780,37 @@ impl CameraPanel {
                     .color(theme.text_muted),
                 );
             }
+
+            ui.add_space(S12);
+            ComponentLayout::section_title(ui, theme, "Video codec");
+            ui.add_space(S4);
+            if self.streaming {
+                ui.label(RichText::new(self.active_codec.label()).color(theme.text));
+            } else {
+                ComponentInputs::combo(
+                    ui,
+                    "camera_video_codec",
+                    self.codec.label(),
+                    InputWidth::Exact(180.0),
+                    theme,
+                    |ui| {
+                        if VideoCodec::Av1.is_enabled() {
+                            ui.selectable_value(&mut self.codec, VideoCodec::Av1, "AV1");
+                        }
+                        if VideoCodec::H264.is_enabled() {
+                            ui.selectable_value(&mut self.codec, VideoCodec::H264, "H.264");
+                        }
+                        if VideoCodec::Vp8.is_enabled() {
+                            ui.selectable_value(&mut self.codec, VideoCodec::Vp8, "VP8");
+                        }
+                    },
+                );
+            }
+            ui.label(
+                RichText::new("The selected codec must be supported by both devices.")
+                    .small()
+                    .color(theme.text_muted),
+            );
 
             ui.add_space(S12);
             self.group_selection(ui, theme);
@@ -813,7 +875,13 @@ impl CameraPanel {
             self.camera_source_controls(ui, theme);
         });
 
-        #[cfg(target_os = "android")]
+        #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+        if let Some(error) = capture_error() {
+            ui.add_space(S6);
+            ui.label(RichText::new(error).size(11.0).color(Color32::LIGHT_RED));
+        }
+
+        #[cfg(not(target_arch = "wasm32"))]
         if self.streaming {
             self.preview_section(ui, theme);
         }
@@ -828,7 +896,7 @@ impl CameraPanel {
             let profile = profile.read();
             profile.groups.entries.values().cloned().collect::<Vec<_>>()
         };
-        groups.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+        groups.sort_by_key(|a| a.name.to_lowercase());
 
         let valid = groups
             .iter()
@@ -909,10 +977,6 @@ impl CameraPanel {
         #[cfg(not(target_os = "android"))]
         {
             if self.device_list.is_empty() {
-                self.device_list = list_cameras();
-            }
-
-            if self.device_list.is_empty() {
                 ui.label(
                     RichText::new("No webcam found")
                         .size(FS)
@@ -968,13 +1032,6 @@ impl CameraPanel {
 
         ui.add_space(S6);
 
-        #[cfg(not(target_os = "android"))]
-        if self.desktop_preview_active
-            && let Some(error) = capture_error()
-        {
-            ui.label(RichText::new(error).size(11.0).color(Color32::LIGHT_RED));
-        }
-
         if let Some(ref texture) = self.preview_texture {
             let size = texture.size_vec2();
             let aspect = if size.y > 0.0 { size.x / size.y } else { 1.6 };
@@ -1003,17 +1060,20 @@ impl CameraPanel {
     }
 
     fn start_streaming(&mut self) {
-        #[cfg(not(target_os = "android"))]
+        #[cfg(not(target_arch = "wasm32"))]
         {
-            return;
-        }
-
-        #[cfg(target_os = "android")]
-        {
+            if !self.codec.is_enabled() {
+                log::error!(
+                    "Cannot start camera stream: {} is disabled in this build",
+                    self.codec.label()
+                );
+                return;
+            }
             if self.selected_groups.is_empty() {
                 return;
             }
             self.active_transport = self.route_mode.transport();
+            self.active_codec = self.codec;
             self.streaming = true;
 
             if self.preview_open {
@@ -1024,6 +1084,7 @@ impl CameraPanel {
                 .dispatch_camera(CameraInput::StartStreaming {
                     groups: self.selected_groups.iter().copied().collect(),
                     transport: self.active_transport,
+                    codec: self.active_codec,
                     width: self.width as u32,
                     height: self.height as u32,
                     fps: self.fps as u32,
@@ -1041,9 +1102,10 @@ impl CameraPanel {
         self.streaming = false;
         self.stop_preview_decoder();
 
-        #[cfg(target_os = "android")]
+        #[cfg(not(target_arch = "wasm32"))]
         self.dispatcher.dispatch_camera(CameraInput::StopStreaming {
             transport: self.active_transport,
+            codec: self.active_codec,
         });
     }
 
@@ -1056,7 +1118,6 @@ impl CameraPanel {
         #[cfg(not(target_os = "android"))]
         {
             self.desktop_preview_active = desktop_start_preview();
-            return;
         }
 
         #[cfg(target_os = "android")]
@@ -1070,11 +1131,20 @@ impl CameraPanel {
             let (frame_tx, frame_rx) = crossbeam_channel::bounded::<RgbaFrame>(3);
             let stop = Arc::new(AtomicBool::new(true));
             let uid = format!("preview-{device_uid}");
+            let codec = if self.streaming {
+                self.active_codec
+            } else {
+                self.codec
+            };
             let thread_stop = stop.clone();
             let decoder_frame_rx = frame_rx.clone();
 
             std::thread::spawn(move || {
-                decode_loop_software(nal_rx, frame_tx, decoder_frame_rx, &uid, thread_stop);
+                if let Err(error) =
+                    decode_loop(nal_rx, frame_tx, decoder_frame_rx, &uid, thread_stop, codec)
+                {
+                    log::error!("[{uid}] camera preview decoder unavailable: {error}");
+                }
             });
 
             self.preview_frames = Some(frame_rx);
@@ -1123,6 +1193,7 @@ impl CameraPanel {
             self.height,
             self.front,
             self.quality.iframe(),
+            self.codec as i32,
         );
     }
 

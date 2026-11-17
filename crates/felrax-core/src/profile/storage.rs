@@ -384,7 +384,6 @@ impl ProfileStore {
                                 protected_path.display(),
                                 error
                             );
-                            return;
                         }
                     }
                     Err(error) => log::error!(
@@ -500,9 +499,9 @@ fn migrate_profile(profile: &mut LocalProfile) {
     {
         profile.settings.linux_location_api_url = default_location_api_url();
     }
-    if profile.schema_version < 2 && profile.settings.radio_gnss_port == 4349 {
-        profile.settings.radio_gnss_port = 4350;
-    } else if profile.settings.radio_gnss_port == 0 {
+    if (profile.schema_version < 2 && profile.settings.radio_gnss_port == 4349)
+        || profile.settings.radio_gnss_port == 0
+    {
         profile.settings.radio_gnss_port = 4350;
     }
     if profile.schema_version < 3

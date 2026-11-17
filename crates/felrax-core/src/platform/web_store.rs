@@ -10,6 +10,7 @@ use wasm_bindgen_futures::JsFuture;
 pub struct WebRecordStoreBackend {
     load: fn(&str) -> Promise,
     save: fn(&str, &Uint8Array) -> Promise,
+    delete_record: fn(&str) -> Promise,
     save_tile_archive: fn(&str, &wasm_bindgen::JsValue) -> Promise,
     read_tile_archive_range: fn(&str, f64, f64, u32) -> Promise,
     delete_tile_archive: fn(&str) -> Promise,
@@ -20,6 +21,7 @@ impl WebRecordStoreBackend {
     pub const fn new(
         load: fn(&str) -> Promise,
         save: fn(&str, &Uint8Array) -> Promise,
+        delete_record: fn(&str) -> Promise,
         save_tile_archive: fn(&str, &wasm_bindgen::JsValue) -> Promise,
         read_tile_archive_range: fn(&str, f64, f64, u32) -> Promise,
         delete_tile_archive: fn(&str) -> Promise,
@@ -28,6 +30,7 @@ impl WebRecordStoreBackend {
         Self {
             load,
             save,
+            delete_record,
             save_tile_archive,
             read_tile_archive_range,
             delete_tile_archive,
@@ -93,6 +96,18 @@ pub async fn save_checked(id: &str, payload: Vec<u8>) -> Result<(), String> {
         .await
         .map(|_| ())
         .map_err(|error| format!("unable to persist {id} to IndexedDB: {error:?}"))
+}
+
+pub fn delete_record(id: &str) {
+    let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {
+        return;
+    };
+    let id = id.to_owned();
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(error) = JsFuture::from((backend.delete_record)(&id)).await {
+            log::warn!("unable to remove browser record from IndexedDB: {error:?}");
+        }
+    });
 }
 
 pub async fn save_tile_archive(id: &str, file: &wasm_bindgen::JsValue) -> Result<(), String> {

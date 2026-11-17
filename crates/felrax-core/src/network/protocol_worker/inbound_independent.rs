@@ -8,7 +8,9 @@ use super::{
 use crate::{
     diagnostics::short_binary_id,
     felrax_message::{ApplicationContent, Envelope, envelope::Body},
-    group::{GroupId, MemberStatus, discovery, display_group_id},
+    group::{
+        GroupId, MemberStatus, discovery, display_group_id, presence::PRESENCE_LIVE_WINDOW_SECS,
+    },
     network::monitor::NetworkIngressSource,
     profile::wire_device_id_from_public_key,
     time::now_ts,
@@ -75,24 +77,29 @@ impl GroupMessageProcessor {
             let sender_public_key = member.signing_public_key;
             let seen_at = now_ts().seconds.max(0) as u64;
             let mut member_activity_changed = false;
-            if let Some(member) = profile
-                .groups
-                .entries
-                .values_mut()
-                .find(|g| g.id == group_id)
-                .and_then(|g| g.members.get_mut(&sender_device_id))
+            if source == NetworkIngressSource::Stream
+                && let Some(member) = profile
+                    .groups
+                    .entries
+                    .values_mut()
+                    .find(|g| g.id == group_id)
+                    .and_then(|g| g.members.get_mut(&sender_device_id))
             {
                 let previous_last_seen = member.last_seen;
+                let previous_live_until = member.live_until;
+                let was_pending = member.status == MemberStatus::Pending;
                 if member.status == MemberStatus::Pending {
                     if let Some(invite_id) = member.invite_id.take() {
                         self.discovery.complete_outbound_invite(&invite_id);
                     }
                     member.status = MemberStatus::Active;
                     member.revoked_at = None;
-                    member_activity_changed = true;
                 }
                 member.last_seen = Some(seen_at);
-                member_activity_changed |= previous_last_seen != member.last_seen;
+                member.live_until = Some(seen_at.saturating_add(PRESENCE_LIVE_WINDOW_SECS));
+                member_activity_changed = was_pending
+                    || previous_last_seen != member.last_seen
+                    || previous_live_until != member.live_until;
             }
             let self_sender = sender_device_id == profile.identity.device_id();
             anyhow::Ok((

@@ -148,6 +148,18 @@ export async function saveRecord(id, bytes) {
   await writeValue(RECORD_STORE, id, { iv, data });
 }
 
+export async function deleteRecord(id) {
+  const db = await openDb();
+  const tx = db.transaction(RECORD_STORE, "readwrite");
+  const done = new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error("transaction aborted"));
+  });
+  tx.objectStore(RECORD_STORE).delete(id);
+  await done;
+}
+
 function tileChunkKey(id, index) {
   return `felrax-local-tile:${id}:${index}`;
 }

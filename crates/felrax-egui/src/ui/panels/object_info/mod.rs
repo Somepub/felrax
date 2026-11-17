@@ -60,7 +60,7 @@ impl ObjectInfoPanel {
         self.menu_state
             .read()
             .is_open(Panel::ObjectInfo)
-            .then(|| self.active_uid.as_deref())
+            .then_some(self.active_uid.as_deref())
             .flatten()
     }
 

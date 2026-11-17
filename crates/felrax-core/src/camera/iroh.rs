@@ -6,7 +6,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use web_time::Duration;
 
-use super::transport::StreamReceiver;
+use super::StreamReceiver;
+use crate::camera::VideoCodec;
 use crate::profile::{Identity, uid_for_public_key};
 
 const ALPN: &[u8] = b"felrax-video";
@@ -17,14 +18,21 @@ pub struct IrohStream {
     ticket_bytes: Vec<u8>,
     sender_uid: String,
     identity: Identity,
+    codec: VideoCodec,
 }
 
 impl IrohStream {
-    pub fn new(ticket_bytes: Vec<u8>, sender_uid: String, identity: Identity) -> Self {
+    pub fn new(
+        ticket_bytes: Vec<u8>,
+        sender_uid: String,
+        identity: Identity,
+        codec: VideoCodec,
+    ) -> Self {
         Self {
             ticket_bytes,
             sender_uid,
             identity,
+            codec,
         }
     }
 }
@@ -38,6 +46,7 @@ impl StreamReceiver for IrohStream {
     ) {
         let sender_uid = self.sender_uid;
         let identity = self.identity;
+        let codec = self.codec;
         let addr = match serde_json::from_slice::<iroh::EndpointAddr>(&self.ticket_bytes) {
             Ok(addr) => addr,
             Err(error) => {
@@ -46,7 +55,9 @@ impl StreamReceiver for IrohStream {
             }
         };
         if uid_for_public_key(addr.id.as_bytes()) != sender_uid {
-            log::error!("[{sender_uid}] Iroh camera offer identity does not match its Felrax sender");
+            log::error!(
+                "[{sender_uid}] Iroh camera offer identity does not match its Felrax sender"
+            );
             return;
         }
 
@@ -82,7 +93,9 @@ impl StreamReceiver for IrohStream {
             };
 
             if uid_for_public_key(endpoint.id().as_bytes()) != identity.uid {
-                log::error!("[{sender_uid}] local Iroh endpoint identity does not match the Felrax profile");
+                log::error!(
+                    "[{sender_uid}] local Iroh endpoint identity does not match the Felrax profile"
+                );
                 endpoint.close().await;
                 return;
             }
@@ -120,13 +133,20 @@ impl StreamReceiver for IrohStream {
                     connection.remote_id().fmt_short()
                 );
 
-                let result =
-                    receive_stream(&connection, &nal_tx, &nal_rx, &keep_running, &sender_uid).await;
-                if let Err(error) = result {
-                    if keep_running.load(Ordering::Acquire) {
-                        log::warn!("[{sender_uid}] Iroh stream ended: {error:#}");
-                        tokio::time::sleep(Duration::from_secs(1)).await;
-                    }
+                let result = receive_stream(
+                    &connection,
+                    &nal_tx,
+                    &nal_rx,
+                    &keep_running,
+                    &sender_uid,
+                    codec,
+                )
+                .await;
+                if let Err(error) = result
+                    && keep_running.load(Ordering::Acquire)
+                {
+                    log::warn!("[{sender_uid}] Iroh stream ended: {error:#}");
+                    tokio::time::sleep(Duration::from_secs(1)).await;
                 }
             }
 
@@ -146,6 +166,7 @@ async fn receive_stream(
     nal_rx: &Receiver<Vec<u8>>,
     keep_running: &Arc<AtomicBool>,
     sender_uid: &str,
+    codec: VideoCodec,
 ) -> Result<()> {
     let (_send, mut recv) = tokio::select! {
         _ = wait_until_stopped(keep_running) => anyhow::bail!("stream stopped"),
@@ -202,6 +223,31 @@ async fn receive_stream(
             }
             let nal = buffer[offset + 4..packet_end].to_vec();
             offset = packet_end;
+
+            if codec.is_av1() {
+                if try_send_nal(nal_tx, &nal).is_err() {
+                    clear_nal_queue(nal_rx);
+                }
+                continue;
+            }
+
+            if codec.is_vp8() {
+                if waiting_for_keyframe {
+                    if !super::vp8::Vp8Frame::new(&nal).is_keyframe() {
+                        continue;
+                    }
+                    clear_nal_queue(nal_rx);
+                    if try_send_nal(nal_tx, &nal).is_err() {
+                        clear_nal_queue(nal_rx);
+                        continue;
+                    }
+                    waiting_for_keyframe = false;
+                } else if try_send_nal(nal_tx, &nal).is_err() {
+                    clear_nal_queue(nal_rx);
+                    waiting_for_keyframe = true;
+                }
+                continue;
+            }
 
             if let Some(kind) = nal.first().map(|byte| byte & 0x1f) {
                 match kind {

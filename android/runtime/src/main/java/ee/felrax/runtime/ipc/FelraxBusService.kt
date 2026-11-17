@@ -14,10 +14,10 @@ import android.util.Log
 import org.json.JSONObject
 import ee.felrax.runtime.FelraxNative
 import ee.felrax.runtime.PluginDiscovery
-import ee.felrax.android.ipc.IFelraxBus
-import ee.felrax.android.ipc.IFelraxPluginEventCallback
-import ee.felrax.android.ipc.IFelraxRuntime
-import ee.felrax.android.ipc.IFelraxRuntimeEventCallback
+import app.felrax.ipc.IFelraxBus
+import app.felrax.ipc.IFelraxPluginEventCallback
+import app.felrax.ipc.IFelraxRuntime
+import app.felrax.ipc.IFelraxRuntimeEventCallback
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 

@@ -104,7 +104,6 @@ impl ShapeFeatureBuilder {
 
         let rgba_msg = style_msg
             .rgba
-            .clone()
             .unwrap_or_else(EnvelopeBuilder::default_outline_rgba);
 
         match geom {
@@ -489,7 +488,10 @@ fn looks_like_avif(image_data: &[u8]) -> bool {
             .any(|brand| brand == b"avif" || brand == b"avis")
 }
 
-fn decode_image_feature(image: &ImageFeature) -> Result<Arc<DecodedImage>, FeatureError> {
+pub fn decode_image_feature(image: &ImageFeature) -> Result<Arc<DecodedImage>, FeatureError> {
+    if !valid_image_feature(image) {
+        return Err(FeatureError::InvalidImage);
+    }
     let key = image_feature_cache_key(image);
     if let Some(decoded) = cached_decoded_image(key) {
         return Ok(decoded);
@@ -634,7 +636,7 @@ fn polygon_style(style_msg: &Style, rgba_msg: &Rgba) -> ShapeStyle {
         rgba_msg.a as u8,
     );
 
-    let fill_msg = style_msg.fill_rgba.clone().unwrap_or_default();
+    let fill_msg = style_msg.fill_rgba.unwrap_or_default();
 
     let fill = if style_msg.fill {
         Color::rgba(

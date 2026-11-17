@@ -11,8 +11,10 @@ use super::persistence_codec::{decode_object, encode_object, valid_integrity, wi
 #[cfg(target_arch = "wasm32")]
 use super::persistence_codec::{encode_object, with_integrity};
 use super::persistence_metrics::{CacheMetrics, LocalPersistenceSnapshot};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::felrax_message::LocalMapObject;
 use crate::{
-    felrax_message::{LocalMapBatch, LocalMapObject, LocalReplayCheckpoint},
+    felrax_message::{LocalMapBatch, LocalReplayCheckpoint},
     map::{MapObjectInfo, MapObjectPayload},
 };
 use parking_lot::RwLock;
@@ -67,6 +69,7 @@ pub(crate) struct LoadedCache {
     pub(crate) replay_checkpoints: HashMap<String, Vec<u8>>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct PersistedCache {
     entries: Vec<LocalMapObject>,
     replay_checkpoints: Vec<LocalReplayCheckpoint>,
@@ -110,6 +113,7 @@ impl LocalMapCheckpointStore {
         let _ = self.wake.try_send(());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn clear_replay_checkpoints(&self) {
         if !self.persistent || !self.is_ready() {
             return;
@@ -126,6 +130,7 @@ impl LocalMapCheckpointStore {
         let _ = self.wake.try_send(());
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn retain_server_replay_checkpoints(
         &self,
         server_id: &str,
@@ -821,12 +826,11 @@ fn load_records(path: &Path) -> LoadedCache {
             "Primary local map cache was partially recovered; attempting backup {}",
             backup.display()
         );
-        if let Some((backup_entries, backup_complete)) = read(&backup) {
-            if backup_entries.entries.len() > entries.entries.len()
-                || (backup_complete && entries.entries.is_empty())
-            {
-                return backup_entries;
-            }
+        if let Some((backup_entries, backup_complete)) = read(&backup)
+            && (backup_entries.entries.len() > entries.entries.len()
+                || (backup_complete && entries.entries.is_empty()))
+        {
+            return backup_entries;
         }
         return entries;
     }

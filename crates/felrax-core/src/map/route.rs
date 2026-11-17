@@ -6,8 +6,11 @@ use parking_lot::RwLock;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::{Arc, Condvar, Mutex as StdMutex},
+    sync::Arc,
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{Condvar, Mutex as StdMutex};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform::secure_storage;
@@ -19,6 +22,7 @@ const MAX_POINTS_PER_TRACK: usize = 10_000;
 const MAX_RAW_POINTS_PER_TRACK: usize = 30_000;
 const MAX_TRACKS: usize = 256;
 const MAX_TOTAL_RAW_POINTS: usize = 400_000;
+#[cfg(not(target_arch = "wasm32"))]
 const ROUTE_FLUSH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(5);
 const ROUTE_MIN_DISTANCE_METERS: f64 = 3.0;
 const ROUTE_MIN_INTERVAL_SECONDS: u64 = 5;
@@ -71,18 +75,13 @@ pub struct RoutePoint {
     pub elapsed_realtime_ns: Option<u64>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, Default)]
 pub enum RoutePointSource {
     Local,
+    #[default]
     Live,
     History,
     Cache,
-}
-
-impl Default for RoutePointSource {
-    fn default() -> Self {
-        Self::Live
-    }
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -205,8 +204,10 @@ pub struct RouteState {
 
 pub type RouteStateHandle = Arc<RwLock<RouteState>>;
 
+#[cfg(not(target_arch = "wasm32"))]
 const ROUTE_HISTORY_SCHEMA_VERSION: u32 = 1;
 
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct PersistedRouteHistory {
     schema_version: u32,
@@ -222,6 +223,10 @@ pub struct RouteHistoryStore {
     shutdown: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(not(target_arch = "wasm32"))]
     worker: Option<std::thread::JoinHandle<()>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    restore_rx: Option<crossbeam_channel::Receiver<Option<RouteState>>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    restore_ready: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl RouteHistoryStore {
@@ -234,25 +239,42 @@ impl RouteHistoryStore {
                 .map(|dir| dir.join("pli-routes.encfx"));
             let pending = Arc::new((StdMutex::new(false), Condvar::new()));
             let shutdown = Arc::new(std::sync::atomic::AtomicBool::new(false));
-            let worker = path
-                .as_ref()
-                .map(|path| {
-                    let pending = Arc::clone(&pending);
-                    let shutdown = Arc::clone(&shutdown);
-                    let state = Arc::clone(&state);
-                    let path = path.clone();
-                    std::thread::Builder::new()
-                        .name("felrax-route-persistence".to_owned())
-                        .spawn(move || route_writer_loop(path, state, pending, shutdown))
-                        .ok()
-                })
-                .flatten();
-            return Self {
+            let restore_ready = Arc::new(std::sync::atomic::AtomicBool::new(path.is_none()));
+            let (restore_tx, restore_rx) = crossbeam_channel::bounded(1);
+            let restore_worker = path.as_ref().and_then(|path| {
+                let path = path.clone();
+                std::thread::Builder::new()
+                    .name("felrax-route-restore".to_owned())
+                    .spawn(move || {
+                        let _ = restore_tx.send(load_route_state_for_restore(&path));
+                    })
+                    .ok()
+            });
+            let restore_rx = if restore_worker.is_some() {
+                Some(restore_rx)
+            } else {
+                restore_ready.store(true, std::sync::atomic::Ordering::Release);
+                None
+            };
+            let worker = path.as_ref().and_then(|path| {
+                let pending = Arc::clone(&pending);
+                let shutdown = Arc::clone(&shutdown);
+                let restore_ready = Arc::clone(&restore_ready);
+                let state = Arc::clone(&state);
+                let path = path.clone();
+                std::thread::Builder::new()
+                    .name("felrax-route-persistence".to_owned())
+                    .spawn(move || route_writer_loop(path, state, pending, shutdown, restore_ready))
+                    .ok()
+            });
+            Self {
                 path,
                 pending,
                 shutdown,
                 worker,
-            };
+                restore_rx,
+                restore_ready,
+            }
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -262,48 +284,45 @@ impl RouteHistoryStore {
         }
     }
 
-    pub fn restore(&self, state: &mut RouteState) {
-        #[cfg(not(target_arch = "wasm32"))]
-        let Some(path) = &self.path else {
-            return;
-        };
+    pub fn poll_restore(&self, state: &mut RouteState) -> bool {
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = state;
+            false
+        }
 
         #[cfg(not(target_arch = "wasm32"))]
-        match load_route_history(path) {
-            Ok(persisted) if persisted.schema_version == ROUTE_HISTORY_SCHEMA_VERSION => {
-                *state = persisted.state;
-                state.normalize();
-                log::debug!(
-                    "Restored route history tracks={} points={}",
-                    state.tracks.len(),
-                    state
-                        .tracks
-                        .values()
-                        .map(|track| track.points.len())
-                        .sum::<usize>()
-                );
-            }
-            Ok(persisted) => log::warn!(
-                "Ignoring unsupported route history schema={} expected={ROUTE_HISTORY_SCHEMA_VERSION}",
-                persisted.schema_version
-            ),
-            Err(error) if !error.contains("not found") => {
-                let backup = path.with_extension("encfx.bak");
-                match load_route_history(&backup) {
-                    Ok(persisted) if persisted.schema_version == ROUTE_HISTORY_SCHEMA_VERSION => {
-                        *state = persisted.state;
-                        state.normalize();
-                        log::warn!("Recovered route history from {}", backup.display());
-                    }
-                    Err(backup_error) if !backup_error.contains("not found") => log::warn!(
-                        "Unable to restore route history (primary: {}; backup: {})",
-                        error,
-                        backup_error
-                    ),
-                    _ => log::warn!("Unable to restore route history: {error}"),
+        {
+            let Some(receiver) = self.restore_rx.as_ref() else {
+                return false;
+            };
+            let restored = match receiver.try_recv() {
+                Ok(restored) => restored,
+                Err(crossbeam_channel::TryRecvError::Empty) => return false,
+                Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                    self.restore_ready
+                        .store(true, std::sync::atomic::Ordering::Release);
+                    return false;
                 }
-            }
-            _ => {}
+            };
+            let Some(restored) = restored else {
+                self.restore_ready
+                    .store(true, std::sync::atomic::Ordering::Release);
+                return false;
+            };
+            state.merge_restored(restored);
+            self.restore_ready
+                .store(true, std::sync::atomic::Ordering::Release);
+            log::debug!(
+                "Restored route history tracks={} points={}",
+                state.tracks.len(),
+                state
+                    .tracks
+                    .values()
+                    .map(|track| track.points.len())
+                    .sum::<usize>()
+            );
+            true
         }
     }
 
@@ -342,11 +361,61 @@ fn load_route_history(path: &std::path::Path) -> Result<PersistedRouteHistory, S
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn load_route_state_for_restore(path: &std::path::Path) -> Option<RouteState> {
+    let started = std::time::Instant::now();
+    let persisted = match load_route_history(path) {
+        Ok(persisted) if persisted.schema_version == ROUTE_HISTORY_SCHEMA_VERSION => persisted,
+        Ok(persisted) => {
+            log::warn!(
+                "Ignoring route history schema={} expected={ROUTE_HISTORY_SCHEMA_VERSION}",
+                persisted.schema_version
+            );
+            return None;
+        }
+        Err(error) => {
+            let backup = path.with_extension("encfx.bak");
+            match load_route_history(&backup) {
+                Ok(persisted) if persisted.schema_version == ROUTE_HISTORY_SCHEMA_VERSION => {
+                    log::warn!("Recovered route history from {}", backup.display());
+                    persisted
+                }
+                Ok(persisted) => {
+                    log::warn!(
+                        "Ignoring route history backup schema={} expected={ROUTE_HISTORY_SCHEMA_VERSION}",
+                        persisted.schema_version
+                    );
+                    return None;
+                }
+                Err(backup_error)
+                    if !error.contains("not found") || !backup_error.contains("not found") =>
+                {
+                    log::warn!(
+                        "Unable to restore route history (primary: {}; backup: {})",
+                        error,
+                        backup_error
+                    );
+                    return None;
+                }
+                Err(_) => return None,
+            }
+        }
+    };
+    let mut state = persisted.state;
+    state.normalize();
+    log::debug!(
+        "Route history loaded in {}ms",
+        started.elapsed().as_millis()
+    );
+    Some(state)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 fn route_writer_loop(
     path: PathBuf,
     state: RouteStateHandle,
     pending: Arc<(StdMutex<bool>, Condvar)>,
     shutdown: Arc<std::sync::atomic::AtomicBool>,
+    restore_ready: Arc<std::sync::atomic::AtomicBool>,
 ) {
     loop {
         let dirty = {
@@ -371,12 +440,20 @@ fn route_writer_loop(
             continue;
         }
         std::thread::sleep(ROUTE_FLUSH_INTERVAL);
+        while !restore_ready.load(std::sync::atomic::Ordering::Acquire)
+            && !shutdown.load(std::sync::atomic::Ordering::Acquire)
+        {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        if shutdown.load(std::sync::atomic::Ordering::Acquire) {
+            break;
+        }
         let snapshot = {
             let (lock, _) = &*pending;
-            if let Ok(mut dirty) = lock.lock() {
-                if *dirty {
-                    *dirty = false;
-                }
+            if let Ok(mut dirty) = lock.lock()
+                && *dirty
+            {
+                *dirty = false;
             }
             PersistedRouteHistory {
                 schema_version: ROUTE_HISTORY_SCHEMA_VERSION,
@@ -428,6 +505,8 @@ impl Default for RouteHistoryStore {
                 pending: Arc::new((StdMutex::new(false), Condvar::new())),
                 shutdown: Arc::new(std::sync::atomic::AtomicBool::new(false)),
                 worker: None,
+                restore_rx: None,
+                restore_ready: Arc::new(std::sync::atomic::AtomicBool::new(true)),
             }
         }
         #[cfg(target_arch = "wasm32")]
@@ -450,6 +529,37 @@ impl RouteState {
         self.tracks.clear();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn merge_restored(&mut self, restored: Self) {
+        if self.tracks.is_empty() {
+            *self = restored;
+            return;
+        }
+
+        let current = std::mem::take(self);
+        *self = restored;
+        for (uid, current_track) in current.tracks {
+            let Some(restored_track) = self.tracks.get_mut(&uid) else {
+                self.tracks.insert(uid, current_track);
+                continue;
+            };
+            if !current_track.callsign.trim().is_empty() {
+                restored_track.callsign = current_track.callsign;
+            }
+            let current_points = if current_track.raw_points.is_empty() {
+                current_track.points
+            } else {
+                current_track.raw_points
+            };
+            for point in current_points {
+                insert_raw_point(restored_track, point);
+            }
+            restored_track.points = build_display_points(&restored_track.raw_points);
+        }
+        self.enforce_limits();
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn normalize(&mut self) {
         for track in self.tracks.values_mut() {
             sanitize_track(track);
@@ -589,21 +699,21 @@ impl RouteState {
             let excess = track.raw_points.len() - MAX_RAW_POINTS_PER_TRACK;
             track.raw_points.drain(..excess);
         }
-        if self.tracks.len() > MAX_TRACKS {
-            if let Some(oldest_uid) = self
+        if self.tracks.len() > MAX_TRACKS
+            && let Some(oldest_uid) = self
                 .tracks
                 .iter()
                 .filter(|(uid, _)| *uid != &update.uid)
                 .min_by_key(|(_, track)| track.end_time().unwrap_or_default())
                 .map(|(uid, _)| uid.clone())
-            {
-                self.tracks.remove(&oldest_uid);
-            }
+        {
+            self.tracks.remove(&oldest_uid);
         }
         true
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn sanitize_track(track: &mut RouteTrack) {
     if track.raw_points.is_empty() {
         track.raw_points = track.points.clone();

@@ -6,7 +6,7 @@ plugins {
 }
 
 android {
-    namespace = "ee.felrax.android.camera"
+    namespace = "app.felrax.camera"
     compileSdk = 37
 
     defaultConfig {
