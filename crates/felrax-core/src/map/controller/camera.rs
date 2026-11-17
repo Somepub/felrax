@@ -48,12 +48,17 @@ impl CameraReceiver for MapController {
         event: CameraEvent,
     ) -> Result<ControllerResult, MapError> {
         match event {
-            CameraEvent::StreamAnnounce { group_id, stream } => {
-                self.receive_stream(group_id, stream)
-            }
-            CameraEvent::IrohOffer { group_id, signal } => {
-                self.receive_iroh_offer(group_id, signal)
-            }
+            CameraEvent::StreamAnnounce {
+                group_id,
+                stream,
+                callsign,
+                sent_at,
+            } => self.receive_stream(group_id, stream, callsign, sent_at),
+            CameraEvent::IrohOffer {
+                group_id,
+                signal,
+                callsign,
+            } => self.receive_iroh_offer(group_id, signal, callsign),
         }
     }
 }
@@ -63,9 +68,16 @@ impl MapController {
         &mut self,
         group_id: GroupId,
         stream: StreamAnnounce,
+        callsign: String,
+        sent_at: u64,
     ) -> Result<ControllerResult, MapError> {
         let mut state = self.map_state.write();
-        state.queue_camera_ui_event(CameraUiEvent::Stream { group_id, stream });
+        state.queue_camera_ui_event(CameraUiEvent::Stream {
+            group_id,
+            stream,
+            callsign,
+            sent_at,
+        });
 
         Ok(ControllerResult {
             map_changed: false,
@@ -76,6 +88,7 @@ impl MapController {
         &mut self,
         group_id: GroupId,
         signal: CameraSignal,
+        callsign: String,
     ) -> Result<ControllerResult, MapError> {
         let profile = self.profile.read();
         if !signal.to_uid.is_empty() && signal.to_uid != profile.identity.uid {
@@ -104,9 +117,9 @@ impl MapController {
             .map(|d| d.as_millis() as i64)
             .unwrap_or(0);
 
-        if signal.ts_ms > 0
-            && (now_ms.saturating_sub(signal.ts_ms) > 60_000
-                || signal.ts_ms.saturating_sub(now_ms) > 30_000)
+        if signal.ts_ms <= 0
+            || now_ms.saturating_sub(signal.ts_ms) > 60_000
+            || signal.ts_ms.saturating_sub(now_ms) > 30_000
         {
             return Ok(ControllerResult::unchanged());
         }
@@ -119,7 +132,11 @@ impl MapController {
 
         self.map_state
             .write()
-            .queue_camera_ui_event(CameraUiEvent::IrohOffer { group_id, signal });
+            .queue_camera_ui_event(CameraUiEvent::IrohOffer {
+                group_id,
+                signal,
+                callsign,
+            });
 
         Ok(ControllerResult {
             map_changed: false,

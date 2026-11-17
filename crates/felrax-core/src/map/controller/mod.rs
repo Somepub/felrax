@@ -17,6 +17,7 @@ mod outbound;
 mod persistence;
 
 use crate::{
+    camera::VideoCodec,
     diagnostics::{feature_kind, short_binary_id, short_id},
     envelope::{EnvelopeBuilder, builder},
     felrax_discovery::{DiscoveryPacket, discovery_packet},
@@ -103,10 +104,13 @@ pub enum CameraEvent {
     StreamAnnounce {
         group_id: GroupId,
         stream: StreamAnnounce,
+        callsign: String,
+        sent_at: u64,
     },
     IrohOffer {
         group_id: GroupId,
         signal: CameraSignal,
+        callsign: String,
     },
 }
 
@@ -124,6 +128,8 @@ pub struct MapController {
     pli_in_flight: BTreeMap<GroupId, GpsLocation>,
     next_pli_group_send_at: Option<web_time::Instant>,
     camera_stream_groups: Vec<GroupId>,
+    active_camera_stream: Option<(String, StreamTransport, VideoCodec)>,
+    last_camera_stream_announce_at: Option<web_time::Instant>,
     local_map_store: LocalMapStore,
     chat_history: ChatHistoryStore,
     last_known_location: LastKnownLocationStore,
@@ -204,6 +210,8 @@ impl MapController {
             pli_in_flight: BTreeMap::new(),
             next_pli_group_send_at: None,
             camera_stream_groups: Vec::new(),
+            active_camera_stream: None,
+            last_camera_stream_announce_at: None,
             local_map_store,
             chat_history,
             last_known_location,
