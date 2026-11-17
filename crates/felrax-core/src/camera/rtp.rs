@@ -1,15 +1,17 @@
-//! RTP/H.264 multicast receive, fragmented NAL assembly, and keyframe recovery.
+//! RTP multicast receive, codec frame assembly, and keyframe recovery.
 //!
 //! Media is carried directly over UDP, outside the encrypted group envelope.
 //! Packet discontinuities invalidate queued dependent frames until a new IDR.
 
-use super::transport::StreamReceiver;
+use super::{StreamReceiver, VideoCodec};
 use crossbeam_channel::{Receiver, Sender};
+use libsrtp::{MasterKey, ProtectionProfile, RecvSession, SendSession, StreamConfig};
 use socket2::{Domain, Protocol, Socket, Type};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use web_time::Duration;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 const MAX_NAL_SIZE: usize = 1024 * 1024;
 
@@ -28,15 +30,89 @@ pub fn multicast_group_for(stream_uid: &str) -> String {
 pub struct RtpStream {
     multicast_group: String,
     port: u16,
+    credentials: SrtpCredentials,
+    codec: VideoCodec,
+}
+
+#[derive(Clone, Zeroize, ZeroizeOnDrop)]
+pub struct SrtpCredentials {
+    key: [u8; 16],
+    salt: [u8; 12],
+    ssrc: u32,
+    rollover_counter: u32,
+}
+
+impl SrtpCredentials {
+    pub fn new(key: [u8; 16], salt: [u8; 12], ssrc: u32, rollover_counter: u32) -> Self {
+        Self {
+            key,
+            salt,
+            ssrc,
+            rollover_counter,
+        }
+    }
+
+    pub fn key(&self) -> &[u8; 16] {
+        &self.key
+    }
+
+    pub fn salt(&self) -> &[u8; 12] {
+        &self.salt
+    }
+
+    pub fn ssrc(&self) -> u32 {
+        self.ssrc
+    }
+
+    pub fn rollover_counter(&self) -> u32 {
+        self.rollover_counter
+    }
+
+    pub fn same_media_key(&self, other: &Self) -> bool {
+        self.key == other.key && self.salt == other.salt && self.ssrc == other.ssrc
+    }
 }
 
 impl RtpStream {
-    pub fn new(multicast_group: &str, port: u16) -> Self {
+    pub fn new(
+        multicast_group: &str,
+        port: u16,
+        credentials: SrtpCredentials,
+        codec: VideoCodec,
+    ) -> Self {
         Self {
             multicast_group: multicast_group.to_owned(),
             port,
+            credentials,
+            codec,
         }
     }
+}
+
+pub fn srtp_config(master_key: &[u8], master_salt: &[u8]) -> Result<StreamConfig, String> {
+    if master_key.len() != 16 || master_salt.len() != 12 {
+        return Err("invalid SRTP AES-128-GCM key or salt length".to_owned());
+    }
+    let key = MasterKey::new(master_key, master_salt, &None);
+    let profile = ProtectionProfile::AeadAes128Gcm;
+    let config = StreamConfig::new(vec![key], &profile, &profile);
+    config
+        .validate()
+        .map_err(|error| format!("invalid SRTP configuration: {error}"))?;
+    Ok(config)
+}
+
+pub fn new_srtp_sender(
+    master_key: &[u8],
+    master_salt: &[u8],
+    ssrc: u32,
+) -> Result<SendSession, String> {
+    let config = srtp_config(master_key, master_salt)?;
+    let mut session = SendSession::new();
+    session
+        .add_stream(Some(ssrc), &config)
+        .map_err(|error| format!("unable to initialize SRTP sender: {error}"))?;
+    Ok(session)
 }
 
 impl StreamReceiver for RtpStream {
@@ -46,6 +122,24 @@ impl StreamReceiver for RtpStream {
         nal_rx: Receiver<Vec<u8>>,
         keep_running: Arc<AtomicBool>,
     ) {
+        let config = match srtp_config(self.credentials.key(), self.credentials.salt()) {
+            Ok(config) => config,
+            Err(error) => {
+                log::error!("unable to initialize SRTP receiver: {error}");
+                return;
+            }
+        };
+        let mut srtp = RecvSession::new();
+        if let Err(error) = srtp.add_stream(Some(self.credentials.ssrc()), &config) {
+            log::error!("unable to configure SRTP receiver: {error}");
+            return;
+        }
+        if let Err(error) =
+            srtp.set_roc(self.credentials.ssrc(), self.credentials.rollover_counter())
+        {
+            log::error!("unable to initialize SRTP packet index: {error}");
+            return;
+        }
         let group: Ipv4Addr = match self.multicast_group.parse::<Ipv4Addr>() {
             Ok(group) if group.is_multicast() => group,
             Ok(_) => {
@@ -61,6 +155,7 @@ impl StreamReceiver for RtpStream {
             }
         };
         let port = self.port;
+        let codec = self.codec;
         let socket = match Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP)) {
             Ok(socket) => socket,
             Err(error) => {
@@ -118,7 +213,10 @@ impl StreamReceiver for RtpStream {
                     break;
                 }
             };
-            let Some(packet) = parse_rtp_packet(&packet_buffer[..length]) else {
+            let Ok(plain_packet) = srtp.rtp_unprotect(packet_buffer[..length].to_vec()) else {
+                continue;
+            };
+            let Some(packet) = parse_rtp_packet(&plain_packet) else {
                 continue;
             };
             if packet.payload_type != 96 {
@@ -144,6 +242,77 @@ impl StreamReceiver for RtpStream {
             expected_sequence = Some(packet.sequence.wrapping_add(1));
 
             let payload = packet.payload;
+            if codec.is_vp8() {
+                let Some((starts_partition, frame_data)) = parse_vp8_payload(payload) else {
+                    continue;
+                };
+                if starts_partition {
+                    fragment_buffer.clear();
+                    fragment_active = true;
+                } else if !fragment_active {
+                    continue;
+                }
+                if fragment_buffer.len().saturating_add(frame_data.len()) > MAX_NAL_SIZE {
+                    fragment_buffer.clear();
+                    fragment_active = false;
+                    continue;
+                }
+                fragment_buffer.extend_from_slice(frame_data);
+                if packet.marker && fragment_active {
+                    if waiting_for_keyframe {
+                        if !super::vp8::Vp8Frame::new(&fragment_buffer).is_keyframe() {
+                            fragment_buffer.clear();
+                            fragment_active = false;
+                            continue;
+                        }
+                        clear_nal_queue(&nal_rx);
+                        if send_video_unit(&nal_tx, &fragment_buffer) {
+                            waiting_for_keyframe = false;
+                            nal_count = nal_count.saturating_add(1);
+                        } else {
+                            clear_nal_queue(&nal_rx);
+                        }
+                    } else if send_video_unit(&nal_tx, &fragment_buffer) {
+                        nal_count = nal_count.saturating_add(1);
+                    } else {
+                        clear_nal_queue(&nal_rx);
+                        waiting_for_keyframe = true;
+                    }
+                    fragment_buffer.clear();
+                    fragment_active = false;
+                }
+                continue;
+            }
+            if codec.is_av1() {
+                if payload.len() < 3 || payload[0] != 0xA1 {
+                    continue;
+                }
+                let flags = payload[1];
+                let starts = flags & 0x80 != 0;
+                let ends = flags & 0x40 != 0;
+                if starts {
+                    fragment_buffer.clear();
+                    fragment_active = true;
+                } else if !fragment_active {
+                    continue;
+                }
+                if fragment_buffer.len().saturating_add(payload.len() - 2) > MAX_NAL_SIZE {
+                    fragment_buffer.clear();
+                    fragment_active = false;
+                    continue;
+                }
+                fragment_buffer.extend_from_slice(&payload[2..]);
+                if ends {
+                    if send_video_unit(&nal_tx, &fragment_buffer) {
+                        nal_count = nal_count.saturating_add(1);
+                    } else {
+                        clear_nal_queue(&nal_rx);
+                    }
+                    fragment_buffer.clear();
+                    fragment_active = false;
+                }
+                continue;
+            }
             let Some(&nal_header) = payload.first() else {
                 continue;
             };
@@ -251,6 +420,7 @@ struct RtpPacket<'a> {
     sequence: u16,
     ssrc: u32,
     payload_type: u8,
+    marker: bool,
     payload: &'a [u8],
 }
 
@@ -290,8 +460,35 @@ fn parse_rtp_packet(packet: &[u8]) -> Option<RtpPacket<'_>> {
         sequence: u16::from_be_bytes([packet[2], packet[3]]),
         ssrc: u32::from_be_bytes([packet[8], packet[9], packet[10], packet[11]]),
         payload_type: packet[1] & 0x7f,
+        marker: packet[1] & 0x80 != 0,
         payload: &packet[payload_start..payload_end],
     })
+}
+
+fn parse_vp8_payload(payload: &[u8]) -> Option<(bool, &[u8])> {
+    let descriptor = *payload.first()?;
+    let mut offset = 1;
+    let starts_partition = descriptor & 0x10 != 0 && descriptor & 0x0f == 0;
+
+    if descriptor & 0x80 != 0 {
+        let extension = *payload.get(offset)?;
+        offset += 1;
+        if extension & 0x80 != 0 {
+            let picture_id = *payload.get(offset)?;
+            offset += 1;
+            if picture_id & 0x80 != 0 {
+                offset += 1;
+            }
+        }
+        if extension & 0x40 != 0 {
+            offset += 1;
+        }
+        if extension & 0x30 != 0 {
+            offset += 1;
+        }
+    }
+
+    Some((starts_partition, payload.get(offset..)?))
 }
 
 fn submit_nal(
@@ -340,12 +537,16 @@ fn clear_nal_queue(rx: &Receiver<Vec<u8>>) {
 }
 
 fn send_nal(tx: &Sender<Vec<u8>>, nal: &[u8]) -> bool {
-    if nal.is_empty() || nal.len() > MAX_NAL_SIZE {
+    send_video_unit(tx, nal)
+}
+
+fn send_video_unit(tx: &Sender<Vec<u8>>, unit: &[u8]) -> bool {
+    if unit.is_empty() || unit.len() > MAX_NAL_SIZE {
         return false;
     }
-    let mut framed = Vec::with_capacity(4 + nal.len());
-    framed.extend_from_slice(&(nal.len() as u32).to_be_bytes());
-    framed.extend_from_slice(nal);
+    let mut framed = Vec::with_capacity(4 + unit.len());
+    framed.extend_from_slice(&(unit.len() as u32).to_be_bytes());
+    framed.extend_from_slice(unit);
     tx.try_send(framed).is_ok()
 }
 

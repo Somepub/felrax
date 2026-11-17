@@ -47,6 +47,10 @@ pub struct FpsCounter {
 }
 
 impl FpsCounter {
+    pub(crate) fn is_enabled(&self) -> bool {
+        self.enabled
+    }
+
     pub fn show(
         &mut self,
         ui: &mut Ui,

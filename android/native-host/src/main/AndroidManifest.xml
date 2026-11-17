@@ -3,11 +3,11 @@
     <uses-feature android:name="android.hardware.camera" android:required="false" />
     <application>
         <activity
-            android:name="ee.felrax.android.FelraxImagePickerActivity"
+            android:name="app.felrax.FelraxImagePickerActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <activity
-            android:name="ee.felrax.android.FelraxLocalTilePickerActivity"
+            android:name="app.felrax.FelraxLocalTilePickerActivity"
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <provider
@@ -20,7 +20,7 @@
                 android:resource="@xml/felrax_file_paths" />
         </provider>
         <receiver
-            android:name="ee.felrax.android.FelraxRecoveryReceiver"
+            android:name="app.felrax.FelraxRecoveryReceiver"
             android:exported="false"
             android:process=":relauncher" />
     </application>

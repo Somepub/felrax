@@ -89,6 +89,8 @@ pub fn keyboard_safe_rect(rect: Rect, pixels_per_point: f32) -> Rect {
 pub fn panel_screen_geometry(rect: Rect, pixels_per_point: f32) -> (Rect, bool) {
     #[cfg(target_os = "android")]
     {
+        use felrax_core::platform::orientation::is_landscape;
+
         let landscape = is_landscape();
         (keyboard_safe_rect(rect, pixels_per_point), !landscape)
     }

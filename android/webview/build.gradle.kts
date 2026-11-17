@@ -5,11 +5,11 @@ plugins {
 tasks.register("prepareKotlinBuildScriptModel") {}
 
 android {
-    namespace = "ee.felrax.android.webview"
+    namespace = "app.felrax.webview"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "ee.felrax.android.webview"
+        applicationId = "app.felrax.webview"
         minSdk = 24
         targetSdk = 37
         versionCode = 1

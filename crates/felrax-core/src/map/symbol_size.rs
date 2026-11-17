@@ -1,8 +1,12 @@
 //! Map symbol sizing for the map model.
 
-use crate::ui_profile::{
-    EMBEDDED_MAP_RENDER_SCALE, embedded_map_render_scale, map_render_target_scale,
-};
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+use crate::ui_profile::EMBEDDED_MAP_RENDER_SCALE;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+use crate::ui_profile::embedded_map_render_scale;
+use crate::ui_profile::map_render_target_scale;
+#[cfg(target_os = "android")]
+use crate::ui_profile::{EMBEDDED_MAP_RENDER_SCALE, embedded_host};
 use galileo::Map;
 
 const MAP_SYMBOL_DISPLAY_SCALE: f32 = 1.0;
@@ -12,14 +16,63 @@ pub enum MapSymbolSize {
     GpsMarker,
     PliHexagon,
     PliDot,
+    PliMilSymbol,
+    PliPhosphorIcon,
+    PliVehicleModel,
     PliChatBadge,
     PliLabel,
     PliLabelOutline,
+    PliSymbolOutline,
+    PliSymbolHalfSize,
+    PliMilSymbolArrowStartScale,
+    PliHitTolerance,
+    PliHexagonOutline,
+    PliCourseArrowLength,
+    PliCourseArrowShaftHalfWidth,
+    PliCourseArrowHeadHalfWidth,
+    PliCourseArrowHeadLength,
+    PliCourseArrowOutline,
+    PliCourseArrowOverlap,
+    PliLabelGap,
+    PliLabelGapMax,
+    PliLabelGapScale,
+    PliLabelRasterScale,
+    PliLabelRasterPadding,
+    PliLabelRasterHeight,
+    PliLabelWidthPadding,
+    PliLabelHeightScale,
+    PliLabelHitPadding,
+    PliChatBadgeMin,
+    PliChatBadgeMax,
+    PliChatBadgeScale,
+    PliChatBadgeVisibleScale,
     FeatureDot,
+    FeatureTextAnchor,
     FeatureMilSymbol,
     FeaturePhosphorIcon,
-    PliMilSymbol,
+    FeatureVehicleModel,
+    FeatureImageIcon,
+    FeatureVehicleModelOutline,
     FeatureStroke,
+    FeatureMilGraphicStroke,
+    FeatureMilGraphicLabel,
+    FeatureMilGraphicLabelMin,
+    FeatureMilGraphicLabelOutline,
+    FeatureMilSymbolCursorScale,
+    FeatureTextPreviewScale,
+    FeatureLabelTiny,
+    FeatureLabelSmall,
+    FeatureLabelMedium,
+    FeatureLabelLarge,
+    FeatureLabelExtraLarge,
+    FeatureLabelHuge,
+    FeatureIconSelectionScale,
+    FeatureIconHitPadding,
+    FeatureLabelOffsetScale,
+    SelfMarkerOutline,
+    SelfMarkerHaloScale,
+    SelfMarkerHaloMin,
+    SelfMarkerHaloMax,
     DraftPointRadius,
     DraftPointOutline,
 }
@@ -50,39 +103,81 @@ impl MapSymbolSize {
             Self::GpsMarker => 12.0,
             Self::PliHexagon => 10.0,
             Self::PliDot => 6.0,
+            Self::PliMilSymbol => 20.0,
+            Self::PliPhosphorIcon => 36.0,
+            Self::PliVehicleModel => 54.0,
             Self::PliChatBadge => 25.0,
             Self::PliLabel => 12.0,
             Self::PliLabelOutline => 1.5,
-            Self::FeatureDot => Self::PliDot.points() * 2.0,
+            Self::PliSymbolOutline => 2.5,
+            Self::PliSymbolHalfSize => 0.5,
+            Self::PliMilSymbolArrowStartScale => 0.58,
+            Self::PliHitTolerance => 3.0,
+            Self::PliHexagonOutline => 3.0,
+            Self::PliCourseArrowLength => 10.0,
+            Self::PliCourseArrowShaftHalfWidth => 0.8,
+            Self::PliCourseArrowHeadHalfWidth => 2.6,
+            Self::PliCourseArrowHeadLength => 3.5,
+            Self::PliCourseArrowOutline => 1.25,
+            Self::PliCourseArrowOverlap => 0.5,
+            Self::PliLabelGap => 3.0,
+            Self::PliLabelGapMax => 8.0,
+            Self::PliLabelGapScale => 0.22,
+            Self::PliLabelRasterScale => 3.0,
+            Self::PliLabelRasterPadding => 3.0,
+            Self::PliLabelRasterHeight => 1.8,
+            Self::PliLabelWidthPadding => 12.0,
+            Self::PliLabelHeightScale => 1.5,
+            Self::PliLabelHitPadding => 1.0,
+            Self::PliChatBadgeMin => 18.0,
+            Self::PliChatBadgeMax => 32.0,
+            Self::PliChatBadgeScale => 1.16,
+            #[cfg(target_os = "android")]
+            Self::PliChatBadgeVisibleScale => 1.5,
+            #[cfg(not(target_os = "android"))]
+            Self::PliChatBadgeVisibleScale => 1.0,
+            Self::FeatureDot => 12.0,
+            Self::FeatureTextAnchor => 22.0,
             Self::FeatureMilSymbol => 22.0,
-            Self::FeaturePhosphorIcon => 36.0,
-            Self::PliMilSymbol => 20.0,
+            Self::FeaturePhosphorIcon => 48.0,
+            Self::FeatureVehicleModel => 48.0,
+            Self::FeatureImageIcon => 36.0,
+            Self::FeatureVehicleModelOutline => 1.5,
             Self::FeatureStroke => 2.0,
+            Self::FeatureMilGraphicStroke => 4.0,
+            Self::FeatureMilGraphicLabel => 16.0,
+            Self::FeatureMilGraphicLabelMin => 8.0,
+            Self::FeatureMilGraphicLabelOutline => 4.0,
+            Self::FeatureMilSymbolCursorScale => 1.5,
+            Self::FeatureTextPreviewScale => 0.75,
+            Self::FeatureLabelTiny => 12.0,
+            Self::FeatureLabelSmall => 14.0,
+            Self::FeatureLabelMedium => 18.0,
+            Self::FeatureLabelLarge => 24.0,
+            Self::FeatureLabelExtraLarge => 26.0,
+            Self::FeatureLabelHuge => 32.0,
+            Self::FeatureIconSelectionScale => 1.15,
+            Self::FeatureIconHitPadding => 6.0,
+            Self::FeatureLabelOffsetScale => 0.52,
+            Self::SelfMarkerOutline => 0.25,
+            Self::SelfMarkerHaloScale => 0.5,
+            Self::SelfMarkerHaloMin => 0.6,
+            Self::SelfMarkerHaloMax => 2.0,
             Self::DraftPointRadius => 5.0,
             Self::DraftPointOutline => 2.0,
         }
     }
 
     pub fn physical_pixels(self, map: &Map) -> f32 {
-        self.points() * map.view().dpi_scale_factor()
+        self.display_points() * map.view().dpi_scale_factor()
     }
 
     pub fn display_points(self) -> f32 {
-        self.points() * self.display_scale() * self.platform_scale()
+        self.points() * self.display_scale() * self.platform_scale() / previous_target_scale()
     }
 
     pub fn render_points(self) -> f32 {
-        let render_scale = match self {
-            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-            Self::GpsMarker => EMBEDDED_MAP_RENDER_SCALE,
-            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
-            Self::GpsMarker => embedded_map_render_scale(),
-            Self::FeatureStroke | Self::DraftPointRadius | Self::DraftPointOutline => {
-                embedded_map_render_scale()
-            }
-            _ => map_render_target_scale(),
-        };
-        self.display_points() * render_scale
+        self.display_points() * map_render_target_scale()
     }
 
     pub fn render_points_at_points(points: f32) -> f32 {
@@ -90,7 +185,11 @@ impl MapSymbolSize {
     }
 
     pub fn display_points_at_points(points: f32) -> f32 {
-        points * MAP_SYMBOL_DISPLAY_SCALE
+        points
+            * MAP_SYMBOL_DISPLAY_SCALE
+            * MapSymbolSize::FeaturePhosphorIcon.display_scale()
+            * MapSymbolSize::FeaturePhosphorIcon.platform_scale()
+            / previous_target_scale()
     }
 
     pub fn render_pixels(self, map: &Map) -> f32 {
@@ -122,25 +221,73 @@ impl MapSymbolSize {
 
     fn platform_scale(self) -> f32 {
         #[cfg(target_os = "android")]
-        if self == Self::GpsMarker {
-            return EMBEDDED_MAP_RENDER_SCALE;
+        if !matches!(
+            self,
+            Self::FeatureStroke
+                | Self::FeatureMilGraphicStroke
+                | Self::FeatureMilGraphicLabel
+                | Self::FeatureLabelTiny
+                | Self::FeatureLabelSmall
+                | Self::FeatureLabelMedium
+                | Self::FeatureLabelLarge
+                | Self::FeatureLabelExtraLarge
+                | Self::FeatureLabelHuge
+                | Self::FeatureIconSelectionScale
+                | Self::FeatureIconHitPadding
+                | Self::SelfMarkerOutline
+                | Self::SelfMarkerHaloMin
+                | Self::SelfMarkerHaloMax
+                | Self::DraftPointRadius
+                | Self::DraftPointOutline
+        ) {
+            return map_render_target_scale();
         }
 
-        1.0
+        match self {
+            #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+            Self::GpsMarker => EMBEDDED_MAP_RENDER_SCALE,
+            #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
+            Self::GpsMarker
+            | Self::FeatureStroke
+            | Self::FeatureMilGraphicStroke
+            | Self::FeatureMilGraphicLabel
+            | Self::DraftPointRadius
+            | Self::DraftPointOutline => embedded_map_render_scale(),
+            _ => 1.0,
+        }
     }
 
     fn display_scale(self) -> f32 {
         match self {
             Self::PliHexagon
             | Self::PliDot
+            | Self::PliMilSymbol
+            | Self::PliPhosphorIcon
+            | Self::PliVehicleModel
             | Self::PliChatBadge
             | Self::PliLabel
             | Self::PliLabelOutline
             | Self::FeatureMilSymbol
             | Self::FeaturePhosphorIcon
-            | Self::PliMilSymbol => MAP_SYMBOL_DISPLAY_SCALE,
+            | Self::FeatureVehicleModel
+            | Self::FeatureImageIcon => MAP_SYMBOL_DISPLAY_SCALE,
             _ => 1.0,
         }
+    }
+}
+
+fn previous_target_scale() -> f32 {
+    #[cfg(target_os = "android")]
+    {
+        if embedded_host() {
+            EMBEDDED_MAP_RENDER_SCALE
+        } else {
+            1.0
+        }
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        1.0
     }
 }
 
@@ -158,7 +305,10 @@ mod tests {
 
     #[test]
     fn phosphor_icon_size_defaults_for_older_features() {
-        assert_eq!(MapSymbolSize::phosphor_icon_points(0), 36.0);
+        assert_eq!(
+            MapSymbolSize::phosphor_icon_points(0),
+            MapSymbolSize::FeaturePhosphorIcon.points()
+        );
     }
 
     #[test]
@@ -189,7 +339,10 @@ mod tests {
 
         let icon = crate::felrax_message::PhosphorIcon::decode(&[][..]).unwrap();
 
-        assert_eq!(MapSymbolSize::phosphor_icon_points(icon.size_points), 36.0);
+        assert_eq!(
+            MapSymbolSize::phosphor_icon_points(icon.size_points),
+            MapSymbolSize::FeaturePhosphorIcon.points()
+        );
     }
 
     #[test]
@@ -219,7 +372,7 @@ mod tests {
             (logical_render_size(MapSymbolSize::PliMilSymbol.render_points()) - 20.0).abs() < 0.001
         );
         assert!(
-            (logical_render_size(MapSymbolSize::FeaturePhosphorIcon.render_points()) - 36.0).abs()
+            (logical_render_size(MapSymbolSize::FeaturePhosphorIcon.render_points()) - 48.0).abs()
                 < 0.001
         );
     }

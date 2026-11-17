@@ -345,7 +345,7 @@ impl SmartSidebar {
             items.len() + 1
         };
         let total_cells = {
-            let rows = ((min_cells + columns - 1) / columns).max(2);
+            let rows = min_cells.div_ceil(columns).max(2);
             rows * columns
         };
 

@@ -8,16 +8,115 @@ use crate::{
         LocationStatus, ProviderPreference,
     },
 };
-use irox_winlocation_api::{WindowsCoordinate, WindowsLocationAPI};
 use std::{
     sync::{Arc, Mutex, mpsc},
     thread::{self, JoinHandle},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use windows::{
+    Devices::Geolocation::{
+        Geocoordinate, GeolocationAccessStatus, Geolocator, PositionChangedEventArgs,
+    },
+    Foundation::TypedEventHandler,
+};
 
 const STARTUP_WARMUP: Duration = Duration::from_secs(30);
 const STARTUP_POLL_INTERVAL: Duration = Duration::from_secs(1);
 const LIVE_LOCATION_POLL_INTERVAL: Duration = Duration::from_secs(1);
+
+#[derive(Debug, Clone, Copy)]
+struct WindowsCoordinate {
+    latitude: f64,
+    longitude: f64,
+    accuracy: f64,
+    altitude: Option<f64>,
+    speed: Option<f64>,
+    heading_deg: Option<f64>,
+}
+
+impl WindowsCoordinate {
+    fn from_geocoordinate(coordinate: &Geocoordinate) -> windows::core::Result<Self> {
+        Ok(Self {
+            latitude: coordinate.Latitude()?,
+            longitude: coordinate.Longitude()?,
+            accuracy: coordinate.Accuracy().unwrap_or(999.0),
+            altitude: coordinate
+                .Altitude()
+                .ok()
+                .and_then(|value| value.Value().ok()),
+            speed: coordinate.Speed().ok().and_then(|value| value.Value().ok()),
+            heading_deg: coordinate
+                .Heading()
+                .ok()
+                .and_then(|value| value.Value().ok()),
+        })
+    }
+}
+
+struct WindowsLocationApi {
+    locator: Geolocator,
+}
+
+impl WindowsLocationApi {
+    fn connect() -> windows::core::Result<Self> {
+        let locator = Geolocator::new()?;
+        if let Err(error) = locator.AllowFallbackToConsentlessPositions() {
+            log::warn!("Could not enable fallback Windows location: {error}");
+        }
+
+        match Geolocator::RequestAccessAsync()?.get()? {
+            GeolocationAccessStatus::Allowed => log::info!("Windows location access granted"),
+            GeolocationAccessStatus::Denied => log::warn!("Windows location access denied"),
+            _ => log::warn!("Windows location access returned an unknown status"),
+        }
+
+        Ok(Self { locator })
+    }
+
+    fn get_location(&self) -> windows::core::Result<WindowsCoordinate> {
+        let position = self.locator.GetGeopositionAsync()?.get()?;
+        let coordinate = position.Coordinate()?;
+        WindowsCoordinate::from_geocoordinate(&coordinate)
+    }
+
+    fn on_location_changed<T: FnMut(WindowsCoordinate) + Send + 'static>(
+        &self,
+        mut callback: T,
+    ) -> windows::core::Result<WindowsLocationHandler<'_>> {
+        let handler = TypedEventHandler::new(
+            move |_sender: &Option<Geolocator>, args: &Option<PositionChangedEventArgs>| {
+                if let Some(args) = args {
+                    if let Ok(position) = args.Position() {
+                        if let Ok(coordinate) = position.Coordinate() {
+                            if let Ok(coordinate) =
+                                WindowsCoordinate::from_geocoordinate(&coordinate)
+                            {
+                                callback(coordinate);
+                            }
+                        }
+                    }
+                }
+                Ok(())
+            },
+        );
+        let token = self.locator.PositionChanged(&handler)?;
+        Ok(WindowsLocationHandler {
+            locator: &self.locator,
+            token,
+        })
+    }
+}
+
+struct WindowsLocationHandler<'a> {
+    locator: &'a Geolocator,
+    token: i64,
+}
+
+impl Drop for WindowsLocationHandler<'_> {
+    fn drop(&mut self) {
+        let _ = self.locator.RemovePositionChanged(self.token);
+    }
+}
 
 pub struct WindowsGpsManager {
     dispatcher: DispatcherHandle,
@@ -226,7 +325,7 @@ fn run_windows_location(
         LocationFixState::Searching,
         true,
     )));
-    let api = match WindowsLocationAPI::connect() {
+    let api = match WindowsLocationApi::connect() {
         Ok(api) => {
             log::info!("Connected to Windows Location API");
             api
@@ -422,41 +521,34 @@ fn dispatch_windows_location(
         return false;
     }
 
-    if let Some(location) = windows_coord_to_location(windows_coord) {
-        log::trace!("Got Windows location: {:?}", location);
-        dispatcher.dispatch(DispatcherEvent::Gps(location));
-        dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-            LocationProviderKind::WindowsLocation,
-            LocationFixState::Fix,
-            true,
-        )));
-        *last_sent = Instant::now();
-        return true;
-    }
-    false
+    let location = windows_coord_to_location(windows_coord);
+    log::trace!("Got Windows location: {:?}", location);
+    dispatcher.dispatch(DispatcherEvent::Gps(location));
+    dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
+        LocationProviderKind::WindowsLocation,
+        LocationFixState::Fix,
+        true,
+    )));
+    *last_sent = Instant::now();
+    true
 }
 
-fn windows_coord_to_location(windows_coord: &WindowsCoordinate) -> Option<GpsLocation> {
-    let coord = windows_coord.coordinate()?;
-    let altitude = coord.get_altitude().map(|a| a.value().value());
-    let speed = windows_coord.speed().map(|s| s.value());
-    let heading_deg = windows_coord.heading().map(|h| h.angle().value());
-
+fn windows_coord_to_location(windows_coord: &WindowsCoordinate) -> GpsLocation {
     let timestamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs();
 
-    Some(GpsLocation {
-        latitude: coord.get_latitude().value(),
-        longitude: coord.get_longitude().value(),
-        accuracy: 999.0,
-        altitude,
-        speed,
-        heading_deg,
+    GpsLocation {
+        latitude: windows_coord.latitude,
+        longitude: windows_coord.longitude,
+        accuracy: windows_coord.accuracy,
+        altitude: windows_coord.altitude,
+        speed: windows_coord.speed,
+        heading_deg: windows_coord.heading_deg,
         timestamp,
         origin: GpsOrigin::Device,
         provider: LocationProviderKind::WindowsLocation,
         elapsed_realtime_ns: None,
-    })
+    }
 }

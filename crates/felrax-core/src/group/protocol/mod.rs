@@ -7,7 +7,9 @@ pub use shared_key::{KEY_ID_LEN, STATE_KEY_LEN, SharedGroupKey};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+#[derive(Default)]
 pub enum GroupProtocol {
+    #[default]
     StaticGroupKey,
     TransportOnly,
 }
@@ -71,12 +73,6 @@ impl GroupProtocol {
             Self::StaticGroupKey => "AES-GCM",
             Self::TransportOnly => "Transport",
         }
-    }
-}
-
-impl Default for GroupProtocol {
-    fn default() -> Self {
-        Self::StaticGroupKey
     }
 }
 

@@ -9,7 +9,6 @@ pub mod felrax_discovery {
 }
 
 pub mod bbox;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod camera;
 pub mod coordinates;
 pub(crate) mod diagnostics;

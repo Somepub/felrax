@@ -291,6 +291,14 @@ pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeViewportChanged<'a>
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeHostReady<'a>(
+    _env: EnvUnowned<'a>,
+    _object: JObject<'a>,
+) {
+    crate::on_android_ime_host_ready();
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeSendKeyEvent<'a>(
     _env: EnvUnowned<'a>,
     _object: JObject<'a>,

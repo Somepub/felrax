@@ -8,7 +8,7 @@ use crate::map::{
     renderer::{
         distance_to_screen_polygon,
         layers::{LayerRegistry, PliLayer},
-        symbols::pli_point::{PLI_COURSE_ARROW_LENGTH_PX, PliArrowSymbol, course_arrow_shape},
+        symbols::pli_point::{PliArrowSymbol, course_arrow_shape},
     },
 };
 use crate::milsymbol::{MilSymbol, MilSymbolOptions};
@@ -86,7 +86,8 @@ impl PliRenderer {
         let dot_size_px = MapSymbolSize::PliDot.render_pixels(map);
         let milsymbol_size_px = MapSymbolSize::PliMilSymbol.render_pixels(map);
         let milsymbol_raster_scale = MapSymbolSize::PliMilSymbol.raster_scale(map);
-        let icon_size_px = MapSymbolSize::FeaturePhosphorIcon.render_pixels(map);
+        let icon_size_px = MapSymbolSize::PliPhosphorIcon.render_pixels(map);
+        let vehicle_model_size_px = MapSymbolSize::PliVehicleModel.render_pixels(map);
         let chat_size_px = MapSymbolSize::PliChatBadge.render_pixels(map);
         let label_size_px = MapSymbolSize::PliLabel.render_pixels(map);
         let label_outline_px = MapSymbolSize::PliLabelOutline.render_pixels(map);
@@ -96,6 +97,7 @@ impl PliRenderer {
             milsymbol_size_px,
             milsymbol_raster_scale,
             icon_size_px,
+            vehicle_model_size_px,
             chat_size_px,
             label_size_px,
             label_outline_px,
@@ -339,9 +341,8 @@ impl PliRenderer {
                 PliSymbolStyle::Hexagon => MapSymbolSize::PliHexagon.display_points(),
                 PliSymbolStyle::Dot => MapSymbolSize::PliDot.display_points(),
                 PliSymbolStyle::Milsymbol => MapSymbolSize::PliMilSymbol.display_points(),
-                PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => {
-                    MapSymbolSize::FeaturePhosphorIcon.display_points()
-                }
+                PliSymbolStyle::PhosphorIcon => MapSymbolSize::PliPhosphorIcon.display_points(),
+                PliSymbolStyle::VehicleModel => MapSymbolSize::PliVehicleModel.display_points(),
             } as f64;
 
             let marker_distance = match style {
@@ -387,19 +388,31 @@ impl PliRenderer {
             };
 
             let label_size = MapSymbolSize::PliLabel.display_points() as f64;
-            let label_width = feature.callsign.chars().count() as f64 * label_size + 12.0;
-            let label_height = label_size * 1.5;
-            let label_gap = (label_size * 0.22).clamp(3.0, 8.0);
+            let label_width = feature.callsign.chars().count() as f64 * label_size
+                + MapSymbolSize::PliLabelWidthPadding.points() as f64;
+            let label_height = label_size * MapSymbolSize::PliLabelHeightScale.points() as f64;
+            let label_gap = (label_size * MapSymbolSize::PliLabelGapScale.points() as f64).clamp(
+                MapSymbolSize::PliLabelGap.points() as f64,
+                MapSymbolSize::PliLabelGapMax.points() as f64,
+            );
             let label_offset = pli_symbol_top_extent(feature, marker_size)
                 + label_gap
                 + label_height
                 + pli_heading_label_clearance(feature, style);
             let label_distance = distance_to_rect(
                 screen_pos,
-                screen_anchor.x() - label_width * 0.5 - 1.0,
-                screen_anchor.y() - label_offset - 1.0,
-                screen_anchor.x() + label_width * 0.5 + 1.0,
-                screen_anchor.y() - label_offset + label_height + 1.0,
+                screen_anchor.x()
+                    - label_width * 0.5
+                    - MapSymbolSize::PliLabelHitPadding.points() as f64,
+                screen_anchor.y()
+                    - label_offset
+                    - MapSymbolSize::PliLabelHitPadding.points() as f64,
+                screen_anchor.x()
+                    + label_width * 0.5
+                    + MapSymbolSize::PliLabelHitPadding.points() as f64,
+                screen_anchor.y() - label_offset
+                    + label_height
+                    + MapSymbolSize::PliLabelHitPadding.points() as f64,
             );
 
             let heading_arrow_distance = feature
@@ -409,8 +422,12 @@ impl PliRenderer {
                 .map(|course| {
                     let start_distance = match style {
                         PliSymbolStyle::Hexagon | PliSymbolStyle::Dot => marker_size,
-                        PliSymbolStyle::Milsymbol => marker_size * 0.58,
-                        PliSymbolStyle::PhosphorIcon => marker_size * 0.5,
+                        PliSymbolStyle::Milsymbol => {
+                            marker_size * MapSymbolSize::PliMilSymbolArrowStartScale.points() as f64
+                        }
+                        PliSymbolStyle::PhosphorIcon => {
+                            marker_size * MapSymbolSize::PliSymbolHalfSize.points() as f64
+                        }
                         PliSymbolStyle::VehicleModel => 0.0,
                     };
                     let arrow = course_arrow_shape(course, start_distance as f32).map(|(x, y)| {
@@ -420,7 +437,10 @@ impl PliRenderer {
                 })
                 .unwrap_or(f64::INFINITY);
 
-            if marker_distance <= 3.0 || heading_arrow_distance <= 3.0 || label_distance <= 0.0 {
+            if marker_distance <= MapSymbolSize::PliHitTolerance.points() as f64
+                || heading_arrow_distance <= MapSymbolSize::PliHitTolerance.points() as f64
+                || label_distance <= 0.0
+            {
                 log::trace!(
                     "PLI hit-test matched uid={uid}, click={screen_pos:?}, anchor={screen_anchor:?}, marker_distance={marker_distance}, arrow_distance={heading_arrow_distance}, label_distance={label_distance}"
                 );
@@ -495,7 +515,9 @@ fn pli_symbol_top_extent(feature: &PliRenderFeature, marker_size: f64) -> f64 {
     {
         PliSymbolStyle::Hexagon => marker_size * 0.866_025_4,
         PliSymbolStyle::Dot => marker_size,
-        PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => marker_size * 0.5,
+        PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => {
+            marker_size * MapSymbolSize::PliSymbolHalfSize.points() as f64
+        }
         PliSymbolStyle::Milsymbol => feature
             .symbol
             .as_ref()
@@ -520,7 +542,9 @@ fn pli_heading_label_clearance(feature: &PliRenderFeature, style: PliSymbolStyle
     feature
         .course_degrees
         .filter(|course| course.is_finite())
-        .map(|course| course.to_radians().cos().max(0.0) * PLI_COURSE_ARROW_LENGTH_PX as f64)
+        .map(|course| {
+            course.to_radians().cos().max(0.0) * MapSymbolSize::PliCourseArrowLength.points() as f64
+        })
         .unwrap_or(0.0)
 }
 

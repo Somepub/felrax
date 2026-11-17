@@ -306,7 +306,20 @@ mod native_runtime {
                                 }
                                 state.pending_live.push_back(envelope);
                             } else {
-                                sink.deliver(envelope, DeliverySource::Stream);
+                                if !sink.deliver(envelope.clone(), DeliverySource::Stream) {
+                                    log::warn!(
+                                        "network rejected a live envelope; retaining it and starting history catch-up"
+                                    );
+                                    queue_pending_live(&mut state, envelope);
+                                    let host_generation = state.host_generation;
+                                    let stream_generation = state.stream_generation;
+                                    schedule_history_retry(
+                                        &mut state,
+                                        &actor_commands,
+                                        host_generation,
+                                        stream_generation,
+                                    );
+                                }
                             }
                         }
                         Command::StreamConnected(generation) => {
@@ -450,7 +463,14 @@ mod native_runtime {
                                     });
                                 });
                             } else {
-                                flush_live(&mut state, &sink);
+                                if !flush_live(&mut state, &sink) {
+                                    schedule_history_retry(
+                                        &mut state,
+                                        &actor_commands,
+                                        host_generation,
+                                        stream_generation,
+                                    );
+                                }
                             }
                         }
                         Command::HistoryProgress {
@@ -558,10 +578,49 @@ mod native_runtime {
         });
     }
 
-    fn flush_live(state: &mut State, sink: &Arc<dyn RuntimeSink>) {
-        while let Some(envelope) = state.pending_live.pop_front() {
-            sink.deliver(envelope, DeliverySource::Stream);
+    fn queue_pending_live(state: &mut State, envelope: Envelope) {
+        if state.pending_live.len() >= super::PENDING_LIVE_CAPACITY {
+            if !state.live_overflowed {
+                log::warn!(
+                    "network live backlog reached {}; history replay will recover the overflow",
+                    super::PENDING_LIVE_CAPACITY
+                );
+            }
+            state.pending_live.pop_front();
+            state.live_overflowed = true;
         }
+        state.pending_live.push_back(envelope);
+    }
+
+    fn schedule_history_retry(
+        state: &mut State,
+        commands: &mpsc::UnboundedSender<Command>,
+        host_generation: u64,
+        stream_generation: u64,
+    ) {
+        state.synced = None;
+        state.history_retry_pending = true;
+        let retry_commands = commands.clone();
+        spawn_task(async move {
+            wait_history_retry().await;
+            let _ = retry_commands.send(Command::HistoryRetry {
+                host_generation,
+                stream_generation,
+            });
+        });
+    }
+
+    fn flush_live(state: &mut State, sink: &Arc<dyn RuntimeSink>) -> bool {
+        while let Some(envelope) = state.pending_live.pop_front() {
+            if !sink.deliver(envelope.clone(), DeliverySource::Stream) {
+                state.pending_live.push_front(envelope);
+                log::warn!(
+                    "network live backlog delivery was rejected; retaining it for history retry"
+                );
+                return false;
+            }
+        }
+        true
     }
 
     fn replay_status(active: bool, scanned: usize, total: u64, server_total: u64) -> Envelope {
@@ -575,6 +634,47 @@ mod native_runtime {
                 total,
                 server_total,
             })),
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        struct RejectingSink;
+
+        impl RuntimeSink for RejectingSink {
+            fn deliver(&self, _: Envelope, _: DeliverySource) -> bool {
+                false
+            }
+
+            fn stream_connected(&self, _: u64) {}
+
+            fn stream_disconnected(&self, _: u64) {}
+        }
+
+        #[test]
+        fn rejected_live_envelope_remains_queued_for_retry() {
+            let envelope = Envelope {
+                transport_uid: vec![7],
+                ..Envelope::default()
+            };
+            let mut state = State {
+                host_available: true,
+                stream_generation: 1,
+                synced: None,
+                host_generation: 1,
+                history_syncing: false,
+                history_retry_pending: false,
+                pending_live: VecDeque::from([envelope.clone()]),
+                live_overflowed: false,
+                replay_cache: None,
+            };
+
+            let sink: Arc<dyn RuntimeSink> = Arc::new(RejectingSink);
+            assert!(!flush_live(&mut state, &sink));
+            assert_eq!(state.pending_live.len(), 1);
+            assert_eq!(state.pending_live.front(), Some(&envelope));
         }
     }
 }
@@ -712,7 +812,20 @@ mod wasm_runtime {
                                 }
                                 state.pending_live.push_back(envelope);
                             } else {
-                                sink.deliver(envelope, DeliverySource::Stream);
+                                if !sink.deliver(envelope.clone(), DeliverySource::Stream) {
+                                    log::warn!(
+                                        "browser network rejected a live envelope; retaining it and starting history catch-up"
+                                    );
+                                    queue_pending_live(&mut state, envelope);
+                                    let host_generation = state.host_generation;
+                                    let stream_generation = state.stream_generation;
+                                    schedule_history_retry(
+                                        &mut state,
+                                        &actor_commands,
+                                        host_generation,
+                                        stream_generation,
+                                    );
+                                }
                             }
                         }
                         Command::StreamConnected(generation) => {
@@ -856,7 +969,14 @@ mod wasm_runtime {
                                     });
                                 });
                             } else {
-                                flush_live(&mut state, &sink);
+                                if !flush_live(&mut state, &sink) {
+                                    schedule_history_retry(
+                                        &mut state,
+                                        &actor_commands,
+                                        host_generation,
+                                        stream_generation,
+                                    );
+                                }
                             }
                         }
                         Command::HistoryProgress {
@@ -974,10 +1094,49 @@ mod wasm_runtime {
         });
     }
 
-    fn flush_live(state: &mut State, sink: &Arc<dyn RuntimeSink>) {
-        while let Some(envelope) = state.pending_live.pop_front() {
-            sink.deliver(envelope, DeliverySource::Stream);
+    fn queue_pending_live(state: &mut State, envelope: Envelope) {
+        if state.pending_live.len() >= super::PENDING_LIVE_CAPACITY {
+            if !state.live_overflowed {
+                log::warn!(
+                    "browser live backlog reached {}; history replay will recover the overflow",
+                    super::PENDING_LIVE_CAPACITY
+                );
+            }
+            state.pending_live.pop_front();
+            state.live_overflowed = true;
         }
+        state.pending_live.push_back(envelope);
+    }
+
+    fn schedule_history_retry(
+        state: &mut State,
+        commands: &mpsc::UnboundedSender<Command>,
+        host_generation: u64,
+        stream_generation: u64,
+    ) {
+        state.synced = None;
+        state.history_retry_pending = true;
+        let retry_commands = commands.clone();
+        spawn_task(async move {
+            wait_history_retry().await;
+            let _ = retry_commands.send(Command::HistoryRetry {
+                host_generation,
+                stream_generation,
+            });
+        });
+    }
+
+    fn flush_live(state: &mut State, sink: &Arc<dyn RuntimeSink>) -> bool {
+        while let Some(envelope) = state.pending_live.pop_front() {
+            if !sink.deliver(envelope.clone(), DeliverySource::Stream) {
+                state.pending_live.push_front(envelope);
+                log::warn!(
+                    "browser live backlog delivery was rejected; retaining it for history retry"
+                );
+                return false;
+            }
+        }
+        true
     }
 
     fn replay_status(active: bool, scanned: usize, total: u64, server_total: u64) -> Envelope {

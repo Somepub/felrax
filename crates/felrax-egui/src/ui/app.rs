@@ -56,8 +56,7 @@ pub struct FelraxUi {
     pub(super) add_map_flow: AddMapFlow,
     pub(super) profile_store: ProfileStoreHandle,
     pub(super) last_saved_camera: Option<MapCamera>,
-    pub(super) pending_camera_restore: Option<MapCamera>,
-    pub(super) pending_initial_location: Option<Instant>,
+    pub(super) camera_startup: felrax_core::map::MapCameraStartup,
     pub(super) last_camera_save_at: Instant,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) camera_save_tx: std::sync::mpsc::Sender<MapCamera>,
@@ -153,14 +152,6 @@ impl FelraxUi {
         let profile = self.runtime.profile();
 
         self.manual_location_placement = map_state_handle.read().is_manual_location_mode();
-
-        {
-            let state = map_state_handle.read();
-            let hidden = state.hidden_feature_uids.read();
-            self.storage
-                .deleted_feature_uids
-                .retain(|uid| hidden.contains(uid));
-        }
 
         let (callsign, show_map_grid) = {
             let profile = profile.read();
@@ -281,24 +272,35 @@ impl FelraxUi {
         let frame_duration = frame_started_at.elapsed();
         let total_ms = frame_duration.as_millis();
         let map_redraw_count = self.map_state.map_redraw_count();
-        let renderer_stats = self.map_state.renderer().stats();
-        self.fps_counter.record_frame(
-            frame_time,
-            frame_has_input,
-            map_redraw_count,
-            renderer_stats.map_gpu_sample_count,
-            renderer_stats.map_gpu_render_ms,
-            frame_duration
-                .saturating_sub(map_widget_duration)
-                .as_secs_f64()
-                * 1000.0,
-            map_widget_duration.as_secs_f64() * 1000.0,
-        );
+        if self.fps_counter.is_enabled() {
+            let (map_gpu_render_ms, map_gpu_sample_count) = self.map_state.renderer().gpu_timing();
+            self.fps_counter.record_frame(
+                frame_time,
+                frame_has_input,
+                map_redraw_count,
+                map_gpu_sample_count,
+                map_gpu_render_ms,
+                frame_duration
+                    .saturating_sub(map_widget_duration)
+                    .as_secs_f64()
+                    * 1000.0,
+                map_widget_duration.as_secs_f64() * 1000.0,
+            );
+        }
         if total_ms >= 50 && self.last_ui_perf_log_at.elapsed() >= Duration::from_secs(5) {
+            let (map_gpu_render_ms, map_gpu_sample_count) = self.map_state.renderer().gpu_timing();
+            let (map_render_cpu_ms, map_draw_batches, map_bundles, map_resolves) =
+                self.map_state.renderer().render_workload();
             log::warn!(
-                "Felrax UI frame breakdown maintenance_ms={} map_ms={} overlays_ms={} toast_ms={} camera_persist_ms={} total_ms={}",
+                "Felrax UI frame breakdown maintenance_ms={} map_ms={} map_render_cpu_ms={:.1} map_draw_batches={} map_bundles={} map_resolves={} map_gpu_ms={:?} map_gpu_samples={} overlays_ms={} toast_ms={} camera_persist_ms={} total_ms={}",
                 maintenance_ms,
                 map_widget_ms,
+                map_render_cpu_ms,
+                map_draw_batches,
+                map_bundles,
+                map_resolves,
+                map_gpu_render_ms,
+                map_gpu_sample_count,
                 overlays_ms,
                 toast_ms,
                 persist_ms,
@@ -395,7 +397,6 @@ fn display_scale_changed(previous: f32, current: f32) -> bool {
 mod tests {
     use super::display_scale_changed;
     use crate::map::BaseTile;
-    use crate::ui::tiles::{decode_base_tile, encode_base_tile};
 
     #[test]
     fn display_scale_refresh_ignores_jitter_but_detects_real_dpi_change() {
@@ -406,14 +407,20 @@ mod tests {
     #[test]
     fn base_tile_profile_key_round_trips() {
         let tile = BaseTile::NasaGibsHybrid;
-        assert_eq!(decode_base_tile(&encode_base_tile(tile)), Some(tile));
+        assert_eq!(
+            BaseTile::from_preference_key(&tile.preference_key()),
+            Some(tile)
+        );
     }
 
     #[test]
     fn custom_base_and_overlay_preferences_round_trip() {
         let id = uuid::Uuid::new_v4();
         for tile in [BaseTile::Custom(id), BaseTile::CustomOverlay(id)] {
-            assert_eq!(decode_base_tile(&encode_base_tile(tile)), Some(tile));
+            assert_eq!(
+                BaseTile::from_preference_key(&tile.preference_key()),
+                Some(tile)
+            );
         }
     }
 
@@ -426,7 +433,7 @@ mod tests {
             "BingHybrid",
             "OpenAerialMap",
         ] {
-            assert_eq!(decode_base_tile(source), None);
+            assert_eq!(BaseTile::from_preference_key(source), None);
         }
         assert_eq!(BaseTile::default(), BaseTile::Osm);
     }

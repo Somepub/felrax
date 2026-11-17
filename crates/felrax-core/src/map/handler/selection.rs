@@ -67,18 +67,19 @@ impl UserEventHandler for SelectionHandler {
             return EventPropagation::Stop;
         }
 
-        if !compact_ui() && *_button == MouseButton::Right {
-            if let Some((latitude, longitude)) = coordinates {
-                self.dispatcher
-                    .dispatch_interaction(InteractionInput::OpenAddMenu {
-                        context: MapClickContext {
-                            screen_position: click.screen_pointer_position,
-                            latitude,
-                            longitude,
-                        },
-                    });
-                return EventPropagation::Stop;
-            }
+        if !compact_ui()
+            && *_button == MouseButton::Right
+            && let Some((latitude, longitude)) = coordinates
+        {
+            self.dispatcher
+                .dispatch_interaction(InteractionInput::OpenAddMenu {
+                    context: MapClickContext {
+                        screen_position: click.screen_pointer_position,
+                        latitude,
+                        longitude,
+                    },
+                });
+            return EventPropagation::Stop;
         }
 
         if !compact_ui() && *_button != MouseButton::Left {

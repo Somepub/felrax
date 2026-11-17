@@ -69,10 +69,13 @@ pub struct SettingsPanel {
     pending_server_replay_cache_enabled: Option<bool>,
     open_sections: u8,
     callsign_draft: Option<String>,
+    #[cfg(not(target_arch = "wasm32"))]
     radio_gnss_port_draft: Option<String>,
     pli_icon_search: String,
     pli_vehicle_search: String,
     pli_settings_open: bool,
+    #[cfg(target_arch = "wasm32")]
+    browser_notification_default_initialized: bool,
 }
 
 impl SettingsPanel {
@@ -102,10 +105,13 @@ impl SettingsPanel {
             pending_server_replay_cache_enabled: None,
             open_sections,
             callsign_draft: None,
+            #[cfg(not(target_arch = "wasm32"))]
             radio_gnss_port_draft: None,
             pli_icon_search: String::new(),
             pli_vehicle_search: String::new(),
             pli_settings_open: true,
+            #[cfg(target_arch = "wasm32")]
+            browser_notification_default_initialized: false,
         }
     }
 

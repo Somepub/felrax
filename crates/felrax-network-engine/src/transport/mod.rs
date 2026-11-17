@@ -9,6 +9,45 @@ pub use native::*;
 mod wasm;
 #[cfg(target_arch = "wasm32")]
 pub use wasm::*;
+
+/// Current local replay-checkpoint schema.
+pub const REPLAY_CACHE_SCHEMA_VERSION: u32 = 1;
+
+/// Return whether a persisted replay checkpoint uses the current schema.
+pub fn replay_cache_is_current(cache: &crate::proto::message::ReplayCache) -> bool {
+    cache.discovery_schema_version == REPLAY_CACHE_SCHEMA_VERSION
+}
+
+pub(crate) fn validate_fetch_page(
+    page: &crate::proto::message::FetchPage,
+    store_id: &str,
+    minimum_high_watermark: u64,
+    after_cursor: u64,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        page.store_id == store_id,
+        "server store changed during history fetch"
+    );
+    anyhow::ensure!(
+        page.high_watermark >= minimum_high_watermark,
+        "server history high watermark moved backwards"
+    );
+    if let (Some(first), Some(last)) = (page.items.first(), page.items.last()) {
+        anyhow::ensure!(
+            first.cursor <= last.cursor,
+            "server returned history cursors out of order"
+        );
+        anyhow::ensure!(
+            first.cursor > after_cursor,
+            "server returned a history cursor at or before the requested cursor"
+        );
+        anyhow::ensure!(
+            last.cursor <= minimum_high_watermark,
+            "server returned a cursor beyond the requested history watermark"
+        );
+    }
+    Ok(())
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TransportCapabilities {
     pub ordered: bool,

@@ -10,7 +10,7 @@ use felrax_core::group::{Group, GroupAuditAction};
 use super::*;
 use felrax_core::group::{
     MemberRole, MemberStatus,
-    presence::{PRESENCE_LIVE_WINDOW_SECS, PRESENCE_OFFLINE_AFTER_SECS},
+    presence::PRESENCE_OFFLINE_AFTER_SECS,
 };
 
 pub(super) enum MemberViewAction {
@@ -138,9 +138,17 @@ pub(super) fn show_members_view(
                     let (age, repaint) = format_device_last_report(last_seen);
                     ui.ctx().request_repaint_after(repaint);
                     let elapsed = now.saturating_sub(last_seen);
-                    if elapsed <= PRESENCE_LIVE_WINDOW_SECS {
+                    let is_live = member.live_until.is_some_and(|live_until| now <= live_until);
+                    if let Some(live_until) = member.live_until.filter(|_| is_live) {
+                        ui.ctx().request_repaint_after(std::time::Duration::from_secs(
+                            live_until.saturating_sub(now).saturating_add(1),
+                        ));
+                    }
+                    if is_live {
                         format!("Live · {age}")
-                    } else if elapsed <= PRESENCE_OFFLINE_AFTER_SECS {
+                    } else if member.live_until.is_some()
+                        && elapsed <= PRESENCE_OFFLINE_AFTER_SECS
+                    {
                         format!("Away · {age}")
                     } else {
                         format!("Offline · {age}")

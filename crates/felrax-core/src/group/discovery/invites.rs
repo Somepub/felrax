@@ -124,10 +124,10 @@ pub fn retry_outbound_invite(invite_id: &str, now: u64) -> OutboundInviteRetry {
 
     if publish_packet(discovery_packet::Body::Invite(packet)) {
         let retry_at = now.saturating_add(OUTBOUND_INVITE_MANUAL_RETRY_AFTER_SECONDS);
-        if let Some(service) = active_service() {
-            if let Some(invite) = service.state.lock().outbound_invites.get_mut(invite_id) {
-                invite.manual_retry_at = retry_at;
-            }
+        if let Some(service) = active_service()
+            && let Some(invite) = service.state.lock().outbound_invites.get_mut(invite_id)
+        {
+            invite.manual_retry_at = retry_at;
         }
         log::info!(
             "Resent invite invite={} retry_after={}s",
@@ -285,6 +285,7 @@ pub fn begin_static_invite(
             invite_id: Some(invite_id.clone()),
             revoked_at: None,
             last_seen: None,
+            live_until: None,
         };
         let package = if group.protocol.requires_group_key() {
             let key = group

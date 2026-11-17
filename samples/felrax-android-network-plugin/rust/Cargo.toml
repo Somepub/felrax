@@ -1,5 +1,6 @@
 [package]
 name = "felrax-android-network-engine"
+authors.workspace = true
 version.workspace = true
 edition.workspace = true
 license.workspace = true
