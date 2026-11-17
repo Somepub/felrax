@@ -1,13 +1,5 @@
 //! Application UI composition for the Felrax UI.
 
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-use crate::desktop_notifications::DesktopNotificationService;
-#[cfg(all(
-    feature = "desktop-tray",
-    not(target_os = "android"),
-    not(target_arch = "wasm32")
-))]
-use crate::desktop_tray::DesktopTray;
 use crate::map;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::panels::PowerProfilerPanel;
@@ -97,23 +89,9 @@ pub struct FelraxUi {
     pub(super) camera_feed: CameraFeedPanel,
     pub(super) fps_counter: FpsCounter,
     pub(super) toasts: Toasts,
-    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-    pub(super) _desktop_notifications: Option<DesktopNotificationService>,
     pub(super) notified_group_invites: BTreeSet<String>,
     pub(super) notified_group_events: BTreeSet<String>,
     pub(super) embedded_host: bool,
-    #[cfg(all(
-        feature = "desktop-tray",
-        not(target_os = "android"),
-        not(target_arch = "wasm32")
-    ))]
-    pub(super) desktop_tray: Option<DesktopTray>,
-    #[cfg(all(
-        feature = "desktop-tray",
-        not(target_os = "android"),
-        not(target_arch = "wasm32")
-    ))]
-    pub(super) desktop_tray_attempted: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -136,7 +114,7 @@ impl FelraxUi {
             not(target_os = "android"),
             not(target_arch = "wasm32")
         ))]
-        self.poll_desktop_tray(ui.ctx());
+        crate::desktop_tray::ensure_tray();
 
         if shutdown_requested() {
             ui.ctx()
@@ -148,18 +126,14 @@ impl FelraxUi {
             not(target_os = "android"),
             not(target_arch = "wasm32")
         ))]
-        if self
-            .desktop_tray
-            .as_ref()
-            .is_some_and(|tray| tray.hide_on_close(ui.ctx()))
-        {
+        if crate::desktop_tray::hide_on_close(ui.ctx()) {
             return;
         }
         #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
         self.runtime
             .context()
             .notifications
-            .set_app_foreground(crate::desktop_notifications::is_window_available(ui.ctx()));
+            .set_app_foreground(crate::desktop_notifications::is_window_available());
         #[cfg(target_os = "android")]
         self.runtime
             .context()
@@ -412,21 +386,6 @@ impl FelraxUi {
             .set_manual_location_mode(false);
         self.add_map_context = None;
         self.add_map_flow = AddMapFlow::Radial;
-    }
-
-    #[cfg(all(
-        feature = "desktop-tray",
-        not(target_os = "android"),
-        not(target_arch = "wasm32")
-    ))]
-    fn poll_desktop_tray(&mut self, ctx: &eframe::egui::Context) {
-        if !self.desktop_tray_attempted {
-            self.desktop_tray_attempted = true;
-            match DesktopTray::create(ctx) {
-                Ok(tray) => self.desktop_tray = Some(tray),
-                Err(error) => log::warn!("Desktop tray is unavailable: {error}"),
-            }
-        }
     }
 }
 

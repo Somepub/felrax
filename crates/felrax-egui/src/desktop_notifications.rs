@@ -6,10 +6,10 @@ use eframe::egui::{Context, ViewportCommand};
 use felrax_core::notifications::{NotificationCenterHandle, NotificationEvent};
 use std::{
     sync::{
-        Arc,
+        Once,
         atomic::{AtomicBool, Ordering},
     },
-    thread::{self, JoinHandle},
+    thread,
     time::Duration,
 };
 
@@ -18,66 +18,48 @@ static WINDOW_HIDDEN: AtomicBool = AtomicBool::new(false);
 #[cfg(target_os = "windows")]
 const WINDOWS_APP_USER_MODEL_ID: &str = "Somepub.Felrax";
 
-pub(crate) struct DesktopNotificationService {
-    stopping: Arc<AtomicBool>,
-    worker: Option<JoinHandle<()>>,
-}
-
-impl DesktopNotificationService {
-    pub(crate) fn start(
-        receiver: crossbeam_channel::Receiver<NotificationEvent>,
-        egui_ctx: Context,
-        notifications: NotificationCenterHandle,
-    ) -> Self {
-        let stopping = Arc::new(AtomicBool::new(false));
-        let worker_stopping = stopping.clone();
-        let worker_ctx = egui_ctx;
-        let worker_notifications = notifications;
-        let worker = thread::Builder::new()
+pub(crate) fn start_desktop_notifications(notifications: &NotificationCenterHandle) {
+    static STARTED: Once = Once::new();
+    STARTED.call_once(|| {
+        let receiver = notifications.subscribe();
+        let notifications = notifications.clone();
+        if let Err(error) = thread::Builder::new()
             .name("felrax-desktop-notifications".to_owned())
-            .spawn(move || {
-                log::info!("Desktop notification listener started");
-                while !worker_stopping.load(Ordering::Acquire) {
-                    worker_notifications
-                        .set_app_foreground(is_window_available(&worker_ctx));
-                    let event = match receiver.recv_timeout(CHANNEL_POLL) {
-                        Ok(event) => event,
-                        Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
-                        Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                            log::warn!("Desktop notification listener disconnected");
-                            break;
-                        }
-                    };
-                    log::debug!(
-                        "Desktop notification received kind={} title={:?}",
-                        event.kind.settings_label(),
-                        event.title
-                    );
-                    if is_window_available(&worker_ctx) {
-                        log::debug!(
-                            "Skipping system notification because Felrax is focused kind={} title={:?}",
-                            event.kind.settings_label(),
-                            event.title
-                        );
-                    } else {
-                        show_notification(&event, &worker_ctx);
-                    }
-                }
-            })
-            .map_err(|error| {
-                log::error!("Unable to start desktop notification worker: {error}");
-            })
-            .ok();
-
-        Self { stopping, worker }
-    }
+            .spawn(move || listen(&receiver, &notifications))
+        {
+            log::error!("Unable to start desktop notification worker: {error}");
+        }
+    });
 }
 
-impl Drop for DesktopNotificationService {
-    fn drop(&mut self) {
-        self.stopping.store(true, Ordering::Release);
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
+fn listen(
+    receiver: &crossbeam_channel::Receiver<NotificationEvent>,
+    notifications: &NotificationCenterHandle,
+) {
+    log::info!("Desktop notification listener started");
+    loop {
+        notifications.set_app_foreground(is_window_available());
+        let event = match receiver.recv_timeout(CHANNEL_POLL) {
+            Ok(event) => event,
+            Err(crossbeam_channel::RecvTimeoutError::Timeout) => continue,
+            Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                log::warn!("Desktop notification listener disconnected");
+                break;
+            }
+        };
+        log::debug!(
+            "Desktop notification received kind={} title={:?}",
+            event.kind.settings_label(),
+            event.title
+        );
+        if is_window_available() {
+            log::debug!(
+                "Skipping system notification because Felrax is focused kind={} title={:?}",
+                event.kind.settings_label(),
+                event.title
+            );
+        } else {
+            show_notification(&event);
         }
     }
 }
@@ -105,17 +87,20 @@ fn set_notification_foreground(foreground: bool) {
     }
 }
 
-pub(crate) fn is_window_available(ctx: &Context) -> bool {
+pub(crate) fn is_window_available() -> bool {
     if WINDOW_HIDDEN.load(Ordering::Acquire) {
         return false;
     }
+    let Some(ctx) = crate::window_context() else {
+        return false;
+    };
     ctx.input(|input| {
         let viewport = input.viewport();
         input.focused && viewport.minimized != Some(true) && viewport.visible() != Some(false)
     })
 }
 
-fn show_notification(event: &NotificationEvent, egui_ctx: &Context) {
+fn show_notification(event: &NotificationEvent) {
     let icon = notification_icon();
     let mut notification = notify_rust::Notification::new();
     notification
@@ -146,7 +131,6 @@ fn show_notification(event: &NotificationEvent, egui_ctx: &Context) {
                 event.kind.settings_label(),
                 event.title
             );
-            let ctx = egui_ctx.clone();
             if let Err(error) = thread::Builder::new()
                 .name("felrax-notification-activation".to_owned())
                 .spawn(move || {
@@ -154,7 +138,7 @@ fn show_notification(event: &NotificationEvent, egui_ctx: &Context) {
                         handle.wait_for_response(|response: &notify_rust::NotificationResponse| {
                             if response.is_default_action() {
                                 log::info!("Desktop notification activated; focusing Felrax");
-                                show_window(&ctx);
+                                crate::request_show_main_window();
                             }
                         })
                     {
