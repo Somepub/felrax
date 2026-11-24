@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 use tray_icon::{
-    Icon, TrayIcon, TrayIconBuilder, TrayIconEvent,
+    Icon, MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent,
     menu::{Menu, MenuEvent, MenuItem},
 };
 
@@ -42,10 +42,11 @@ pub(crate) fn hide_on_close(ctx: &Context) -> bool {
     if is_wayland() {
         CLOSED_TO_TRAY.store(true, Ordering::Release);
         crate::clear_window_context();
-    } else {
-        ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-        ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+        ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+        return false;
     }
+    ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+    ctx.send_viewport_cmd(ViewportCommand::Visible(false));
     true
 }
 
@@ -94,7 +95,16 @@ fn create_tray() -> Result<TrayIcon, String> {
     }));
 
     TrayIconEvent::set_event_handler(Some(|event: TrayIconEvent| {
-        if matches!(event, TrayIconEvent::DoubleClick { .. }) {
+        let open = matches!(event, TrayIconEvent::DoubleClick { .. })
+            || cfg!(target_os = "linux")
+                && matches!(
+                    event,
+                    TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        ..
+                    }
+                );
+        if open {
             crate::request_show_main_window();
         }
     }));

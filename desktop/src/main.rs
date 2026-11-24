@@ -272,10 +272,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map_err(|error| format!("Couldn't create desktop window: {error}"))?;
 
         if !felrax_egui::wait_for_window_reopen() {
-            return Ok(());
+            break;
         }
         if let Some(gpu) = gpu.take() {
             native_options.wgpu_options.wgpu_setup = WgpuSetup::Existing(gpu);
         }
     }
+
+    runtime.shutdown();
+    Ok(())
 }

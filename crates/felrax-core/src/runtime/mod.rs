@@ -66,13 +66,14 @@ pub struct RuntimeHandle {
     pub(crate) renderer: RendererHandle,
     pub(crate) profile: ProfileHandle,
     pub(crate) context: PlatformContextHandle,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) worker: Arc<parking_lot::Mutex<Option<std::thread::JoinHandle<()>>>>,
 }
 
 impl RuntimeHandle {
     /// Stop server managers and request termination of the runtime worker.
     ///
-    /// This handle does not expose a join for the runtime worker; returning does
-    /// not mean every holder of shared runtime/map resources has been released.
+    /// Returning does not mean the worker has exited; use [`Self::shutdown`] to wait.
     pub fn stop(&self) {
         #[cfg(not(target_arch = "wasm32"))]
         self.tak_servers.stop();
@@ -81,6 +82,15 @@ impl RuntimeHandle {
         let _ = self.command_tx.send(RuntimeCommand::Stop);
         self.running.store(false, Ordering::SeqCst);
         self.wake();
+    }
+
+    /// Stop the runtime and wait for its worker to release the shared map.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn shutdown(&self) {
+        self.stop();
+        if let Some(worker) = self.worker.lock().take() {
+            let _ = worker.join();
+        }
     }
 
     /// Notify the worker to inspect its queues. Multiple wakes may coalesce.

@@ -6,7 +6,7 @@ use crate::{
 };
 use crate::{servers, tak};
 use galileo::{Map, SharedMap};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
@@ -162,7 +162,7 @@ impl RuntimeHost {
             let _ = wake_tx.try_send(());
         }
 
-        thread::Builder::new()
+        let worker = thread::Builder::new()
             .name(options.thread_name)
             .spawn(move || {
                 run_runtime_loop(
@@ -188,6 +188,7 @@ impl RuntimeHost {
             renderer,
             profile,
             context,
+            worker: Arc::new(Mutex::new(Some(worker))),
         })
     }
 }
