@@ -4,7 +4,7 @@ use eframe::egui::{Context, ViewportCommand};
 use std::{
     cell::OnceCell,
     sync::atomic::{AtomicBool, Ordering},
-    time::Duration,
+    time::Instant,
 };
 use tray_icon::{
     Icon, MouseButton, TrayIcon, TrayIconBuilder, TrayIconEvent,
@@ -14,9 +14,26 @@ use tray_icon::{
 const OPEN_ID: &str = "felrax.tray.open";
 const EXIT_ID: &str = "felrax.tray.exit";
 const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../desktop/assets/felrax-logo.png");
-const REOPEN_POLL: Duration = Duration::from_millis(100);
 
 static CLOSED_TO_TRAY: AtomicBool = AtomicBool::new(false);
+static WAYLAND_WINDOW: AtomicBool = AtomicBool::new(false);
+static CLOSE_STARTED: parking_lot::Mutex<Option<Instant>> = parking_lot::Mutex::new(None);
+
+pub fn set_wayland_window(is_wayland: bool) {
+    WAYLAND_WINDOW.store(is_wayland, Ordering::Release);
+}
+
+pub(crate) fn window_closed_to_tray() -> bool {
+    CLOSED_TO_TRAY.load(Ordering::Acquire)
+}
+
+pub(crate) fn mark_window_closed_to_tray() {
+    CLOSED_TO_TRAY.store(true, Ordering::Release);
+}
+
+pub(crate) fn mark_window_open() {
+    CLOSED_TO_TRAY.store(false, Ordering::Release);
+}
 
 thread_local! {
     static TRAY: OnceCell<Option<TrayIcon>> = const { OnceCell::new() };
@@ -39,8 +56,8 @@ pub(crate) fn hide_on_close(ctx: &Context) -> bool {
     }
 
     crate::desktop_notifications::mark_window_hidden();
-    if is_wayland() {
-        CLOSED_TO_TRAY.store(true, Ordering::Release);
+    if WAYLAND_WINDOW.load(Ordering::Acquire) {
+        *CLOSE_STARTED.lock() = Some(Instant::now());
         crate::clear_window_context();
         ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
         return false;
@@ -55,21 +72,13 @@ pub fn wait_for_window_reopen() -> bool {
     if !CLOSED_TO_TRAY.swap(false, Ordering::AcqRel) {
         return false;
     }
-    while !crate::shutdown_requested() {
-        if crate::show_window_requested() {
-            return true;
-        }
-        std::thread::sleep(REOPEN_POLL);
+    if let Some(started) = CLOSE_STARTED.lock().take() {
+        log::info!(
+            "Desktop window closed to tray in {}ms",
+            started.elapsed().as_millis()
+        );
     }
-    false
-}
-
-/// winit cannot hide a Wayland window, so it is destroyed and recreated instead.
-fn is_wayland() -> bool {
-    cfg!(target_os = "linux")
-        && ["WAYLAND_DISPLAY", "WAYLAND_SOCKET"]
-            .into_iter()
-            .any(|var| std::env::var_os(var).is_some_and(|value| !value.is_empty()))
+    crate::wait_for_show_or_shutdown()
 }
 
 fn create_tray() -> Result<TrayIcon, String> {

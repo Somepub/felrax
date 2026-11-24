@@ -32,6 +32,7 @@ eframe = { workspace = true, features = ["wayland", "x11"] }
 env_logger = { workspace = true }
 log = { workspace = true }
 parking_lot = { workspace = true }
+raw-window-handle = "0.6"
 web-time = { workspace = true }
 
 ctrlc = "3.5.0"

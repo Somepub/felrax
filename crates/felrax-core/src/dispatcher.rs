@@ -34,9 +34,16 @@ pub enum DispatcherEvent {
     GroupApplication(DecodedGroupApplication),
     ProfileChanged,
     OutboundCompleted(Vec<OutboundObjectUpdate>),
-    PliCompleted { group_id: GroupId, success: bool },
-    TakConnected { server_id: String },
-    TakDisconnected { server_id: String },
+    PliCompleted {
+        group_id: GroupId,
+        success: bool,
+    },
+    TakConnected {
+        server_id: String,
+    },
+    TakDisconnected {
+        server_id: String,
+    },
     Gps(GpsLocation),
     Heading(f64),
     LocationStatus(LocationStatus),

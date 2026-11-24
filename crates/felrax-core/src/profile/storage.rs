@@ -108,24 +108,21 @@ impl ProfileStore {
                 }
                 Err(backup_error) => {
                     let writable = if existing_data {
-                        match archive_unreadable_backup(&backup_path) {
-                            Ok(Some(archive_path)) => {
+                        match archive_unreadable_profile_files(&protected_path, &backup_path) {
+                            Ok(archived_paths) => {
                                 log::warn!(
-                                    "Unable to load existing profile or backup (primary: {primary_error}; backup: {backup_error}); archived the backup to {} and starting a fresh profile",
-                                    archive_path.display()
-                                );
-                                true
-                            }
-                            Ok(None) => {
-                                log::warn!(
-                                    "Unable to load existing profile (primary: {primary_error}; backup: {backup_error}); starting a fresh profile"
+                                    "Unable to load existing profile or backup (primary: {primary_error}; backup: {backup_error}); archived unreadable files to [{}] and starting a fresh profile",
+                                    archived_paths
+                                        .iter()
+                                        .map(|path| path.display().to_string())
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
                                 );
                                 true
                             }
                             Err(error) => {
                                 log::error!(
-                                    "Unable to load existing profile or backup (primary: {primary_error}; backup: {backup_error}); could not archive backup {}: {error}; preserving the files and disabling persistence",
-                                    backup_path.display()
+                                    "Unable to load existing profile or backup (primary: {primary_error}; backup: {backup_error}); could not archive unreadable profile files: {error}; disabling persistence"
                                 );
                                 false
                             }
@@ -426,34 +423,39 @@ fn load_profile_file(path: &Path) -> Result<LocalProfile, String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn archive_unreadable_backup(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
+fn archive_unreadable_profile_files(
+    protected_path: &Path,
+    backup_path: &Path,
+) -> Result<Vec<PathBuf>, std::io::Error> {
+    let mut archived = Vec::new();
+    for path in [protected_path, backup_path] {
+        let archive_path = match archive_unreadable_profile_file(path)? {
+            Some(archive_path) => archive_path,
+            None => continue,
+        };
+        archived.push(archive_path);
+    }
+    Ok(archived)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn archive_unreadable_profile_file(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
     match fs::symlink_metadata(path) {
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error),
     }
 
-    let archive_path = path.with_extension("bak2");
-    if fs::symlink_metadata(&archive_path).is_ok() {
-        let mut suffix = 3_u32;
-        loop {
-            let displaced_archive = path.with_extension(format!("bak{suffix}"));
-            match fs::symlink_metadata(&displaced_archive) {
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                    fs::rename(&archive_path, &displaced_archive)?;
-                    break;
-                }
-                Ok(_) => {
-                    suffix = suffix.checked_add(1).ok_or_else(|| {
-                        std::io::Error::new(
-                            std::io::ErrorKind::AlreadyExists,
-                            "no free profile backup archive suffix remains",
-                        )
-                    })?
-                }
-                Err(error) => return Err(error),
-            }
-        }
+    let mut archive_path = path.with_extension("unreadable");
+    let mut suffix = 2_u32;
+    while fs::symlink_metadata(&archive_path).is_ok() {
+        archive_path = path.with_extension(format!("unreadable.{suffix}"));
+        suffix = suffix.checked_add(1).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "no free profile archive suffix remains",
+            )
+        })?;
     }
 
     fs::rename(path, &archive_path)?;
@@ -566,7 +568,7 @@ mod recovery_tests {
     use uuid::Uuid;
 
     #[test]
-    fn unreadable_existing_profile_is_preserved_and_not_overwritten() {
+    fn unreadable_existing_profile_is_archived_and_replaced_with_fresh_profile() {
         let directory =
             std::env::temp_dir().join(format!("felrax-profile-recovery-{}", Uuid::new_v4()));
         fs::create_dir_all(&directory).unwrap();
@@ -576,8 +578,21 @@ mod recovery_tests {
 
         let store = ProfileStore::load(&directory);
         store.edit(|profile| profile.identity.callsign = "temporary recovery".to_owned());
+        drop(store);
 
-        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(load_profile_file(&path).is_ok());
+        assert_eq!(
+            fs::read(directory.join("profile.unreadable")).unwrap(),
+            original
+        );
+        assert_eq!(
+            ProfileStore::load(&directory)
+                .profile()
+                .read()
+                .identity
+                .callsign,
+            "temporary recovery"
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 }

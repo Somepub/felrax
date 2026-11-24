@@ -4,7 +4,7 @@
 
 use eframe::{
     egui::IconData,
-    egui_wgpu::{WgpuSetup, WgpuSetupExisting},
+    egui_wgpu::WgpuSetup,
     wgpu::{Backends, PowerPreference},
 };
 use felrax_core::{
@@ -16,16 +16,18 @@ use felrax_core::{
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
-use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
+use felrax_egui::UiStateHandle;
 use galileo::{
     Map, MapBuilder,
     control::UserEventHandler,
     layer::{data_provider::remove_parameters_modifier, raster_tile_layer::RasterTileLayerBuilder},
 };
-use galileo_egui::{EguiMapOptions, EguiMapState};
 use std::{error::Error, path::PathBuf, sync::Arc};
 
 mod single_instance;
+mod window_manager;
+
+use window_manager::DesktopWindowManager;
 
 fn load_icon() -> Result<IconData, Box<dyn Error>> {
     let icon_bytes = include_bytes!("../assets/felrax-logo.png");
@@ -168,14 +170,13 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let menu_state = UiStateHandle::default();
 
-    let mut native_options = eframe::NativeOptions::default();
-    native_options.persist_window = false;
-    // eframe still loads saved window geometry when persist_window is false.
-    // Use a clean state file so old zero-sized windows cannot override defaults.
-    native_options.persistence_path = Some(eframe_state_path);
+    let mut native_options = eframe::NativeOptions {
+        persist_window: false,
+        persistence_path: Some(eframe_state_path),
+        ..Default::default()
+    };
 
     let window_title = "Felrax";
-    let app_name = "Felrax";
 
     native_options.viewport = native_options
         .viewport
@@ -192,7 +193,17 @@ fn main() -> Result<(), Box<dyn Error>> {
         create_new.power_preference = PowerPreference::HighPerformance;
         create_new.instance_descriptor.backends = Backends::VULKAN;
 
-        create_new.native_adapter_selector = Some(Arc::new(|adapters, surface| {
+        #[cfg(target_os = "linux")]
+        let prefer_integrated = std::env::var("FELRAX_PREFER_INTEGRATED_GPU")
+            .is_ok_and(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+        #[cfg(not(target_os = "linux"))]
+        let prefer_integrated = false;
+
+        if prefer_integrated {
+            log::info!("Integrated GPU preference enabled by FELRAX_PREFER_INTEGRATED_GPU");
+        }
+
+        create_new.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
             for adapter in adapters {
                 let info = adapter.get_info();
 
@@ -211,6 +222,8 @@ fn main() -> Result<(), Box<dyn Error>> {
                         .is_none_or(|surface| !surface.get_capabilities(adapter).formats.is_empty())
                 })
                 .min_by_key(|adapter| match adapter.get_info().device_type {
+                    eframe::wgpu::DeviceType::IntegratedGpu if prefer_integrated => 0,
+                    eframe::wgpu::DeviceType::DiscreteGpu if prefer_integrated => 1,
                     eframe::wgpu::DeviceType::DiscreteGpu => 0,
                     eframe::wgpu::DeviceType::IntegratedGpu => 1,
                     eframe::wgpu::DeviceType::VirtualGpu => 2,
@@ -233,52 +246,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         }));
     }
 
-    let shared_map = runtime.map();
-
     log::info!("Starting Felrax desktop application");
-
-    let mut gpu = None;
-    loop {
-        eframe::run_native(
-            app_name,
-            native_options.clone(),
-            Box::new(|cc| {
-                let render_state = cc
-                    .wgpu_render_state
-                    .clone()
-                    .ok_or("wgpu render state is unavailable")?;
-                gpu = Some(WgpuSetupExisting {
-                    instance: render_state.instance.clone(),
-                    adapter: render_state.adapter.clone(),
-                    device: render_state.device.clone(),
-                    queue: render_state.queue.clone(),
-                });
-                let map_state = EguiMapState::new_shared(
-                    shared_map.clone(),
-                    cc.egui_ctx.clone(),
-                    render_state,
-                    create_handlers(&runtime),
-                    EguiMapOptions::default(),
-                );
-                Ok(Box::new(FelraxUi::new(
-                    map_state,
-                    UiRuntime::embedded(runtime.clone()),
-                    cc,
-                    cache_path.clone(),
-                    menu_state.clone(),
-                )))
-            }),
-        )
-        .map_err(|error| format!("Couldn't create desktop window: {error}"))?;
-
-        if !felrax_egui::wait_for_window_reopen() {
-            break;
-        }
-        if let Some(gpu) = gpu.take() {
-            native_options.wgpu_options.wgpu_setup = WgpuSetup::Existing(gpu);
-        }
-    }
-
-    runtime.shutdown();
-    Ok(())
+    DesktopWindowManager::new(runtime, cache_path, menu_state, native_options).run()
 }

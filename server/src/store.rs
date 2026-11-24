@@ -489,7 +489,7 @@ impl MessageStore {
             0
         };
         let current_state_only = if request.after_cursor == 0 && request.before_cursor == 0 {
-            !self.has_untrusted_group_envelopes(access)? && !(items.is_empty() && message_count > 0)
+            !(self.has_untrusted_group_envelopes(access)? || items.is_empty() && message_count > 0)
         } else {
             true
         };
