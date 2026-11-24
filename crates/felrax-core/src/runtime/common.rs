@@ -373,7 +373,10 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             continue;
         }
         if matches!(env.body, Some(Body::Discovery(_))) {
-            if !dispatcher.dispatch(DispatcherEvent::NetworkControl { envelope: env, source }) {
+            if !dispatcher.dispatch(DispatcherEvent::NetworkControl {
+                envelope: env,
+                source,
+            }) {
                 log::error!("Runtime failed to queue discovery message");
             }
             continue;
@@ -409,7 +412,10 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             }
         );
 
-        dispatcher.dispatch(DispatcherEvent::NetworkControl { envelope: env, source });
+        dispatcher.dispatch(DispatcherEvent::NetworkControl {
+            envelope: env,
+            source,
+        });
     }
     platform.context.network.has_inbound() || !platform.deferred_groups.is_empty()
 }
