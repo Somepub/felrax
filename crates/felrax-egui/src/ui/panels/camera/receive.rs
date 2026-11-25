@@ -6,7 +6,7 @@ use eframe::egui::{
     TextureOptions, Ui,
 };
 pub use felrax_core::camera::RgbaFrame;
-use felrax_core::camera::{CameraStreamManager, StreamInfo};
+use felrax_core::camera::{CameraStreamManager, StreamInfo, StreamViewStatus};
 use felrax_core::profile::Identity;
 use felrax_core::ui_profile;
 use felrax_core::{group::GroupId, map::MapStateHandle};
@@ -18,6 +18,8 @@ use crate::ui::components::{
     UiTheme,
 };
 
+const STREAM_TEXTURE_UPDATE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
+
 struct StreamTile {
     generation: u64,
     texture: Option<TextureHandle>,
@@ -27,6 +29,8 @@ struct StreamTile {
     last_fps_time: Instant,
     last_fps_count: u64,
     display_fps: f64,
+    last_texture_update: Instant,
+    last_slow_upload_log: Option<Instant>,
 }
 
 impl StreamTile {
@@ -41,6 +45,8 @@ impl StreamTile {
             last_fps_time: now,
             last_fps_count: 0,
             display_fps: 0.0,
+            last_texture_update: now,
+            last_slow_upload_log: None,
         }
     }
 }
@@ -61,7 +67,7 @@ impl StreamPanel {
     }
 
     pub fn poll_frames(&mut self, ctx: &Context, display_frames: bool) -> bool {
-        let mut changed = false;
+        let mut changed = self.sessions.set_watching(display_frames);
         let updates = self.sessions.poll_frames();
         for update in updates {
             if !display_frames {
@@ -82,6 +88,12 @@ impl StreamPanel {
                 tile.last_fps_time = Instant::now();
                 tile.last_fps_count = tile.frame_count;
             }
+            if tile.texture.is_some()
+                && tile.last_texture_update.elapsed() < STREAM_TEXTURE_UPDATE_INTERVAL
+            {
+                continue;
+            }
+            let upload_started = Instant::now();
             let image = ColorImage::from_rgba_unmultiplied(
                 [update.frame.width, update.frame.height],
                 &update.frame.rgba,
@@ -94,6 +106,22 @@ impl StreamPanel {
                     image,
                     TextureOptions::LINEAR,
                 ));
+            }
+            tile.last_texture_update = Instant::now();
+            let upload_ms = upload_started.elapsed().as_millis();
+            if upload_ms >= 16
+                && tile
+                    .last_slow_upload_log
+                    .is_none_or(|last_log| last_log.elapsed().as_secs() >= 5)
+            {
+                log::warn!(
+                    "Slow camera texture update uid={} size={}x{} elapsed_ms={}",
+                    update.stream_uid,
+                    update.frame.width,
+                    update.frame.height,
+                    upload_ms
+                );
+                tile.last_slow_upload_log = Some(Instant::now());
             }
             changed = true;
         }
@@ -115,6 +143,10 @@ impl StreamPanel {
 
     pub fn has_active_viewers(&self) -> bool {
         self.sessions.has_active_viewers()
+    }
+
+    pub fn set_watching(&mut self, watching: bool) -> bool {
+        self.sessions.set_watching(watching)
     }
 
     pub fn poll_network_events(
@@ -146,7 +178,23 @@ impl StreamPanel {
             return;
         }
 
-        for stream in self.sessions.streams().cloned().collect::<Vec<_>>() {
+        ui.label(
+            RichText::new(format!(
+                "Decoding up to {} incoming streams at once; choosing another replaces the oldest selection.",
+                self.sessions.max_active_viewers()
+            ))
+            .small()
+            .color(Color32::GRAY),
+        );
+
+        let mut streams = self.sessions.streams().cloned().collect::<Vec<_>>();
+        streams.sort_by(|left, right| {
+            left.callsign
+                .to_lowercase()
+                .cmp(&right.callsign.to_lowercase())
+                .then_with(|| left.stream_uid.cmp(&right.stream_uid))
+        });
+        for stream in streams {
             if stream.stream_uid == own_uid {
                 continue;
             }
@@ -201,18 +249,25 @@ impl StreamPanel {
 
     fn show_fullscreen_texture(&self, ui: &mut Ui, uid: &str) {
         let Some(tile) = self.tiles.get(uid) else {
+            show_view_status(ui, self.sessions.view_status(uid), false);
             return;
         };
 
         let Some(texture) = &tile.texture else {
+            show_view_status(ui, self.sessions.view_status(uid), false);
             return;
         };
 
         ComponentMedia::texture(ui, texture, TextureFit::contain(ui.available_size()));
+        let status = self.sessions.view_status(uid);
+        if status != StreamViewStatus::Live {
+            show_view_status(ui, status, false);
+        }
     }
 
     fn show_stream_group(&mut self, ui: &mut Ui, stream: &StreamInfo) {
         let theme = UiTheme::tactical_dark();
+        let watched = self.sessions.is_watched(&stream.stream_uid);
         let display_name =
             if stream.callsign.trim().is_empty() || stream.callsign == stream.stream_uid {
                 "Camera Stream".to_owned()
@@ -237,7 +292,25 @@ impl StreamPanel {
                         ButtonSize::Compact,
                         true,
                     ) {
+                        self.sessions.set_watched(&stream.stream_uid, true);
                         self.fullscreen_uid = Some(stream.stream_uid.clone());
+                    }
+
+                    if ComponentButtons::action_button(
+                        ui,
+                        theme,
+                        if watched { "Stop" } else { "Watch" },
+                        eframe::egui::Id::unique(("camera_watch", &stream.stream_uid)),
+                        if watched {
+                            ButtonVariant::Danger
+                        } else {
+                            ButtonVariant::Primary
+                        },
+                        ButtonContent::Text,
+                        ButtonSize::Compact,
+                        true,
+                    ) {
+                        self.sessions.set_watched(&stream.stream_uid, !watched);
                     }
 
                     let (label, color) = if stream.is_rtp {
@@ -267,12 +340,12 @@ impl StreamPanel {
         if let Some(tile) = self.tiles.get(&stream.stream_uid) {
             let error = self.sessions.decoder_error(&stream.stream_uid);
             show_tile_texture(ui, tile, "active", error.as_deref());
+            let status = self.sessions.view_status(&stream.stream_uid);
+            if error.is_none() && status != StreamViewStatus::Live {
+                show_view_status(ui, status, true);
+            }
         } else {
-            ui.label(
-                RichText::new("Waiting for encrypted stream key...")
-                    .size(FMONO)
-                    .color(Color32::GRAY),
-            );
+            show_view_status(ui, self.sessions.view_status(&stream.stream_uid), true);
         }
     }
 
@@ -280,14 +353,52 @@ impl StreamPanel {
         if let Some(tile) = self.tiles.get(&stream.stream_uid) {
             let error = self.sessions.decoder_error(&stream.stream_uid);
             show_tile_texture(ui, tile, "active", error.as_deref());
+            let status = self.sessions.view_status(&stream.stream_uid);
+            if error.is_none() && status != StreamViewStatus::Live {
+                show_view_status(ui, status, false);
+            }
         } else {
-            ui.label(
-                RichText::new("Waiting for connection...")
-                    .size(FMONO)
-                    .color(Color32::GRAY),
-            );
+            show_view_status(ui, self.sessions.view_status(&stream.stream_uid), false);
         }
     }
+}
+
+fn show_view_status(ui: &mut Ui, status: StreamViewStatus, is_rtp: bool) {
+    let (text, color) = match status {
+        StreamViewStatus::NotWatching => (
+            "Not watching. Select Watch to start this stream.".to_owned(),
+            Color32::GRAY,
+        ),
+        StreamViewStatus::WaitingForOffer => (
+            if is_rtp {
+                "Waiting for the encrypted stream key...".to_owned()
+            } else {
+                "Waiting for the sender's connection offer...".to_owned()
+            },
+            Color32::GRAY,
+        ),
+        StreamViewStatus::Connecting => ("Connecting to sender...".to_owned(), Color32::LIGHT_BLUE),
+        StreamViewStatus::Connected => (
+            "Connected; waiting for video data...".to_owned(),
+            Color32::LIGHT_BLUE,
+        ),
+        StreamViewStatus::WaitingForKeyframe => (
+            "Receiving connection; waiting for a keyframe...".to_owned(),
+            Color32::LIGHT_BLUE,
+        ),
+        StreamViewStatus::Receiving => (
+            "Receiving video; waiting for the first decoded frame...".to_owned(),
+            Color32::LIGHT_BLUE,
+        ),
+        StreamViewStatus::Live => ("Live".to_owned(), Color32::LIGHT_GREEN),
+        StreamViewStatus::Stalled => (
+            "No video frames recently; checking the connection...".to_owned(),
+            Color32::YELLOW,
+        ),
+        StreamViewStatus::Retrying(error) => (format!("Reconnecting: {error}"), Color32::YELLOW),
+        StreamViewStatus::Failed(error) => (format!("Stream failed: {error}"), Color32::LIGHT_RED),
+    };
+    ui.label(RichText::new(text).size(FMONO).color(color));
 }
 
 fn show_tile_texture(ui: &mut Ui, tile: &StreamTile, active_label: &str, error: Option<&str>) {
@@ -296,7 +407,7 @@ fn show_tile_texture(ui: &mut Ui, tile: &StreamTile, active_label: &str, error: 
 
     if let Some(texture) = &tile.texture {
         ComponentMedia::texture_width(ui, texture, ui.available_width());
-        let state = if frozen { "FREEZED" } else { active_label };
+        let state = if frozen { "FROZEN" } else { active_label };
         let color = if frozen {
             Color32::from_rgb(220, 80, 80)
         } else {

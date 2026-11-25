@@ -49,6 +49,7 @@ pub trait StreamReceiver: Send + 'static {
         nal_tx: crossbeam_channel::Sender<Vec<u8>>,
         nal_rx: crossbeam_channel::Receiver<Vec<u8>>,
         keep_running: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        state: std::sync::Arc<std::sync::Mutex<viewer::StreamTransportState>>,
     );
 
     fn label(&self) -> &str {
@@ -65,9 +66,9 @@ pub use rtp::RtpStream;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
 #[cfg(not(target_arch = "wasm32"))]
-pub use streams::{CameraStreamManager, ReceivedCameraFrame, StreamInfo};
+pub use streams::{CameraStreamManager, ReceivedCameraFrame, StreamInfo, StreamViewStatus};
 #[cfg(not(target_arch = "wasm32"))]
-pub use viewer::StreamViewer;
+pub use viewer::{StreamTransportState, StreamViewer};
 
 #[cfg(target_os = "android")]
 static ANDROID_PREVIEW_RESUME_GENERATION: AtomicU64 = AtomicU64::new(0);

@@ -2,8 +2,12 @@
 
 use crate::camera::{RgbaFrame, VideoCodec};
 use crossbeam_channel::{Receiver, Sender};
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use std::sync::{Mutex, OnceLock};
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 use web_time::Duration;
 use web_time::Instant;
@@ -46,6 +50,23 @@ pub struct FfmpegInfo {
 
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 pub fn check_ffmpeg(codec: VideoCodec) -> Option<FfmpegInfo> {
+    static CACHE: OnceLock<Mutex<HashMap<i32, Option<FfmpegInfo>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(cache) = cache.lock()
+        && let Some(result) = cache.get(&(codec as i32))
+    {
+        return result.clone();
+    }
+
+    let result = detect_ffmpeg(codec);
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(codec as i32, result.clone());
+    }
+    result
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+fn detect_ffmpeg(codec: VideoCodec) -> Option<FfmpegInfo> {
     use std::process::Command;
     let result = (|| {
         let path = std::env::current_exe()
@@ -90,17 +111,6 @@ pub fn check_ffmpeg(codec: VideoCodec) -> Option<FfmpegInfo> {
         }
 
         let decoder_list = String::from_utf8_lossy(&decoders.stdout);
-        if codec.is_vp8() {
-            let has_vp8_decoder = decoder_list
-                .lines()
-                .any(|line| line.split_whitespace().nth(1) == Some("vp8"));
-            return has_vp8_decoder.then_some(FfmpegInfo {
-                path,
-                hwaccel: "none",
-                decoder: "vp8",
-            });
-        }
-
         let stdout = String::from_utf8_lossy(&output.stdout);
         let available = stdout.lines().map(str::trim).collect::<Vec<_>>();
         let priority: &[&str] = if cfg!(target_os = "windows") {
@@ -113,7 +123,7 @@ pub fn check_ffmpeg(codec: VideoCodec) -> Option<FfmpegInfo> {
         let hwaccel = priority.iter().copied().find(|candidate| {
             available.contains(candidate)
                 && decoder_list.lines().any(|line| {
-                    let name = line.split_whitespace().last().unwrap_or_default();
+                    let name = line.split_whitespace().nth(1).unwrap_or_default();
                     match (*candidate, codec) {
                         ("cuda", VideoCodec::Av1) => name == "av1_cuvid",
                         ("cuda", VideoCodec::H264) => name == "h264_cuvid" || name == "h264",
@@ -126,14 +136,28 @@ pub fn check_ffmpeg(codec: VideoCodec) -> Option<FfmpegInfo> {
                         (_, VideoCodec::Vp8) => false,
                     }
                 })
-        })?;
+        });
+        let Some(hwaccel) = hwaccel else {
+            if codec.is_vp8()
+                && decoder_list
+                    .lines()
+                    .any(|line| line.split_whitespace().nth(1) == Some("vp8"))
+            {
+                return Some(FfmpegInfo {
+                    path,
+                    hwaccel: "none",
+                    decoder: "vp8",
+                });
+            }
+            return None;
+        };
         let decoder = match (hwaccel, codec) {
             ("cuda", VideoCodec::Av1) if decoder_list.contains("av1_cuvid") => "av1_cuvid",
             ("cuda", VideoCodec::H264) if decoder_list.contains("h264_cuvid") => "h264_cuvid",
-            ("cuda", VideoCodec::Vp8) => "vp8",
+            ("cuda", VideoCodec::Vp8) if decoder_list.contains("vp8_cuvid") => "vp8_cuvid",
             ("qsv", VideoCodec::Av1) if decoder_list.contains("av1_qsv") => "av1_qsv",
             ("qsv", VideoCodec::H264) if decoder_list.contains("h264_qsv") => "h264_qsv",
-            ("qsv", VideoCodec::Vp8) => "vp8",
+            ("qsv", VideoCodec::Vp8) if decoder_list.contains("vp8_qsv") => "vp8_qsv",
             (_, VideoCodec::Av1) => "av1",
             (_, VideoCodec::H264) => "h264",
             (_, VideoCodec::Vp8) => "vp8",

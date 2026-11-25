@@ -1,4 +1,4 @@
-use super::{RgbaFrame, StreamViewer, VideoCodec};
+use super::{RgbaFrame, StreamTransportState, StreamViewer, VideoCodec};
 use crate::camera::{
     IrohStream, RtpStream, STREAM_ANNOUNCE_STALE_AFTER, rtp::SrtpCredentials,
     stream_announcement_is_fresh,
@@ -10,8 +10,26 @@ use crate::profile::Identity;
 use std::collections::{HashMap, HashSet};
 use web_time::{Duration, Instant};
 
-const MAX_WATCHED_STREAMS: usize = 8;
-const STREAM_FRAME_STALE_AFTER: Duration = Duration::from_secs(10);
+const MAX_ACTIVE_VIEWERS: usize = 2;
+const STREAM_FRAME_STALE_AFTER: Duration = Duration::from_secs(5);
+
+fn is_permanent_stream_failure(error: &str) -> bool {
+    [
+        "disabled in this build",
+        "decoding is unavailable",
+        "decoder is unavailable",
+        "support is unavailable",
+        "no working",
+        "not supported on this platform",
+        "invalid Iroh camera address",
+        "identity does not match",
+        "RTP address is not multicast",
+        "invalid RTP multicast address",
+        "invalid port",
+    ]
+    .iter()
+    .any(|reason| error.contains(reason))
+}
 
 fn lease_last_seen(sent_at: u64) -> Instant {
     let now = crate::time::now_ts().seconds.max(0) as u64;
@@ -38,10 +56,25 @@ pub struct ReceivedCameraFrame {
     pub frames_received: u64,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StreamViewStatus {
+    NotWatching,
+    WaitingForOffer,
+    Connecting,
+    Connected,
+    WaitingForKeyframe,
+    Receiving,
+    Live,
+    Stalled,
+    Retrying(String),
+    Failed(String),
+}
+
 struct ViewerSession {
     viewer: StreamViewer,
     generation: u64,
-    last_frame_time: Instant,
+    started_at: Instant,
+    last_frame_time: Option<Instant>,
 }
 
 impl ViewerSession {
@@ -49,15 +82,16 @@ impl ViewerSession {
         Self {
             viewer,
             generation,
-            last_frame_time: Instant::now(),
+            started_at: Instant::now(),
+            last_frame_time: None,
         }
     }
+}
 
-    fn is_receiving(&self) -> bool {
-        self.viewer.decoder_error().is_some()
-            || (self.viewer.is_running()
-                && self.last_frame_time.elapsed() < STREAM_FRAME_STALE_AFTER)
-    }
+struct RetryState {
+    attempts: u8,
+    retry_at: Instant,
+    last_error: String,
 }
 
 #[derive(Default)]
@@ -70,6 +104,12 @@ pub struct CameraStreamManager {
     announcement_times: HashMap<(String, GroupId), u64>,
     active_tickets: HashMap<String, Vec<u8>>,
     rtp_credentials: HashMap<(String, GroupId), SrtpCredentials>,
+    watched_streams: Vec<String>,
+    watching: bool,
+    automatic_watch: bool,
+    manual_watch_selection: bool,
+    identity: Option<Identity>,
+    retry_states: HashMap<String, RetryState>,
     next_generation: u64,
 }
 
@@ -87,7 +127,113 @@ impl CameraStreamManager {
     }
 
     pub fn has_active_viewers(&self) -> bool {
-        !self.viewers.is_empty()
+        self.watching
+            && self
+                .viewers
+                .values()
+                .any(|session| session.viewer.is_running())
+    }
+
+    pub fn max_active_viewers(&self) -> usize {
+        MAX_ACTIVE_VIEWERS
+    }
+
+    pub fn is_watched(&self, stream_uid: &str) -> bool {
+        self.watched_streams.iter().any(|uid| uid == stream_uid)
+    }
+
+    pub fn set_watching(&mut self, watching: bool) -> bool {
+        if self.watching == watching {
+            return false;
+        }
+        self.watching = watching;
+        if !watching {
+            for session in self.viewers.values() {
+                session.viewer.stop();
+            }
+            self.viewers.clear();
+            self.retry_states.clear();
+            return true;
+        }
+
+        if self.watched_streams.is_empty() && !self.manual_watch_selection {
+            self.automatic_watch = true;
+        }
+        self.fill_automatic_watchers();
+        self.start_watched_viewers();
+        true
+    }
+
+    pub fn set_watched(&mut self, stream_uid: &str, watched: bool) {
+        self.manual_watch_selection = true;
+        if !watched {
+            self.automatic_watch = false;
+            self.watched_streams.retain(|uid| uid != stream_uid);
+            self.stop_viewer(stream_uid);
+            return;
+        }
+        if !self.streams.contains_key(stream_uid) {
+            return;
+        }
+        self.automatic_watch = false;
+        if self.is_watched(stream_uid) {
+            return;
+        }
+        if self.watched_streams.len() >= MAX_ACTIVE_VIEWERS {
+            let evicted = self.watched_streams.remove(0);
+            self.stop_viewer(&evicted);
+        }
+        self.watched_streams.push(stream_uid.to_owned());
+        if self.watching {
+            self.start_watched_viewer(stream_uid, false);
+        }
+    }
+
+    pub fn view_status(&self, stream_uid: &str) -> StreamViewStatus {
+        if !self.is_watched(stream_uid) {
+            return StreamViewStatus::NotWatching;
+        }
+        let Some(session) = self.viewers.get(stream_uid) else {
+            if let Some(retry) = self.retry_states.get(stream_uid) {
+                return StreamViewStatus::Retrying(retry.last_error.clone());
+            }
+            return if self.has_source(stream_uid) {
+                StreamViewStatus::Connecting
+            } else {
+                StreamViewStatus::WaitingForOffer
+            };
+        };
+        if let Some(error) = session.viewer.decoder_error() {
+            return StreamViewStatus::Failed(error);
+        }
+        if let Some(last_frame) = session.last_frame_time {
+            return if last_frame.elapsed() < STREAM_FRAME_STALE_AFTER {
+                StreamViewStatus::Live
+            } else {
+                StreamViewStatus::Stalled
+            };
+        }
+        match session.viewer.transport_state() {
+            StreamTransportState::Starting | StreamTransportState::Connecting => {
+                StreamViewStatus::Connecting
+            }
+            StreamTransportState::Connected => StreamViewStatus::Connected,
+            StreamTransportState::WaitingForKeyframe => StreamViewStatus::WaitingForKeyframe,
+            StreamTransportState::Receiving => StreamViewStatus::Receiving,
+            StreamTransportState::Reconnecting(error) => StreamViewStatus::Retrying(error),
+            StreamTransportState::Failed(error) => StreamViewStatus::Failed(error),
+            StreamTransportState::Stopped => self
+                .retry_states
+                .get(stream_uid)
+                .map(|retry| StreamViewStatus::Retrying(retry.last_error.clone()))
+                .unwrap_or_else(|| {
+                    if session.started_at.elapsed() < Duration::from_secs(1) {
+                        StreamViewStatus::Connecting
+                    } else {
+                        StreamViewStatus::Retrying("transport stopped".to_owned())
+                    }
+                }),
+        }
     }
 
     pub fn viewer_generation(&self, stream_uid: &str) -> Option<u64> {
@@ -102,6 +248,190 @@ impl CameraStreamManager {
             .insert(stream_uid, ViewerSession::new(viewer, self.next_generation));
     }
 
+    fn has_source(&self, stream_uid: &str) -> bool {
+        let Some(stream) = self.streams.get(stream_uid) else {
+            return self.active_tickets.contains_key(stream_uid);
+        };
+        if !stream.is_rtp {
+            return self.active_tickets.contains_key(stream_uid);
+        }
+        self.stream_groups.get(stream_uid).is_some_and(|groups| {
+            groups.keys().any(|group_id| {
+                self.rtp_credentials.keys().any(|(uid, credential_group)| {
+                    uid == stream_uid && credential_group == group_id
+                })
+            })
+        })
+    }
+
+    fn fill_automatic_watchers(&mut self) {
+        if !self.watching || !self.automatic_watch {
+            return;
+        }
+        let own_uid = self.identity.as_ref().map(|identity| identity.uid.as_str());
+        let mut streams = self
+            .streams
+            .values()
+            .filter(|stream| Some(stream.stream_uid.as_str()) != own_uid)
+            .map(|stream| (stream.callsign.to_lowercase(), stream.stream_uid.clone()))
+            .collect::<Vec<_>>();
+        streams.sort();
+        let watched = streams
+            .into_iter()
+            .take(MAX_ACTIVE_VIEWERS)
+            .map(|(_, uid)| uid)
+            .collect::<Vec<_>>();
+        let removed = self
+            .watched_streams
+            .iter()
+            .filter(|uid| !watched.contains(uid))
+            .cloned()
+            .collect::<Vec<_>>();
+        for stream_uid in removed {
+            self.stop_viewer(&stream_uid);
+        }
+        self.watched_streams = watched;
+    }
+
+    fn start_watched_viewers(&mut self) {
+        if !self.watching {
+            return;
+        }
+        self.fill_automatic_watchers();
+        let watched = self.watched_streams.clone();
+        for stream_uid in watched {
+            self.start_watched_viewer(&stream_uid, false);
+        }
+    }
+
+    fn start_watched_viewer(&mut self, stream_uid: &str, retry_now: bool) {
+        if !self.watching || !self.is_watched(stream_uid) || self.viewers.contains_key(stream_uid) {
+            return;
+        }
+        if !retry_now
+            && self
+                .retry_states
+                .get(stream_uid)
+                .is_some_and(|retry| retry.retry_at > Instant::now())
+        {
+            return;
+        }
+        let Some(stream) = self.streams.get(stream_uid).cloned() else {
+            return;
+        };
+        if !self.has_source(stream_uid) {
+            return;
+        }
+
+        if stream.is_rtp {
+            let credentials = self.stream_groups.get(stream_uid).and_then(|groups| {
+                groups
+                    .keys()
+                    .find_map(|group_id| {
+                        self.rtp_credentials
+                            .get(&(stream_uid.to_owned(), *group_id))
+                    })
+                    .cloned()
+            });
+            if let Some(credentials) = credentials {
+                self.open_rtp(stream, credentials);
+            }
+            return;
+        }
+
+        let (Some(ticket), Some(identity)) = (
+            self.active_tickets.get(stream_uid).cloned(),
+            self.identity.clone(),
+        ) else {
+            return;
+        };
+        self.open_iroh(ticket, stream_uid, identity, stream.codec);
+    }
+
+    fn stop_viewer(&mut self, stream_uid: &str) {
+        if let Some(session) = self.viewers.remove(stream_uid) {
+            session.viewer.stop();
+        }
+        self.retry_states.remove(stream_uid);
+    }
+
+    fn retry_stopped_viewers(&mut self, now: Instant) {
+        let retry_candidates = self
+            .watched_streams
+            .iter()
+            .filter_map(|stream_uid| {
+                let session = self.viewers.get(stream_uid)?;
+                let transport_state = session.viewer.transport_state();
+                let decoder_error = session.viewer.decoder_error();
+                if decoder_error
+                    .as_deref()
+                    .is_some_and(is_permanent_stream_failure)
+                    || matches!(&transport_state, StreamTransportState::Failed(error) if is_permanent_stream_failure(error))
+                {
+                    return None;
+                }
+                let stale = match session.last_frame_time {
+                    Some(last_frame) => last_frame.elapsed() > Duration::from_secs(20),
+                    None => {
+                        session.started_at.elapsed() > Duration::from_secs(45)
+                            && matches!(
+                                &transport_state,
+                                StreamTransportState::Connected
+                                    | StreamTransportState::WaitingForKeyframe
+                                    | StreamTransportState::Receiving
+                            )
+                    }
+                };
+                let stopped = !session.viewer.is_running();
+                let retryable_stall =
+                    stale && !matches!(&transport_state, StreamTransportState::Reconnecting(_));
+                (stopped || retryable_stall).then(|| {
+                    let error = decoder_error.or_else(|| match transport_state {
+                            StreamTransportState::Failed(error)
+                            | StreamTransportState::Reconnecting(error) => Some(error),
+                            _ if stale => Some("video frames stopped arriving".to_owned()),
+                            _ => Some("stream viewer stopped".to_owned()),
+                        })
+                        .unwrap_or_else(|| "stream viewer stopped".to_owned());
+                    (stream_uid.clone(), error)
+                })
+            })
+            .collect::<Vec<_>>();
+
+        for (stream_uid, error) in retry_candidates {
+            let retry = self
+                .retry_states
+                .entry(stream_uid.clone())
+                .or_insert(RetryState {
+                    attempts: 0,
+                    retry_at: now + Duration::from_secs(1),
+                    last_error: error.clone(),
+                });
+            retry.last_error = error;
+            if retry.retry_at > now {
+                continue;
+            }
+
+            if let Some(session) = self.viewers.remove(&stream_uid) {
+                session.viewer.stop();
+            }
+            retry.attempts = retry.attempts.saturating_add(1);
+            let delay = 1_u64
+                .checked_shl(u32::from(retry.attempts.min(4)))
+                .unwrap_or(16)
+                .min(15);
+            retry.retry_at = now + Duration::from_secs(delay);
+            log::warn!(
+                "Restarting camera viewer uid={} attempt={} next_backoff={}s error={}",
+                stream_uid,
+                retry.attempts,
+                delay,
+                retry.last_error
+            );
+            self.start_watched_viewer(&stream_uid, true);
+        }
+    }
+
     pub fn decoder_error(&self, stream_uid: &str) -> Option<String> {
         self.viewers
             .get(stream_uid)
@@ -110,6 +440,7 @@ impl CameraStreamManager {
 
     pub fn poll_frames(&mut self) -> Vec<ReceivedCameraFrame> {
         let mut updates = Vec::new();
+        let mut recovered = Vec::new();
         for (stream_uid, session) in &mut self.viewers {
             let mut latest = None;
             let mut frames_received = 0;
@@ -118,7 +449,18 @@ impl CameraStreamManager {
                 frames_received += 1;
             }
             if let Some(frame) = latest {
-                session.last_frame_time = Instant::now();
+                if session.last_frame_time.is_none() {
+                    log::info!(
+                        "Camera viewer produced its first decoded frame uid={} generation={} startup_ms={} size={}x{}",
+                        stream_uid,
+                        session.generation,
+                        session.started_at.elapsed().as_millis(),
+                        frame.width,
+                        frame.height
+                    );
+                }
+                session.last_frame_time = Some(Instant::now());
+                recovered.push(stream_uid.clone());
                 updates.push(ReceivedCameraFrame {
                     stream_uid: stream_uid.clone(),
                     generation: session.generation,
@@ -126,6 +468,9 @@ impl CameraStreamManager {
                     frames_received,
                 });
             }
+        }
+        for stream_uid in recovered {
+            self.retry_states.remove(&stream_uid);
         }
         updates
     }
@@ -136,7 +481,22 @@ impl CameraStreamManager {
         identity: Identity,
         static_group_ids: &HashSet<GroupId>,
     ) -> Option<bool> {
+        let identity_changed = self
+            .identity
+            .as_ref()
+            .is_some_and(|current| current.uid != identity.uid);
+        if identity_changed {
+            for session in self.viewers.values() {
+                session.viewer.stop();
+            }
+            self.viewers.clear();
+            self.retry_states.clear();
+        }
+        self.identity = Some(identity.clone());
         let Some(state) = map_state.try_read() else {
+            if identity_changed {
+                self.start_watched_viewers();
+            }
             return None;
         };
         let events = state.take_camera_ui_events();
@@ -217,6 +577,10 @@ impl CameraStreamManager {
                 }
             }
         }
+        if changed || identity_changed {
+            self.fill_automatic_watchers();
+            self.start_watched_viewers();
+        }
         Some(changed)
     }
 
@@ -250,6 +614,8 @@ impl CameraStreamManager {
                 .or_insert_with(Instant::now);
         }
 
+        self.retry_stopped_viewers(now);
+
         self.pending_removal.retain(|stream_uid, since| {
             if now.duration_since(*since).as_secs() < 1 {
                 return true;
@@ -263,6 +629,8 @@ impl CameraStreamManager {
             self.stream_groups.remove(stream_uid);
             self.callsigns.remove(stream_uid);
             self.rtp_credentials.retain(|(uid, _), _| uid != stream_uid);
+            self.watched_streams.retain(|uid| uid != stream_uid);
+            self.retry_states.remove(stream_uid);
             log::info!("Stream {stream_uid} expired or deactivated and was removed");
             false
         });
@@ -334,23 +702,10 @@ impl CameraStreamManager {
             .entry(from_uid.to_owned())
             .or_default()
             .insert(group_id, lease_last_seen(sent_at));
-        if self.active_tickets.get(from_uid) == Some(&ticket_bytes)
-            && self
-                .viewers
-                .get(from_uid)
-                .is_some_and(ViewerSession::is_receiving)
-        {
-            return;
-        }
-        if !self.viewers.contains_key(from_uid) && self.viewers.len() >= MAX_WATCHED_STREAMS {
-            log::warn!("Camera viewer limit reached; ignoring Iroh offer from={from_uid}");
-            return;
-        }
-
-        log::info!("IROH offer from={from_uid}");
-        if let Some(existing) = self.viewers.remove(from_uid) {
-            existing.viewer.stop();
-            log::info!("IROH stopping old stream from {from_uid}");
+        let ticket_changed = self.active_tickets.get(from_uid) != Some(&ticket_bytes);
+        if ticket_changed {
+            self.stop_viewer(from_uid);
+            log::info!("IROH offer updated from={from_uid}");
         }
         self.callsigns
             .insert(from_uid.to_owned(), callsign.to_owned());
@@ -367,10 +722,16 @@ impl CameraStreamManager {
                 codec,
             });
         if let Some(stream) = self.streams.get_mut(from_uid) {
+            stream.is_rtp = false;
+            stream.multicast_group.clear();
+            stream.rtp_port = 0;
             stream.callsign = callsign.to_owned();
             stream.codec = codec;
         }
-        self.open_iroh(ticket_bytes, from_uid, identity, codec);
+        self.identity = Some(identity);
+        if self.watching && self.is_watched(from_uid) {
+            self.start_watched_viewer(from_uid, false);
+        }
     }
 
     fn open_iroh(
@@ -380,8 +741,10 @@ impl CameraStreamManager {
         identity: Identity,
         codec: VideoCodec,
     ) {
-        if !self.viewers.contains_key(sender_uid) && self.viewers.len() >= MAX_WATCHED_STREAMS {
-            log::warn!("Camera viewer limit reached; not opening Iroh stream {sender_uid}");
+        if !self.watching || !self.is_watched(sender_uid) {
+            return;
+        }
+        if self.viewers.contains_key(sender_uid) {
             return;
         }
         let transport = Box::new(IrohStream::new(
@@ -437,7 +800,9 @@ impl CameraStreamManager {
         if let Some(stream) = self.streams.get_mut(from_uid) {
             stream.codec = codec;
         }
-        if let Some(stream) = self.streams.get(from_uid).cloned()
+        if self.watching
+            && self.is_watched(from_uid)
+            && let Some(stream) = self.streams.get(from_uid).cloned()
             && stream.is_rtp
             && self
                 .stream_groups
@@ -468,37 +833,25 @@ impl CameraStreamManager {
         ]
         .concat();
         if self.active_tickets.get(&stream.stream_uid) == Some(&ticket)
-            && self
-                .viewers
-                .get(&stream.stream_uid)
-                .is_some_and(ViewerSession::is_receiving)
+            && self.viewers.contains_key(&stream.stream_uid)
         {
             return;
         }
         if let Some(current) = self.active_tickets.get(&stream.stream_uid)
             && current.len() == 36
             && current[..32] == ticket[..32]
-            && self
-                .viewers
-                .get(&stream.stream_uid)
-                .is_some_and(ViewerSession::is_receiving)
+            && self.viewers.contains_key(&stream.stream_uid)
         {
             self.active_tickets
                 .insert(stream.stream_uid.clone(), ticket);
             return;
         }
-        if !self.viewers.contains_key(&stream.stream_uid)
-            && self.viewers.len() >= MAX_WATCHED_STREAMS
-        {
-            log::warn!(
-                "Camera viewer limit reached; not opening RTP stream {}",
-                stream.stream_uid
-            );
+        self.active_tickets
+            .insert(stream.stream_uid.clone(), ticket);
+        if !self.watching || !self.is_watched(&stream.stream_uid) {
             return;
         }
-        if let Some(existing) = self.viewers.remove(&stream.stream_uid) {
-            existing.viewer.stop();
-        }
+        self.stop_viewer(&stream.stream_uid);
         let transport = Box::new(RtpStream::new(
             &stream.multicast_group,
             port,
@@ -507,7 +860,6 @@ impl CameraStreamManager {
         ));
         let viewer = StreamViewer::start(transport, &stream.stream_uid, stream.codec);
         self.insert_viewer(stream.stream_uid.clone(), viewer);
-        self.active_tickets.insert(stream.stream_uid, ticket);
     }
 
     fn upsert_active_stream(&mut self, group_id: GroupId, stream: &StreamAnnounce, callsign: &str) {
@@ -521,6 +873,7 @@ impl CameraStreamManager {
         } else {
             callsign.to_owned()
         };
+        let previous = self.streams.get(&stream.stream_uid).cloned();
         self.streams.insert(
             stream.stream_uid.clone(),
             StreamInfo {
@@ -539,6 +892,15 @@ impl CameraStreamManager {
                 .cloned()
             && let Some(info) = self.streams.get(&stream.stream_uid).cloned()
         {
+            let source_changed = previous.as_ref().is_some_and(|previous| {
+                !previous.is_rtp
+                    || previous.multicast_group != info.multicast_group
+                    || previous.rtp_port != info.rtp_port
+                    || previous.codec != info.codec
+            });
+            if source_changed {
+                self.stop_viewer(&stream.stream_uid);
+            }
             self.open_rtp(info, credentials);
         }
     }
