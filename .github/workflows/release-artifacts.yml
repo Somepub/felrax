@@ -66,9 +66,15 @@ jobs:
           fi
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
+  quality:
+    name: Full cross-platform quality gate
+    needs: version
+    uses: ./.github/workflows/pr-checks.yml
+    secrets: inherit
+
   linux:
     name: Linux desktop products
-    needs: version
+    needs: [version, quality]
     runs-on: ubuntu-24.04
     steps:
       - name: Check out Felrax
@@ -150,7 +156,7 @@ jobs:
 
   windows:
     name: Windows desktop installer
-    needs: version
+    needs: [version, quality]
     runs-on: windows-latest
     steps:
       - name: Check out Felrax
@@ -288,7 +294,7 @@ jobs:
 
   android:
     name: Signed Android APK and App Bundle
-    needs: version
+    needs: [version, quality]
     runs-on: ubuntu-24.04
     steps:
       - name: Check out Felrax
