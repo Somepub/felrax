@@ -6,8 +6,8 @@ use web_time::{Duration, Instant};
 use super::CameraFeedPanel;
 
 pub(super) fn poll_and_schedule(ctx: &Context, camera_feed: &mut CameraFeedPanel) {
-    let video_active = camera_feed.should_schedule_video_repaint();
     let camera_changed = poll_camera(ctx, camera_feed);
+    let video_active = camera_feed.should_schedule_video_repaint();
 
     if camera_changed {
         ctx.request_repaint();
