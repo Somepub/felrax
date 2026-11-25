@@ -3209,7 +3209,6 @@ dependencies = [
  "anyhow",
  "clap",
  "ctrlc",
- "felrax-core",
  "semver",
  "serde_json",
  "sysinfo",

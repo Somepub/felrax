@@ -1,5 +1,6 @@
 //! Preview rendering for map markers.
 
+use crate::ui::components::{DEFAULT_PANEL_W, paint_named_phosphor_icon};
 use felrax_core::map::{vehicle_model_svg, web_mercator_to_lat_lon};
 use felrax_core::text::ellipsize;
 
@@ -7,7 +8,6 @@ use felrax_core::map::VehicleModelIdentity;
 use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
 
 use crate::ui::app::FelraxUi;
-use crate::ui::components::paint_named_phosphor_icon;
 use crate::ui::components::{ComponentMedia, paint_contrast_outlined_galley};
 use eframe::egui::{
     Color32, Id, Mesh, Shape, TextureHandle, TextureOptions, Ui, Vec2, epaint::Vertex, pos2, vec2,
@@ -22,8 +22,6 @@ use felrax_core::{
     },
     milsymbol::{MilSymbol, MilSymbolOptions, TextFields},
 };
-
-use crate::ui::components::DEFAULT_PANEL_W;
 
 use crate::ui::components::{ComponentIcons, UiIcon, UiTheme, tokens::*};
 

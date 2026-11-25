@@ -1,7 +1,8 @@
 //! Map tile sources, loaders, and cache setup.
 
-#[cfg(not(target_arch = "wasm32"))]
 use crate::map;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::components::ButtonSpec;
 use crate::ui::components::tokens::*;
 
 mod form;
@@ -437,34 +438,38 @@ fn tile_source_tabs(ui: &mut Ui, theme: UiTheme, selected: &mut TileSource) {
                     let (_, public_rect) = ui.allocate_space(vec2(width, 32.0));
                     if ComponentButtons::button(
                         ui,
-                        public_rect,
-                        theme,
-                        "Online",
-                        Id::unique("tiles_panel_source_public"),
-                        if *selected == TileSource::Online {
-                            ButtonVariant::Accent
-                        } else {
-                            ButtonVariant::Ghost
+                        ButtonSpec {
+                            rect: public_rect,
+                            theme,
+                            label: "Online",
+                            id: Id::unique("tiles_panel_source_public"),
+                            variant: if *selected == TileSource::Online {
+                                ButtonVariant::Accent
+                            } else {
+                                ButtonVariant::Ghost
+                            },
+                            content: ButtonContent::IconLeading(UiIcon::NetworkWeb),
+                            enabled: true,
                         },
-                        ButtonContent::IconLeading(UiIcon::NetworkWeb),
-                        true,
                     ) {
                         *selected = TileSource::Online;
                     }
                     let (_, local_rect) = ui.allocate_space(vec2(width, 32.0));
                     if ComponentButtons::button(
                         ui,
-                        local_rect,
-                        theme,
-                        "Offline",
-                        Id::unique("tiles_panel_source_local"),
-                        if *selected == TileSource::Local {
-                            ButtonVariant::Accent
-                        } else {
-                            ButtonVariant::Ghost
+                        ButtonSpec {
+                            rect: local_rect,
+                            theme,
+                            label: "Offline",
+                            id: Id::unique("tiles_panel_source_local"),
+                            variant: if *selected == TileSource::Local {
+                                ButtonVariant::Accent
+                            } else {
+                                ButtonVariant::Ghost
+                            },
+                            content: ButtonContent::IconLeading(UiIcon::Local),
+                            enabled: true,
                         },
-                        ButtonContent::IconLeading(UiIcon::Local),
-                        true,
                     ) {
                         *selected = TileSource::Local;
                     }

@@ -2,6 +2,7 @@
 
 use super::tokens::*;
 use super::{ButtonContent, ButtonVariant, ComponentButtons, UiIcon, UiTheme, phosphor_icon};
+use crate::ui::components::ButtonSpec;
 use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 #[derive(Clone, Copy, Debug)]
@@ -117,17 +118,19 @@ impl ComponentSelection {
         let (_, rect) = ui.allocate_space(vec2(chip.width, chip.height));
         ComponentButtons::button(
             ui,
-            rect,
-            theme,
-            label,
-            Id::unique(id),
-            if active {
-                ButtonVariant::Selected
-            } else {
-                ButtonVariant::Secondary
+            ButtonSpec {
+                rect,
+                theme,
+                label,
+                id: Id::unique(id),
+                variant: if active {
+                    ButtonVariant::Selected
+                } else {
+                    ButtonVariant::Secondary
+                },
+                content: ButtonContent::IconLeading(icon),
+                enabled: true,
             },
-            ButtonContent::IconLeading(icon),
-            true,
         )
     }
 
@@ -142,17 +145,19 @@ impl ComponentSelection {
     ) -> bool {
         ComponentButtons::button(
             ui,
-            rect,
-            theme,
-            label,
-            id,
-            if active {
-                ButtonVariant::Selected
-            } else {
-                ButtonVariant::Ghost
+            ButtonSpec {
+                rect,
+                theme,
+                label,
+                id,
+                variant: if active {
+                    ButtonVariant::Selected
+                } else {
+                    ButtonVariant::Ghost
+                },
+                content: ButtonContent::IconLeading(icon),
+                enabled: true,
             },
-            ButtonContent::IconLeading(icon),
-            true,
         )
     }
 }

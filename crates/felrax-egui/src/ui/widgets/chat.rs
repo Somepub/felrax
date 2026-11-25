@@ -1,5 +1,6 @@
 //! Group chat panel for reusable UI widgets.
 
+use crate::ui::components::ButtonSpec;
 use felrax_core::tak::{
     is_tak_broadcast_chatroom, parse_tak_server_contact_chat_id, parse_tak_server_group_chat_id,
 };
@@ -262,13 +263,15 @@ impl Chat {
             let (_, send_rect) = ui.allocate_space(Vec2::new(30.0, 30.0));
             let send_clicked = ComponentButtons::button(
                 ui,
-                send_rect,
-                theme,
-                "",
-                Id::unique("chat_send"),
-                ButtonVariant::Primary,
-                ButtonContent::IconOnly(UiIcon::Send),
-                send_enabled,
+                ButtonSpec {
+                    rect: send_rect,
+                    theme,
+                    label: "",
+                    id: Id::unique("chat_send"),
+                    variant: ButtonVariant::Primary,
+                    content: ButtonContent::IconOnly(UiIcon::Send),
+                    enabled: send_enabled,
+                },
             );
 
             let enter_pressed = ui.input(|input| input.key_pressed(eframe::egui::Key::Enter));

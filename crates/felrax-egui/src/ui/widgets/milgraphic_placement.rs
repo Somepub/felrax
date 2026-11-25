@@ -1,5 +1,6 @@
 //! Military graphic placement for reusable UI widgets.
 
+use crate::ui::components::ActionButtonSpec;
 use crate::ui::{
     components::{ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, UiIcon, UiTheme},
     widget_margin::MapWidget,
@@ -69,37 +70,43 @@ impl MilGraphicPlacementIndicator {
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if ComponentButtons::action_button(
                                         ui,
-                                        theme,
-                                        "Cancel",
-                                        Id::unique("milgraphic_cancel"),
-                                        ButtonVariant::Secondary,
-                                        ButtonContent::Text,
-                                        ButtonSize::Compact,
-                                        true,
+                                        ActionButtonSpec {
+                                            theme,
+                                            label: "Cancel",
+                                            id: Id::unique("milgraphic_cancel"),
+                                            variant: ButtonVariant::Secondary,
+                                            content: ButtonContent::Text,
+                                            size: ButtonSize::Compact,
+                                            enabled: true,
+                                        },
                                     ) {
                                         action = MilGraphicPlacementAction::Cancel;
                                     }
                                     if ComponentButtons::action_button(
                                         ui,
-                                        theme,
-                                        "Finish",
-                                        Id::unique("milgraphic_finish"),
-                                        ButtonVariant::Primary,
-                                        ButtonContent::IconLeading(UiIcon::Check),
-                                        ButtonSize::Compact,
-                                        can_finish,
+                                        ActionButtonSpec {
+                                            theme,
+                                            label: "Finish",
+                                            id: Id::unique("milgraphic_finish"),
+                                            variant: ButtonVariant::Primary,
+                                            content: ButtonContent::IconLeading(UiIcon::Check),
+                                            size: ButtonSize::Compact,
+                                            enabled: can_finish,
+                                        },
                                     ) {
                                         action = MilGraphicPlacementAction::Finish;
                                     }
                                     if ComponentButtons::action_button(
                                         ui,
-                                        theme,
-                                        "Undo",
-                                        Id::unique("milgraphic_undo"),
-                                        ButtonVariant::Secondary,
-                                        ButtonContent::Text,
-                                        ButtonSize::Compact,
-                                        point_count > 0,
+                                        ActionButtonSpec {
+                                            theme,
+                                            label: "Undo",
+                                            id: Id::unique("milgraphic_undo"),
+                                            variant: ButtonVariant::Secondary,
+                                            content: ButtonContent::Text,
+                                            size: ButtonSize::Compact,
+                                            enabled: point_count > 0,
+                                        },
                                     ) {
                                         action = MilGraphicPlacementAction::Undo;
                                     }

@@ -54,6 +54,42 @@ impl ButtonSize {
     }
 }
 
+/// Visual and interaction inputs for a positioned button.
+pub struct ButtonSpec<'a> {
+    /// The button bounds in the current UI.
+    pub rect: Rect,
+    /// Theme used to paint the button.
+    pub theme: UiTheme,
+    /// Visible button text.
+    pub label: &'a str,
+    /// Stable egui identity for the button.
+    pub id: Id,
+    /// Visual style of the button.
+    pub variant: ButtonVariant,
+    /// Text and icon arrangement.
+    pub content: ButtonContent,
+    /// Whether the button accepts interaction.
+    pub enabled: bool,
+}
+
+/// Inputs for a button that allocates its own horizontal space.
+pub struct ActionButtonSpec<'a> {
+    /// Theme used to paint the button.
+    pub theme: UiTheme,
+    /// Visible button text.
+    pub label: &'a str,
+    /// Stable egui identity for the button.
+    pub id: Id,
+    /// Visual style of the button.
+    pub variant: ButtonVariant,
+    /// Text and icon arrangement.
+    pub content: ButtonContent,
+    /// Height and text size preset.
+    pub size: ButtonSize,
+    /// Whether the button accepts interaction.
+    pub enabled: bool,
+}
+
 pub struct ComponentButtons;
 
 impl ComponentButtons {
@@ -105,16 +141,16 @@ impl ComponentButtons {
         enabled && response.clicked()
     }
 
-    pub fn action_button(
-        ui: &mut Ui,
-        theme: UiTheme,
-        label: &str,
-        id: Id,
-        variant: ButtonVariant,
-        content: ButtonContent,
-        size: ButtonSize,
-        enabled: bool,
-    ) -> bool {
+    pub fn action_button(ui: &mut Ui, spec: ActionButtonSpec<'_>) -> bool {
+        let ActionButtonSpec {
+            theme,
+            label,
+            id,
+            variant,
+            content,
+            size,
+            enabled,
+        } = spec;
         let font_size = size.font_size();
         let text_width = ui
             .painter()
@@ -133,7 +169,18 @@ impl ComponentButtons {
         };
         let width = min_width.min(ui.available_width().max(size.height()));
         let (_, rect) = ui.allocate_space(eframe::egui::vec2(width, size.height()));
-        Self::button(ui, rect, theme, label, id, variant, content, enabled)
+        Self::button(
+            ui,
+            ButtonSpec {
+                rect,
+                theme,
+                label,
+                id,
+                variant,
+                content,
+                enabled,
+            },
+        )
     }
 
     pub fn select_all_button(
@@ -145,21 +192,23 @@ impl ComponentButtons {
     ) -> bool {
         Self::action_button(
             ui,
-            theme,
-            if all_selected {
-                "Clear all"
-            } else {
-                "Select all"
+            ActionButtonSpec {
+                theme,
+                label: if all_selected {
+                    "Clear all"
+                } else {
+                    "Select all"
+                },
+                id,
+                variant: ButtonVariant::Secondary,
+                content: ButtonContent::IconLeading(if all_selected {
+                    UiIcon::Close
+                } else {
+                    UiIcon::Check
+                }),
+                size: ButtonSize::Regular,
+                enabled: total > 0,
             },
-            id,
-            ButtonVariant::Secondary,
-            ButtonContent::IconLeading(if all_selected {
-                UiIcon::Close
-            } else {
-                UiIcon::Check
-            }),
-            ButtonSize::Regular,
-            total > 0,
         )
     }
 
@@ -176,13 +225,15 @@ impl ComponentButtons {
             );
             if Self::button(
                 ui,
-                cancel_rect,
-                theme,
-                "Cancel",
-                id.with("cancel"),
-                ButtonVariant::Secondary,
-                ButtonContent::Text,
-                true,
+                ButtonSpec {
+                    rect: cancel_rect,
+                    theme,
+                    label: "Cancel",
+                    id: id.with("cancel"),
+                    variant: ButtonVariant::Secondary,
+                    content: ButtonContent::Text,
+                    enabled: true,
+                },
             ) {
                 action = BulkAction::Cancel;
             }
@@ -192,13 +243,15 @@ impl ComponentButtons {
             );
             if Self::button(
                 ui,
-                delete_rect,
-                theme,
-                &format!("Delete {selected}"),
-                id.with("delete"),
-                ButtonVariant::Danger,
-                ButtonContent::IconLeading(UiIcon::Trash),
-                selected > 0,
+                ButtonSpec {
+                    rect: delete_rect,
+                    theme,
+                    label: &format!("Delete {selected}"),
+                    id: id.with("delete"),
+                    variant: ButtonVariant::Danger,
+                    content: ButtonContent::IconLeading(UiIcon::Trash),
+                    enabled: selected > 0,
+                },
             ) {
                 action = BulkAction::Delete;
             }
@@ -215,92 +268,94 @@ impl ComponentButtons {
     ) -> bool {
         Self::button(
             ui,
-            rect,
-            theme,
-            label,
-            id,
-            ButtonVariant::Secondary,
-            ButtonContent::IconLeading(icon),
-            true,
+            ButtonSpec {
+                rect,
+                theme,
+                label,
+                id,
+                variant: ButtonVariant::Secondary,
+                content: ButtonContent::IconLeading(icon),
+                enabled: true,
+            },
         )
     }
 
     pub fn icon_button(ui: &mut Ui, rect: Rect, theme: UiTheme, icon: UiIcon, id: Id) -> bool {
         Self::button(
             ui,
-            rect,
-            theme,
-            "",
-            id,
-            ButtonVariant::Ghost,
-            ButtonContent::IconOnly(icon),
-            true,
+            ButtonSpec {
+                rect,
+                theme,
+                label: "",
+                id,
+                variant: ButtonVariant::Ghost,
+                content: ButtonContent::IconOnly(icon),
+                enabled: true,
+            },
         )
     }
 
     pub fn primary_button(ui: &mut Ui, rect: Rect, theme: UiTheme, label: &str, id: Id) -> bool {
         Self::button(
             ui,
-            rect,
-            theme,
-            label,
-            id,
-            ButtonVariant::Primary,
-            ButtonContent::IconLeading(UiIcon::Check),
-            true,
+            ButtonSpec {
+                rect,
+                theme,
+                label,
+                id,
+                variant: ButtonVariant::Primary,
+                content: ButtonContent::IconLeading(UiIcon::Check),
+                enabled: true,
+            },
         )
     }
 
     pub fn secondary_button(ui: &mut Ui, rect: Rect, theme: UiTheme, label: &str, id: Id) -> bool {
         Self::button(
             ui,
-            rect,
-            theme,
-            label,
-            id,
-            ButtonVariant::Secondary,
-            ButtonContent::Text,
-            true,
+            ButtonSpec {
+                rect,
+                theme,
+                label,
+                id,
+                variant: ButtonVariant::Secondary,
+                content: ButtonContent::Text,
+                enabled: true,
+            },
         )
     }
 
     pub fn danger_button(ui: &mut Ui, rect: Rect, theme: UiTheme, label: &str, id: Id) -> bool {
         Self::button(
             ui,
+            ButtonSpec {
+                rect,
+                theme,
+                label,
+                id,
+                variant: ButtonVariant::Danger,
+                content: ButtonContent::Text,
+                enabled: true,
+            },
+        )
+    }
+
+    pub fn button(ui: &mut Ui, spec: ButtonSpec<'_>) -> bool {
+        let enabled = spec.enabled;
+        let response = Self::button_response(ui, spec);
+        enabled && response.clicked()
+    }
+
+    pub fn button_response(ui: &mut Ui, spec: ButtonSpec<'_>) -> Response {
+        let ButtonSpec {
             rect,
             theme,
             label,
             id,
-            ButtonVariant::Danger,
-            ButtonContent::Text,
-            true,
-        )
-    }
-
-    pub fn button(
-        ui: &mut Ui,
-        rect: Rect,
-        theme: UiTheme,
-        label: &str,
-        id: Id,
-        variant: ButtonVariant,
-        content: ButtonContent,
-        enabled: bool,
-    ) -> bool {
-        let response = Self::button_response(ui, rect, theme, label, id, variant, content, enabled);
-        enabled && response.clicked()
-    }
-
-    pub fn button_response(
-        ui: &mut Ui,
-        rect: Rect,
-        theme: UiTheme,
-        label: &str,
-        id: Id,
-        variant: ButtonVariant,
-        content: ButtonContent,
-        enabled: bool,
-    ) -> Response {
+            variant,
+            content,
+            enabled,
+        } = spec;
         let id = ui.scope_id().with(id);
         let response = ui.interact(rect, id, Sense::click());
 

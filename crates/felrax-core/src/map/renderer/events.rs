@@ -34,10 +34,6 @@ pub enum RenderEvent {
         points: Vec<Point2>,
         connect_draft_points: bool,
         draft_graphic_sidc: Option<String>,
-        draft_graphic_label: Option<String>,
-        draft_graphic_stroke: Option<String>,
-        draft_graphic_fill: Option<String>,
-        draft_graphic_stroke_width: Option<f32>,
     },
     SetDraftPreview {
         feature: Option<Feature>,

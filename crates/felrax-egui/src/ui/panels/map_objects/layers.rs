@@ -4,22 +4,70 @@ use felrax_core::felrax_message::drawing::Kind;
 
 use super::*;
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn top_layer(
-    ui: &mut Ui,
-    theme: UiTheme,
+pub(super) struct ObjectLayerActions<'a> {
+    pub(super) map_state: &'a mut EguiMapState,
+    pub(super) deleting: bool,
+    pub(super) selected: &'a mut HashSet<String>,
+    pub(super) pending_focus: &'a mut Option<MapObjectInfo>,
+}
+
+pub(super) struct TopLayerState<'a> {
+    pub(super) id: &'static str,
+    pub(super) label: &'a str,
+    pub(super) icon: UiIcon,
+    pub(super) objects: &'a [&'a MapObjectInfo],
+    pub(super) visible: &'a mut bool,
+    pub(super) expanded: &'a mut HashSet<&'static str>,
+    pub(super) actions: ObjectLayerActions<'a>,
+}
+
+pub(super) struct MapObjectsGroupState<'a> {
+    pub(super) count: usize,
+    pub(super) markers: &'a [&'a MapObjectInfo],
+    pub(super) drawings: &'a [&'a MapObjectInfo],
+    pub(super) visibility: &'a mut Visibility,
+    pub(super) expanded: &'a mut HashSet<&'static str>,
+    pub(super) actions: ObjectLayerActions<'a>,
+}
+
+pub(super) struct SubLayerState<'a> {
     id: &'static str,
-    label: &str,
+    label: &'a str,
     icon: UiIcon,
-    objects: &[&MapObjectInfo],
-    visible: &mut bool,
-    expanded: &mut HashSet<&'static str>,
-    map_state: &mut EguiMapState,
-    deleting: bool,
-    selected: &mut HashSet<String>,
-    pending_focus: &mut Option<MapObjectInfo>,
-) {
-    layer_row(ui, theme, id, label, icon, objects.len(), visible, expanded);
+    objects: &'a [&'a MapObjectInfo],
+    visible: &'a mut bool,
+    expanded: &'a mut HashSet<&'static str>,
+    actions: ObjectLayerActions<'a>,
+}
+
+pub(super) fn top_layer(ui: &mut Ui, theme: UiTheme, state: TopLayerState<'_>) {
+    let TopLayerState {
+        id,
+        label,
+        icon,
+        objects,
+        visible,
+        expanded,
+        actions,
+    } = state;
+    let ObjectLayerActions {
+        map_state,
+        deleting,
+        selected,
+        pending_focus,
+    } = actions;
+    layer_row(
+        ui,
+        theme,
+        LayerRowState {
+            id,
+            label,
+            icon,
+            count: objects.len(),
+            visible,
+            expanded,
+        },
+    );
     if deleting {
         select_all_group_row(ui, theme, &format!("Select all {label}"), objects, selected);
     }
@@ -29,39 +77,44 @@ pub(super) fn top_layer(
             ui,
             theme,
             objects,
-            *visible,
-            map_state,
-            deleting,
-            selected,
-            pending_focus,
+            ObjectListState {
+                visible: *visible,
+                map_state,
+                deleting,
+                selected,
+                pending_focus,
+            },
         );
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn map_objects_group(
-    ui: &mut Ui,
-    theme: UiTheme,
-    count: usize,
-    markers: &[&MapObjectInfo],
-    drawings: &[&MapObjectInfo],
-    visibility: &mut Visibility,
-    expanded: &mut HashSet<&'static str>,
-    map_state: &mut EguiMapState,
-    deleting: bool,
-    selected: &mut HashSet<String>,
-    pending_focus: &mut Option<MapObjectInfo>,
-) {
+pub(super) fn map_objects_group(ui: &mut Ui, theme: UiTheme, state: MapObjectsGroupState<'_>) {
+    let MapObjectsGroupState {
+        count,
+        markers,
+        drawings,
+        visibility,
+        expanded,
+        actions,
+    } = state;
+    let ObjectLayerActions {
+        map_state,
+        deleting,
+        selected,
+        pending_focus,
+    } = actions;
     let mut parent_visible = visibility.markers || visibility.drawings;
     layer_row(
         ui,
         theme,
-        "map_objects",
-        "Map Objects",
-        UiIcon::Pin,
-        count,
-        &mut parent_visible,
-        expanded,
+        LayerRowState {
+            id: "map_objects",
+            label: "Map Objects",
+            icon: UiIcon::Pin,
+            count,
+            visible: &mut parent_visible,
+            expanded,
+        },
     );
     if parent_visible != (visibility.markers || visibility.drawings) {
         visibility.markers = parent_visible;
@@ -82,44 +135,60 @@ pub(super) fn map_objects_group(
             sub_layer(
                 ui,
                 theme,
-                "markers",
-                "Markers",
-                UiIcon::MapPin,
-                markers,
-                &mut visibility.markers,
-                expanded,
-                map_state,
-                deleting,
-                selected,
-                pending_focus,
+                SubLayerState {
+                    id: "markers",
+                    label: "Markers",
+                    icon: UiIcon::MapPin,
+                    objects: markers,
+                    visible: &mut visibility.markers,
+                    expanded,
+                    actions: ObjectLayerActions {
+                        map_state: &mut *map_state,
+                        deleting,
+                        selected: &mut *selected,
+                        pending_focus: &mut *pending_focus,
+                    },
+                },
             );
             sub_layer(
                 ui,
                 theme,
-                "drawings",
-                "Drawings",
-                UiIcon::Line,
-                drawings,
-                &mut visibility.drawings,
-                expanded,
-                map_state,
-                deleting,
-                selected,
-                pending_focus,
+                SubLayerState {
+                    id: "drawings",
+                    label: "Drawings",
+                    icon: UiIcon::Line,
+                    objects: drawings,
+                    visible: &mut visibility.drawings,
+                    expanded,
+                    actions: ObjectLayerActions {
+                        map_state: &mut *map_state,
+                        deleting,
+                        selected: &mut *selected,
+                        pending_focus: &mut *pending_focus,
+                    },
+                },
             );
         });
 }
 
-pub(super) fn layer_row(
-    ui: &mut Ui,
-    theme: UiTheme,
-    id: &'static str,
-    label: &str,
-    icon: UiIcon,
-    count: usize,
-    visible: &mut bool,
-    expanded: &mut HashSet<&'static str>,
-) {
+pub(super) struct LayerRowState<'a> {
+    pub(super) id: &'static str,
+    pub(super) label: &'a str,
+    pub(super) icon: UiIcon,
+    pub(super) count: usize,
+    pub(super) visible: &'a mut bool,
+    pub(super) expanded: &'a mut HashSet<&'static str>,
+}
+
+pub(super) fn layer_row(ui: &mut Ui, theme: UiTheme, state: LayerRowState<'_>) {
+    let LayerRowState {
+        id,
+        label,
+        icon,
+        count,
+        visible,
+        expanded,
+    } = state;
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::click());
     if response.hovered() {
         ui.painter().rect_filled(rect, 9.0, theme.card_hover);
@@ -186,21 +255,22 @@ pub(super) fn layer_row(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn sub_layer(
-    ui: &mut Ui,
-    theme: UiTheme,
-    id: &'static str,
-    label: &str,
-    icon: UiIcon,
-    objects: &[&MapObjectInfo],
-    visible: &mut bool,
-    expanded: &mut HashSet<&'static str>,
-    map_state: &mut EguiMapState,
-    deleting: bool,
-    selected: &mut HashSet<String>,
-    pending_focus: &mut Option<MapObjectInfo>,
-) {
+pub(super) fn sub_layer(ui: &mut Ui, theme: UiTheme, state: SubLayerState<'_>) {
+    let SubLayerState {
+        id,
+        label,
+        icon,
+        objects,
+        visible,
+        expanded,
+        actions,
+    } = state;
+    let ObjectLayerActions {
+        map_state,
+        deleting,
+        selected,
+        pending_focus,
+    } = actions;
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
     if response.hovered() {
         ui.painter().rect_filled(rect, 8.0, theme.card_hover);
@@ -284,12 +354,14 @@ pub(super) fn sub_layer(
                 ui,
                 theme,
                 info,
-                *visible,
-                map_state,
-                18.0,
-                deleting,
-                selected,
-                pending_focus,
+                ObjectRowContext {
+                    visible: *visible,
+                    map_state,
+                    indent: 18.0,
+                    deleting,
+                    selected,
+                    pending_focus,
+                },
             );
         }
     }
@@ -328,16 +400,36 @@ fn select_all_group_row(
         });
 }
 
+pub(super) struct ObjectRowContext<'a> {
+    pub(super) visible: bool,
+    pub(super) map_state: &'a mut EguiMapState,
+    pub(super) indent: f32,
+    pub(super) deleting: bool,
+    pub(super) selected: &'a mut HashSet<String>,
+    pub(super) pending_focus: &'a mut Option<MapObjectInfo>,
+}
+
+pub(super) struct ObjectListState<'a> {
+    pub(super) visible: bool,
+    pub(super) map_state: &'a mut EguiMapState,
+    pub(super) deleting: bool,
+    pub(super) selected: &'a mut HashSet<String>,
+    pub(super) pending_focus: &'a mut Option<MapObjectInfo>,
+}
+
 pub(super) fn object_list_card(
     ui: &mut Ui,
     theme: UiTheme,
     objects: &[&MapObjectInfo],
-    visible: bool,
-    map_state: &mut EguiMapState,
-    deleting: bool,
-    selected: &mut HashSet<String>,
-    pending_focus: &mut Option<MapObjectInfo>,
+    state: ObjectListState<'_>,
 ) {
+    let ObjectListState {
+        visible,
+        map_state,
+        deleting,
+        selected,
+        pending_focus,
+    } = state;
     Frame::new()
         .fill(theme.card)
         .stroke(Stroke::new(1.0, theme.border_soft))
@@ -350,12 +442,14 @@ pub(super) fn object_list_card(
                     ui,
                     theme,
                     info,
-                    visible,
-                    map_state,
-                    6.0,
-                    deleting,
-                    selected,
-                    pending_focus,
+                    ObjectRowContext {
+                        visible,
+                        map_state,
+                        indent: 6.0,
+                        deleting,
+                        selected,
+                        pending_focus,
+                    },
                 );
             }
         });
@@ -365,13 +459,16 @@ pub(super) fn object_row(
     ui: &mut Ui,
     theme: UiTheme,
     info: &MapObjectInfo,
-    visible: bool,
-    map_state: &mut EguiMapState,
-    indent: f32,
-    deleting: bool,
-    selected: &mut HashSet<String>,
-    pending_focus: &mut Option<MapObjectInfo>,
+    context: ObjectRowContext<'_>,
 ) {
+    let ObjectRowContext {
+        visible,
+        map_state,
+        indent,
+        deleting,
+        selected,
+        pending_focus,
+    } = context;
     let (age, repaint_after) = format_device_last_report(info.last_report_at());
     ui.ctx().request_repaint_after(repaint_after);
     let name = object_name(info);

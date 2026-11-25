@@ -5,8 +5,18 @@ use felrax_core::platform::invite_io::capture_image_file;
 
 use felrax_core::map::{MapSymbolSize, VehicleModelIdentity};
 
+use super::preview::FeaturePreviewChip;
 use super::*;
 use felrax_core::ui_profile;
+
+pub(super) struct FeatureChoiceChip<'a> {
+    pub(super) width: f32,
+    pub(super) label: &'a str,
+    pub(super) icon: UiIcon,
+    pub(super) active: bool,
+    pub(super) theme: UiTheme,
+    pub(super) drag_action: AddMapAction,
+}
 
 impl FeatureToolsPanel {
     pub(super) fn subtitle(&self, tab: FeatureType) -> String {
@@ -127,15 +137,17 @@ impl FeatureToolsPanel {
                     if let Some(graphic) = graphics.get(index + column).copied() {
                         if self.choice_chip(
                             ui,
-                            chip_width,
-                            graphic.label(),
-                            graphic_icon(graphic),
-                            active_graphic == Some(graphic),
-                            theme,
-                            AddMapAction::MilGraphicPreset {
-                                sidc: graphic.sidc().to_owned(),
-                                label: graphic.label().to_owned(),
-                                min_points: graphic.min_points(),
+                            FeatureChoiceChip {
+                                width: chip_width,
+                                label: graphic.label(),
+                                icon: graphic_icon(graphic),
+                                active: active_graphic == Some(graphic),
+                                theme,
+                                drag_action: AddMapAction::MilGraphicPreset {
+                                    sidc: graphic.sidc().to_owned(),
+                                    label: graphic.label().to_owned(),
+                                    min_points: graphic.min_points(),
+                                },
                             },
                         ) {
                             self.start_graphic(graphic);
@@ -166,16 +178,15 @@ impl FeatureToolsPanel {
         add_contents(self, ui);
     }
 
-    pub(super) fn choice_chip(
-        &self,
-        ui: &mut Ui,
-        width: f32,
-        label: &str,
-        icon: UiIcon,
-        active: bool,
-        theme: UiTheme,
-        drag_action: AddMapAction,
-    ) -> bool {
+    pub(super) fn choice_chip(&self, ui: &mut Ui, chip: FeatureChoiceChip<'_>) -> bool {
+        let FeatureChoiceChip {
+            width,
+            label,
+            icon,
+            active,
+            theme,
+            drag_action,
+        } = chip;
         let drag_action = if matches!(drag_action, AddMapAction::QuickMilSymbol) {
             let marker = self.marker_meta.read();
             let builder = marker.milsymbol_builder.clone().unwrap_or_default();
@@ -190,14 +201,16 @@ impl FeatureToolsPanel {
 
         feature_preview_chip(
             ui,
-            theme,
-            eframe::egui::Id::unique(("feature_tool_choice", label)),
-            label,
-            icon,
-            active,
-            width,
-            &drag_action,
-            self.favorites_enabled,
+            FeaturePreviewChip {
+                theme,
+                chip_id: eframe::egui::Id::unique(("feature_tool_choice", label)),
+                label,
+                fallback_icon: icon,
+                active,
+                width,
+                action: &drag_action,
+                favorites_enabled: self.favorites_enabled,
+            },
         )
     }
 

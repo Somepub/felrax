@@ -1,5 +1,6 @@
 //! Network monitor panel for application panels.
 
+use crate::ui::components::ActionButtonSpec;
 use crate::ui::{
     components::{
         ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentIcons,
@@ -449,7 +450,17 @@ impl NetworkMonitorPanel {
             *page
         };
         let (start, end, _) = page_range(total, page);
-        self.show_page_navigation(ui, theme, start, end, total, page, max_page);
+        self.show_page_navigation(
+            ui,
+            theme,
+            PageNavigation {
+                start,
+                end,
+                total,
+                page,
+                max_page,
+            },
+        );
         ui.add_space(S4);
 
         let scroll_target = self.scroll_target.lock().take();
@@ -469,16 +480,14 @@ impl NetworkMonitorPanel {
             });
     }
 
-    fn show_page_navigation(
-        &self,
-        ui: &mut Ui,
-        theme: UiTheme,
-        start: usize,
-        end: usize,
-        total: usize,
-        page: usize,
-        max_page: usize,
-    ) {
+    fn show_page_navigation(&self, ui: &mut Ui, theme: UiTheme, navigation: PageNavigation) {
+        let PageNavigation {
+            start,
+            end,
+            total,
+            page,
+            max_page,
+        } = navigation;
         ui.horizontal(|ui| {
             ui.label(
                 RichText::new(format!("{}–{} of {total}", start + 1, end))
@@ -771,20 +780,30 @@ impl NetworkMonitorPanel {
     }
 }
 
+struct PageNavigation {
+    start: usize,
+    end: usize,
+    total: usize,
+    page: usize,
+    max_page: usize,
+}
+
 fn filter_button(ui: &mut Ui, theme: UiTheme, label: &str, selected: bool, select: impl FnOnce()) {
     if ComponentButtons::action_button(
         ui,
-        theme,
-        label,
-        ui.scope_id().with(("network_direction", label)),
-        if selected {
-            ButtonVariant::Selected
-        } else {
-            ButtonVariant::Ghost
+        ActionButtonSpec {
+            theme,
+            label,
+            id: ui.scope_id().with(("network_direction", label)),
+            variant: if selected {
+                ButtonVariant::Selected
+            } else {
+                ButtonVariant::Ghost
+            },
+            content: ButtonContent::Text,
+            size: ButtonSize::Tiny,
+            enabled: true,
         },
-        ButtonContent::Text,
-        ButtonSize::Tiny,
-        true,
     ) {
         select();
     }
@@ -793,17 +812,19 @@ fn filter_button(ui: &mut Ui, theme: UiTheme, label: &str, selected: bool, selec
 fn kind_button(ui: &mut Ui, theme: UiTheme, label: &str, selected: bool, select: impl FnOnce()) {
     let clicked = ComponentButtons::action_button(
         ui,
-        theme,
-        label,
-        ui.scope_id().with(("network_kind", label)),
-        if selected {
-            ButtonVariant::Selected
-        } else {
-            ButtonVariant::Ghost
+        ActionButtonSpec {
+            theme,
+            label,
+            id: ui.scope_id().with(("network_kind", label)),
+            variant: if selected {
+                ButtonVariant::Selected
+            } else {
+                ButtonVariant::Ghost
+            },
+            content: ButtonContent::Text,
+            size: ButtonSize::Tiny,
+            enabled: true,
         },
-        ButtonContent::Text,
-        ButtonSize::Tiny,
-        true,
     );
     if clicked {
         select();
@@ -813,17 +834,19 @@ fn kind_button(ui: &mut Ui, theme: UiTheme, label: &str, selected: bool, select:
 fn source_button(ui: &mut Ui, theme: UiTheme, label: &str, selected: bool, select: impl FnOnce()) {
     if ComponentButtons::action_button(
         ui,
-        theme,
-        label,
-        ui.scope_id().with(("network_source", label)),
-        if selected {
-            ButtonVariant::Selected
-        } else {
-            ButtonVariant::Ghost
+        ActionButtonSpec {
+            theme,
+            label,
+            id: ui.scope_id().with(("network_source", label)),
+            variant: if selected {
+                ButtonVariant::Selected
+            } else {
+                ButtonVariant::Ghost
+            },
+            content: ButtonContent::Text,
+            size: ButtonSize::Tiny,
+            enabled: true,
         },
-        ButtonContent::Text,
-        ButtonSize::Tiny,
-        true,
     ) {
         select();
     }
@@ -832,26 +855,30 @@ fn source_button(ui: &mut Ui, theme: UiTheme, label: &str, selected: bool, selec
 fn tiny_text_button(ui: &mut Ui, theme: UiTheme, label: &str, variant: ButtonVariant) -> bool {
     ComponentButtons::action_button(
         ui,
-        theme,
-        label,
-        ui.scope_id().with(("network_page", label)),
-        variant,
-        ButtonContent::Text,
-        ButtonSize::Tiny,
-        true,
+        ActionButtonSpec {
+            theme,
+            label,
+            id: ui.scope_id().with(("network_page", label)),
+            variant,
+            content: ButtonContent::Text,
+            size: ButtonSize::Tiny,
+            enabled: true,
+        },
     )
 }
 
 fn tiny_icon_button(ui: &mut Ui, theme: UiTheme, icon: UiIcon, label: &str) -> bool {
     ComponentButtons::action_button(
         ui,
-        theme,
-        label,
-        ui.scope_id().with(("network_scroll", label)),
-        ButtonVariant::Secondary,
-        ButtonContent::IconOnly(icon),
-        ButtonSize::Tiny,
-        true,
+        ActionButtonSpec {
+            theme,
+            label,
+            id: ui.scope_id().with(("network_scroll", label)),
+            variant: ButtonVariant::Secondary,
+            content: ButtonContent::IconOnly(icon),
+            size: ButtonSize::Tiny,
+            enabled: true,
+        },
     )
 }
 

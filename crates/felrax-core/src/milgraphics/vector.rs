@@ -56,8 +56,10 @@ pub struct VectorMilGraphic {
 
 impl VectorMilGraphic {
     pub fn from_svg(svg: &str, base_stroke_width: f64, base_font_size: f64) -> Option<Self> {
-        let mut options = usvg::Options::default();
-        options.fontdb = usvg_fontdb();
+        let options = usvg::Options {
+            fontdb: usvg_fontdb(),
+            ..Default::default()
+        };
         let tree = Tree::from_str(svg, &options).ok()?;
         let mut graphic = Self::default();
         collect_group(

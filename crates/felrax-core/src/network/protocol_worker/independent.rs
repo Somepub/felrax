@@ -62,10 +62,12 @@ impl IndependentGroupCodec for SharedKeyCodec {
             group_id,
             sequence,
             &content.encode_to_vec(),
-            state_key,
-            policy.expires_at,
-            policy.state_tombstone,
-            policy.retain_state_history,
+            crate::group::StateMetadata {
+                state_key,
+                expires_at: policy.expires_at,
+                state_tombstone: policy.state_tombstone,
+                retain_state_history: policy.retain_state_history,
+            },
         )?;
         Ok(EnvelopeBuilder::static_group(group_id, payload))
     }

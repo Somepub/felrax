@@ -1,6 +1,7 @@
 //! Local map source handling for map tile application panels.
 
 use super::*;
+use crate::ui::components::ButtonSpec;
 
 pub(super) enum LocalTileAction {
     None,
@@ -162,12 +163,14 @@ pub(super) fn add_local_button(ui: &mut Ui, theme: UiTheme) -> bool {
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 40.0));
     ComponentButtons::button(
         ui,
-        rect,
-        theme,
-        "Add local tile source",
-        Id::unique("add_local_tile_source"),
-        ButtonVariant::Secondary,
-        ButtonContent::IconLeading(UiIcon::Plus),
-        true,
+        ButtonSpec {
+            rect,
+            theme,
+            label: "Add local tile source",
+            id: Id::unique("add_local_tile_source"),
+            variant: ButtonVariant::Secondary,
+            content: ButtonContent::IconLeading(UiIcon::Plus),
+            enabled: true,
+        },
     )
 }

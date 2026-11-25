@@ -1,11 +1,12 @@
 //! Point placement tools for feature tool application panels.
 
+use crate::ui::components::ActionButtonSpec;
 use felrax_core::map::{rasterize_symbol_rgba_with_outline, vehicle_model_svg};
 
 use felrax_core::map::MapSymbolSize;
 use felrax_core::text::FEATURE_TEXT_MAX_CHARS;
 
-use super::{FeatureToolsPanel, style_row};
+use super::{FeatureToolsPanel, actions::FeatureChoiceChip, style_row};
 use crate::ui::components::{
     ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentInputs, ComponentMedia,
     ComponentSelect, InputWidth, MilSymbolBuilder, TextInputSpec, UiIcon, UiTheme,
@@ -32,13 +33,15 @@ impl FeatureToolsPanel {
             ui.horizontal_wrapped(|ui| {
                 if this.choice_chip(
                     ui,
-                    chip_width,
-                    "Dot",
-                    UiIcon::Circle,
-                    marker_mode == MarkerMode::Dot,
-                    theme,
-                    AddMapAction::QuickMarker {
-                        rgba: this.marker_meta.read().style.color.to_array(),
+                    FeatureChoiceChip {
+                        width: chip_width,
+                        label: "Dot",
+                        icon: UiIcon::Circle,
+                        active: marker_mode == MarkerMode::Dot,
+                        theme,
+                        drag_action: AddMapAction::QuickMarker {
+                            rgba: this.marker_meta.read().style.color.to_array(),
+                        },
                     },
                 ) {
                     this.select_dot();
@@ -46,27 +49,31 @@ impl FeatureToolsPanel {
 
                 if this.choice_chip(
                     ui,
-                    chip_width,
-                    "Text",
-                    UiIcon::Text,
-                    marker_mode == MarkerMode::Text,
-                    theme,
-                    AddMapAction::QuickText {
-                        rgba: this.marker_meta.read().style.color.to_array(),
-                        value: this.marker_meta.read().text_value.clone(),
-                        size: this.marker_meta.read().text_size.wire_value(),
+                    FeatureChoiceChip {
+                        width: chip_width,
+                        label: "Text",
+                        icon: UiIcon::Text,
+                        active: marker_mode == MarkerMode::Text,
+                        theme,
+                        drag_action: AddMapAction::QuickText {
+                            rgba: this.marker_meta.read().style.color.to_array(),
+                            value: this.marker_meta.read().text_value.clone(),
+                            size: this.marker_meta.read().text_size.wire_value(),
+                        },
                     },
                 ) {
                     this.select_text();
                 }
                 if this.choice_chip(
                     ui,
-                    chip_width,
-                    "Image",
-                    UiIcon::Image,
-                    marker_mode == MarkerMode::Image,
-                    theme,
-                    AddMapAction::ImagePreset,
+                    FeatureChoiceChip {
+                        width: chip_width,
+                        label: "Image",
+                        icon: UiIcon::Image,
+                        active: marker_mode == MarkerMode::Image,
+                        theme,
+                        drag_action: AddMapAction::ImagePreset,
+                    },
                 ) {
                     this.select_image_mode();
                 }
@@ -76,34 +83,40 @@ impl FeatureToolsPanel {
             ui.horizontal_wrapped(|ui| {
                 if this.choice_chip(
                     ui,
-                    chip_width,
-                    "MilSymbol",
-                    UiIcon::MilSymbolInfantry,
-                    marker_mode == MarkerMode::MilSymbol,
-                    theme,
-                    AddMapAction::QuickMilSymbol,
+                    FeatureChoiceChip {
+                        width: chip_width,
+                        label: "MilSymbol",
+                        icon: UiIcon::MilSymbolInfantry,
+                        active: marker_mode == MarkerMode::MilSymbol,
+                        theme,
+                        drag_action: AddMapAction::QuickMilSymbol,
+                    },
                 ) {
                     this.select_mil_symbol();
                 }
                 if this.choice_chip(
                     ui,
-                    chip_width,
-                    "Icons",
-                    UiIcon::Star,
-                    marker_mode == MarkerMode::PhosphorIcon,
-                    theme,
-                    phosphor_icon_action(this),
+                    FeatureChoiceChip {
+                        width: chip_width,
+                        label: "Icons",
+                        icon: UiIcon::Star,
+                        active: marker_mode == MarkerMode::PhosphorIcon,
+                        theme,
+                        drag_action: phosphor_icon_action(this),
+                    },
                 ) {
                     this.select_phosphor_icon();
                 }
                 if this.choice_chip(
                     ui,
-                    chip_width,
-                    "Vehicles",
-                    UiIcon::Cube,
-                    marker_mode == MarkerMode::VehicleModel,
-                    theme,
-                    vehicle_action(this),
+                    FeatureChoiceChip {
+                        width: chip_width,
+                        label: "Vehicles",
+                        icon: UiIcon::Cube,
+                        active: marker_mode == MarkerMode::VehicleModel,
+                        theme,
+                        drag_action: vehicle_action(this),
+                    },
                 ) {
                     this.select_vehicle_model();
                 }
@@ -304,13 +317,15 @@ impl FeatureToolsPanel {
                     |ui| {
                         ComponentButtons::action_button(
                             ui,
-                            theme,
-                            "Take photo",
-                            eframe::egui::Id::unique("feature_tools_capture_image"),
-                            ButtonVariant::Secondary,
-                            ButtonContent::IconLeading(UiIcon::CameraPhoto),
-                            ButtonSize::Regular,
-                            !this.image_picker_pending,
+                            ActionButtonSpec {
+                                theme,
+                                label: "Take photo",
+                                id: eframe::egui::Id::unique("feature_tools_capture_image"),
+                                variant: ButtonVariant::Secondary,
+                                content: ButtonContent::IconLeading(UiIcon::CameraPhoto),
+                                size: ButtonSize::Regular,
+                                enabled: !this.image_picker_pending,
+                            },
                         )
                     },
                 );
@@ -324,13 +339,15 @@ impl FeatureToolsPanel {
                     |ui| {
                         ComponentButtons::action_button(
                             ui,
-                            theme,
-                            "Choose image",
-                            eframe::egui::Id::unique("feature_tools_choose_image"),
-                            ButtonVariant::Secondary,
-                            ButtonContent::IconLeading(UiIcon::Image),
-                            ButtonSize::Regular,
-                            !this.image_picker_pending,
+                            ActionButtonSpec {
+                                theme,
+                                label: "Choose image",
+                                id: eframe::egui::Id::unique("feature_tools_choose_image"),
+                                variant: ButtonVariant::Secondary,
+                                content: ButtonContent::IconLeading(UiIcon::Image),
+                                size: ButtonSize::Regular,
+                                enabled: !this.image_picker_pending,
+                            },
                         )
                     },
                 );

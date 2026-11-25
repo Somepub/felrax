@@ -371,7 +371,7 @@ impl ProfileStore {
         {
             let _ = sender.send(PluginCommand::UpdateUiProfile {
                 callsign,
-                settings,
+                settings: Box::new(settings),
                 map_camera,
             });
         }
@@ -572,7 +572,7 @@ pub async fn load_profile_store_wasm(
     Ok(Arc::new(ProfileStore::load_wasm(key, storage).await?))
 }
 
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
 mod recovery_tests {
     use super::*;
     use uuid::Uuid;
@@ -603,6 +603,30 @@ mod recovery_tests {
                 .callsign,
             "temporary recovery"
         );
+        fs::remove_dir_all(directory).unwrap();
+    }
+}
+
+#[cfg(all(test, target_os = "android"))]
+mod android_recovery_tests {
+    use super::*;
+    use uuid::Uuid;
+
+    #[test]
+    fn unreadable_profile_is_archived() {
+        let directory =
+            std::env::temp_dir().join(format!("felrax-profile-recovery-{}", Uuid::new_v4()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("profile.enc");
+        let original = b"damaged profile data";
+        fs::write(&path, original).unwrap();
+
+        let archived =
+            archive_unreadable_profile_files(&path, &path.with_extension("enc.bak")).unwrap();
+
+        assert_eq!(archived.len(), 1);
+        assert_eq!(fs::read(&archived[0]).unwrap(), original);
+        assert!(!path.exists());
         fs::remove_dir_all(directory).unwrap();
     }
 }

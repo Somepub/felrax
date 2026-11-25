@@ -1,5 +1,6 @@
 //! Felrax server controls.
 
+use crate::ui::components::{ActionButtonSpec, ButtonSpec};
 use crate::ui::panels::plugins::{PluginsPanel, plugin_section_label};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::{
@@ -210,13 +211,15 @@ impl PluginsPanel {
                         && valid_endpoint(&self.edit_felrax_server_endpoint);
                     if ComponentButtons::action_button(
                         ui,
-                        theme,
-                        "Save",
-                        Id::unique(("felrax_server_save", &server.id)),
-                        ButtonVariant::Accent,
-                        ButtonContent::IconLeading(UiIcon::Check),
-                        ButtonSize::Compact,
-                        valid,
+                        ActionButtonSpec {
+                            theme,
+                            label: "Save",
+                            id: Id::unique(("felrax_server_save", &server.id)),
+                            variant: ButtonVariant::Accent,
+                            content: ButtonContent::IconLeading(UiIcon::Check),
+                            size: ButtonSize::Compact,
+                            enabled: valid,
+                        },
                     ) {
                         let name = self.edit_felrax_server_name.trim().to_owned();
                         let endpoint = self.edit_felrax_server_endpoint.trim().to_owned();
@@ -229,13 +232,15 @@ impl PluginsPanel {
                     }
                     if ComponentButtons::action_button(
                         ui,
-                        theme,
-                        "Cancel",
-                        Id::unique(("felrax_server_cancel", &server.id)),
-                        ButtonVariant::Secondary,
-                        ButtonContent::Text,
-                        ButtonSize::Compact,
-                        true,
+                        ActionButtonSpec {
+                            theme,
+                            label: "Cancel",
+                            id: Id::unique(("felrax_server_cancel", &server.id)),
+                            variant: ButtonVariant::Secondary,
+                            content: ButtonContent::Text,
+                            size: ButtonSize::Compact,
+                            enabled: true,
+                        },
                     ) {
                         self.editing_felrax_server_id = None;
                     }
@@ -328,25 +333,29 @@ fn server_card(
                 ui.horizontal(|ui| {
                     if ComponentButtons::action_button(
                         ui,
-                        theme,
-                        "Edit",
-                        Id::unique(("felrax_server_edit", &server.id)),
-                        ButtonVariant::Secondary,
-                        ButtonContent::IconLeading(UiIcon::Pencil),
-                        ButtonSize::Compact,
-                        true,
+                        ActionButtonSpec {
+                            theme,
+                            label: "Edit",
+                            id: Id::unique(("felrax_server_edit", &server.id)),
+                            variant: ButtonVariant::Secondary,
+                            content: ButtonContent::IconLeading(UiIcon::Pencil),
+                            size: ButtonSize::Compact,
+                            enabled: true,
+                        },
                     ) {
                         action = ServerAction::Edit;
                     }
                     if ComponentButtons::action_button(
                         ui,
-                        theme,
-                        "Remove",
-                        Id::unique(("felrax_server_remove", &server.id)),
-                        ButtonVariant::Danger,
-                        ButtonContent::IconLeading(UiIcon::Trash),
-                        ButtonSize::Compact,
-                        true,
+                        ActionButtonSpec {
+                            theme,
+                            label: "Remove",
+                            id: Id::unique(("felrax_server_remove", &server.id)),
+                            variant: ButtonVariant::Danger,
+                            content: ButtonContent::IconLeading(UiIcon::Trash),
+                            size: ButtonSize::Compact,
+                            enabled: true,
+                        },
                     ) {
                         action = ServerAction::Remove;
                     }
@@ -445,5 +454,16 @@ fn full_width_button(
     enabled: bool,
 ) -> bool {
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), ButtonSize::Regular.height()));
-    ComponentButtons::button(ui, rect, theme, label, id, variant, content, enabled)
+    ComponentButtons::button(
+        ui,
+        ButtonSpec {
+            rect,
+            theme,
+            label,
+            id,
+            variant,
+            content,
+            enabled,
+        },
+    )
 }

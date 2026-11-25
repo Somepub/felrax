@@ -1,5 +1,6 @@
 //! Receive handling for camera application panels.
 
+use crate::ui::components::ActionButtonSpec;
 use crate::ui::components::tokens::*;
 use eframe::egui::{
     Align, Area, Color32, ColorImage, Context, Frame, Layout, Order, RichText, TextureHandle,
@@ -179,13 +180,15 @@ impl StreamPanel {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ComponentButtons::action_button(
                                 ui,
-                                theme,
-                                "Close",
-                                eframe::egui::Id::unique("camera_fullscreen_close"),
-                                ButtonVariant::Secondary,
-                                ButtonContent::IconLeading(UiIcon::Close),
-                                ButtonSize::Regular,
-                                true,
+                                ActionButtonSpec {
+                                    theme,
+                                    label: "Close",
+                                    id: eframe::egui::Id::unique("camera_fullscreen_close"),
+                                    variant: ButtonVariant::Secondary,
+                                    content: ButtonContent::IconLeading(UiIcon::Close),
+                                    size: ButtonSize::Regular,
+                                    enabled: true,
+                                },
                             ) {
                                 self.fullscreen_uid = None;
                             }
@@ -229,13 +232,15 @@ impl StreamPanel {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ComponentButtons::action_button(
                         ui,
-                        theme,
-                        "Fullscreen",
-                        eframe::egui::Id::unique(("camera_fullscreen", &stream.stream_uid)),
-                        ButtonVariant::Secondary,
-                        ButtonContent::Text,
-                        ButtonSize::Compact,
-                        true,
+                        ActionButtonSpec {
+                            theme,
+                            label: "Fullscreen",
+                            id: eframe::egui::Id::unique(("camera_fullscreen", &stream.stream_uid)),
+                            variant: ButtonVariant::Secondary,
+                            content: ButtonContent::Text,
+                            size: ButtonSize::Compact,
+                            enabled: true,
+                        },
                     ) {
                         self.fullscreen_uid = Some(stream.stream_uid.clone());
                     }

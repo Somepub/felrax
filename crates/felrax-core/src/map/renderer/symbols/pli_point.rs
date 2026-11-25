@@ -68,9 +68,12 @@ where
     }
 
     fn insert(&mut self, key: K, value: V) {
-        if self.entries.contains_key(&key) {
-            self.entries.insert(key, value);
-            return;
+        match self.entries.entry(key.clone()) {
+            std::collections::hash_map::Entry::Occupied(mut entry) => {
+                entry.insert(value);
+                return;
+            }
+            std::collections::hash_map::Entry::Vacant(_) => {}
         }
         if self.entries.len() >= self.capacity
             && let Some(oldest) = self.insertion_order.pop_front()
@@ -117,37 +120,39 @@ pub struct PliArrowSymbol {
     chat_image: Option<Arc<DecodedImage>>,
 }
 
+pub(crate) struct PliArrowSymbolSizes {
+    pub hexagon: f32,
+    pub dot: f32,
+    pub milsymbol: f32,
+    pub milsymbol_raster_scale: f32,
+    pub icon: f32,
+    pub vehicle_model: f32,
+    pub chat: f32,
+    pub label: f32,
+    pub label_outline: f32,
+}
+
 impl PliArrowSymbol {
-    pub fn new(
-        hexagon_size_px: f32,
-        dot_size_px: f32,
-        milsymbol_size_px: f32,
-        milsymbol_raster_scale: f32,
-        icon_size_px: f32,
-        vehicle_model_size_px: f32,
-        chat_size_px: f32,
-        label_size_px: f32,
-        label_outline_px: f32,
-    ) -> Self {
+    pub(crate) fn new(sizes: PliArrowSymbolSizes) -> Self {
         let shape_pts = contour_points(pli_arrow_contour());
         let dot_shape_pts = contour_points(pli_circle_contour());
 
         Self {
             shape_pts,
             dot_shape_pts,
-            hexagon_size_px,
-            dot_size_px,
-            milsymbol_size_px,
-            milsymbol_raster_scale,
-            icon_size_px,
-            vehicle_model_size_px,
-            label_size_px,
-            label_outline_px,
+            hexagon_size_px: sizes.hexagon,
+            dot_size_px: sizes.dot,
+            milsymbol_size_px: sizes.milsymbol,
+            milsymbol_raster_scale: sizes.milsymbol_raster_scale,
+            icon_size_px: sizes.icon,
+            vehicle_model_size_px: sizes.vehicle_model,
+            label_size_px: sizes.label,
+            label_outline_px: sizes.label_outline,
             label_cache: Mutex::new(BoundedCache::new(PLI_LABEL_CACHE_ENTRIES)),
             symbol_cache: Mutex::new(BoundedCache::new(PLI_SYMBOL_CACHE_ENTRIES)),
             chat_image: rasterize_phosphor_unread_icon(
                 "chat-dots",
-                chat_size_px.ceil().max(1.0) as u32,
+                sizes.chat.ceil().max(1.0) as u32,
             ),
         }
     }
@@ -611,8 +616,10 @@ fn rasterize_pli_label(
         r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}"><text x="{padding}" y="{baseline}" font-family="Noto Sans" font-size="{font_size_px}" font-weight="700" fill="white" stroke="black" stroke-width="{outline_px}" stroke-linejoin="round" paint-order="stroke fill">{text}</text></svg>"#
     );
 
-    let mut options = usvg::Options::default();
-    options.fontdb = usvg_fontdb();
+    let options = usvg::Options {
+        fontdb: usvg_fontdb(),
+        ..Default::default()
+    };
     let tree = Tree::from_str(&svg, &options).ok()?;
     let raster_width = (width as f32 * scale).ceil() as u32;
     let raster_height = (height as f32 * scale).ceil() as u32;
