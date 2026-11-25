@@ -487,9 +487,9 @@ impl DiscoveryService {
         };
         let presence_published = if presence_due {
             let packets = super::group_presence_packets(identity, presence_groups, now);
-            packets.into_iter().fold(true, |published, presence| {
-                published && self.publish_packet(discovery_packet::Body::Presence(presence))
-            })
+            packets
+                .into_iter()
+                .all(|presence| self.publish_packet(discovery_packet::Body::Presence(presence)))
         } else {
             false
         };

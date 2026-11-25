@@ -1,5 +1,6 @@
 //! Panel controls handling for reusable UI components.
 
+use crate::ui::components::ButtonSpec;
 use felrax_core::text::ellipsize;
 
 use super::tokens::*;
@@ -76,17 +77,19 @@ impl ComponentPanelControls {
         let control_id = Id::unique(id);
         let response = ComponentButtons::button_response(
             ui,
-            rect,
-            theme,
-            "",
-            control_id,
-            if active {
-                ButtonVariant::Selected
-            } else {
-                ButtonVariant::Secondary
+            ButtonSpec {
+                rect,
+                theme,
+                label: "",
+                id: control_id,
+                variant: if active {
+                    ButtonVariant::Selected
+                } else {
+                    ButtonVariant::Secondary
+                },
+                content: ButtonContent::IconOnly(icon),
+                enabled: true,
             },
-            ButtonContent::IconOnly(icon),
-            true,
         );
         response.on_hover_text(tooltip).clicked()
     }
@@ -101,17 +104,19 @@ impl ComponentPanelControls {
         let (_, rect) = ui.allocate_space(vec2(PANEL_CONTROL_SIZE, PANEL_CONTROL_SIZE));
         let response = ComponentButtons::button_response(
             ui,
-            rect,
-            theme,
-            "",
-            Id::unique(id),
-            if active {
-                ButtonVariant::Selected
-            } else {
-                ButtonVariant::Secondary
+            ButtonSpec {
+                rect,
+                theme,
+                label: "",
+                id: Id::unique(id),
+                variant: if active {
+                    ButtonVariant::Selected
+                } else {
+                    ButtonVariant::Secondary
+                },
+                content: ButtonContent::IconOnly(icon),
+                enabled: true,
             },
-            ButtonContent::IconOnly(icon),
-            true,
         );
         response.clicked()
     }

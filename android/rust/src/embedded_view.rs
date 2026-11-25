@@ -3,28 +3,27 @@
 use super::{android_state, create_handlers};
 use crate::init_ime_for_embedded_activity;
 use eframe::egui;
-use egui_wgpu::{RenderState, RendererOptions, ScreenDescriptor, wgpu};
+use egui_wgpu::{wgpu, RenderState, RendererOptions, ScreenDescriptor};
 use felrax_core::runtime::RuntimeHandle;
 use felrax_core::ui_profile;
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::SharedMap;
 use galileo_egui::{EguiMapOptions, EguiMapState};
 use jni::{
-    EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
     objects::{Global, JObject, JString},
     sys::jint,
+    EnvUnowned,
 };
 use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle};
 use std::{
     collections::HashMap,
     ffi::c_void,
-    path::PathBuf,
+    path::{Path, PathBuf},
     ptr::NonNull,
     sync::{
-        Arc,
         atomic::{AtomicU8, Ordering},
-        mpsc,
+        mpsc, Arc,
     },
     thread,
     time::{Duration, Instant},
@@ -743,19 +742,21 @@ fn run_view(
                 let ui_repaint_sender = repaint_sender.clone();
                 if apply_command(
                     command,
-                    &runtime,
-                    &data_dir,
-                    &mut renderer,
-                    &mut ui,
-                    &mut events,
-                    &mut primary_touch_id,
-                    &mut active_touches,
-                    &mut size,
-                    pixels_per_point,
-                    activity.as_ref(),
-                    ui_repaint_sender,
-                    &status,
-                    &mut diagnostics,
+                    CommandContext {
+                        runtime: &runtime,
+                        data_dir: &data_dir,
+                        renderer: &mut renderer,
+                        ui: &mut ui,
+                        events: &mut events,
+                        primary_touch_id: &mut primary_touch_id,
+                        active_touches: &mut active_touches,
+                        size: &mut size,
+                        pixels_per_point,
+                        activity: activity.as_ref(),
+                        repaint_sender: ui_repaint_sender,
+                        status: &status,
+                        diagnostics: &mut diagnostics,
+                    },
                 ) {
                     status.store(MAP_STATUS_STOPPED, Ordering::Release);
                     return;
@@ -836,22 +837,38 @@ fn coalesce_commands(commands: Vec<Command>, diagnostics: &mut FrameDiagnostics)
     output
 }
 
-fn apply_command(
-    command: Command,
-    runtime: &RuntimeHandle,
-    data_dir: &PathBuf,
-    renderer: &mut Option<SurfaceRenderer>,
-    ui: &mut Option<NativeMapUi>,
-    events: &mut Vec<egui::Event>,
-    primary_touch_id: &mut Option<i32>,
-    active_touches: &mut HashMap<i32, egui::Pos2>,
-    size: &mut [u32; 2],
+struct CommandContext<'a> {
+    runtime: &'a RuntimeHandle,
+    data_dir: &'a Path,
+    renderer: &'a mut Option<SurfaceRenderer>,
+    ui: &'a mut Option<NativeMapUi>,
+    events: &'a mut Vec<egui::Event>,
+    primary_touch_id: &'a mut Option<i32>,
+    active_touches: &'a mut HashMap<i32, egui::Pos2>,
+    size: &'a mut [u32; 2],
     pixels_per_point: f32,
-    activity: Option<&Global<JObject<'static>>>,
+    activity: Option<&'a Global<JObject<'static>>>,
     repaint_sender: mpsc::Sender<Command>,
-    status: &Arc<AtomicU8>,
-    diagnostics: &mut FrameDiagnostics,
-) -> bool {
+    status: &'a Arc<AtomicU8>,
+    diagnostics: &'a mut FrameDiagnostics,
+}
+
+fn apply_command(command: Command, context: CommandContext<'_>) -> bool {
+    let CommandContext {
+        runtime,
+        data_dir,
+        renderer,
+        ui,
+        events,
+        primary_touch_id,
+        active_touches,
+        size,
+        pixels_per_point,
+        activity,
+        repaint_sender,
+        status,
+        diagnostics,
+    } = context;
     match command {
         Command::SurfaceCreated(window) => {
             status.store(MAP_STATUS_STARTING, Ordering::Release);
@@ -873,7 +890,7 @@ fn apply_command(
                         let native_ui = NativeMapUi::new(
                             runtime.clone(),
                             &value,
-                            data_dir.clone(),
+                            data_dir.to_path_buf(),
                             pixels_per_point,
                             repaint_sender,
                         );
@@ -1166,15 +1183,13 @@ pub fn surface_destroyed(value: usize) {
             .sender
             .send(Command::SurfaceDestroyed(acknowledgement_sender))
             .is_ok()
-        {
-            if acknowledgement_receiver
+            && acknowledgement_receiver
                 .recv_timeout(Duration::from_millis(750))
                 .is_err()
-            {
-                // Bound the Java/UI callback wait. This timeout reports that
-                // teardown was not acknowledged; it does not prove GPU completion.
-                log::warn!("Timed out waiting for embedded Felrax map surface teardown");
-            }
+        {
+            // Bound the Java/UI callback wait. This timeout reports that
+            // teardown was not acknowledged; it does not prove GPU completion.
+            log::warn!("Timed out waiting for embedded Felrax map surface teardown");
         }
     }
 }

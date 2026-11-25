@@ -1,5 +1,6 @@
 //! Moving object handling for reusable UI widgets.
 
+use crate::ui::components::ActionButtonSpec;
 use crate::ui::components::{
     ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentIcons, UiIcon, UiTheme,
     tokens::*,
@@ -65,13 +66,15 @@ impl MovingObjectIndicator {
                                 ui.add_space(8.0);
                                 if ComponentButtons::action_button(
                                     ui,
-                                    theme,
-                                    "Cancel",
-                                    Id::unique("moving_object_cancel"),
-                                    ButtonVariant::Secondary,
-                                    ButtonContent::Text,
-                                    ButtonSize::Compact,
-                                    true,
+                                    ActionButtonSpec {
+                                        theme,
+                                        label: "Cancel",
+                                        id: Id::unique("moving_object_cancel"),
+                                        variant: ButtonVariant::Secondary,
+                                        content: ButtonContent::Text,
+                                        size: ButtonSize::Compact,
+                                        enabled: true,
+                                    },
                                 ) {
                                     cancelled = true;
                                 }

@@ -54,11 +54,9 @@ impl FelraxUi {
 
         let stage_started_at = Instant::now();
         let memory_trim = crate::take_memory_trim_request();
-        if memory_trim > 0 {
-            if !self.map_state.try_trim_memory(memory_trim > 1) {
-                crate::request_memory_trim(memory_trim > 1);
-                ctx.request_repaint_after(Duration::from_millis(16));
-            }
+        if memory_trim > 0 && !self.map_state.try_trim_memory(memory_trim > 1) {
+            crate::request_memory_trim(memory_trim > 1);
+            ctx.request_repaint_after(Duration::from_millis(16));
         }
         record_stage!("memory_trim", stage_started_at);
 
@@ -70,30 +68,30 @@ impl FelraxUi {
         // a sysinfo process snapshot on normal frames when trace logging is disabled.
         if self.last_memory_log_at.elapsed() >= Duration::from_secs(5) {
             self.last_memory_log_at = Instant::now();
-            if log::log_enabled!(log::Level::Trace) {
-                if let Some(stats) = self.map_state.try_memory_stats() {
-                    log::trace!(
-                        "MAP MEMORY rss={} layers={} raster_layers={} tile_states={}/{} tile_images={} decoded_bytes={}/{} active_tile_loads={} displayed_tiles={} tile_gpu_cache_bytes={}/{} gpu_textures={} gpu_live_textures={} gpu_image_bytes={} render_target_bytes={} packed_bundles={} packed_buffer_bytes={}",
-                        process_memory_label(),
-                        stats.layer_count,
-                        stats.raster_layers,
-                        stats.tile_states,
-                        stats.tile_state_capacity,
-                        stats.tile_images,
-                        stats.decoded_image_bytes,
-                        stats.decoded_image_capacity_bytes,
-                        stats.active_tile_loads,
-                        stats.displayed_tiles,
-                        stats.rendered_tile_cache_bytes,
-                        stats.rendered_tile_cache_capacity_bytes,
-                        stats.gpu_texture_entries,
-                        stats.gpu_live_texture_entries,
-                        stats.gpu_image_bytes,
-                        stats.gpu_render_target_bytes,
-                        stats.gpu_packed_bundles,
-                        stats.gpu_packed_buffer_bytes,
-                    );
-                }
+            if log::log_enabled!(log::Level::Trace)
+                && let Some(stats) = self.map_state.try_memory_stats()
+            {
+                log::trace!(
+                    "MAP MEMORY rss={} layers={} raster_layers={} tile_states={}/{} tile_images={} decoded_bytes={}/{} active_tile_loads={} displayed_tiles={} tile_gpu_cache_bytes={}/{} gpu_textures={} gpu_live_textures={} gpu_image_bytes={} render_target_bytes={} packed_bundles={} packed_buffer_bytes={}",
+                    process_memory_label(),
+                    stats.layer_count,
+                    stats.raster_layers,
+                    stats.tile_states,
+                    stats.tile_state_capacity,
+                    stats.tile_images,
+                    stats.decoded_image_bytes,
+                    stats.decoded_image_capacity_bytes,
+                    stats.active_tile_loads,
+                    stats.displayed_tiles,
+                    stats.rendered_tile_cache_bytes,
+                    stats.rendered_tile_cache_capacity_bytes,
+                    stats.gpu_texture_entries,
+                    stats.gpu_live_texture_entries,
+                    stats.gpu_image_bytes,
+                    stats.gpu_render_target_bytes,
+                    stats.gpu_packed_bundles,
+                    stats.gpu_packed_buffer_bytes,
+                );
             }
         }
 

@@ -1,5 +1,6 @@
 //! TAK server controls.
 
+use crate::ui::components::{ActionButtonSpec, ButtonSpec};
 #[cfg(target_os = "android")]
 use felrax_core::platform::invite_io::{open_tak_file, poll_tak_file_selection};
 use felrax_core::tak::import_tak_file;
@@ -540,13 +541,15 @@ impl PluginsPanel {
                 ui.horizontal(|ui| {
                     if ComponentButtons::action_button(
                         ui,
-                        theme,
-                        "Save",
-                        Id::unique(("tak_server_save", &server.id)),
-                        ButtonVariant::Accent,
-                        ButtonContent::IconLeading(UiIcon::Check),
-                        ButtonSize::Compact,
-                        valid,
+                        ActionButtonSpec {
+                            theme,
+                            label: "Save",
+                            id: Id::unique(("tak_server_save", &server.id)),
+                            variant: ButtonVariant::Accent,
+                            content: ButtonContent::IconLeading(UiIcon::Check),
+                            size: ButtonSize::Compact,
+                            enabled: valid,
+                        },
                     ) {
                         let name = self.edit_tak_server_name.trim().to_owned();
                         let host = self.edit_tak_server_host.trim().to_owned();
@@ -571,13 +574,15 @@ impl PluginsPanel {
                     }
                     if ComponentButtons::action_button(
                         ui,
-                        theme,
-                        "Cancel",
-                        Id::unique(("tak_server_cancel", &server.id)),
-                        ButtonVariant::Secondary,
-                        ButtonContent::Text,
-                        ButtonSize::Compact,
-                        true,
+                        ActionButtonSpec {
+                            theme,
+                            label: "Cancel",
+                            id: Id::unique(("tak_server_cancel", &server.id)),
+                            variant: ButtonVariant::Secondary,
+                            content: ButtonContent::Text,
+                            size: ButtonSize::Compact,
+                            enabled: true,
+                        },
                     ) {
                         self.editing_server_id = None;
                     }
@@ -670,38 +675,42 @@ pub(crate) fn servers_tabs(
                 let (_, felrax_rect) = ui.allocate_space(vec2(width, 32.0));
                 if ComponentButtons::button(
                     ui,
-                    felrax_rect,
-                    theme,
-                    &format!("Servers  {felrax_server_count}"),
-                    Id::unique("plugins_servers_tab_felrax"),
-                    if selected.get() == PluginsPanelTab::FelraxServers {
-                        ButtonVariant::Accent
-                    } else {
-                        ButtonVariant::Ghost
+                    ButtonSpec {
+                        rect: felrax_rect,
+                        theme,
+                        label: &format!("Servers  {felrax_server_count}"),
+                        id: Id::unique("plugins_servers_tab_felrax"),
+                        variant: if selected.get() == PluginsPanelTab::FelraxServers {
+                            ButtonVariant::Accent
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        content: ButtonContent::IconLeading(UiIcon::NetworkWeb),
+                        enabled: true,
                     },
-                    ButtonContent::IconLeading(UiIcon::NetworkWeb),
-                    true,
                 ) {
                     selected.set(PluginsPanelTab::FelraxServers);
                 }
                 let (_, servers_rect) = ui.allocate_space(vec2(width, 32.0));
                 if ComponentButtons::button(
                     ui,
-                    servers_rect,
-                    theme,
-                    &if cfg!(target_arch = "wasm32") {
-                        "TAK Servers".to_owned()
-                    } else {
-                        format!("TAK Servers  {server_count}")
+                    ButtonSpec {
+                        rect: servers_rect,
+                        theme,
+                        label: &if cfg!(target_arch = "wasm32") {
+                            "TAK Servers".to_owned()
+                        } else {
+                            format!("TAK Servers  {server_count}")
+                        },
+                        id: Id::unique("plugins_servers_tab_servers"),
+                        variant: if selected.get() == PluginsPanelTab::TakServers {
+                            ButtonVariant::Accent
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        content: ButtonContent::IconLeading(UiIcon::NetworkWeb),
+                        enabled: !cfg!(target_arch = "wasm32"),
                     },
-                    Id::unique("plugins_servers_tab_servers"),
-                    if selected.get() == PluginsPanelTab::TakServers {
-                        ButtonVariant::Accent
-                    } else {
-                        ButtonVariant::Ghost
-                    },
-                    ButtonContent::IconLeading(UiIcon::NetworkWeb),
-                    !cfg!(target_arch = "wasm32"),
                 ) {
                     selected.set(PluginsPanelTab::TakServers);
                 }
@@ -709,17 +718,19 @@ pub(crate) fn servers_tabs(
                     let (_, plugins_rect) = ui.allocate_space(vec2(width, 32.0));
                     if ComponentButtons::button(
                         ui,
-                        plugins_rect,
-                        theme,
-                        &format!("Plugins  {plugin_count}"),
-                        Id::unique("plugins_servers_tab_plugins"),
-                        if selected.get() == PluginsPanelTab::Plugins {
-                            ButtonVariant::Accent
-                        } else {
-                            ButtonVariant::Ghost
+                        ButtonSpec {
+                            rect: plugins_rect,
+                            theme,
+                            label: &format!("Plugins  {plugin_count}"),
+                            id: Id::unique("plugins_servers_tab_plugins"),
+                            variant: if selected.get() == PluginsPanelTab::Plugins {
+                                ButtonVariant::Accent
+                            } else {
+                                ButtonVariant::Ghost
+                            },
+                            content: ButtonContent::IconLeading(UiIcon::Puzzle),
+                            enabled: true,
                         },
-                        ButtonContent::IconLeading(UiIcon::Puzzle),
-                        true,
                     ) {
                         selected.set(PluginsPanelTab::Plugins);
                     }
@@ -872,25 +883,29 @@ fn tak_server_card(
             ui.horizontal(|ui| {
                 if ComponentButtons::action_button(
                     ui,
-                    theme,
-                    "Edit",
-                    Id::unique(("tak_server_edit", &server.id)),
-                    ButtonVariant::Secondary,
-                    ButtonContent::IconLeading(UiIcon::Pencil),
-                    ButtonSize::Compact,
-                    true,
+                    ActionButtonSpec {
+                        theme,
+                        label: "Edit",
+                        id: Id::unique(("tak_server_edit", &server.id)),
+                        variant: ButtonVariant::Secondary,
+                        content: ButtonContent::IconLeading(UiIcon::Pencil),
+                        size: ButtonSize::Compact,
+                        enabled: true,
+                    },
                 ) {
                     action = TakServerCardAction::Edit;
                 }
                 if ComponentButtons::action_button(
                     ui,
-                    theme,
-                    "Remove",
-                    Id::unique(("tak_server_remove", &server.id)),
-                    ButtonVariant::Danger,
-                    ButtonContent::IconLeading(UiIcon::Trash),
-                    ButtonSize::Compact,
-                    true,
+                    ActionButtonSpec {
+                        theme,
+                        label: "Remove",
+                        id: Id::unique(("tak_server_remove", &server.id)),
+                        variant: ButtonVariant::Danger,
+                        content: ButtonContent::IconLeading(UiIcon::Trash),
+                        size: ButtonSize::Compact,
+                        enabled: true,
+                    },
                 ) {
                     action = TakServerCardAction::Remove;
                 }
@@ -1108,7 +1123,18 @@ fn full_width_button(
     enabled: bool,
 ) -> bool {
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), ButtonSize::Regular.height()));
-    ComponentButtons::button(ui, rect, theme, label, id, variant, content, enabled)
+    ComponentButtons::button(
+        ui,
+        ButtonSpec {
+            rect,
+            theme,
+            label,
+            id,
+            variant,
+            content,
+            enabled,
+        },
+    )
 }
 
 fn update_tak_server(

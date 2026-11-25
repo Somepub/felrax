@@ -1,5 +1,6 @@
 //! Platform camera transports and the shared viewer lifecycle.
 
+use crate::ui::components::{ActionButtonSpec, ButtonSpec, ComponentSelection};
 #[cfg(target_os = "android")]
 use felrax_core::camera::android::configure_camera;
 #[cfg(target_os = "android")]
@@ -20,7 +21,6 @@ use felrax_core::felrax_message::ImageFeature;
 
 pub mod receive;
 
-use crate::ui::components::ComponentSelection;
 use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{
@@ -374,9 +374,7 @@ impl CameraPanel {
 
     pub fn poll_network_events(&mut self) -> Option<bool> {
         let profile = self.profile_store.profile();
-        let Some(profile) = profile.try_read() else {
-            return None;
-        };
+        let profile = profile.try_read()?;
         let identity = profile.identity.clone();
         let static_group_ids = profile
             .groups
@@ -613,25 +611,29 @@ impl CameraPanel {
                     self.image_capture_frame.is_some() && !self.image_capture_processing;
                 if ComponentButtons::action_button(
                     ui,
-                    theme,
-                    "Capture",
-                    Id::unique("feature_image_capture_shutter"),
-                    ButtonVariant::Primary,
-                    ButtonContent::IconLeading(UiIcon::CameraPhoto),
-                    ButtonSize::Regular,
-                    capture_enabled,
+                    ActionButtonSpec {
+                        theme,
+                        label: "Capture",
+                        id: Id::unique("feature_image_capture_shutter"),
+                        variant: ButtonVariant::Primary,
+                        content: ButtonContent::IconLeading(UiIcon::CameraPhoto),
+                        size: ButtonSize::Regular,
+                        enabled: capture_enabled,
+                    },
                 ) {
                     self.commit_image_capture();
                 }
                 if ComponentButtons::action_button(
                     ui,
-                    theme,
-                    "Cancel",
-                    Id::unique("feature_image_capture_cancel"),
-                    ButtonVariant::Secondary,
-                    ButtonContent::Text,
-                    ButtonSize::Regular,
-                    true,
+                    ActionButtonSpec {
+                        theme,
+                        label: "Cancel",
+                        id: Id::unique("feature_image_capture_cancel"),
+                        variant: ButtonVariant::Secondary,
+                        content: ButtonContent::Text,
+                        size: ButtonSize::Regular,
+                        enabled: true,
+                    },
                 ) {
                     self.cancel_image_capture();
                 }
@@ -1236,16 +1238,18 @@ fn stream_button(ui: &mut Ui, theme: UiTheme, label: &str, _color: Color32, enab
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 38.0));
     ComponentButtons::button(
         ui,
-        rect,
-        theme,
-        label,
-        Id::unique(("camera_stream", label)),
-        if label.contains("Stop") {
-            ButtonVariant::Danger
-        } else {
-            ButtonVariant::Primary
+        ButtonSpec {
+            rect,
+            theme,
+            label,
+            id: Id::unique(("camera_stream", label)),
+            variant: if label.contains("Stop") {
+                ButtonVariant::Danger
+            } else {
+                ButtonVariant::Primary
+            },
+            content: ButtonContent::Text,
+            enabled,
         },
-        ButtonContent::Text,
-        enabled,
     )
 }

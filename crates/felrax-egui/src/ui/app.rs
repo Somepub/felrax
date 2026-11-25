@@ -14,7 +14,9 @@ use crate::{
         },
         state::{Panel, UiSessionState, UiStateHandle},
         toast::{ToastAction, Toasts},
-        widgets::{Chat, FavoritesWidget, FpsCounter, GroupSendWidget, LoadingIndicator},
+        widgets::{
+            Chat, FavoritesWidget, FpsCounter, FrameMeasurements, GroupSendWidget, LoadingIndicator,
+        },
     },
 };
 use eframe::egui::{CentralPanel, Rect, Ui};
@@ -324,18 +326,18 @@ impl FelraxUi {
         let map_redraw_count = self.map_state.map_redraw_count();
         if self.fps_counter.is_enabled() {
             let (map_gpu_render_ms, map_gpu_sample_count) = self.map_state.renderer().gpu_timing();
-            self.fps_counter.record_frame(
-                frame_time,
-                frame_has_input,
+            self.fps_counter.record_frame(FrameMeasurements {
+                now: frame_time,
+                has_input: frame_has_input,
                 map_redraw_count,
                 map_gpu_sample_count,
-                map_gpu_render_ms,
-                frame_duration
+                map_gpu_ms: map_gpu_render_ms,
+                ui_ms: frame_duration
                     .saturating_sub(map_widget_duration)
                     .as_secs_f64()
                     * 1000.0,
-                map_widget_duration.as_secs_f64() * 1000.0,
-            );
+                map_ms: map_widget_duration.as_secs_f64() * 1000.0,
+            });
         }
         #[cfg(not(target_arch = "wasm32"))]
         let detailed_timing =
@@ -422,7 +424,7 @@ impl FelraxUi {
                 self.profile_store
                     .forward_hosted_command(PluginCommand::UpdateUiProfile {
                         callsign,
-                        settings,
+                        settings: Box::new(settings.clone()),
                         map_camera,
                     });
             } else {

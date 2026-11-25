@@ -460,7 +460,9 @@ impl PluginHost {
             changed
         };
         if changed {
-            self.publish(PluginEvent::UiProfileUpdated { profile: current });
+            self.publish(PluginEvent::UiProfileUpdated {
+                profile: Box::new(current),
+            });
         }
     }
 
@@ -572,7 +574,7 @@ impl PluginHost {
                 .iter()
                 .filter(|(id, invite)| state.inbound_invites.get(*id) != Some(*invite))
                 .map(|(_, invite)| PluginEvent::NearbyInviteUpdated {
-                    invite: invite.clone(),
+                    invite: Box::new(invite.clone()),
                 })
                 .collect::<Vec<_>>();
             events.extend(
@@ -795,7 +797,7 @@ impl PluginHost {
                 callsign,
                 settings,
                 map_camera,
-            } => self.update_ui_profile(&capabilities, callsign, settings, map_camera)?,
+            } => self.update_ui_profile(&capabilities, callsign, *settings, map_camera)?,
             PluginCommand::CreateGroupWithMembers { name, device_ids } => self
                 .create_group_with_members(
                     &plugin_id,
@@ -887,9 +889,10 @@ impl PluginHost {
                 self.remove_nearby_device(&capabilities, discovery_id)?
             }
             PluginCommand::AcceptNearbyInvite { request } => {
-                self.accept_nearby_invite(&capabilities, request)?
+                self.accept_nearby_invite(&capabilities, *request)?
             }
             PluginCommand::StageNearbyInvite { request } => {
+                let request = *request;
                 require(&capabilities, capability::DISCOVERY)?;
                 if !request.verify() {
                     return Err(plugin_error(

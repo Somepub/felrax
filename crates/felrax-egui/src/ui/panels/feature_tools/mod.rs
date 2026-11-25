@@ -1,5 +1,6 @@
 //! Feature drawing and placement tools.
 
+use crate::ui::components::ButtonSpec;
 use felrax_core::map::VehicleModelIdentity;
 
 #[cfg(target_os = "android")]
@@ -446,13 +447,15 @@ impl FeatureToolsPanel {
 
         if ComponentButtons::button(
             ui,
-            cancel_rect,
-            theme,
-            "Cancel",
-            Id::unique("feature_tools_picker_cancel"),
-            ButtonVariant::Secondary,
-            ButtonContent::Text,
-            true,
+            ButtonSpec {
+                rect: cancel_rect,
+                theme,
+                label: "Cancel",
+                id: Id::unique("feature_tools_picker_cancel"),
+                variant: ButtonVariant::Secondary,
+                content: ButtonContent::Text,
+                enabled: true,
+            },
         ) {
             self.finish_picker(FeatureToolsPickerResult::Cancelled);
             return;
@@ -466,13 +469,15 @@ impl FeatureToolsPanel {
         };
         if ComponentButtons::button(
             ui,
-            save_rect,
-            theme,
-            commit_label,
-            Id::unique("feature_tools_picker_save"),
-            ButtonVariant::Primary,
-            ButtonContent::Text,
-            selected.is_some(),
+            ButtonSpec {
+                rect: save_rect,
+                theme,
+                label: commit_label,
+                id: Id::unique("feature_tools_picker_save"),
+                variant: ButtonVariant::Primary,
+                content: ButtonContent::Text,
+                enabled: selected.is_some(),
+            },
         ) && let Some(action) = selected
         {
             self.finish_picker(FeatureToolsPickerResult::Saved(action));
@@ -510,13 +515,15 @@ impl FeatureToolsPanel {
             );
         if ComponentButtons::button(
             ui,
-            cancel_rect,
-            theme,
-            "Cancel",
-            Id::unique("feature_tools_cancel_placement"),
-            ButtonVariant::Secondary,
-            ButtonContent::Text,
-            true,
+            ButtonSpec {
+                rect: cancel_rect,
+                theme,
+                label: "Cancel",
+                id: Id::unique("feature_tools_cancel_placement"),
+                variant: ButtonVariant::Secondary,
+                content: ButtonContent::Text,
+                enabled: true,
+            },
         ) {
             self.cancel_active_placement();
         }
@@ -766,17 +773,19 @@ fn feature_tabs(ui: &mut Ui, theme: UiTheme, selected: &mut FeatureType) -> bool
                 let (_, points_rect) = ui.allocate_space(vec2(width, 32.0));
                 if ComponentButtons::button(
                     ui,
-                    points_rect,
-                    theme,
-                    "Points",
-                    Id::unique("feature_tools_tab_points"),
-                    if *selected == FeatureType::Symbols {
-                        ButtonVariant::Accent
-                    } else {
-                        ButtonVariant::Ghost
+                    ButtonSpec {
+                        rect: points_rect,
+                        theme,
+                        label: "Points",
+                        id: Id::unique("feature_tools_tab_points"),
+                        variant: if *selected == FeatureType::Symbols {
+                            ButtonVariant::Accent
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        content: ButtonContent::IconLeading(UiIcon::Crosshair),
+                        enabled: true,
                     },
-                    ButtonContent::IconLeading(UiIcon::Crosshair),
-                    true,
                 ) {
                     *selected = FeatureType::Symbols;
                 }
@@ -784,17 +793,19 @@ fn feature_tabs(ui: &mut Ui, theme: UiTheme, selected: &mut FeatureType) -> bool
                 let (_, drawing_rect) = ui.allocate_space(vec2(width, 32.0));
                 if ComponentButtons::button(
                     ui,
-                    drawing_rect,
-                    theme,
-                    "Drawing",
-                    Id::unique("feature_tools_tab_drawing"),
-                    if *selected == FeatureType::Drawing {
-                        ButtonVariant::Accent
-                    } else {
-                        ButtonVariant::Ghost
+                    ButtonSpec {
+                        rect: drawing_rect,
+                        theme,
+                        label: "Drawing",
+                        id: Id::unique("feature_tools_tab_drawing"),
+                        variant: if *selected == FeatureType::Drawing {
+                            ButtonVariant::Accent
+                        } else {
+                            ButtonVariant::Ghost
+                        },
+                        content: ButtonContent::IconLeading(UiIcon::Line),
+                        enabled: true,
                     },
-                    ButtonContent::IconLeading(UiIcon::Line),
-                    true,
                 ) {
                     *selected = FeatureType::Drawing;
                 }

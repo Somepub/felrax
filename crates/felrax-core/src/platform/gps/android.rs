@@ -99,10 +99,10 @@ impl AndroidGpsManager {
                 };
                 if let Some(action) = action {
                     log::info!("Android Auto location provider transition: {:?}", action);
-                    if let Some(context) = platform::try_get_platform_context() {
-                        if let Some(manager) = context.gps.as_ref() {
-                            manager.apply_provider_action(action);
-                        }
+                    if let Some(context) = platform::try_get_platform_context()
+                        && let Some(manager) = context.gps.as_ref()
+                    {
+                        manager.apply_provider_action(action);
                     }
                 }
             }
@@ -148,13 +148,13 @@ impl AndroidGpsManager {
                 web_time::Duration::from_millis(settings.interval_ms),
                 settings.preference,
             );
-            let selected = action
+
+            action
                 .and_then(|action| match action {
                     ProviderAction::Select(provider) => Some(provider),
                     ProviderAction::Stop => None,
                 })
-                .or_else(|| coordinator.active());
-            selected
+                .or_else(|| coordinator.active())
         };
         if let Err(e) = android_gps::configure(
             settings.enabled,
@@ -468,20 +468,19 @@ mod android_gps {
                 .filter(|value| *value > 0),
         };
 
-        if let Some(context) = platform::try_get_platform_context() {
-            if let Some(manager) = context.gps.as_ref() {
-                if manager.dispatch_location(location) {
-                    manager.dispatch_status(LocationStatus::now(
-                        provider_kind(provider),
-                        LocationFixState::Fix,
-                        true,
-                    ));
-                    manager.coordinator.lock().observe_fix_age(
-                        provider_channel(provider),
-                        web_time::Duration::from_secs(now.saturating_sub(observed_at)),
-                    );
-                }
-            }
+        if let Some(context) = platform::try_get_platform_context()
+            && let Some(manager) = context.gps.as_ref()
+            && manager.dispatch_location(location)
+        {
+            manager.dispatch_status(LocationStatus::now(
+                provider_kind(provider),
+                LocationFixState::Fix,
+                true,
+            ));
+            manager.coordinator.lock().observe_fix_age(
+                provider_channel(provider),
+                web_time::Duration::from_secs(now.saturating_sub(observed_at)),
+            );
         }
     }
 
@@ -494,10 +493,10 @@ mod android_gps {
         if !heading_deg.is_finite() {
             return;
         }
-        if let Some(context) = platform::try_get_platform_context() {
-            if let Some(manager) = context.gps.as_ref() {
-                manager.dispatch_heading(heading_deg);
-            }
+        if let Some(context) = platform::try_get_platform_context()
+            && let Some(manager) = context.gps.as_ref()
+        {
+            manager.dispatch_heading(heading_deg);
         }
     }
 
@@ -530,30 +529,29 @@ mod android_gps {
         );
         status.satellites_used = used_in_fix.clamp(0, u16::MAX as i32) as u16;
         status.satellites_visible = satellite_count.clamp(0, u16::MAX as i32) as u16;
-        if let Some(context) = platform::try_get_platform_context() {
-            if let Some(manager) = context.gps.as_ref() {
-                if !availability_only {
-                    manager.dispatch_status(status);
-                }
-                if provider == 1 {
-                    manager
-                        .coordinator
-                        .lock()
-                        .observe_signal(ProviderChannel::Satellite, provider_enabled && state == 2);
-                }
-                let action = {
-                    let mut coordinator = manager.coordinator.lock();
-                    let availability_action = if state == 3 {
-                        None
-                    } else {
-                        coordinator
-                            .observe_availability(provider_channel(provider), provider_enabled)
-                    };
-                    availability_action.or_else(|| coordinator.tick())
+        if let Some(context) = platform::try_get_platform_context()
+            && let Some(manager) = context.gps.as_ref()
+        {
+            if !availability_only {
+                manager.dispatch_status(status);
+            }
+            if provider == 1 {
+                manager
+                    .coordinator
+                    .lock()
+                    .observe_signal(ProviderChannel::Satellite, provider_enabled && state == 2);
+            }
+            let action = {
+                let mut coordinator = manager.coordinator.lock();
+                let availability_action = if state == 3 {
+                    None
+                } else {
+                    coordinator.observe_availability(provider_channel(provider), provider_enabled)
                 };
-                if let Some(action) = action {
-                    manager.apply_provider_action(action);
-                }
+                availability_action.or_else(|| coordinator.tick())
+            };
+            if let Some(action) = action {
+                manager.apply_provider_action(action);
             }
         }
     }

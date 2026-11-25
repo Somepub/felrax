@@ -1,5 +1,7 @@
 //! Settings section definitions and navigation behavior.
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use crate::ui::components::InputWidth;
 use felrax_core::group::discovery::publish_group_roster;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use felrax_core::platform::gps::available_serial_ports;
@@ -11,9 +13,6 @@ use super::*;
 use crate::ui::panels::paint_pli_symbol_preview;
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
-
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-use crate::ui::components::InputWidth;
 
 impl SettingsPanel {
     pub(super) fn show_body(
@@ -179,17 +178,19 @@ impl SettingsPanel {
                 active_location_card(
                     ui,
                     theme,
-                    profile.settings.location_enabled,
-                    manual_active,
-                    profile.settings.location_mode,
-                    profile.settings.native_location_platform,
-                    status.provider,
-                    effective_state,
-                    status.error.as_deref(),
-                    status.satellites_visible,
-                    status.satellites_used,
-                    gps_fix.as_ref(),
-                    self.map_state.read().is_current_gps_cached(),
+                    ActiveLocationState {
+                        location_enabled: profile.settings.location_enabled,
+                        manual: manual_active,
+                        selected_mode: profile.settings.location_mode,
+                        native_platform: profile.settings.native_location_platform,
+                        provider: status.provider,
+                        state: effective_state,
+                        status_error: status.error.as_deref(),
+                        satellites_visible: status.satellites_visible,
+                        satellites_used: status.satellites_used,
+                        fix: gps_fix.as_ref(),
+                        cached: self.map_state.read().is_current_gps_cached(),
+                    },
                 );
 
                 ui.add_space(S12);
@@ -252,18 +253,21 @@ impl SettingsPanel {
                             let clicked = location_option_card(
                                 ui,
                                 theme,
-                                source_width,
-                                !manual_active && profile.settings.location_mode == *mode,
-                                profile.settings.location_enabled,
-                                location_source_title(
-                                    *mode,
-                                    profile.settings.native_location_platform,
-                                ),
-                                location_source_description(
-                                    *mode,
-                                    profile.settings.native_location_platform,
-                                ),
-                                location_source_badge(*mode),
+                                LocationOptionState {
+                                    width: source_width,
+                                    selected: !manual_active
+                                        && profile.settings.location_mode == *mode,
+                                    enabled: profile.settings.location_enabled,
+                                    title: location_source_title(
+                                        *mode,
+                                        profile.settings.native_location_platform,
+                                    ),
+                                    subtitle: location_source_description(
+                                        *mode,
+                                        profile.settings.native_location_platform,
+                                    ),
+                                    badge: location_source_badge(*mode),
+                                },
                             );
                             if clicked {
                                 changed |= select_location_source(
@@ -285,40 +289,53 @@ impl SettingsPanel {
                         LocationMode::Gnss => location_endpoint_card(
                             ui,
                             theme,
-                            ui.available_width(),
-                            selected,
-                            profile.settings.location_enabled,
-                            location_source_title(mode, profile.settings.native_location_platform),
-                            location_source_description(
-                                mode,
-                                profile.settings.native_location_platform,
-                            ),
-                            location_source_badge(mode),
-                            TextInputSpec::text("settings.gpsd_address", "127.0.0.1:2947")
+                            LocationEndpointState {
+                                width: ui.available_width(),
+                                selected,
+                                enabled: profile.settings.location_enabled,
+                                title: location_source_title(
+                                    mode,
+                                    profile.settings.native_location_platform,
+                                ),
+                                subtitle: location_source_description(
+                                    mode,
+                                    profile.settings.native_location_platform,
+                                ),
+                                badge: location_source_badge(mode),
+                                spec: TextInputSpec::text(
+                                    "settings.gpsd_address",
+                                    "127.0.0.1:2947",
+                                )
                                 .prefix("tcp://")
                                 .max_chars(128),
-                            &mut profile.settings.linux_gpsd_address,
-                            "Host and port of the GPSD daemon",
+                                value: &mut profile.settings.linux_gpsd_address,
+                                description: "Host and port of the GPSD daemon",
+                            },
                         ),
                         LocationMode::Network => location_endpoint_card(
                             ui,
                             theme,
-                            ui.available_width(),
-                            selected,
-                            profile.settings.location_enabled,
-                            location_source_title(mode, profile.settings.native_location_platform),
-                            location_source_description(
-                                mode,
-                                profile.settings.native_location_platform,
-                            ),
-                            location_source_badge(mode),
-                            TextInputSpec::text(
-                                "settings.location_api",
-                                "http://ip-api.com/json/{query}",
-                            )
-                            .max_chars(512),
-                            &mut profile.settings.linux_location_api_url,
-                            "Endpoint that resolves Wi-Fi and cellular position",
+                            LocationEndpointState {
+                                width: ui.available_width(),
+                                selected,
+                                enabled: profile.settings.location_enabled,
+                                title: location_source_title(
+                                    mode,
+                                    profile.settings.native_location_platform,
+                                ),
+                                subtitle: location_source_description(
+                                    mode,
+                                    profile.settings.native_location_platform,
+                                ),
+                                badge: location_source_badge(mode),
+                                spec: TextInputSpec::text(
+                                    "settings.location_api",
+                                    "http://ip-api.com/json/{query}",
+                                )
+                                .max_chars(512),
+                                value: &mut profile.settings.linux_location_api_url,
+                                description: "Endpoint that resolves Wi-Fi and cellular position",
+                            },
                         ),
                         #[cfg(any(target_os = "linux", target_os = "windows"))]
                         LocationMode::Serial => {
@@ -423,12 +440,14 @@ impl SettingsPanel {
                             if location_option_card(
                                 ui,
                                 theme,
-                                rate_width,
-                                profile.settings.reporting_rate == *rate,
-                                profile.settings.location_enabled,
-                                reporting_rate_title(*rate),
-                                reporting_rate_description(*rate),
-                                &reporting_rate_badge(*rate, &profile.settings),
+                                LocationOptionState {
+                                    width: rate_width,
+                                    selected: profile.settings.reporting_rate == *rate,
+                                    enabled: profile.settings.location_enabled,
+                                    title: reporting_rate_title(*rate),
+                                    subtitle: reporting_rate_description(*rate),
+                                    badge: &reporting_rate_badge(*rate, &profile.settings),
+                                },
                             ) && profile.settings.reporting_rate != *rate
                             {
                                 profile.settings.reporting_rate = *rate;
@@ -502,12 +521,14 @@ impl SettingsPanel {
                                 if location_option_card(
                                     ui,
                                     theme,
-                                    power_width,
-                                    profile.settings.location_power_mode == *mode,
-                                    profile.settings.location_enabled,
-                                    location_power_title(*mode),
-                                    "",
-                                    "",
+                                    LocationOptionState {
+                                        width: power_width,
+                                        selected: profile.settings.location_power_mode == *mode,
+                                        enabled: profile.settings.location_enabled,
+                                        title: location_power_title(*mode),
+                                        subtitle: "",
+                                        badge: "",
+                                    },
                                 ) && profile.settings.location_power_mode != *mode
                                 {
                                     profile.settings.location_power_mode = *mode;
@@ -632,12 +653,14 @@ impl SettingsPanel {
                             if location_option_card(
                                 ui,
                                 theme,
-                                format_width,
-                                profile.settings.coordinate_format == *format,
-                                true,
-                                coordinate_format_title(*format),
-                                coordinate_format_description(*format),
-                                coordinate_format_badge(*format),
+                                LocationOptionState {
+                                    width: format_width,
+                                    selected: profile.settings.coordinate_format == *format,
+                                    enabled: true,
+                                    title: coordinate_format_title(*format),
+                                    subtitle: coordinate_format_description(*format),
+                                    badge: coordinate_format_badge(*format),
+                                },
                             ) && profile.settings.coordinate_format != *format
                             {
                                 profile.settings.coordinate_format = *format;
@@ -670,12 +693,14 @@ impl SettingsPanel {
                             if location_option_card(
                                 ui,
                                 theme,
-                                cache_width,
-                                profile.settings.tile_cache_limit == *limit,
-                                true,
-                                limit.label(),
-                                description,
-                                "CACHE",
+                                LocationOptionState {
+                                    width: cache_width,
+                                    selected: profile.settings.tile_cache_limit == *limit,
+                                    enabled: true,
+                                    title: limit.label(),
+                                    subtitle: description,
+                                    badge: "CACHE",
+                                },
                             ) && profile.settings.tile_cache_limit != *limit
                             {
                                 profile.settings.tile_cache_limit = *limit;
@@ -814,12 +839,15 @@ impl SettingsPanel {
                                 if location_option_card(
                                     ui,
                                     theme,
-                                    width,
-                                    profile.settings.screen_orientation == *orientation,
-                                    true,
-                                    orientation.label(),
-                                    description,
-                                    badge,
+                                    LocationOptionState {
+                                        width,
+                                        selected: profile.settings.screen_orientation
+                                            == *orientation,
+                                        enabled: true,
+                                        title: orientation.label(),
+                                        subtitle: description,
+                                        badge,
+                                    },
                                 ) {
                                     profile.settings.screen_orientation = *orientation;
                                 }
@@ -943,7 +971,7 @@ impl SettingsPanel {
                 self.profile_store
                     .forward_hosted_command(PluginCommand::UpdateUiProfile {
                         callsign,
-                        settings: location_settings.clone(),
+                        settings: Box::new(location_settings.clone()),
                         map_camera,
                     });
                 self.open_sections = open_sections;
@@ -1443,21 +1471,34 @@ fn coordinate_format_badge(format: CoordinateFormat) -> &'static str {
     }
 }
 
-fn active_location_card(
-    ui: &mut Ui,
-    theme: UiTheme,
+struct ActiveLocationState<'a> {
     location_enabled: bool,
     manual: bool,
     selected_mode: LocationMode,
     native_platform: NativeLocationPlatform,
     provider: LocationProviderKind,
     state: LocationFixState,
-    status_error: Option<&str>,
+    status_error: Option<&'a str>,
     satellites_visible: u16,
     satellites_used: u16,
-    fix: Option<&GpsLocation>,
+    fix: Option<&'a GpsLocation>,
     cached: bool,
-) {
+}
+
+fn active_location_card(ui: &mut Ui, theme: UiTheme, location: ActiveLocationState<'_>) {
+    let ActiveLocationState {
+        location_enabled,
+        manual,
+        selected_mode,
+        native_platform,
+        provider,
+        state,
+        status_error,
+        satellites_visible,
+        satellites_used,
+        fix,
+        cached,
+    } = location;
     let source_error = if location_enabled
         && !manual
         && ((selected_mode == LocationMode::Radio && provider == LocationProviderKind::Nmea)
@@ -1849,19 +1890,34 @@ fn desktop_endpoint_location_mode(mode: LocationMode) -> bool {
             ))
 }
 
-fn location_endpoint_card(
-    ui: &mut Ui,
-    theme: UiTheme,
+struct LocationEndpointState<'a> {
     width: f32,
     selected: bool,
     enabled: bool,
-    title: &str,
-    subtitle: &str,
-    badge: &str,
+    title: &'a str,
+    subtitle: &'a str,
+    badge: &'a str,
     spec: TextInputSpec,
-    value: &mut String,
-    description: &str,
+    value: &'a mut String,
+    description: &'a str,
+}
+
+fn location_endpoint_card(
+    ui: &mut Ui,
+    theme: UiTheme,
+    endpoint: LocationEndpointState<'_>,
 ) -> (bool, bool) {
+    let LocationEndpointState {
+        width,
+        selected,
+        enabled,
+        title,
+        subtitle,
+        badge,
+        spec,
+        value,
+        description,
+    } = endpoint;
     let expanded_height = 108.0;
     let height = if selected { expanded_height } else { 64.0 };
     let (rect, response) = ui.allocate_exact_size(
@@ -2224,16 +2280,24 @@ fn radio_location_card(
     (response.clicked(), *port != port_before)
 }
 
-fn location_option_card(
-    ui: &mut Ui,
-    theme: UiTheme,
+struct LocationOptionState<'a> {
     width: f32,
     selected: bool,
     enabled: bool,
-    title: &str,
-    subtitle: &str,
-    badge: &str,
-) -> bool {
+    title: &'a str,
+    subtitle: &'a str,
+    badge: &'a str,
+}
+
+fn location_option_card(ui: &mut Ui, theme: UiTheme, option: LocationOptionState<'_>) -> bool {
+    let LocationOptionState {
+        width,
+        selected,
+        enabled,
+        title,
+        subtitle,
+        badge,
+    } = option;
     let header_only = subtitle.is_empty() && badge.is_empty();
     let title_size = if (cfg!(target_os = "android") || cfg!(target_arch = "wasm32"))
         && title.chars().count() >= 12

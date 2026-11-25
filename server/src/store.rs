@@ -1281,6 +1281,7 @@ mod tests {
         } else {
             panic!("expected static group payload");
         }
+        drop(store);
         std::fs::remove_dir_all(directory).unwrap();
     }
 

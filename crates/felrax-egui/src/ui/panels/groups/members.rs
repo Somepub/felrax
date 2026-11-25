@@ -1,5 +1,6 @@
 //! Group member list and membership actions.
 
+use crate::ui::components::ButtonSpec;
 use felrax_core::group::discovery::{invite_workflow_snapshot, visible};
 use felrax_core::text::ellipsize;
 use felrax_core::time::{format_device_last_report, now_ts};
@@ -161,16 +162,18 @@ pub(super) fn show_members_view(
         let action = member_row(
             ui,
             theme,
-            &member.display_name,
-            member.role,
-            member.status,
-            is_this_device,
-            &last_seen_label,
-            is_owner_member,
-            can_manage,
-            can_change_role,
-            &member.device_id,
-            None,
+            MemberRowState {
+                display_name: &member.display_name,
+                role: member.role,
+                status: member.status,
+                is_this_device,
+                last_seen_label: &last_seen_label,
+                is_owner: is_owner_member,
+                can_manage,
+                can_change_role,
+                device_id: &member.device_id,
+                invite_id: None,
+            },
         );
         match action {
             MemberRowAction::Remove(id) => remove = Some(id),
@@ -215,16 +218,18 @@ pub(super) fn show_members_view(
             let action = member_row(
                 ui,
                 theme,
-                &member.display_name,
-                member.role,
-                member.status,
-                false,
-                &status,
-                false,
-                can_manage,
-                false,
-                &member.device_id,
-                member.invite_id.as_deref(),
+                MemberRowState {
+                    display_name: &member.display_name,
+                    role: member.role,
+                    status: member.status,
+                    is_this_device: false,
+                    last_seen_label: &status,
+                    is_owner: false,
+                    can_manage,
+                    can_change_role: false,
+                    device_id: &member.device_id,
+                    invite_id: member.invite_id.as_deref(),
+                },
             );
             match action {
                 MemberRowAction::RetryInvite(device_id) => {
@@ -400,20 +405,36 @@ fn draw_status_dot(
     painter.circle_filled(center, radius, color);
 }
 
+pub(super) struct MemberRowState<'a> {
+    pub display_name: &'a str,
+    pub role: MemberRole,
+    pub status: MemberStatus,
+    pub is_this_device: bool,
+    pub last_seen_label: &'a str,
+    pub is_owner: bool,
+    pub can_manage: bool,
+    pub can_change_role: bool,
+    pub device_id: &'a str,
+    pub invite_id: Option<&'a str>,
+}
+
 pub(super) fn member_row(
     ui: &mut Ui,
     theme: UiTheme,
-    display_name: &str,
-    role: MemberRole,
-    status: MemberStatus,
-    is_this_device: bool,
-    last_seen_label: &str,
-    is_owner: bool,
-    can_manage: bool,
-    can_change_role: bool,
-    device_id: &str,
-    invite_id: Option<&str>,
+    state: MemberRowState<'_>,
 ) -> MemberRowAction {
+    let MemberRowState {
+        display_name,
+        role,
+        status,
+        is_this_device,
+        last_seen_label,
+        is_owner,
+        can_manage,
+        can_change_role,
+        device_id,
+        invite_id,
+    } = state;
     let width = ui.available_width();
     let card_h = 62.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, card_h), Sense::hover());
@@ -680,13 +701,15 @@ pub(super) fn discovered_device_row(ui: &mut Ui, theme: UiTheme, device: &Nearby
     );
     let btn_response = ComponentButtons::button_response(
         ui,
-        button_rect,
-        theme,
-        "Invite",
-        ui.scope_id().with(("device_invite", &device.device_id)),
-        ButtonVariant::Secondary,
-        ButtonContent::IconLeading(UiIcon::UserPlus),
-        true,
+        ButtonSpec {
+            rect: button_rect,
+            theme,
+            label: "Invite",
+            id: ui.scope_id().with(("device_invite", &device.device_id)),
+            variant: ButtonVariant::Secondary,
+            content: ButtonContent::IconLeading(UiIcon::UserPlus),
+            enabled: true,
+        },
     );
 
     btn_response.clicked()
@@ -765,22 +788,25 @@ pub(super) fn selectable_discovered_device_row(
 
     let button_response = ComponentButtons::button_response(
         ui,
-        button_rect,
-        theme,
-        if selected { "Added" } else { "Add" },
-        ui.scope_id()
-            .with(("new_group_device_add", &device.device_id)),
-        if selected {
-            ButtonVariant::Selected
-        } else {
-            ButtonVariant::Secondary
+        ButtonSpec {
+            rect: button_rect,
+            theme,
+            label: if selected { "Added" } else { "Add" },
+            id: ui
+                .scope_id()
+                .with(("new_group_device_add", &device.device_id)),
+            variant: if selected {
+                ButtonVariant::Selected
+            } else {
+                ButtonVariant::Secondary
+            },
+            content: ButtonContent::IconLeading(if selected {
+                UiIcon::Check
+            } else {
+                UiIcon::UserPlus
+            }),
+            enabled: true,
         },
-        ButtonContent::IconLeading(if selected {
-            UiIcon::Check
-        } else {
-            UiIcon::UserPlus
-        }),
-        true,
     );
 
     response.clicked() || button_response.clicked()

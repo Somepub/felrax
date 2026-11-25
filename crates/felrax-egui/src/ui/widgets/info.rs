@@ -63,6 +63,16 @@ impl MapCredit {
     }
 }
 
+struct StatusRowState<'a> {
+    status: &'a LocationStatus,
+    fix: GpsFix,
+    source: &'a str,
+    source_color: Color32,
+    compact: bool,
+    clickable: bool,
+    manual_location: bool,
+}
+
 impl Info {
     pub fn new(
         gps: Option<GpsLocation>,
@@ -160,13 +170,15 @@ impl Info {
                         let status_clicked = self.status_row(
                             ui,
                             theme,
-                            location_status,
-                            fix,
-                            source,
-                            source_color,
-                            compact,
-                            can_set_manual,
-                            manual_location,
+                            StatusRowState {
+                                status: location_status,
+                                fix,
+                                source,
+                                source_color,
+                                compact,
+                                clickable: can_set_manual,
+                                manual_location,
+                            },
                         );
 
                         let values = gps_values(location, self.coordinate_format);
@@ -228,18 +240,16 @@ impl Info {
         }
     }
 
-    fn status_row(
-        &self,
-        ui: &mut Ui,
-        theme: UiTheme,
-        status: &LocationStatus,
-        fix: GpsFix,
-        source: &str,
-        source_color: Color32,
-        compact: bool,
-        clickable: bool,
-        manual_location: bool,
-    ) -> bool {
+    fn status_row(&self, ui: &mut Ui, theme: UiTheme, state: StatusRowState<'_>) -> bool {
+        let StatusRowState {
+            status,
+            fix,
+            source,
+            source_color,
+            compact,
+            clickable,
+            manual_location,
+        } = state;
         let height = if compact { 22.0 } else { 34.0 };
         let (rect, response) = ui.allocate_exact_size(
             vec2(ui.available_width(), height),

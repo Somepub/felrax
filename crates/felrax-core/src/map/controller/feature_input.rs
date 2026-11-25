@@ -417,7 +417,7 @@ impl MapController {
                 Ok(self.send_feature_to_tak_destinations(&uid, destinations))
             }
             FeatureInput::Remove { uid } => self.delete_object(map, uid),
-            FeatureInput::MirrorUpsert { info } => self.mirror_object(map, info),
+            FeatureInput::MirrorUpsert { info } => self.mirror_object(map, *info),
             FeatureInput::MirrorRemove { uid } => self.remove_mirrored_object(map, uid),
         }
     }

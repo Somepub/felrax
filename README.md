@@ -26,6 +26,7 @@ Build the searchable [engineering guide](docs/book.toml) with mdBook.
 
 ```sh
 rustup toolchain install 1.96.0 --profile minimal
+rustup component add rustfmt clippy --toolchain 1.96.0
 rustup default 1.96.0
 ```
 
@@ -145,10 +146,19 @@ See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 Bug reports, feature requests, questions, and pull requests are welcome. Use the [bug report form](https://github.com/Somepub/felrax/issues/new?template=bug_report.yml) or [feature request form](https://github.com/Somepub/felrax/issues/new?template=feature_request.yml). Open application pull requests against `develop`.
 
-Before pushing a change, run the checks used in CI:
+Before pushing a change, run the CI-aligned formatting, Clippy, and test checks:
 
 ```sh
-cargo fmt --all -- --check
-cargo fmt --manifest-path tools/tak-integration/Cargo.toml -- --check
-cargo test --locked --package felrax-core --package felrax-egui --package felrax-server --package felrax-network-engine --package felrax-network-plugin
+felrax lint
+felrax test
 ```
+
+For a stricter check that treats every project warning as an error, run:
+
+```sh
+felrax clippy
+```
+
+`felrax lint`, `felrax test`, and `felrax clippy` default to the host OS. Use `--platform linux`, `--platform windows`, or `--platform android` to select a target, or `--platform all` to run every configured platform. On Windows, Linux checks run inside the default WSL distribution; `--platform all` runs Linux in WSL, Windows natively, and Android on the connected device. WSL needs the CI-pinned Rust toolchain and Linux build dependencies. Run `felrax build desktop` first if the matching Desktop SDK has not been staged. Linux developers need MinGW-w64 and Wine for local Windows tests, plus the Android NDK and an attached Android device or emulator for Android tests. On Linux, Windows checks use `cargo-xwin` when installed; Windows runs its tests natively without Wine. Android tests use the connected device's ABI and upload each Rust test binary with `adb`.
+
+All checks use the CI-pinned Rust 1.96.0 toolchain. Formatting is checked once per invocation; Clippy and tests compile against each selected platform target. Android CI runs tests in an x86_64 emulator, and CI also runs native Windows tests. `felrax clippy --fix` applies machine-applicable fixes for every selected target before repeating strict Clippy checks. Linux CI also runs a Rust dependency audit.

@@ -3,7 +3,7 @@
 #![cfg(target_os = "android")]
 
 mod ime;
-use ime::{AndroidImeContext, AndroidImeEditableHandler, with_ime};
+use ime::{with_ime, AndroidImeContext, AndroidImeEditableHandler};
 mod embedded_view;
 
 use android_activity::AndroidApp;
@@ -15,26 +15,26 @@ use felrax_core::{
     },
     platform::{
         init_platform, jni as platform_jni,
-        plugins::{PluginManager, android as android_plugins},
+        plugins::{android as android_plugins, PluginManager},
     },
     runtime::{HostRuntimeSettings, RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::{
-    Map, MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
+    control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, Map, MapBuilder,
 };
 use galileo_egui::InitBuilder;
 use jni::{
-    Env, EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
     objects::{Global, JClass, JObject, JString},
     sys::{jboolean, jint},
+    Env, EnvUnowned,
 };
 use log::LevelFilter;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::sync::{Mutex as StdMutex, OnceLock};
 use wgpu::Backends;
 
@@ -255,7 +255,7 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
         startup_started.elapsed()
     );
 
-    let _ = init_fonts();
+    init_fonts();
     log::debug!(
         "Android startup fonts ready elapsed={:?}",
         startup_started.elapsed()
@@ -285,10 +285,12 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     let handlers = create_handlers(&runtime);
     let menu_state = UiStateHandle::default();
 
-    let mut native_options = eframe::NativeOptions::default();
-    native_options.android_app = Some(app.clone());
-    native_options.persist_window = false;
-    native_options.persistence_path = None;
+    let mut native_options = eframe::NativeOptions {
+        android_app: Some(app.clone()),
+        persist_window: false,
+        persistence_path: None,
+        ..Default::default()
+    };
 
     match &mut native_options.wgpu_options.wgpu_setup {
         WgpuSetup::CreateNew(create_new) => {
@@ -309,7 +311,7 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
                 let adapter = adapters
                     .iter()
                     .find(|adapter| {
-                        surface.map_or(true, |surface| {
+                        surface.is_none_or(|surface| {
                             !surface.get_capabilities(adapter).formats.is_empty()
                         })
                     })

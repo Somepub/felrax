@@ -1,5 +1,6 @@
 //! Track history display and controls for application panels.
 
+use crate::ui::components::ButtonSpec;
 use crate::ui::{
     components::{
         ButtonContent, ButtonVariant, ComponentButtons, PanelShell, UiIcon, UiTheme, tokens::*,
@@ -518,17 +519,19 @@ impl TrackHistoryPanel {
                     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 48.0));
                     if ComponentButtons::button(
                         ui,
-                        rect,
-                        theme,
-                        &text,
-                        ui.scope_id().with(("route_track", track.uid.as_str())),
-                        if selected {
-                            ButtonVariant::Selected
-                        } else {
-                            ButtonVariant::Secondary
+                        ButtonSpec {
+                            rect,
+                            theme,
+                            label: &text,
+                            id: ui.scope_id().with(("route_track", track.uid.as_str())),
+                            variant: if selected {
+                                ButtonVariant::Selected
+                            } else {
+                                ButtonVariant::Secondary
+                            },
+                            content: ButtonContent::Text,
+                            enabled: true,
                         },
-                        ButtonContent::Text,
-                        true,
                     ) {
                         self.selected_uid = Some(track.uid.clone());
                         self.cursor_at = None;
@@ -560,13 +563,15 @@ impl TrackHistoryPanel {
                         let (_, now_rect) = ui.allocate_space(vec2(48.0, 28.0));
                         if ComponentButtons::button(
                             ui,
-                            now_rect,
-                            theme,
-                            "Now",
-                            ui.scope_id().with("routes_now"),
-                            ButtonVariant::Secondary,
-                            ButtonContent::Text,
-                            true,
+                            ButtonSpec {
+                                rect: now_rect,
+                                theme,
+                                label: "Now",
+                                id: ui.scope_id().with("routes_now"),
+                                variant: ButtonVariant::Secondary,
+                                content: ButtonContent::Text,
+                                enabled: true,
+                            },
                         ) {
                             cursor = end;
                             go_live = true;
@@ -626,13 +631,15 @@ impl TrackHistoryPanel {
                 };
                 if ComponentButtons::button(
                     ui,
-                    rect,
-                    theme,
-                    filter.label(),
-                    ui.scope_id().with(("route_time_filter", filter.label())),
-                    variant,
-                    ButtonContent::Text,
-                    true,
+                    ButtonSpec {
+                        rect,
+                        theme,
+                        label: filter.label(),
+                        id: ui.scope_id().with(("route_time_filter", filter.label())),
+                        variant,
+                        content: ButtonContent::Text,
+                        enabled: true,
+                    },
                 ) && self.time_filter != filter
                 {
                     if filter == RouteTimeFilter::All && !self.all_history_confirmed {
