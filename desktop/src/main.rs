@@ -205,8 +205,6 @@ fn main() -> Result<(), Box<dyn Error>> {
             .is_some_and(|value| !value.is_empty())
             && !std::env::var("WINIT_UNIX_BACKEND")
                 .is_ok_and(|value| value.eq_ignore_ascii_case("x11"));
-        #[cfg(not(target_os = "linux"))]
-        let wayland_session = false;
 
         create_new.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
             for adapter in adapters {
@@ -239,10 +237,18 @@ fn main() -> Result<(), Box<dyn Error>> {
 
             let adapter = candidates
                 .into_iter()
-                .find(|adapter| {
-                    !wayland_session
-                        || surface
-                            .is_none_or(|surface| wayland_adapter_can_present(adapter, surface))
+                .find(|_adapter| {
+                    #[cfg(target_os = "linux")]
+                    {
+                        !wayland_session
+                            || surface.is_none_or(|surface| {
+                                wayland_adapter_can_present(_adapter, surface)
+                            })
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        true
+                    }
                 })
                 .cloned()
                 .ok_or_else(|| "no compatible graphics adapter found".to_owned())?;
