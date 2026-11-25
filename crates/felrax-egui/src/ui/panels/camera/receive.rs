@@ -7,9 +7,9 @@ use eframe::egui::{
 };
 pub use felrax_core::camera::RgbaFrame;
 use felrax_core::camera::{CameraStreamManager, StreamInfo};
-use felrax_core::map::MapStateHandle;
 use felrax_core::profile::Identity;
 use felrax_core::ui_profile;
+use felrax_core::{group::GroupId, map::MapStateHandle};
 use std::collections::HashMap;
 use web_time::Instant;
 
@@ -60,10 +60,13 @@ impl StreamPanel {
         }
     }
 
-    pub fn poll_frames(&mut self, ctx: &Context) -> bool {
+    pub fn poll_frames(&mut self, ctx: &Context, display_frames: bool) -> bool {
         let mut changed = false;
         let updates = self.sessions.poll_frames();
         for update in updates {
+            if !display_frames {
+                continue;
+            }
             let tile = self
                 .tiles
                 .entry(update.stream_uid.clone())
@@ -114,12 +117,18 @@ impl StreamPanel {
         self.sessions.has_active_viewers()
     }
 
-    pub fn poll_network_events(&mut self, map_state: &MapStateHandle, identity: Identity) {
-        self.sessions.poll_network_events(map_state, identity);
+    pub fn poll_network_events(
+        &mut self,
+        map_state: &MapStateHandle,
+        identity: Identity,
+        static_group_ids: &std::collections::HashSet<GroupId>,
+    ) -> Option<bool> {
+        self.sessions
+            .poll_network_events(map_state, identity, static_group_ids)
     }
 
-    pub fn tick_removals(&mut self) {
-        self.sessions.tick_removals();
+    pub fn tick_removals(&mut self) -> bool {
+        self.sessions.tick_removals()
     }
 
     pub fn show(&mut self, ui: &mut Ui, own_uid: &str) {

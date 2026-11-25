@@ -105,14 +105,25 @@ impl FelraxUi {
         egui_extras::install_image_loaders(egui_ctx);
         ComponentIcons::install_fonts(egui_ctx);
 
+        let selection_ui = runtime.map_selection_ui();
         let profile_store = runtime.context().profile_store.clone();
-        let guide_tour_prompt = !profile_store.profile().read().settings.guide_tour_seen;
-        let local_tile_sources = profile_store
-            .profile()
-            .read()
-            .settings
-            .local_tile_sources
-            .clone();
+        let (
+            guide_tour_prompt,
+            local_tile_sources,
+            cached_uid,
+            cached_callsign,
+            cached_show_map_grid,
+        ) = {
+            let profile = profile_store.profile();
+            let profile = profile.read();
+            (
+                !profile.settings.guide_tour_seen,
+                profile.settings.local_tile_sources.clone(),
+                profile.identity.uid.clone(),
+                profile.identity.callsign.clone(),
+                profile.settings.show_map_grid,
+            )
+        };
         egui_ctx.data_mut(|data| {
             data.insert_temp(Id::unique(LOCAL_TILES_ID), local_tile_sources);
         });
@@ -192,13 +203,9 @@ impl FelraxUi {
             egui_ctx.clone(),
         );
         #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-        let desktop_notifications = (!embedded_layout).then(|| {
-            crate::desktop_notifications::DesktopNotificationService::start(
-                platform.notifications.subscribe(),
-                egui_ctx.clone(),
-                platform.notifications.clone(),
-            )
-        });
+        if !embedded_layout {
+            crate::desktop_notifications::start_desktop_notifications(&platform.notifications);
+        }
         let saved_camera = profile_store
             .profile()
             .read()
@@ -206,13 +213,15 @@ impl FelraxUi {
             .filter(|camera| camera.is_valid());
         let camera_startup = felrax_core::map::MapCameraStartup::new(saved_camera, Instant::now());
 
-        let (drawing, marker_meta, graphic_meta) = {
+        let (drawing, marker_meta, graphic_meta, current_gps, location_status) = {
             let state = map_state_handle.read();
 
             (
                 state.draw_meta.clone(),
                 state.marker_meta.clone(),
                 state.graphic_meta.clone(),
+                state.current_gps.clone(),
+                state.location_status.clone(),
             )
         };
 
@@ -231,8 +240,8 @@ impl FelraxUi {
             platform.profile_store.clone(),
             platform.gps.clone(),
             dispatcher.clone(),
-            map_state_handle.read().location_status.clone(),
-            map_state_handle.read().current_gps.clone(),
+            location_status,
+            current_gps.clone(),
             map_state_handle.clone(),
             storage.settings_open_sections,
         );
@@ -277,7 +286,7 @@ impl FelraxUi {
             platform.profile_store.clone(),
             menu_state.clone(),
             map_state_handle.clone(),
-            marker_meta,
+            marker_meta.clone(),
         );
 
         let last_map_dpi = 0.0;
@@ -288,6 +297,7 @@ impl FelraxUi {
         Self {
             map_state,
             runtime,
+            selection_ui,
             storage,
             menu_state,
             tile_cache_dir,
@@ -297,6 +307,8 @@ impl FelraxUi {
             radial_menu_uid: None,
             pending_map_object_delete: None,
             pending_feature_move: None,
+            pending_feature_move_context: None,
+            pending_map_focus: None,
             editing_feature_uid: None,
             add_map_context: None,
             add_map_flow: AddMapFlow::Radial,
@@ -307,12 +319,19 @@ impl FelraxUi {
             profile_store,
             last_saved_camera: saved_camera,
             camera_startup,
+            pending_startup_camera: None,
             last_camera_save_at: Instant::now(),
             last_map_dpi,
+            startup_started_at: Instant::now(),
             last_ui_perf_log_at: Instant::now(),
             last_memory_log_at: Instant::now(),
             last_invite_poll_at: Instant::now(),
             manual_location_placement: false,
+            cached_uid,
+            cached_callsign,
+            cached_show_map_grid,
+            cached_marker_meta: marker_meta.clone(),
+            cached_current_gps: current_gps,
             feature_tools,
             plugins,
             settings,
@@ -334,23 +353,9 @@ impl FelraxUi {
             chat,
             fps_counter: FpsCounter::default(),
             toasts,
-            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-            _desktop_notifications: desktop_notifications,
             notified_group_invites: std::collections::BTreeSet::new(),
             notified_group_events: std::collections::BTreeSet::new(),
             embedded_host,
-            #[cfg(all(
-                feature = "desktop-tray",
-                not(target_os = "android"),
-                not(target_arch = "wasm32")
-            ))]
-            desktop_tray: None,
-            #[cfg(all(
-                feature = "desktop-tray",
-                not(target_os = "android"),
-                not(target_arch = "wasm32")
-            ))]
-            desktop_tray_attempted: false,
             #[cfg(not(target_arch = "wasm32"))]
             camera_feed,
         }

@@ -1,7 +1,7 @@
 //! Camera behavior for map controller.
 
 use crate::{
-    camera::VideoCodec,
+    camera::{VideoCodec, stream_announcement_is_fresh},
     felrax_message::{CameraSignal, CameraSignalType, StreamAnnounce, StreamTransport},
     group::GroupId,
     map::{
@@ -71,8 +71,10 @@ impl MapController {
         callsign: String,
         sent_at: u64,
     ) -> Result<ControllerResult, MapError> {
-        let mut state = self.map_state.write();
-        state.queue_camera_ui_event(CameraUiEvent::Stream {
+        if !stream_announcement_is_fresh(sent_at, crate::time::now_ts().seconds.max(0) as u64) {
+            return Ok(ControllerResult::unchanged());
+        }
+        self.camera_ui_events.push(CameraUiEvent::Stream {
             group_id,
             stream,
             callsign,
@@ -90,28 +92,6 @@ impl MapController {
         signal: CameraSignal,
         callsign: String,
     ) -> Result<ControllerResult, MapError> {
-        let profile = self.profile.read();
-        if !signal.to_uid.is_empty() && signal.to_uid != profile.identity.uid {
-            return Ok(ControllerResult::unchanged());
-        }
-
-        if signal.from_uid == profile.identity.uid {
-            return Ok(ControllerResult::unchanged());
-        }
-
-        if signal.payload.starts_with("SRTP1:")
-            && !profile.groups.entries.values().any(|group| {
-                group.id == group_id
-                    && group.protocol == crate::group::GroupProtocol::StaticGroupKey
-            })
-        {
-            log::warn!(
-                "Ignoring SRTP key offer outside an encrypted Felrax group sender={}",
-                signal.from_uid
-            );
-            return Ok(ControllerResult::unchanged());
-        }
-
         let now_ms = web_time::SystemTime::now()
             .duration_since(web_time::UNIX_EPOCH)
             .map(|d| d.as_millis() as i64)
@@ -130,13 +110,11 @@ impl MapController {
             return Ok(ControllerResult::unchanged());
         }
 
-        self.map_state
-            .write()
-            .queue_camera_ui_event(CameraUiEvent::IrohOffer {
-                group_id,
-                signal,
-                callsign,
-            });
+        self.camera_ui_events.push(CameraUiEvent::IrohOffer {
+            group_id,
+            signal,
+            callsign,
+        });
 
         Ok(ControllerResult {
             map_changed: false,

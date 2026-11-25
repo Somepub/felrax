@@ -9,8 +9,11 @@ const MAX_GRID_LINES_PER_AXIS: usize = 64;
 
 impl FelraxUi {
     pub(crate) fn paint_map_grid(&self, ui: &mut Ui) {
-        let map = self.map_state.map();
-        let view = map.view();
+        let view = self.map_state.last_rendered_view().cloned();
+        let Some(view) = view else {
+            ui.ctx().request_repaint();
+            return;
+        };
         let size = view.size();
         let corners = [
             Point2::new(0.0, 0.0),

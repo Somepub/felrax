@@ -15,11 +15,16 @@ use felrax_core::{
     map::{MapObjectPayload, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator},
 };
 use galileo_types::cartesian::CartesianPoint2d as _;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+use web_time::{Duration, Instant};
 
 const SELF_LABEL_HIDE_STATE: &str = "map_point_overlay_self_label_hide_state";
+const POINT_OVERLAY_SNAPSHOT: &str = "map_point_overlay_snapshot";
 const SELF_LABEL_HIDE_RELEASE_PX: f32 = 8.0;
 const POINT_LABEL_EDGE_GUTTER_PX: f32 = 5.0;
+const MARKER_GRID_CELL_PX: f32 = 64.0;
+const MAX_MARKER_RADIUS_PX: f32 = 32.0;
 
 impl FelraxUi {
     pub(crate) fn paint_point_overlays(&self, ui: &mut Ui) {
@@ -27,93 +32,84 @@ impl FelraxUi {
             return;
         }
 
+        let profile_startup = self.startup_started_at.elapsed() < Duration::from_secs(10);
         let theme = UiTheme::tactical_dark();
-
-        let overlays = {
-            let state = self.runtime.map_state();
-            let state = state.read();
-            let hidden = state.hidden_feature_uids.read();
-            let objects = state.object_info.read();
-            objects
-                .point_overlays()
-                .filter(|info| !hidden.contains(&info.object_id))
-                .filter_map(|info| {
-                    let MapObjectPayload::Feature(feature) = &info.payload else {
-                        return None;
-                    };
-                    let position = feature.pos.as_ref()?;
-                    let color = feature
-                        .style
-                        .as_ref()
-                        .and_then(|style| style.rgba.as_ref())
-                        .map(|rgba| {
-                            Color32::from_rgba_unmultiplied(
-                                rgba.r as u8,
-                                rgba.g as u8,
-                                rgba.b as u8,
-                                rgba.a as u8,
-                            )
-                        })
-                        .unwrap_or(theme.text);
-                    match feature.geom.as_ref()? {
-                        Geom::PhosphorIcon(icon) => {
-                            if icon.label.trim().is_empty() {
-                                None
-                            } else {
-                                Some(PointOverlay::Text {
-                                    object_id: info.object_id.clone(),
-                                    latitude: position.lat,
-                                    longitude: position.lon,
-                                    value: icon.label.clone(),
-                                    size: MarkerLabelSize::from_wire_value(icon.label_size),
-                                    offset_y: -MapSymbolSize::render_points_at_points(
-                                        MapSymbolSize::phosphor_icon_points(icon.size_points),
-                                    ) * MapSymbolSize::FeatureLabelOffsetScale.points(),
-                                    color: icon
-                                        .label_rgba
-                                        .as_ref()
-                                        .map(rgba_color)
-                                        .unwrap_or(theme.text),
-                                })
-                            }
-                        }
-                        Geom::Text(text) => Some(PointOverlay::Text {
-                            object_id: info.object_id.clone(),
-                            latitude: position.lat,
-                            longitude: position.lon,
-                            value: text.value.clone(),
-                            size: MarkerLabelSize::from_wire_value(text.size),
-                            offset_y: 0.0,
-                            color,
-                        }),
-                        _ => None,
-                    }
-                })
-                .collect::<Vec<_>>()
+        let collection_started_at = Instant::now();
+        let snapshot_id = Id::unique(POINT_OVERLAY_SNAPSHOT);
+        let cached_snapshot = ui
+            .ctx()
+            .data(|data| data.get_temp::<Arc<PointOverlaySnapshot>>(snapshot_id));
+        let updated_snapshot = self.collect_point_overlay_snapshot(theme).map(Arc::new);
+        let collection_us = collection_started_at.elapsed().as_micros();
+        if let Some(snapshot) = &updated_snapshot {
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(snapshot_id, snapshot.clone()));
+        } else {
+            ui.ctx().request_repaint();
+        }
+        let Some(snapshot) = updated_snapshot.or(cached_snapshot) else {
+            return;
         };
-        if overlays.is_empty() {
+        let overlay_count = snapshot.overlays.len();
+        if overlay_count == 0 {
             return;
         }
 
-        let hide_overlapping_map_objects = self
-            .profile_store
-            .profile()
-            .read()
-            .settings
-            .hide_overlapping_map_objects;
-        let map = self.map_state.map();
-        let priority_marker_positions = self.priority_marker_positions(&map);
+        let view = self.map_state.last_rendered_view().cloned();
+        let Some(view) = view else {
+            ui.ctx().request_repaint();
+            return;
+        };
+
+        let index_started_at = Instant::now();
+        let mut priority_marker_grid = HashMap::<(i32, i32), Vec<(Pos2, f32)>>::new();
+        let mut self_marker = None;
+        if snapshot.hide_overlapping_map_objects {
+            for (latitude, longitude, is_self) in &snapshot.priority_marker_positions {
+                let Some(screen) =
+                    view.map_to_screen(lat_lon_to_web_mercator(*latitude, *longitude))
+                else {
+                    continue;
+                };
+                let position = self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32);
+                let radius = if *is_self {
+                    MapSymbolSize::GpsMarker.render_points() * 1.5
+                } else {
+                    MapSymbolSize::PliHexagon.points() * 1.5
+                };
+                if *is_self {
+                    self_marker = Some((position, radius));
+                } else {
+                    priority_marker_grid
+                        .entry(marker_grid_cell(position, self.map_rect.min))
+                        .or_default()
+                        .push((position, radius));
+                }
+            }
+        } else if let Some((latitude, longitude, _)) = snapshot
+            .priority_marker_positions
+            .iter()
+            .find(|(_, _, is_self)| *is_self)
+        {
+            if let Some(screen) = view.map_to_screen(lat_lon_to_web_mercator(*latitude, *longitude))
+            {
+                self_marker = Some((
+                    self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32),
+                    MapSymbolSize::GpsMarker.render_points() * 1.5,
+                ));
+            }
+        }
+        let index_us = index_started_at.elapsed().as_micros();
         let previous_self_hidden = ui.ctx().data(|data| {
             data.get_temp::<HashSet<String>>(Id::unique(SELF_LABEL_HIDE_STATE))
                 .unwrap_or_default()
         });
         let mut current_self_hidden = HashSet::new();
-        for overlay in overlays {
-            let object_id = overlay.object_id().to_owned();
+        let drawing_started_at = Instant::now();
+        for overlay in &snapshot.overlays {
+            let object_id = overlay.object_id();
             let (latitude, longitude) = overlay.position();
-            let Some(screen) = map
-                .view()
-                .map_to_screen(lat_lon_to_web_mercator(latitude, longitude))
+            let Some(screen) = view.map_to_screen(lat_lon_to_web_mercator(latitude, longitude))
             else {
                 continue;
             };
@@ -147,30 +143,29 @@ impl FelraxUi {
                 label_position + glyph_bounds.max.to_vec2(),
             )
             .expand(POINT_LABEL_EDGE_GUTTER_PX);
-            let self_marker_overlap = priority_marker_positions
-                .iter()
-                .find(|(_, _, is_self)| *is_self)
-                .is_some_and(|(position, radius, _)| {
-                    let distance = distance_to_rect(*position, label_rect);
-                    let was_hidden = previous_self_hidden.contains(&object_id);
-                    let overlaps = if was_hidden {
-                        distance <= radius + SELF_LABEL_HIDE_RELEASE_PX
-                    } else {
-                        distance <= *radius
-                    };
-                    if overlaps {
-                        current_self_hidden.insert(object_id.clone());
-                    }
-                    overlaps
-                });
+            let self_marker_overlap = self_marker.is_some_and(|(position, radius)| {
+                let distance = distance_to_rect(position, label_rect);
+                let was_hidden = previous_self_hidden.contains(object_id);
+                let overlaps = if was_hidden {
+                    distance <= radius + SELF_LABEL_HIDE_RELEASE_PX
+                } else {
+                    distance <= radius
+                };
+                if overlaps {
+                    current_self_hidden.insert(object_id.to_owned());
+                }
+                overlaps
+            });
             if self_marker_overlap {
                 continue;
             }
-            let overlaps_priority_marker = priority_marker_positions
-                .iter()
-                .filter(|(_, _, is_self)| !is_self)
-                .any(|(position, radius, _)| distance_to_rect(*position, label_rect) <= *radius);
-            if hide_overlapping_map_objects && overlaps_priority_marker {
+            let overlaps_priority_marker = if snapshot.hide_overlapping_map_objects {
+                nearby_priority_markers(&priority_marker_grid, label_rect, self.map_rect.min)
+                    .any(|(position, radius)| distance_to_rect(*position, label_rect) <= *radius)
+            } else {
+                false
+            };
+            if snapshot.hide_overlapping_map_objects && overlaps_priority_marker {
                 continue;
             }
             match overlay {
@@ -181,57 +176,132 @@ impl FelraxUi {
             }
         }
         ui.ctx().data_mut(|data| {
-            data.insert_temp(Id::unique(SELF_LABEL_HIDE_STATE), current_self_hidden);
+            data.insert_temp(Id::unique(SELF_LABEL_HIDE_STATE), current_self_hidden)
         });
+        let drawing_us = drawing_started_at.elapsed().as_micros();
+        if profile_startup && collection_us + index_us + drawing_us >= 10_000 {
+            log::warn!(
+                "Felrax point-overlay startup stages overlays={} collect_us={} marker_index_us={} draw_us={}",
+                overlay_count,
+                collection_us,
+                index_us,
+                drawing_us
+            );
+        }
     }
 
-    fn priority_marker_positions(&self, map: &galileo::Map) -> Vec<(Pos2, f32, bool)> {
-        let (pli_records, current_gps) = {
-            let state = self.runtime.map_state();
-            let state = state.read();
-            (
-                state
-                    .pli
-                    .read()
-                    .entries()
-                    .values()
-                    .cloned()
-                    .collect::<Vec<_>>(),
-                state.current_gps.read().clone(),
-            )
-        };
-        let mut positions =
-            Vec::with_capacity(pli_records.len() + usize::from(current_gps.is_some()));
+    fn collect_point_overlay_snapshot(&self, theme: UiTheme) -> Option<PointOverlaySnapshot> {
+        let profile_store = self.profile_store.profile();
+        let profile = profile_store.try_read()?;
+        let hide_overlapping_map_objects = profile.settings.hide_overlapping_map_objects;
+        drop(profile);
 
-        for record in pli_records {
-            if let Some(screen) = map
-                .view()
-                .map_to_screen(lat_lon_to_web_mercator(record.lat, record.lon))
-            {
-                positions.push((
-                    self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32),
-                    MapSymbolSize::PliHexagon.points() * 1.5,
-                    false,
-                ));
-            }
+        let state_handle = self.runtime.map_state();
+        let state = state_handle.try_read()?;
+        let hidden = state.hidden_feature_uids.try_read()?;
+        let objects = state.object_info.try_read()?;
+        let pli = state.pli.try_read()?;
+        let current_gps = state.current_gps.try_read()?;
+        let overlays = objects
+            .point_overlays()
+            .filter(|info| !hidden.contains(&info.object_id))
+            .filter_map(|info| {
+                let MapObjectPayload::Feature(feature) = &info.payload else {
+                    return None;
+                };
+                let position = feature.pos.as_ref()?;
+                let color = feature
+                    .style
+                    .as_ref()
+                    .and_then(|style| style.rgba.as_ref())
+                    .map(|rgba| {
+                        Color32::from_rgba_unmultiplied(
+                            rgba.r as u8,
+                            rgba.g as u8,
+                            rgba.b as u8,
+                            rgba.a as u8,
+                        )
+                    })
+                    .unwrap_or(theme.text);
+                match feature.geom.as_ref()? {
+                    Geom::PhosphorIcon(icon) => {
+                        if icon.label.trim().is_empty() {
+                            None
+                        } else {
+                            Some(PointOverlay::Text {
+                                object_id: info.object_id.clone(),
+                                latitude: position.lat,
+                                longitude: position.lon,
+                                value: icon.label.clone(),
+                                size: MarkerLabelSize::from_wire_value(icon.label_size),
+                                offset_y: -MapSymbolSize::render_points_at_points(
+                                    MapSymbolSize::phosphor_icon_points(icon.size_points),
+                                ) * MapSymbolSize::FeatureLabelOffsetScale.points(),
+                                color: icon
+                                    .label_rgba
+                                    .as_ref()
+                                    .map(rgba_color)
+                                    .unwrap_or(theme.text),
+                            })
+                        }
+                    }
+                    Geom::Text(text) => Some(PointOverlay::Text {
+                        object_id: info.object_id.clone(),
+                        latitude: position.lat,
+                        longitude: position.lon,
+                        value: text.value.clone(),
+                        size: MarkerLabelSize::from_wire_value(text.size),
+                        offset_y: 0.0,
+                        color,
+                    }),
+                    _ => None,
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut priority_marker_positions = pli
+            .entries()
+            .values()
+            .map(|record| (record.lat, record.lon, false))
+            .collect::<Vec<_>>();
+        if let Some(gps) = current_gps.as_ref() {
+            priority_marker_positions.push((gps.latitude, gps.longitude, true));
         }
 
-        if let Some(gps) = current_gps
-            && let Some(screen) = map
-                .view()
-                .map_to_screen(lat_lon_to_web_mercator(gps.latitude, gps.longitude))
-        {
-            positions.push((
-                self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32),
-                MapSymbolSize::GpsMarker.render_points() * 1.5,
-                true,
-            ));
-        }
-
-        positions
+        Some(PointOverlaySnapshot {
+            overlays,
+            priority_marker_positions,
+            hide_overlapping_map_objects,
+        })
     }
 }
 
+struct PointOverlaySnapshot {
+    overlays: Vec<PointOverlay>,
+    priority_marker_positions: Vec<(f64, f64, bool)>,
+    hide_overlapping_map_objects: bool,
+}
+
+fn marker_grid_cell(position: Pos2, origin: Pos2) -> (i32, i32) {
+    (
+        ((position.x - origin.x) / MARKER_GRID_CELL_PX).floor() as i32,
+        ((position.y - origin.y) / MARKER_GRID_CELL_PX).floor() as i32,
+    )
+}
+
+fn nearby_priority_markers(
+    grid: &HashMap<(i32, i32), Vec<(Pos2, f32)>>,
+    rect: eframe::egui::Rect,
+    origin: Pos2,
+) -> impl Iterator<Item = &(Pos2, f32)> + '_ {
+    let query = rect.expand(MAX_MARKER_RADIUS_PX);
+    let (min_x, min_y) = marker_grid_cell(query.min, origin);
+    let (max_x, max_y) = marker_grid_cell(query.max, origin);
+    (min_x..=max_x).flat_map(move |x| {
+        (min_y..=max_y).flat_map(move |y| grid.get(&(x, y)).into_iter().flatten())
+    })
+}
+
+#[derive(Clone)]
 enum PointOverlay {
     Text {
         object_id: String,

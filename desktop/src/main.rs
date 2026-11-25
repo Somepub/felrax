@@ -16,7 +16,7 @@ use felrax_core::{
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
-use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
+use felrax_egui::UiStateHandle;
 use galileo::{
     Map, MapBuilder,
     control::UserEventHandler,
@@ -25,6 +25,9 @@ use galileo::{
 use std::{error::Error, path::PathBuf, sync::Arc};
 
 mod single_instance;
+mod window_manager;
+
+use window_manager::DesktopWindowManager;
 
 fn load_icon() -> Result<IconData, Box<dyn Error>> {
     let icon_bytes = include_bytes!("../assets/felrax-logo.png");
@@ -55,7 +58,6 @@ fn create_map(tile_cache_dir: PathBuf) -> Result<Map, Box<dyn Error>> {
 
 fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
     let core_state = runtime.map_state();
-    let renderer_handle = runtime.renderer();
     let dispatcher_handle = runtime.dispatcher();
     let profile = runtime.profile();
 
@@ -81,7 +83,6 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
         )),
         Box::new(create_selection_handler(
             dispatcher_handle.clone(),
-            renderer_handle.clone(),
             core_state.clone(),
             profile,
         )),
@@ -165,17 +166,15 @@ fn main() -> Result<(), Box<dyn Error>> {
     #[cfg(feature = "stress-visual")]
     felrax_core::stress::start_visual_workload(&runtime, true);
 
-    let handlers = create_handlers(&runtime);
     let menu_state = UiStateHandle::default();
 
-    let mut native_options = eframe::NativeOptions::default();
-    native_options.persist_window = false;
-    // eframe still loads saved window geometry when persist_window is false.
-    // Use a clean state file so old zero-sized windows cannot override defaults.
-    native_options.persistence_path = Some(eframe_state_path);
+    let mut native_options = eframe::NativeOptions {
+        persist_window: false,
+        persistence_path: Some(eframe_state_path),
+        ..Default::default()
+    };
 
     let window_title = "Felrax";
-    let app_name = "Felrax";
 
     native_options.viewport = native_options
         .viewport
@@ -192,7 +191,22 @@ fn main() -> Result<(), Box<dyn Error>> {
         create_new.power_preference = PowerPreference::HighPerformance;
         create_new.instance_descriptor.backends = Backends::VULKAN;
 
-        create_new.native_adapter_selector = Some(Arc::new(|adapters, surface| {
+        #[cfg(target_os = "linux")]
+        let prefer_integrated = std::env::var("FELRAX_PREFER_INTEGRATED_GPU")
+            .is_ok_and(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+        #[cfg(not(target_os = "linux"))]
+        let prefer_integrated = false;
+
+        if prefer_integrated {
+            log::info!("Integrated GPU preference enabled by FELRAX_PREFER_INTEGRATED_GPU");
+        }
+        #[cfg(target_os = "linux")]
+        let wayland_session = std::env::var_os("WAYLAND_DISPLAY")
+            .is_some_and(|value| !value.is_empty())
+            && !std::env::var("WINIT_UNIX_BACKEND")
+                .is_ok_and(|value| value.eq_ignore_ascii_case("x11"));
+
+        create_new.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
             for adapter in adapters {
                 let info = adapter.get_info();
 
@@ -204,18 +218,37 @@ fn main() -> Result<(), Box<dyn Error>> {
                 );
             }
 
-            let adapter = adapters
+            let mut candidates: Vec<_> = adapters
                 .iter()
                 .filter(|adapter| {
                     surface
-                        .is_none_or(|surface| !surface.get_capabilities(adapter).formats.is_empty())
+                        .is_none_or(|surface| surface.get_default_config(adapter, 1, 1).is_some())
                 })
-                .min_by_key(|adapter| match adapter.get_info().device_type {
-                    eframe::wgpu::DeviceType::DiscreteGpu => 0,
-                    eframe::wgpu::DeviceType::IntegratedGpu => 1,
-                    eframe::wgpu::DeviceType::VirtualGpu => 2,
-                    eframe::wgpu::DeviceType::Other => 3,
-                    eframe::wgpu::DeviceType::Cpu => 4,
+                .collect();
+            candidates.sort_by_key(|adapter| match adapter.get_info().device_type {
+                eframe::wgpu::DeviceType::IntegratedGpu if prefer_integrated => 0,
+                eframe::wgpu::DeviceType::DiscreteGpu if prefer_integrated => 1,
+                eframe::wgpu::DeviceType::DiscreteGpu => 0,
+                eframe::wgpu::DeviceType::IntegratedGpu => 1,
+                eframe::wgpu::DeviceType::VirtualGpu => 2,
+                eframe::wgpu::DeviceType::Other => 3,
+                eframe::wgpu::DeviceType::Cpu => 4,
+            });
+
+            let adapter = candidates
+                .into_iter()
+                .find(|_adapter| {
+                    #[cfg(target_os = "linux")]
+                    {
+                        !wayland_session
+                            || surface.is_none_or(|surface| {
+                                wayland_adapter_can_present(_adapter, surface)
+                            })
+                    }
+                    #[cfg(not(target_os = "linux"))]
+                    {
+                        true
+                    }
                 })
                 .cloned()
                 .ok_or_else(|| "no compatible graphics adapter found".to_owned())?;
@@ -233,27 +266,34 @@ fn main() -> Result<(), Box<dyn Error>> {
         }));
     }
 
-    let shared_map = runtime.map();
-    let runtime_for_app = runtime.clone();
-    let cache_path_for_app = cache_path.clone();
-
     log::info!("Starting Felrax desktop application");
+    DesktopWindowManager::new(runtime, cache_path, menu_state, native_options).run()
+}
 
-    galileo_egui::InitBuilder::new_shared_map(shared_map)
-        .with_native_options(native_options)
-        .with_logging(false)
-        .with_handlers(handlers)
-        .with_app_name(app_name)
-        .with_app_builder(move |map_state, cc| {
-            Box::new(FelraxUi::new(
-                map_state,
-                UiRuntime::embedded(runtime_for_app.clone()),
-                cc,
-                cache_path_for_app.clone(),
-                menu_state.clone(),
-            ))
-        })
-        .init()
-        .map_err(|error| format!("Couldn't create desktop window: {error}"))?;
-    Ok(())
+#[cfg(target_os = "linux")]
+fn wayland_adapter_can_present(
+    adapter: &eframe::wgpu::Adapter,
+    surface: &eframe::wgpu::Surface<'_>,
+) -> bool {
+    let Some(config) = surface.get_default_config(adapter, 1, 1) else {
+        return false;
+    };
+    let Ok((device, _queue)) = pollster::block_on(adapter.request_device(&Default::default()))
+    else {
+        log::warn!(
+            "Unable to create Wayland presentation probe device for {}",
+            adapter.get_info().name
+        );
+        return false;
+    };
+    let scope = device.push_error_scope(eframe::wgpu::ErrorFilter::Validation);
+    surface.configure(&device, &config);
+    if let Some(error) = pollster::block_on(scope.pop()) {
+        log::warn!(
+            "GPU {} cannot present to the native Wayland surface; trying the next GPU: {error}",
+            adapter.get_info().name
+        );
+        return false;
+    }
+    true
 }

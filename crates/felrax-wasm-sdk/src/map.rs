@@ -191,7 +191,6 @@ async fn start_map_with_hosted(hosted: bool) -> Result<(), JsValue> {
         WasmRuntime::start(platform, shared_map.clone()).map_err(|err| JsValue::from_str(&err))?;
 
     let core_state = handle.map_state();
-    let renderer_handle = handle.renderer();
     let dispatcher_handle = handle.dispatcher();
     let profile = handle.profile();
 
@@ -225,7 +224,6 @@ async fn start_map_with_hosted(hosted: bool) -> Result<(), JsValue> {
         )),
         Box::new(create_selection_handler(
             dispatcher_handle,
-            renderer_handle,
             core_state,
             profile,
         )),

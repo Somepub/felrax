@@ -18,13 +18,15 @@ use felrax_core::{
     map::{ChatInput, ChatMessage, MapStateHandle, lat_lon_to_web_mercator},
     time::{format_device_last_report, format_msg_time},
 };
-use galileo::Map;
+use galileo::MapView;
 use galileo_types::cartesian::CartesianPoint2d as _;
+use std::cell::Cell;
 
 pub struct Chat {
     map_state: MapStateHandle,
     dispatcher: DispatcherHandle,
     input_buffer: String,
+    last_open: Cell<bool>,
 }
 
 impl Chat {
@@ -33,16 +35,23 @@ impl Chat {
             map_state,
             dispatcher,
             input_buffer: String::new(),
+            last_open: Cell::new(false),
         }
     }
 
     pub fn is_open(&self) -> bool {
-        let map_state = self.map_state.read();
-
-        map_state.chat.read().active_uid.is_some()
+        if let Some(is_open) = self.map_state.try_read().and_then(|map_state| {
+            map_state
+                .chat
+                .try_read()
+                .map(|chat| chat.active_uid.is_some())
+        }) {
+            self.last_open.set(is_open);
+        }
+        self.last_open.get()
     }
 
-    pub fn show(&mut self, ui: &mut Ui, map: &Map, runtime: &UiRuntime) {
+    pub fn show(&mut self, ui: &mut Ui, view: &MapView, runtime: &UiRuntime) -> bool {
         let theme = UiTheme::tactical_dark();
         let horizontal_margin = if cfg!(target_os = "android") {
             15.0
@@ -57,98 +66,96 @@ impl Chat {
             0.0
         };
         let max_window_width = (screen_width - horizontal_margin * 2.0 - frame_padding).max(200.0);
-        let (uid, window_pos, header_text, messages, is_unread, send_enabled) = {
-            let map_state = self.map_state.read();
-            let chat = map_state.chat.read();
-
-            let Some(uid) = &chat.active_uid else {
-                return;
+        let (uid, record, messages, is_unread) = {
+            let Some(map_state) = self.map_state.try_read() else {
+                ui.ctx().request_repaint();
+                return false;
             };
-
-            let uid = uid.clone();
-            let server_group = parse_tak_server_group_chat_id(&uid);
-            let server_contact = parse_tak_server_contact_chat_id(&uid);
-            let is_group = server_group.is_some() || uid.starts_with("takgroup:");
-            let target_uid = server_group
+            let Some(chat) = map_state.chat.try_read() else {
+                ui.ctx().request_repaint();
+                return false;
+            };
+            let Some(uid) = chat.active_uid.clone() else {
+                self.last_open.set(false);
+                return false;
+            };
+            self.last_open.set(true);
+            let target_uid = parse_tak_server_group_chat_id(&uid)
                 .map(|(_, room)| room)
-                .or_else(|| server_contact.map(|(_, contact)| contact))
+                .or_else(|| parse_tak_server_contact_chat_id(&uid).map(|(_, contact)| contact))
                 .unwrap_or_else(|| uid.strip_prefix("takgroup:").unwrap_or(&uid));
-            let record = {
-                let pli = map_state.pli.read();
+            let record = map_state.pli.try_read().and_then(|pli| {
                 pli.get(&uid)
                     .or_else(|| pli.get(target_uid))
                     .or_else(|| pli.get(&format!("tak:{target_uid}")))
                     .cloned()
-            };
-            let contact_name = if is_group {
-                None
-            } else if let Some((server_id, _)) = server_contact {
-                runtime.tak_server_status(server_id).and_then(|status| {
-                    status
-                        .contacts
-                        .into_iter()
-                        .find(|contact| contact.uid.eq_ignore_ascii_case(target_uid))
-                        .map(|contact| contact.callsign)
-                })
-            } else {
-                let server_ids = {
-                    let profile = runtime.profile();
-                    let profile = profile.read();
-                    profile
-                        .settings
-                        .tak_servers
-                        .iter()
-                        .map(|server| server.id.clone())
-                        .collect::<Vec<_>>()
-                };
-                server_ids.into_iter().find_map(|server_id| {
-                    runtime
-                        .tak_server_status(&server_id)?
-                        .contacts
-                        .into_iter()
-                        .find(|contact| contact.uid.eq_ignore_ascii_case(target_uid))
-                        .map(|contact| contact.callsign)
-                })
-            };
-            let display_name = contact_name
-                .or_else(|| record.as_ref().map(|record| record.callsign.clone()))
-                .unwrap_or_else(|| target_uid.to_owned());
-            let mut window_pos = pos2(
-                viewport_rect.right() - max_window_width - horizontal_margin - 12.0,
-                viewport_rect.top() + 48.0,
-            );
-            if let Some(record) = record.as_ref() {
-                let point = lat_lon_to_web_mercator(record.lat, record.lon);
-                if let Some(screen_pos) = map.view().map_to_screen(point) {
-                    let desired_x = screen_pos.x() as f32 + 30.0;
-                    let window_x = if horizontal_margin > 0.0 {
-                        horizontal_margin
-                    } else {
-                        desired_x
-                    };
-                    window_pos = pos2(window_x, screen_pos.y() as f32 - 120.0);
-                }
-            }
-            let header_text = if let Some(record) = record {
-                let (age_str, repaint_after) = format_device_last_report(record.received_at);
-                ui.ctx().request_repaint_after(repaint_after);
-                format!("{display_name}: Last report {age_str}")
-            } else {
-                display_name
-            };
+            });
             let messages = chat.messages(&uid).unwrap_or(&[]).to_vec();
             let is_unread = chat.is_unread(&uid);
-            let send_enabled = tak_chat_send_enabled(&uid, runtime);
-
-            (
-                uid,
-                window_pos,
-                header_text,
-                messages,
-                is_unread,
-                send_enabled,
-            )
+            (uid, record, messages, is_unread)
         };
+        let server_group = parse_tak_server_group_chat_id(&uid);
+        let server_contact = parse_tak_server_contact_chat_id(&uid);
+        let is_group = server_group.is_some() || uid.starts_with("takgroup:");
+        let target_uid = server_group
+            .map(|(_, room)| room)
+            .or_else(|| server_contact.map(|(_, contact)| contact))
+            .unwrap_or_else(|| uid.strip_prefix("takgroup:").unwrap_or(&uid));
+        let contact_name = if is_group {
+            None
+        } else if let Some((server_id, _)) = server_contact {
+            runtime.tak_server_status(server_id).and_then(|status| {
+                status
+                    .contacts
+                    .into_iter()
+                    .find(|contact| contact.uid.eq_ignore_ascii_case(target_uid))
+                    .map(|contact| contact.callsign)
+            })
+        } else {
+            let server_ids = runtime.profile().try_read().map(|profile| {
+                profile
+                    .settings
+                    .tak_servers
+                    .iter()
+                    .map(|server| server.id.clone())
+                    .collect::<Vec<_>>()
+            });
+            server_ids.into_iter().flatten().find_map(|server_id| {
+                runtime
+                    .tak_server_status(&server_id)?
+                    .contacts
+                    .into_iter()
+                    .find(|contact| contact.uid.eq_ignore_ascii_case(target_uid))
+                    .map(|contact| contact.callsign)
+            })
+        };
+        let display_name = contact_name
+            .or_else(|| record.as_ref().map(|record| record.callsign.clone()))
+            .unwrap_or_else(|| target_uid.to_owned());
+        let mut window_pos = pos2(
+            viewport_rect.right() - max_window_width - horizontal_margin - 12.0,
+            viewport_rect.top() + 48.0,
+        );
+        if let Some(record) = record.as_ref() {
+            let point = lat_lon_to_web_mercator(record.lat, record.lon);
+            if let Some(screen_pos) = view.map_to_screen(point) {
+                let desired_x = screen_pos.x() as f32 + 30.0;
+                let window_x = if horizontal_margin > 0.0 {
+                    horizontal_margin
+                } else {
+                    desired_x
+                };
+                window_pos = pos2(window_x, screen_pos.y() as f32 - 120.0);
+            }
+        }
+        let header_text = if let Some(record) = record {
+            let (age_str, repaint_after) = format_device_last_report(record.received_at);
+            ui.ctx().request_repaint_after(repaint_after);
+            format!("{display_name}: Last report {age_str}")
+        } else {
+            display_name
+        };
+        let send_enabled = tak_chat_send_enabled(&uid, runtime);
 
         let border_color = if is_unread {
             theme.danger
@@ -186,16 +193,17 @@ impl Chat {
 
         if result.close_clicked {
             self.dispatcher.dispatch_chat(ChatInput::Close);
-            return;
+            self.last_open.set(false);
+            return false;
         }
 
         if result.expanded && is_unread {
             self.dispatcher
                 .dispatch_chat(ChatInput::MarkRead { uid: uid.clone() });
-
-            map.redraw();
             ui.ctx().request_repaint();
+            return true;
         }
+        false
     }
 
     fn show_window_body(

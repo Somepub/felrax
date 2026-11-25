@@ -4,10 +4,10 @@ use super::connection::{AndroidImeConnectionHandler, AndroidImeConnectionRegistr
 use super::editable::AndroidImeEditableState;
 use super::manager::with_ime;
 use super::text::*;
+use jni::EnvUnowned;
 use jni::errors::ThrowRuntimeExAndDefault;
 use jni::objects::*;
-use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE};
-use jni::EnvUnowned;
+use jni::sys::{JNI_FALSE, jboolean, jint, jlong, jstring};
 use parking_lot::RwLock;
 use std::borrow::Cow;
 use std::sync::Weak;

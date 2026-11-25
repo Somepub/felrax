@@ -16,12 +16,13 @@ use felrax_core::{
     dispatcher::DispatcherHandle,
     map::{MapClickContext, MarkerStateHandle, web_mercator_to_lat_lon},
     network::bus::ServerConnectionState,
-    platform::gps::GpsStateHandle,
+    platform::gps::{GpsLocation, GpsStateHandle, LocationStatus},
     profile::CoordinateFormat,
 };
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 use galileo_types::cartesian::Point2;
 use std::{collections::VecDeque, sync::Arc};
+use web_time::{Duration, Instant};
 
 #[cfg(feature = "milgraphics")]
 use crate::ui::widgets::{MilGraphicPlacementAction, MilGraphicPlacementIndicator};
@@ -39,30 +40,68 @@ struct MapUiSettings {
     show_fps_widget: bool,
 }
 
+impl Default for MapUiSettings {
+    fn default() -> Self {
+        Self {
+            coordinate_format: CoordinateFormat::default(),
+            location_enabled: true,
+            show_info_overlay: true,
+            show_scale_bar: true,
+            show_map_controls: true,
+            show_favorites: true,
+            show_fps_widget: false,
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 struct MapWidgetsCache {
     controls: MapControlSnapshot,
     scale_bar: ScaleBarSnapshot,
     pending_control_actions: VecDeque<MapControlAction>,
+    gps: Option<Option<GpsLocation>>,
+    gps_cached: Option<bool>,
+    location_status: Option<LocationStatus>,
+    map_credits_for: Option<crate::map::BaseTile>,
+    map_credits: Vec<MapCredit>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct MapMenuSnapshot {
+    panel_open: bool,
+    codex_open: bool,
+    routes_open: bool,
 }
 
 const MAP_WIDGETS_CACHE_ID: &str = "map_widgets_cache";
+const MAP_UI_SETTINGS_CACHE_ID: &str = "map_ui_settings_cache";
+const MAP_MENU_SNAPSHOT_ID: &str = "map_menu_snapshot";
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
 const DESKTOP_MAP_KEYBOARD_PAN_SPEED: f32 = 600.0;
 
 impl FelraxUi {
-    fn map_ui_settings(&self) -> MapUiSettings {
+    fn map_ui_settings(&self, ui: &Ui) -> MapUiSettings {
         let profile = self.profile_store.profile();
-        let settings = profile.read();
-        MapUiSettings {
-            coordinate_format: settings.settings.coordinate_format,
-            location_enabled: settings.settings.location_enabled,
-            show_info_overlay: settings.settings.show_info_overlay,
-            show_scale_bar: settings.settings.show_scale_bar,
-            show_map_controls: settings.settings.show_map_controls,
-            show_favorites: settings.settings.show_favorites,
-            show_fps_widget: settings.settings.show_fps_widget,
-        }
+        let Some(profile) = profile.try_read() else {
+            ui.ctx().request_repaint();
+            return ui
+                .ctx()
+                .data(|data| data.get_temp::<MapUiSettings>(Id::unique(MAP_UI_SETTINGS_CACHE_ID)))
+                .unwrap_or_default();
+        };
+        let settings = MapUiSettings {
+            coordinate_format: profile.settings.coordinate_format,
+            location_enabled: profile.settings.location_enabled,
+            show_info_overlay: profile.settings.show_info_overlay,
+            show_scale_bar: profile.settings.show_scale_bar,
+            show_map_controls: profile.settings.show_map_controls,
+            show_favorites: profile.settings.show_favorites,
+            show_fps_widget: profile.settings.show_fps_widget,
+        };
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(Id::unique(MAP_UI_SETTINGS_CACHE_ID), settings);
+        });
+        settings
     }
 
     pub(crate) fn show_map_widgets(
@@ -73,6 +112,37 @@ impl FelraxUi {
         marker_meta: MarkerStateHandle,
         dispatcher: DispatcherHandle,
     ) {
+        let menu_snapshot_id = Id::unique(MAP_MENU_SNAPSHOT_ID);
+        let cached_menu_snapshot = ui
+            .ctx()
+            .data(|data| data.get_temp::<MapMenuSnapshot>(menu_snapshot_id))
+            .unwrap_or_default();
+        let menu_snapshot = if let Some(menu) = self.menu_state.try_read() {
+            let snapshot = MapMenuSnapshot {
+                panel_open: menu.active_panel().is_some(),
+                codex_open: menu.is_open(Panel::Codex),
+                routes_open: menu.is_open(Panel::Routes),
+            };
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(menu_snapshot_id, snapshot));
+            snapshot
+        } else {
+            ui.ctx().request_repaint();
+            cached_menu_snapshot
+        };
+        let startup_profile = self.startup_started_at.elapsed() < Duration::from_secs(10);
+        let mut startup_stages = Vec::new();
+        macro_rules! record_startup_stage {
+            ($name:literal, $started:ident) => {
+                if startup_profile {
+                    let elapsed = $started.elapsed().as_micros();
+                    if elapsed >= 10_000 {
+                        startup_stages.push(($name, elapsed));
+                    }
+                }
+            };
+        }
+        let stage_started = Instant::now();
         if !self.embedded_host {
             MenuToolbar::new(
                 self.menu_state.clone(),
@@ -83,17 +153,25 @@ impl FelraxUi {
             )
             .show(ui);
         }
+        record_startup_stage!("toolbar", stage_started);
 
+        let stage_started = Instant::now();
         if let Some(uid) = self.pending_feature_move.as_deref() {
             let name = {
                 let state = self.runtime.map_state();
-                let state = state.read();
                 state
-                    .object_info
-                    .read()
-                    .get(uid)
-                    .map(|info| short_object_id(&info.object_id))
-                    .unwrap_or_else(|| short_object_id(uid))
+                    .try_read()
+                    .and_then(|state| {
+                        state.object_info.try_read().and_then(|objects| {
+                            objects
+                                .get(uid)
+                                .map(|info| short_object_id(&info.object_id))
+                        })
+                    })
+                    .unwrap_or_else(|| {
+                        ui.ctx().request_repaint();
+                        short_object_id(uid)
+                    })
             };
             if MovingObjectIndicator::show(ui, &name, MenuToolbar::map_rect(ui.ctx())) {
                 self.pending_feature_move = None;
@@ -102,73 +180,90 @@ impl FelraxUi {
             && MovingObjectIndicator::show(ui, &callsign, MenuToolbar::map_rect(ui.ctx()))
         {
             self.manual_location_placement = false;
-            self.runtime
-                .map_state()
-                .read()
-                .set_manual_location_mode(false);
+            if let Some(state) = self.runtime.map_state().try_read() {
+                state.set_manual_location_mode(false);
+            } else {
+                ui.ctx().request_repaint();
+            }
         } else {
             #[cfg(feature = "milgraphics")]
             {
-                let graphic_meta = self.runtime.map_state().read().graphic_meta.clone();
-                let placement = {
-                    let meta = graphic_meta.read();
-                    (meta.mode != GraphicMode::None).then(|| {
-                        (
-                            meta.state.graphic.label().to_owned(),
-                            meta.pending.len(),
-                            meta.state.graphic.min_points(),
-                            meta.can_finish(),
-                        )
-                    })
-                };
-                if let Some((name, point_count, min_points, can_finish)) = placement {
-                    match MilGraphicPlacementIndicator::show(
-                        ui,
-                        &name,
-                        point_count,
-                        min_points,
-                        can_finish,
-                        MenuToolbar::map_rect(ui.ctx()),
-                    ) {
-                        MilGraphicPlacementAction::None => {}
-                        MilGraphicPlacementAction::Undo => {
-                            let points = {
-                                let mut meta = graphic_meta.write();
-                                meta.pending.pop();
-                                meta.pending.clone()
-                            };
-                            dispatcher.dispatch_interaction(InteractionInput::SetDraftPoints {
-                                points,
-                                connect_draft_points: false,
-                                graphic_sidc: None,
-                                graphic_label: None,
-                                graphic_stroke: None,
-                                graphic_fill: None,
-                                graphic_stroke_width: None,
-                            });
-                        }
-                        MilGraphicPlacementAction::Finish => {
-                            finish_graphic_placement(&dispatcher, &graphic_meta);
-                        }
-                        MilGraphicPlacementAction::Cancel => {
-                            {
-                                let mut meta = graphic_meta.write();
-                                meta.mode = GraphicMode::None;
-                                meta.reset();
+                let graphic_meta = self
+                    .runtime
+                    .map_state()
+                    .try_read()
+                    .map(|state| state.graphic_meta.clone());
+                if let Some(graphic_meta) = graphic_meta {
+                    let placement = graphic_meta.try_read().map(|meta| {
+                        (meta.mode != GraphicMode::None).then(|| {
+                            (
+                                meta.state.graphic.label().to_owned(),
+                                meta.pending.len(),
+                                meta.state.graphic.min_points(),
+                                meta.can_finish(),
+                            )
+                        })
+                    });
+                    match placement {
+                        Some(Some((name, point_count, min_points, can_finish))) => {
+                            match MilGraphicPlacementIndicator::show(
+                                ui,
+                                &name,
+                                point_count,
+                                min_points,
+                                can_finish,
+                                MenuToolbar::map_rect(ui.ctx()),
+                            ) {
+                                MilGraphicPlacementAction::None => {}
+                                MilGraphicPlacementAction::Undo => {
+                                    let points = {
+                                        let mut meta = graphic_meta.write();
+                                        meta.pending.pop();
+                                        meta.pending.clone()
+                                    };
+                                    dispatcher.dispatch_interaction(
+                                        InteractionInput::SetDraftPoints {
+                                            points,
+                                            connect_draft_points: false,
+                                            graphic_sidc: None,
+                                            graphic_label: None,
+                                            graphic_stroke: None,
+                                            graphic_fill: None,
+                                            graphic_stroke_width: None,
+                                        },
+                                    );
+                                }
+                                MilGraphicPlacementAction::Finish => {
+                                    finish_graphic_placement(&dispatcher, &graphic_meta);
+                                }
+                                MilGraphicPlacementAction::Cancel => {
+                                    {
+                                        let mut meta = graphic_meta.write();
+                                        meta.mode = GraphicMode::None;
+                                        meta.reset();
+                                    }
+                                    dispatcher
+                                        .dispatch_interaction(InteractionInput::ClearDraftPoints);
+                                }
                             }
-                            dispatcher.dispatch_interaction(InteractionInput::ClearDraftPoints);
                         }
+                        Some(None) => {}
+                        None => ui.ctx().request_repaint(),
                     }
+                } else {
+                    ui.ctx().request_repaint();
                 }
             }
         }
+        record_startup_stage!("placement_indicators", stage_started);
 
-        let panel_open = self.menu_state.read().active_panel().is_some();
-        let codex_open = self.menu_state.read().is_open(Panel::Codex);
-        let settings = self.map_ui_settings();
+        let stage_started = Instant::now();
+        let panel_open = menu_snapshot.panel_open;
+        let codex_open = menu_snapshot.codex_open;
+        let settings = self.map_ui_settings(ui);
         self.feature_tools
             .set_favorites_enabled(settings.show_favorites);
-        let current_gps_cached = self.runtime.map_state().read().is_current_gps_cached();
+        let map_state = self.runtime.map_state();
         let shared_map = self.map_state.shared_map();
         let widgets_cache_id =
             Id::unique((MAP_WIDGETS_CACHE_ID, Arc::as_ptr(&shared_map) as usize));
@@ -182,47 +277,89 @@ impl FelraxUi {
         } else {
             ui.ctx().request_repaint();
         }
+        if let Some(state) = map_state.try_read() {
+            widgets_cache.gps_cached = Some(state.is_current_gps_cached());
+            let location_status = state.location_status.clone();
+            drop(state);
+            if let Some(status) = location_status.try_read() {
+                widgets_cache.location_status = Some(status.clone());
+            } else {
+                ui.ctx().request_repaint();
+            }
+        } else {
+            ui.ctx().request_repaint();
+        }
+        if let Some(gps) = current_gps.try_read() {
+            widgets_cache.gps = Some(gps.clone());
+        } else {
+            ui.ctx().request_repaint();
+        }
         self.apply_pending_map_control_actions(ui, &mut widgets_cache);
+        record_startup_stage!("settings_and_map_snapshots", stage_started);
 
-        let info_clicked = Info::new(
-            current_gps.clone(),
-            self.runtime.map_state().read().location_status.clone(),
-            settings.location_enabled,
-            callsign,
-            settings.coordinate_format,
-            current_gps_cached,
-        )
-        .with_map_credits(self.map_source_credits())
-        .show(
-            ui,
-            panel_open,
-            settings.show_info_overlay,
-            self.manual_location_placement,
-        );
+        let stage_started = Instant::now();
+        let info_clicked = if let Some(location_status) = widgets_cache.location_status.clone() {
+            Info::new(
+                widgets_cache.gps.clone().unwrap_or(None),
+                location_status,
+                settings.location_enabled,
+                callsign,
+                settings.coordinate_format,
+                widgets_cache.gps_cached.unwrap_or(false),
+            )
+            .with_map_credits(self.map_source_credits(ui, &mut widgets_cache))
+            .show(
+                ui,
+                panel_open,
+                settings.show_info_overlay,
+                self.manual_location_placement,
+            )
+        } else {
+            ui.ctx().request_repaint();
+            false
+        };
         if info_clicked {
-            self.manual_location_placement = !self.manual_location_placement;
-            self.runtime
-                .map_state()
-                .read()
-                .set_manual_location_mode(self.manual_location_placement);
+            let manual_location_placement = !self.manual_location_placement;
+            if let Some(state) = map_state.try_read() {
+                state.set_manual_location_mode(manual_location_placement);
+                self.manual_location_placement = manual_location_placement;
+            } else {
+                ui.ctx().request_repaint();
+            }
             self.add_map_context = None;
             self.add_map_flow = super::app::AddMapFlow::Radial;
         }
+        record_startup_stage!("info_widget", stage_started);
 
+        let stage_started = Instant::now();
         let network = self.runtime.context().network.clone();
-        let replay = network.replay_status();
+        let replay = network.try_replay_status().unwrap_or_else(|| {
+            ui.ctx().request_repaint();
+            Default::default()
+        });
         let has_connected_felrax_server = self
             .profile_store
             .profile()
-            .read()
-            .settings
-            .felrax_servers
-            .iter()
-            .filter(|server| server.enabled)
-            .any(|server| {
-                network.server_connection(&server.id) == Some(ServerConnectionState::Connected)
+            .try_read()
+            .map(|profile| {
+                profile
+                    .settings
+                    .felrax_servers
+                    .iter()
+                    .filter(|server| server.enabled)
+                    .any(|server| {
+                        network.server_connection(&server.id)
+                            == Some(ServerConnectionState::Connected)
+                    })
+            })
+            .unwrap_or_else(|| {
+                ui.ctx().request_repaint();
+                false
             });
-        let runtime_snapshot = self.runtime.snapshot();
+        let runtime_snapshot = self.runtime.try_snapshot().unwrap_or_else(|| {
+            ui.ctx().request_repaint();
+            Default::default()
+        });
         let replay_scanning = replay.active && has_connected_felrax_server;
         let (loading_text, loading_progress) = if replay_scanning {
             let text = if replay.scanned == 0 {
@@ -252,14 +389,21 @@ impl FelraxUi {
         };
         self.loading_indicator
             .show(ui, loading_text.as_deref(), loading_progress);
+        record_startup_stage!("network_and_loading", stage_started);
 
+        let stage_started = Instant::now();
         if settings.show_scale_bar {
             ScaleBar::show_snapshot(ui, widgets_cache.scale_bar, panel_open);
         }
 
-        let routes_open = self.menu_state.read().is_open(Panel::Routes);
+        let routes_open = menu_snapshot.routes_open;
         if settings.show_map_controls && !routes_open {
-            let gps = current_gps.read().clone();
+            let gps = if let Some(gps) = current_gps.try_read() {
+                gps.clone()
+            } else {
+                ui.ctx().request_repaint();
+                None
+            };
             if let Some(action) =
                 MapControls::show_snapshot(ui, widgets_cache.controls, gps.as_ref(), panel_open)
             {
@@ -267,10 +411,9 @@ impl FelraxUi {
                 self.apply_pending_map_control_actions(ui, &mut widgets_cache);
             }
         }
-        ui.ctx().data_mut(|data| {
-            data.insert_temp(widgets_cache_id, widgets_cache);
-        });
+        record_startup_stage!("scale_and_controls", stage_started);
 
+        let stage_started = Instant::now();
         #[cfg(not(target_arch = "wasm32"))]
         let camera_fullscreen = self.camera_feed.receive.fullscreen_uid.is_some();
         #[cfg(target_arch = "wasm32")]
@@ -291,23 +434,24 @@ impl FelraxUi {
             self.favorites.hide(ui);
             None
         };
+        record_startup_stage!("favorites", stage_started);
         match sidebar_result {
             Some(FavoritesWidgetResult::MapDrop {
                 action,
                 screen_position,
             }) => {
-                let context = {
-                    self.map_state.shared_map().try_read().and_then(|map| {
-                        map.view().screen_to_map(screen_position).map(|position| {
-                            let (latitude, longitude) = web_mercator_to_lat_lon(position);
-                            MapClickContext {
-                                screen_position,
-                                latitude,
-                                longitude,
-                            }
-                        })
-                    })
-                };
+                let context = self
+                    .map_state
+                    .last_rendered_view()
+                    .and_then(|view| view.screen_to_map(screen_position))
+                    .map(|position| {
+                        let (latitude, longitude) = web_mercator_to_lat_lon(position);
+                        MapClickContext {
+                            screen_position,
+                            latitude,
+                            longitude,
+                        }
+                    });
                 if let Some(context) = context {
                     self.execute_add_map_action(action, context, &dispatcher, &marker_meta);
                 }
@@ -329,8 +473,13 @@ impl FelraxUi {
             _ => {}
         }
 
+        let stage_started = Instant::now();
         self.show_radial_menu(ui, &dispatcher);
+        record_startup_stage!("object_radial_menu", stage_started);
+        let stage_started = Instant::now();
         self.show_add_map_radial(ui, &dispatcher, &marker_meta);
+        record_startup_stage!("add_map_radial", stage_started);
+        let stage_started = Instant::now();
         self.group_send.show(
             ui,
             &self.runtime.map_state(),
@@ -339,7 +488,9 @@ impl FelraxUi {
             &dispatcher,
             &self.runtime,
         );
+        record_startup_stage!("group_send", stage_started);
 
+        let stage_started = Instant::now();
         let map_redraw_count = self.map_state.map_redraw_count();
         let map_interaction = ui.ctx().input(|input| {
             input.raw.events.iter().any(|event| match event {
@@ -363,15 +514,22 @@ impl FelraxUi {
             map_redraw_count,
         );
         if !settings.show_info_overlay {
-            self.show_map_source_credit(ui);
+            self.show_map_source_credit(ui, &mut widgets_cache);
         }
 
         #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
         self.apply_desktop_keyboard_pan(ui);
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(widgets_cache_id, widgets_cache);
+        });
+        record_startup_stage!("fps_credits_keyboard", stage_started);
+        if !startup_stages.is_empty() {
+            log::warn!("Felrax map-widget startup stages: {startup_stages:?}");
+        }
     }
 
-    fn show_map_source_credit(&self, ui: &mut Ui) {
-        let credits = self.map_source_credits();
+    fn show_map_source_credit(&self, ui: &mut Ui, cache: &mut MapWidgetsCache) {
+        let credits = self.map_source_credits(ui, cache);
         if credits.is_empty() {
             return;
         }
@@ -407,8 +565,10 @@ impl FelraxUi {
         );
     }
 
-    fn map_source_credits(&self) -> Vec<MapCredit> {
+    fn map_source_credits(&self, ui: &Ui, cache: &mut MapWidgetsCache) -> Vec<MapCredit> {
         if self.active_local_tile.is_some() {
+            cache.map_credits_for = None;
+            cache.map_credits.clear();
             return Vec::new();
         }
 
@@ -434,10 +594,16 @@ impl FelraxUi {
                 credits.push(MapCredit::link("Data from OpenStreetMap", OSM_URL));
             }
             crate::map::BaseTile::Custom(id) | crate::map::BaseTile::CustomOverlay(id) => {
-                if let Some(source) = self
-                    .profile_store
-                    .profile()
-                    .read()
+                let profile_store = self.profile_store.profile();
+                let Some(profile) = profile_store.try_read() else {
+                    ui.ctx().request_repaint();
+                    return if cache.map_credits_for == Some(self.base_tile) {
+                        cache.map_credits.clone()
+                    } else {
+                        credits
+                    };
+                };
+                if let Some(source) = profile
                     .settings
                     .online_map_sources
                     .iter()
@@ -460,6 +626,8 @@ impl FelraxUi {
                 }
             }
         }
+        cache.map_credits_for = Some(self.base_tile);
+        cache.map_credits.clone_from(&credits);
         credits
     }
 
