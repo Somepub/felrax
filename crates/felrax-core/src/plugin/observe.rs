@@ -243,6 +243,17 @@ impl PluginHost {
     pub(super) fn publish(&self, event: PluginEvent) {
         let mut state = self.state.lock();
         let mut notifications = Vec::new();
+        let profile_snapshot = state.ui_profile.as_ref().map(|profile| {
+            (
+                profile.device_id.clone(),
+                profile.settings.notifications.clone(),
+            )
+        });
+        let group_names = state
+            .groups
+            .values()
+            .map(|group| (group.id.clone(), group.name.clone()))
+            .collect::<HashMap<_, _>>();
         match &event {
             PluginEvent::NearbyInviteUpdated { invite } => {
                 let sender_callsign = invite
@@ -263,7 +274,10 @@ impl PluginHost {
                 });
             }
             PluginEvent::ChatUpdated { chats } => {
-                let own_uid = self.profile_store.profile().read().identity.uid.clone();
+                let own_uid = profile_snapshot
+                    .as_ref()
+                    .map(|(device_id, _)| device_id.as_str())
+                    .unwrap_or_default();
                 for conversation in chats {
                     for message in &conversation.messages {
                         if message.from_self
@@ -272,33 +286,13 @@ impl PluginHost {
                         {
                             continue;
                         }
-                        let profile = self.profile_store.profile();
-                        let profile = profile.read();
-                        let group = profile
-                            .groups
-                            .entries
-                            .values()
-                            .find(|group| display_group_id(group.id) == conversation.device_id);
-                        let group_name = group.map(|group| group.name.clone());
-                        let sender_name = group
-                            .and_then(|group| group.members.get(&message.sender_uid))
-                            .map(|member| member.display_name.trim().to_owned())
-                            .filter(|name| !name.is_empty())
-                            .or_else(|| {
-                                profile.groups.entries.values().find_map(|group| {
-                                    group
-                                        .members
-                                        .get(&message.sender_uid)
-                                        .map(|member| member.display_name.trim().to_owned())
-                                        .filter(|name| !name.is_empty())
-                                })
-                            })
-                            .or_else(|| {
-                                let name = message.sender_name.trim();
-                                (!name.is_empty() && name != message.sender_uid)
-                                    .then(|| name.to_owned())
-                            })
-                            .unwrap_or_else(|| "Group member".to_owned());
+                        let group_name = group_names.get(&conversation.device_id).cloned();
+                        let sender_name = {
+                            let name = message.sender_name.trim();
+                            (!name.is_empty() && name != message.sender_uid)
+                                .then(|| name.to_owned())
+                        }
+                        .unwrap_or_else(|| "Group member".to_owned());
                         notifications.push(NotificationEvent {
                             id: format!("chat:{}", message.uid),
                             kind: NotificationKind::Chat,
@@ -318,14 +312,11 @@ impl PluginHost {
             }
             _ => {}
         }
-        let settings = self
-            .profile_store
-            .profile()
-            .read()
-            .settings
-            .notifications
-            .clone();
-        notifications.retain(|event| settings.allows(event.kind));
+        if let Some((_, settings)) = profile_snapshot {
+            notifications.retain(|event| settings.allows(event.kind));
+        } else {
+            notifications.clear();
+        }
         state.cursor = state.cursor.saturating_add(1);
         let cursor = state.cursor;
         for session in state.sessions.values_mut() {

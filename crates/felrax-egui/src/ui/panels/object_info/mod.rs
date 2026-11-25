@@ -29,11 +29,53 @@ use felrax_core::{
     map::{MapObjectInfo, MapObjectInfoStore, MapObjectPayload},
     time::{format_device_last_report, format_timestamp_local},
 };
+use std::sync::Arc;
+
+#[derive(Clone, Default)]
+struct ObjectInfoProfileSnapshot {
+    group_names: Vec<(GroupId, String)>,
+    group_members: Vec<(GroupId, Vec<(String, String)>)>,
+    own_uid: String,
+    own_callsign: String,
+    coordinate_format: felrax_core::profile::CoordinateFormat,
+    tak_servers: Vec<ObjectInfoTakServer>,
+}
+
+#[derive(Clone)]
+struct ObjectInfoTakServer {
+    id: String,
+    name: String,
+    enabled: bool,
+    send_to_tak: bool,
+}
+
+impl ObjectInfoProfileSnapshot {
+    fn member_callsign(&self, info: &MapObjectInfo) -> Option<String> {
+        info.groups.iter().find_map(|group_id| {
+            self.group_members
+                .iter()
+                .find(|(id, _)| id == group_id)
+                .and_then(|(_, members)| {
+                    members
+                        .iter()
+                        .find(|(uid, _)| uid == &info.sender_uid)
+                        .map(|(_, callsign)| callsign.clone())
+                })
+        })
+    }
+}
 
 pub struct ObjectInfoPanel {
     menu_state: UiStateHandle,
     active_uid: Option<String>,
     fullscreen_image_uid: Option<String>,
+    profile_snapshot: Option<ObjectInfoProfileSnapshot>,
+    cached_info_uid: Option<String>,
+    cached_info: Option<Arc<MapObjectInfo>>,
+    cached_info_revision: Option<u64>,
+    cached_info_known: bool,
+    cached_sender_callsign: Option<String>,
+    sender_resolution_current: bool,
 }
 
 impl ObjectInfoPanel {
@@ -42,6 +84,13 @@ impl ObjectInfoPanel {
             menu_state,
             active_uid: None,
             fullscreen_image_uid: None,
+            profile_snapshot: None,
+            cached_info_uid: None,
+            cached_info: None,
+            cached_info_revision: None,
+            cached_info_known: false,
+            cached_sender_callsign: None,
+            sender_resolution_current: false,
         }
     }
 
@@ -57,11 +106,12 @@ impl ObjectInfoPanel {
     }
 
     pub fn active_uid(&self) -> Option<&str> {
-        self.menu_state
-            .read()
-            .is_open(Panel::ObjectInfo)
-            .then_some(self.active_uid.as_deref())
-            .flatten()
+        let is_open = self
+            .menu_state
+            .try_read()
+            .map(|state| state.is_open(Panel::ObjectInfo))
+            .unwrap_or_else(|| self.active_uid.is_some());
+        is_open.then_some(self.active_uid.as_deref()).flatten()
     }
 
     pub fn is_fullscreen_image_open(&self) -> bool {
@@ -69,7 +119,16 @@ impl ObjectInfoPanel {
     }
 
     pub fn show(&mut self, ui: &mut Ui, runtime: &UiRuntime) {
-        if !self.menu_state.read().is_open(Panel::ObjectInfo) {
+        let is_open = self
+            .menu_state
+            .try_read()
+            .map(|state| state.is_open(Panel::ObjectInfo));
+        let Some(is_open) = is_open else {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
+            return;
+        };
+        if !is_open {
             self.fullscreen_image_uid = None;
             return;
         }
@@ -79,36 +138,25 @@ impl ObjectInfoPanel {
             return;
         };
 
-        let (group_names, own_uid, own_callsign, coordinate_format, tak_servers) = {
-            let profile = runtime.profile();
-            let profile = profile.read();
-            (
-                profile
-                    .groups
-                    .entries
-                    .values()
-                    .map(|group| (group.id, group.name.clone()))
-                    .collect::<Vec<_>>(),
-                profile.identity.uid.clone(),
-                profile.identity.callsign.clone(),
-                profile.settings.coordinate_format,
-                profile.settings.tak_servers.clone(),
-            )
-        };
-        let (info, sender_callsign) = {
-            let state = runtime.map_state();
-            let state = state.read();
-            let objects = state.object_info.read();
-            let info = objects.get(&uid).cloned();
-            let sender_callsign = info
-                .as_ref()
-                .map(|info| resolve_sender_callsign(info, &objects, &own_uid, &own_callsign));
-            (info, sender_callsign)
-        };
-        let tak_delivery = info
+        let profile_changed = self.refresh_profile_snapshot(ui, runtime);
+        self.refresh_object_snapshot(ui, runtime, &uid, profile_changed);
+        let profile_default = ObjectInfoProfileSnapshot::default();
+        let profile = self.profile_snapshot.as_ref().unwrap_or(&profile_default);
+        let info = self
+            .cached_info
             .as_ref()
+            .filter(|_| self.cached_info_uid.as_deref() == Some(uid.as_str()))
+            .cloned();
+        let info_ref = info.as_deref();
+        let info_known = self.cached_info_known;
+        let sender_callsign = self
+            .cached_sender_callsign
+            .clone()
+            .unwrap_or_else(|| "Unknown sender".to_owned());
+        let tak_delivery = info_ref
             .map(|info| match &info.payload {
-                MapObjectPayload::SelfMarker(_) => tak_servers
+                MapObjectPayload::SelfMarker(_) => profile
+                    .tak_servers
                     .iter()
                     .filter(|server| server.enabled && server.send_to_tak)
                     .flat_map(|server| {
@@ -126,7 +174,8 @@ impl ObjectInfoPanel {
                         .tak_destinations
                         .iter()
                         .map(|destination| {
-                            let server_name = tak_servers
+                            let server_name = profile
+                                .tak_servers
                                 .iter()
                                 .find(|server| server.id == destination.server_id)
                                 .map(|server| server.name.as_str())
@@ -136,7 +185,8 @@ impl ObjectInfoPanel {
                         .collect::<Vec<_>>();
                     if destinations.is_empty() {
                         destinations.extend(info.tak_server_ids.iter().map(|server_id| {
-                            tak_servers
+                            profile
+                                .tak_servers
                                 .iter()
                                 .find(|server| &server.id == server_id)
                                 .map(|server| server.name.clone())
@@ -149,16 +199,20 @@ impl ObjectInfoPanel {
             })
             .unwrap_or_default();
 
-        let subtitle = info
-            .as_ref()
-            .map(|info| match &info.payload {
+        let subtitle = info_ref.map_or(
+            if info_known {
+                "Metadata unavailable"
+            } else {
+                "Loading object details"
+            },
+            |info| match &info.payload {
                 MapObjectPayload::Feature(_) => "Feature details",
                 MapObjectPayload::Pli(_) => "PLI details",
                 MapObjectPayload::SelfMarker(_) => "Self-marker details",
-            })
-            .unwrap_or("Metadata unavailable");
+            },
+        );
 
-        let image = info.as_ref().and_then(|info| match &info.payload {
+        let image = info_ref.and_then(|info| match &info.payload {
             MapObjectPayload::Feature(feature) => match feature.geom.as_ref() {
                 Some(Geom::Image(image)) => Some(image),
                 _ => None,
@@ -176,7 +230,7 @@ impl ObjectInfoPanel {
             .title("Object information")
             .subtitle(subtitle)
             .icon(UiIcon::Info)
-            .show(ui, |ui, theme| match info.as_ref() {
+            .show(ui, |ui, theme| match info_ref {
                 Some(info) => {
                     if let (Some(image), Some(preview)) = (image, image_preview.as_ref()) {
                         open_fullscreen |= show_image_card(ui, image, preview, theme);
@@ -184,15 +238,19 @@ impl ObjectInfoPanel {
                     show_object_info(
                         ui,
                         info,
-                        sender_callsign.as_deref().unwrap_or("Unknown sender"),
-                        &group_names,
+                        &sender_callsign,
+                        &profile.group_names,
                         &tak_delivery,
                         theme,
-                        coordinate_format,
+                        profile.coordinate_format,
                     );
                 }
                 None => {
-                    ui.label(format!("No metadata is available for object {uid}."));
+                    if info_known {
+                        ui.label(format!("No metadata is available for object {uid}."));
+                    } else {
+                        ui.label("Loading object details…");
+                    }
                 }
             });
 
@@ -218,6 +276,125 @@ impl ObjectInfoPanel {
                     self.fullscreen_image_uid = None;
                 }
             }
+        }
+    }
+
+    fn refresh_profile_snapshot(&mut self, ui: &Ui, runtime: &UiRuntime) -> bool {
+        let profile_handle = runtime.profile();
+        let Some(profile) = profile_handle.try_read() else {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
+            return false;
+        };
+        let snapshot = ObjectInfoProfileSnapshot {
+            group_names: profile
+                .groups
+                .entries
+                .values()
+                .map(|group| (group.id, group.name.clone()))
+                .collect(),
+            group_members: profile
+                .groups
+                .entries
+                .values()
+                .map(|group| {
+                    (
+                        group.id,
+                        group
+                            .members
+                            .iter()
+                            .map(|(uid, member)| {
+                                (uid.clone(), member.display_name.trim().to_owned())
+                            })
+                            .collect(),
+                    )
+                })
+                .collect(),
+            own_uid: profile.identity.uid.clone(),
+            own_callsign: profile.identity.callsign.clone(),
+            coordinate_format: profile.settings.coordinate_format,
+            tak_servers: profile
+                .settings
+                .tak_servers
+                .iter()
+                .map(|server| ObjectInfoTakServer {
+                    id: server.id.clone(),
+                    name: server.name.clone(),
+                    enabled: server.enabled,
+                    send_to_tak: server.send_to_tak,
+                })
+                .collect(),
+        };
+        let sender_context_changed = self.profile_snapshot.as_ref().is_none_or(|current| {
+            current.own_uid != snapshot.own_uid
+                || current.own_callsign != snapshot.own_callsign
+                || current.group_members != snapshot.group_members
+        });
+        self.profile_snapshot = Some(snapshot);
+        sender_context_changed
+    }
+
+    fn refresh_object_snapshot(
+        &mut self,
+        ui: &Ui,
+        runtime: &UiRuntime,
+        uid: &str,
+        profile_changed: bool,
+    ) {
+        if profile_changed {
+            self.sender_resolution_current = false;
+        }
+        if self.cached_info_uid.as_deref() != Some(uid) {
+            self.cached_info_uid = Some(uid.to_owned());
+            self.cached_info = None;
+            self.cached_info_revision = None;
+            self.cached_info_known = false;
+            self.cached_sender_callsign = None;
+            self.sender_resolution_current = false;
+        }
+        let state = runtime.map_state();
+        let Some(state) = state.try_read() else {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
+            return;
+        };
+        let Some(objects) = state.object_info.try_read() else {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(16));
+            return;
+        };
+        let Some((info, revision)) = objects.get_with_revision(uid) else {
+            self.cached_info = None;
+            self.cached_info_revision = None;
+            self.cached_info_known = true;
+            self.cached_sender_callsign = None;
+            self.sender_resolution_current = false;
+            return;
+        };
+        self.cached_info_known = true;
+        let info_changed = self.cached_info_revision != Some(revision);
+        if info_changed {
+            self.cached_info = Some(Arc::new(info.clone()));
+            self.cached_info_revision = Some(revision);
+        }
+        if info_changed || profile_changed {
+            self.sender_resolution_current = false;
+        }
+        if !self.sender_resolution_current {
+            self.cached_sender_callsign = self
+                .profile_snapshot
+                .as_ref()
+                .and_then(|profile| {
+                    resolve_sender_callsign(info, &objects, &profile.own_uid, &profile.own_callsign)
+                        .or_else(|| profile.member_callsign(info))
+                })
+                .or_else(|| {
+                    info.sender_callsign
+                        .as_deref()
+                        .filter(|callsign| !callsign.trim().is_empty())
+                        .map(str::to_owned)
+                });
+            self.sender_resolution_current = true;
         }
     }
 

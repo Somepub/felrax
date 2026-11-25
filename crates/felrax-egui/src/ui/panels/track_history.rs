@@ -20,7 +20,7 @@ use felrax_core::{
     profile::ProfileStoreHandle,
     time::{format_timestamp_local, now_ts},
 };
-use galileo::Map;
+use galileo::MapView;
 use galileo_types::cartesian::CartesianPoint2d as _;
 use std::{collections::HashSet, sync::Arc, time::Duration};
 
@@ -186,30 +186,42 @@ impl TrackHistoryPanel {
         }
     }
 
-    pub fn paint_overlay(&mut self, ui: &mut Ui, map: &Map, map_rect: eframe::egui::Rect) {
+    pub fn paint_overlay(
+        &mut self,
+        ui: &mut Ui,
+        view: &MapView,
+        map_rect: eframe::egui::Rect,
+    ) -> bool {
         if !self.menu_state.read().is_open(Panel::Routes) {
-            if self.clear_playback_marker() {
+            let changed = self.clear_playback_marker();
+            if changed {
                 ui.ctx().request_repaint();
             }
-            return;
+            return changed;
         }
         let Some(uid) = self.selected_uid.as_deref() else {
-            return;
+            return false;
         };
         let track = {
-            let state = self.map_state.read();
-            let routes = state.routes.read();
+            let Some(state) = self.map_state.try_read() else {
+                ui.ctx().request_repaint();
+                return false;
+            };
+            let Some(routes) = state.routes.try_read() else {
+                ui.ctx().request_repaint();
+                return false;
+            };
             routes
                 .get(uid)
                 .and_then(|track| track.filtered_since(self.time_filter.cutoff()))
         };
         let Some(track) = track else {
-            return;
+            return false;
         };
         let cursor = self.cursor_at.or_else(|| track.end_time());
         let points = visible_points(&track, cursor);
         if points.is_empty() {
-            return;
+            return false;
         }
         let playback_point = self.cursor_at.and_then(|cursor| {
             track
@@ -219,23 +231,26 @@ impl TrackHistoryPanel {
                 .find(|point| point.timestamp <= cursor)
                 .copied()
         });
-        if let Some(point) = playback_point {
+        let map_changed = if let Some(point) = playback_point {
             if self.apply_playback_marker(&track.uid, point) {
-                map.redraw();
                 ui.ctx().request_repaint();
+                true
+            } else {
+                false
             }
         } else {
             if self.clear_playback_marker() {
-                map.redraw();
                 ui.ctx().request_repaint();
+                true
+            } else {
+                false
             }
-        }
+        };
         let (color_start, color_end) = route_color_window(&track);
         let mut screen_points = Vec::with_capacity(points.len());
         for point in &points {
-            let Some(screen) = map
-                .view()
-                .map_to_screen(lat_lon_to_web_mercator(point.latitude, point.longitude))
+            let Some(screen) =
+                view.map_to_screen(lat_lon_to_web_mercator(point.latitude, point.longitude))
             else {
                 continue;
             };
@@ -344,6 +359,7 @@ impl TrackHistoryPanel {
             color_end,
             cursor,
         );
+        map_changed
     }
 
     fn apply_playback_marker(&mut self, uid: &str, point: RoutePoint) -> bool {

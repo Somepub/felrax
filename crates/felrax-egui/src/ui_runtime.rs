@@ -29,6 +29,10 @@ impl UiRuntime {
         self.inner.snapshot()
     }
 
+    pub(crate) fn try_snapshot(&self) -> Option<RuntimeSnapshot> {
+        self.inner.try_snapshot()
+    }
+
     pub(crate) fn map(&self) -> SharedMap {
         self.inner.map()
     }

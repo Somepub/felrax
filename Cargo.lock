@@ -3366,6 +3366,7 @@ dependencies = [
  "image",
  "log",
  "parking_lot 0.13.0",
+ "pollster",
  "raw-window-handle",
  "subsecond",
  "web-time",

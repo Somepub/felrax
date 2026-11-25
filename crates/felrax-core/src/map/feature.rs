@@ -513,6 +513,7 @@ pub fn decode_image_feature(image: &ImageFeature) -> Result<Arc<DecodedImage>, F
     )
     .with_max_live_allocation_bytes(32 * 1024 * 1024)
     .map_err(|_| FeatureError::InvalidImage)?;
+    let decode_started = web_time::Instant::now();
     let decoded = avif_rust::decode_frame_bytes_strict_with_limits(&image.image_data, &limits)
         .map_err(|_| FeatureError::InvalidImage)?;
     let frame = decoded.into_frame();
@@ -525,6 +526,16 @@ pub fn decode_image_feature(image: &ImageFeature) -> Result<Arc<DecodedImage>, F
             .map_err(|_| FeatureError::InvalidImage)?;
     let decoded = Arc::new(decoded);
     cache_decoded_image(key, decoded.clone());
+    let decode_time = decode_started.elapsed();
+    if decode_time >= web_time::Duration::from_millis(50) {
+        log::warn!(
+            "Slow AVIF map image decode width={} height={} encoded_bytes={} decode_ms={}",
+            image.width,
+            image.height,
+            image.image_data.len(),
+            decode_time.as_millis()
+        );
+    }
     Ok(decoded)
 }
 

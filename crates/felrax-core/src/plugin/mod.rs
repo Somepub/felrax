@@ -500,20 +500,27 @@ impl PluginHost {
             let now = time::now_ts().seconds.max(0) as u64;
             if self.local_discovery.load(Ordering::Acquire) {
                 let profile = self.profile_store.profile();
-                let profile = profile.read();
-                let manual_location = self
-                    .map_state
-                    .read()
-                    .current_gps
-                    .read()
-                    .as_ref()
-                    .is_some_and(|gps| gps.origin == GpsOrigin::Manual);
-                self.discovery.maintain_local(
-                    &profile.identity,
-                    &profile.groups,
-                    profile.settings.location_enabled || manual_location,
-                    now,
-                );
+                if let Some(profile) = profile.try_read() {
+                    let identity = profile.identity.clone();
+                    let groups = profile.groups.clone();
+                    let location_enabled = profile.settings.location_enabled;
+                    drop(profile);
+                    let manual_location = self.map_state.try_read().and_then(|map_state| {
+                        map_state.current_gps.try_read().map(|location| {
+                            location
+                                .as_ref()
+                                .is_some_and(|gps| gps.origin == GpsOrigin::Manual)
+                        })
+                    });
+                    if let Some(manual_location) = manual_location {
+                        self.discovery.maintain_local(
+                            &identity,
+                            &groups,
+                            location_enabled || manual_location,
+                            now,
+                        );
+                    }
+                }
             }
         }
     }

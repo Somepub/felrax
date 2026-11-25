@@ -34,7 +34,6 @@ pub struct FelraxNativeUi {
 fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
     let map_state = runtime.map_state();
     let dispatcher = runtime.dispatcher();
-    let renderer = runtime.renderer();
     let profile = runtime.profile();
     let (draw_meta, graphic_meta, marker_meta) = {
         let state = map_state.read();
@@ -48,9 +47,7 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
         Box::new(create_draw_handler(dispatcher.clone(), draw_meta)),
         Box::new(create_graphic_handler(dispatcher.clone(), graphic_meta)),
         Box::new(create_marker_handler(dispatcher.clone(), marker_meta)),
-        Box::new(create_selection_handler(
-            dispatcher, renderer, map_state, profile,
-        )),
+        Box::new(create_selection_handler(dispatcher, map_state, profile)),
     ]
 }
 

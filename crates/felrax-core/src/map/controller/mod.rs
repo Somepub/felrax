@@ -35,7 +35,7 @@ use crate::{
         chat::ChatHistoryStore,
         pli::{PLI_REMOVE_AFTER_SECS, PliFreshness, PliLocationUpdate},
         renderer::{FeatureSource, RenderEvent, RenderReceiver as _, RendererHandle},
-        state::MapStateHandle,
+        state::{MapSelectionHandles, MapStateHandle},
     },
     network::{
         bus::{NetworkBus, PublishObserver, PublishPolicy, PublishUpdateKind},
@@ -116,8 +116,12 @@ pub enum CameraEvent {
 
 pub struct MapController {
     pub map_state: MapStateHandle,
+    selection: MapSelectionHandles,
+    camera_ui_events: map::state::CameraUiEventQueue,
     pub renderer: RendererHandle,
     pub profile: ProfileHandle,
+    own_uid: String,
+    notification_settings: crate::profile::NotificationSettings,
     profile_store: ProfileStoreHandle,
     protocol_worker: GroupMessageWorkerHandle,
     discovery: group::discovery::DiscoveryServiceHandle,
@@ -133,6 +137,8 @@ pub struct MapController {
     local_map_store: LocalMapStore,
     chat_history: ChatHistoryStore,
     last_known_location: LastKnownLocationStore,
+    profile_identity_refresh_dirty: bool,
+    profile_identity_updates: VecDeque<(String, String)>,
     local_restore: VecDeque<MapObjectInfo>,
     local_restore_total: usize,
     local_restore_events: Vec<RestoredMapObject>,
@@ -185,11 +191,20 @@ impl MapController {
         discovery: group::discovery::DiscoveryServiceHandle,
     ) -> Self {
         let profile = profile_store.profile();
+        let (own_uid, notification_settings) = {
+            let profile = profile.read();
+            (
+                profile.identity.uid.clone(),
+                profile.settings.notifications.clone(),
+            )
+        };
         let local_map_store =
             LocalMapStore::open(profile_store.data_dir(), profile_store.is_persistent());
         let chat_history =
             ChatHistoryStore::open(profile_store.data_dir(), profile_store.is_persistent());
         let map_state = MapStateHandle::default();
+        let selection = map_state.read().selection_handles();
+        let camera_ui_events = map_state.read().camera_ui_events.clone();
         let route_history = map::route::RouteHistoryStore::open(
             profile_store.data_dir(),
             profile_store.is_persistent(),
@@ -198,8 +213,12 @@ impl MapController {
         map_state.write().attach_route_history(route_history);
         Self {
             map_state,
+            selection,
+            camera_ui_events,
             renderer: RendererHandle::default(),
             profile,
+            own_uid,
+            notification_settings,
             profile_store,
             protocol_worker,
             discovery,
@@ -215,6 +234,8 @@ impl MapController {
             local_map_store,
             chat_history,
             last_known_location,
+            profile_identity_refresh_dirty: false,
+            profile_identity_updates: VecDeque::new(),
             local_restore: VecDeque::new(),
             local_restore_total: 0,
             local_restore_events: Vec::new(),
@@ -255,30 +276,66 @@ impl MapController {
         self.tak_forwarder = Some(forwarder);
     }
 
-    pub fn refresh_profile_identity(&mut self) -> ControllerResult {
-        let (own_uid, own_callsign, member_callsigns) = {
-            let profile = self.profile.read();
-            let member_callsigns = profile
-                .groups
-                .entries
-                .values()
-                .flat_map(|group| group.members.values())
-                .map(|member| (member.device_id.clone(), member.display_name.clone()))
-                .collect::<BTreeMap<_, _>>();
-            (
-                profile.identity.device_id().to_owned(),
-                profile.identity.callsign.clone(),
-                member_callsigns,
-            )
+    pub(crate) fn has_pending_display_scale_refresh(&self) -> bool {
+        self.renderer
+            .try_read()
+            .is_none_or(|renderer| renderer.has_pending_display_scale_refresh())
+    }
+
+    pub(crate) fn render_display_scale_refresh_step(
+        &mut self,
+        map: &mut Map,
+        limit: usize,
+    ) -> Result<ControllerResult, MapError> {
+        let map_state = self.map_state.clone();
+        let Some(mut renderer) = self.renderer.try_write() else {
+            return Ok(ControllerResult::unchanged());
         };
-        let updates = {
+        let result = renderer.render_display_scale_refresh_step(map, &map_state, limit)?;
+        Ok(ControllerResult {
+            map_changed: result.map_changed,
+            ui_changed: result.map_changed,
+        })
+    }
+
+    pub fn request_profile_identity_refresh(&mut self) {
+        self.profile_identity_refresh_dirty = true;
+        self.profile_identity_updates.clear();
+    }
+
+    pub fn has_pending_profile_identity_refresh(&self) -> bool {
+        self.profile_identity_refresh_dirty || !self.profile_identity_updates.is_empty()
+    }
+
+    pub fn refresh_profile_identity(&mut self) -> Option<ControllerResult> {
+        if self.profile_identity_refresh_dirty {
+            let (own_uid, own_callsign, notification_settings, member_callsigns) = {
+                let profile = self.profile.try_read()?;
+                let member_callsigns = profile
+                    .groups
+                    .entries
+                    .values()
+                    .flat_map(|group| group.members.values())
+                    .map(|member| (member.device_id.clone(), member.display_name.clone()))
+                    .collect::<BTreeMap<_, _>>();
+                (
+                    profile.identity.device_id().to_owned(),
+                    profile.identity.callsign.clone(),
+                    profile.settings.notifications.clone(),
+                    member_callsigns,
+                )
+            };
+            self.own_uid.clone_from(&own_uid);
+            self.notification_settings = notification_settings;
             let state = self.map_state.read();
             let objects = state.object_info.read();
-            objects
+            self.profile_identity_updates = objects
                 .all()
                 .filter_map(|info| {
-                    let uid = match &info.payload {
-                        MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => &pli.uid,
+                    let (uid, current_callsign) = match &info.payload {
+                        MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => {
+                            (&pli.uid, &pli.callsign)
+                        }
                         MapObjectPayload::Feature(_) => return None,
                     };
                     let callsign = if uid == &own_uid {
@@ -286,10 +343,19 @@ impl MapController {
                     } else {
                         member_callsigns.get(uid).cloned()
                     }?;
-                    Some((uid.clone(), callsign))
+                    (current_callsign != &callsign).then(|| (uid.clone(), callsign))
                 })
-                .collect::<Vec<_>>()
-        };
+                .collect();
+            self.profile_identity_refresh_dirty = false;
+        }
+
+        let updates = self
+            .profile_identity_updates
+            .drain(..self.profile_identity_updates.len().min(8))
+            .collect::<Vec<_>>();
+        if updates.is_empty() {
+            return Some(ControllerResult::unchanged());
+        }
 
         let mut changed = false;
         {
@@ -313,9 +379,9 @@ impl MapController {
             }
         }
 
-        ControllerResult {
+        Some(ControllerResult {
             map_changed: changed,
             ui_changed: changed,
-        }
+        })
     }
 }

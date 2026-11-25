@@ -22,7 +22,6 @@ use felrax_core::{
     },
     milsymbol::{MilSymbol, MilSymbolOptions, TextFields},
 };
-use galileo::Map;
 
 use crate::ui::components::DEFAULT_PANEL_W;
 
@@ -32,6 +31,8 @@ use eframe::egui::{Align2, FontId, Rect};
 use galileo_types::cartesian::CartesianPoint2d as _;
 
 use felrax_core::map::MarkerMode;
+
+const MARKER_PREVIEW_PANEL_CACHE: &str = "marker_preview_panel_cache";
 
 impl FelraxUi {
     pub(crate) fn paint_marker_cursor_preview(&self, ui: &mut Ui, marker_meta: &MarkerStateHandle) {
@@ -48,7 +49,21 @@ impl FelraxUi {
             return;
         };
         let mut visible_map = self.map_rect;
-        if self.menu_state.read().active_panel().is_some() {
+        let panel_cache_id = Id::unique(MARKER_PREVIEW_PANEL_CACHE);
+        let cached_panel_open = ui
+            .ctx()
+            .data(|data| data.get_temp::<bool>(panel_cache_id))
+            .unwrap_or(false);
+        let panel_open = if let Some(menu) = self.menu_state.try_read() {
+            let panel_open = menu.active_panel().is_some();
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(panel_cache_id, panel_open));
+            panel_open
+        } else {
+            ui.ctx().request_repaint();
+            cached_panel_open
+        };
+        if panel_open {
             visible_map.max.x = (visible_map.max.x - DEFAULT_PANEL_W).max(visible_map.min.x);
         }
         if !visible_map.contains(pointer) {
@@ -62,7 +77,10 @@ impl FelraxUi {
             return;
         }
 
-        let meta = marker_meta.read().clone();
+        let Some(meta) = marker_meta.try_read() else {
+            ui.ctx().request_repaint();
+            return;
+        };
         if meta.mode == MarkerMode::None {
             return;
         }
@@ -112,13 +130,16 @@ impl FelraxUi {
                 }
             }
             MarkerMode::MilSymbol => {
-                let builder = meta.milsymbol_builder.unwrap_or_default();
+                let builder = meta.milsymbol_builder.clone().unwrap_or_default();
                 let symbol = FeatureMilSymbol {
-                    sidc: meta.sidc.unwrap_or_else(|| builder.to_sidc()),
+                    sidc: meta.sidc.clone().unwrap_or_else(|| builder.to_sidc()),
                     text_fields: builder.text.to_map(),
                 };
-                let map = self.map_state.map();
-                if let Some(preview) = marker_cursor_texture(ui, &map, &symbol) {
+                let Some(view) = self.map_state.last_rendered_view() else {
+                    ui.ctx().request_repaint();
+                    return;
+                };
+                if let Some(preview) = marker_cursor_texture(ui, view.dpi_scale_factor(), &symbol) {
                     let rect = Rect::from_min_size(
                         pointer
                             - vec2(
@@ -210,13 +231,12 @@ impl FelraxUi {
                     .and_then(|image| {
                         match crate::ui::platform::images::feature_image_preview(ui, image) {
                             crate::ui::platform::images::FeatureImagePreview::Ready(texture) => {
-                                let shared_map = self.map_state.shared_map();
-                                let map = shared_map.try_read()?;
+                                let view = self.map_state.last_rendered_view()?;
                                 let local_pointer = galileo_types::cartesian::Point2::new(
                                     (pointer.x - self.map_rect.min.x) as f64,
                                     (pointer.y - self.map_rect.min.y) as f64,
                                 );
-                                let center = map.view().screen_to_map(local_pointer)?;
+                                let center = view.screen_to_map(local_pointer)?;
                                 let (lat, lon) = web_mercator_to_lat_lon(center);
                                 let corners = image_world_corners(
                                     lat,
@@ -228,7 +248,7 @@ impl FelraxUi {
                                 let screen_corners = corners
                                     .iter()
                                     .map(|corner| {
-                                        map.view().map_to_screen(*corner).map(|screen| {
+                                        view.map_to_screen(*corner).map(|screen| {
                                             pos2(
                                                 self.map_rect.min.x + screen.x() as f32,
                                                 self.map_rect.min.y + screen.y() as f32,
@@ -291,11 +311,11 @@ pub(crate) struct MarkerCursorTexture {
 
 pub(crate) fn marker_cursor_texture(
     ui: &Ui,
-    map: &Map,
+    dpi_scale: f32,
     symbol: &FeatureMilSymbol,
 ) -> Option<MarkerCursorTexture> {
-    let symbol_size = MapSymbolSize::FeatureMilSymbol.display_points() as f64
-        * map.view().dpi_scale_factor() as f64;
+    let symbol_size =
+        MapSymbolSize::FeatureMilSymbol.display_points() as f64 * f64::from(dpi_scale);
     let options = MilSymbolOptions {
         size: symbol_size,
         text_fields: TextFields::from_map(&symbol.text_fields),
@@ -305,7 +325,7 @@ pub(crate) fn marker_cursor_texture(
     let width = preview_symbol.width().ceil().max(1.0) as u32;
     let height = preview_symbol.height().ceil().max(1.0) as u32;
     let (anchor_x, anchor_y) = preview_symbol.anchor();
-    let dpi = map.view().dpi_scale_factor().max(1.0);
+    let dpi = dpi_scale.max(1.0);
     let size = vec2(width as f32 / dpi, height as f32 / dpi);
     let anchor = pos2(
         anchor_x as f32 / width as f32,
@@ -324,12 +344,7 @@ pub(crate) fn marker_cursor_texture(
         });
     }
 
-    let rendered = rasterize_symbol_rgba(
-        svg,
-        width,
-        height,
-        MapSymbolSize::FeatureMilSymbol.raster_scale(map),
-    )?;
+    let rendered = rasterize_symbol_rgba(svg, width, height, dpi_scale.max(2.0))?;
     let image =
         ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba);
     let texture = ui

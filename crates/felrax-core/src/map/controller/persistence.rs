@@ -49,15 +49,32 @@ impl MapController {
     }
 
     pub fn poll_local_restore(&mut self) -> bool {
-        let state = self.map_state.read();
-        let chat_restored = self.chat_history.poll_restore(&mut state.chat.write());
-        let routes_restored = state.route_history.poll_restore(&mut state.routes.write());
-        drop(state);
+        let (chat_restored, routes_restored) = {
+            let Some(state) = self.map_state.try_read() else {
+                return false;
+            };
+            let Some(mut chat) = state.chat.try_write() else {
+                return false;
+            };
+            let Some(mut routes) = state.routes.try_write() else {
+                return false;
+            };
+            (
+                self.chat_history.poll_restore(&mut chat),
+                state.route_history.poll_restore(&mut routes),
+            )
+        };
         let mut changed = chat_restored || routes_restored;
+        let Some(own_uid) = self
+            .profile
+            .try_read()
+            .map(|profile| profile.identity.uid.clone())
+        else {
+            return changed;
+        };
         let Some(objects) = self.local_map_store.take_restored_objects() else {
             return changed;
         };
-        let own_uid = self.profile.read().identity.uid.clone();
         self.local_restore =
             prepare_local_restore(objects, &self.local_map_store, own_uid.as_str());
         self.local_restore_total = self.local_restore.len();
@@ -117,7 +134,23 @@ impl MapController {
             let Some(info) = self.local_restore.pop_front() else {
                 break;
             };
+            let kind = match &info.payload {
+                MapObjectPayload::Feature(feature) => feature_kind(feature),
+                MapObjectPayload::Pli(_) => "pli",
+                MapObjectPayload::SelfMarker(_) => "self-marker",
+            };
+            let object_id = info.object_id.clone();
+            let object_started = web_time::Instant::now();
             self.restore_local_object(map, info)?;
+            let object_work = object_started.elapsed();
+            if object_work >= web_time::Duration::from_millis(50) {
+                log::warn!(
+                    "Slow local map restore kind={} object={} work_ms={}",
+                    kind,
+                    crate::diagnostics::short_id(&object_id),
+                    object_work.as_millis()
+                );
+            }
             restored += 1;
             if started.elapsed() >= max_duration {
                 break;
@@ -221,7 +254,7 @@ impl MapController {
             short_id(&info.sender_uid),
             groups
         );
-        self.map_state.read().object_info.write().upsert(info);
+        self.selection.object_info.write().upsert(info);
         self.local_restore_events.push(restore_event);
         Ok(())
     }
@@ -342,7 +375,7 @@ impl MapController {
                 }
             }
         };
-        self.map_state.read().object_info.write().upsert(info);
+        self.selection.object_info.write().upsert(info);
         Ok(ControllerResult {
             map_changed: render.map_changed,
             ui_changed: true,
@@ -355,8 +388,7 @@ impl MapController {
         uid: String,
     ) -> Result<ControllerResult, MapError> {
         let payload = self
-            .map_state
-            .read()
+            .selection
             .object_info
             .read()
             .get(&uid)
@@ -375,7 +407,7 @@ impl MapController {
                 )?
             }
         };
-        self.map_state.read().object_info.write().remove(&uid);
+        self.selection.object_info.write().remove(&uid);
         Ok(ControllerResult {
             map_changed: render.map_changed,
             ui_changed: true,
@@ -383,7 +415,7 @@ impl MapController {
     }
 
     pub(super) fn persist_object(&self, uid: &str) {
-        if let Some(info) = self.map_state.read().object_info.read().get(uid).cloned() {
+        if let Some(info) = self.selection.object_info.read().get(uid).cloned() {
             if info.owner_plugin_id.is_some() && !info.plugin_persistent {
                 self.local_map_store.remove(uid);
             } else {

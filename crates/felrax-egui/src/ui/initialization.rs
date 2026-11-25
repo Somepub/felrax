@@ -106,13 +106,23 @@ impl FelraxUi {
         ComponentIcons::install_fonts(egui_ctx);
 
         let profile_store = runtime.context().profile_store.clone();
-        let guide_tour_prompt = !profile_store.profile().read().settings.guide_tour_seen;
-        let local_tile_sources = profile_store
-            .profile()
-            .read()
-            .settings
-            .local_tile_sources
-            .clone();
+        let (
+            guide_tour_prompt,
+            local_tile_sources,
+            cached_uid,
+            cached_callsign,
+            cached_show_map_grid,
+        ) = {
+            let profile = profile_store.profile();
+            let profile = profile.read();
+            (
+                !profile.settings.guide_tour_seen,
+                profile.settings.local_tile_sources.clone(),
+                profile.identity.uid.clone(),
+                profile.identity.callsign.clone(),
+                profile.settings.show_map_grid,
+            )
+        };
         egui_ctx.data_mut(|data| {
             data.insert_temp(Id::unique(LOCAL_TILES_ID), local_tile_sources);
         });
@@ -202,13 +212,15 @@ impl FelraxUi {
             .filter(|camera| camera.is_valid());
         let camera_startup = felrax_core::map::MapCameraStartup::new(saved_camera, Instant::now());
 
-        let (drawing, marker_meta, graphic_meta) = {
+        let (drawing, marker_meta, graphic_meta, current_gps, location_status) = {
             let state = map_state_handle.read();
 
             (
                 state.draw_meta.clone(),
                 state.marker_meta.clone(),
                 state.graphic_meta.clone(),
+                state.current_gps.clone(),
+                state.location_status.clone(),
             )
         };
 
@@ -227,8 +239,8 @@ impl FelraxUi {
             platform.profile_store.clone(),
             platform.gps.clone(),
             dispatcher.clone(),
-            map_state_handle.read().location_status.clone(),
-            map_state_handle.read().current_gps.clone(),
+            location_status,
+            current_gps.clone(),
             map_state_handle.clone(),
             storage.settings_open_sections,
         );
@@ -273,7 +285,7 @@ impl FelraxUi {
             platform.profile_store.clone(),
             menu_state.clone(),
             map_state_handle.clone(),
-            marker_meta,
+            marker_meta.clone(),
         );
 
         let last_map_dpi = 0.0;
@@ -293,6 +305,8 @@ impl FelraxUi {
             radial_menu_uid: None,
             pending_map_object_delete: None,
             pending_feature_move: None,
+            pending_feature_move_context: None,
+            pending_map_focus: None,
             editing_feature_uid: None,
             add_map_context: None,
             add_map_flow: AddMapFlow::Radial,
@@ -303,12 +317,19 @@ impl FelraxUi {
             profile_store,
             last_saved_camera: saved_camera,
             camera_startup,
+            pending_startup_camera: None,
             last_camera_save_at: Instant::now(),
             last_map_dpi,
+            startup_started_at: Instant::now(),
             last_ui_perf_log_at: Instant::now(),
             last_memory_log_at: Instant::now(),
             last_invite_poll_at: Instant::now(),
             manual_location_placement: false,
+            cached_uid,
+            cached_callsign,
+            cached_show_map_grid,
+            cached_marker_meta: marker_meta.clone(),
+            cached_current_gps: current_gps,
             feature_tools,
             plugins,
             settings,

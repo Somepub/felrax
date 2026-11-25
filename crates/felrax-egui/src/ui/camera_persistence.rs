@@ -39,6 +39,14 @@ pub(crate) fn spawn_camera_save_worker(
 
 impl FelraxUi {
     pub(crate) fn restore_saved_camera(&mut self, ctx: &Context) {
+        if let Some(camera) = self.pending_startup_camera {
+            if self.animate_camera(camera) {
+                self.pending_startup_camera = None;
+            } else {
+                ctx.request_repaint();
+            }
+            return;
+        }
         if !self.camera_startup.is_pending() {
             return;
         }
@@ -50,13 +58,22 @@ impl FelraxUi {
         let current_camera = map_ready.then(|| self.current_map_camera()).flatten();
         let location_enabled = {
             let profile = self.runtime.profile();
-            let profile = profile.read();
+            let Some(profile) = profile.try_read() else {
+                ctx.request_repaint_after(Duration::from_millis(16));
+                return;
+            };
             profile.settings.location_enabled
                 && profile.settings.location_mode != LocationMode::Manual
         };
         let map_state = self.runtime.map_state();
-        let state = map_state.read();
-        let current_gps = state.current_gps.read().clone();
+        let Some(state) = map_state.try_read() else {
+            ctx.request_repaint_after(Duration::from_millis(16));
+            return;
+        };
+        let Some(current_gps) = state.current_gps.try_read().map(|gps| gps.clone()) else {
+            ctx.request_repaint_after(Duration::from_millis(16));
+            return;
+        };
         let current_gps_cached = state.is_current_gps_cached();
         drop(state);
         let action = self.camera_startup.advance(
@@ -75,11 +92,17 @@ impl FelraxUi {
                     camera.longitude,
                     camera.zoom
                 );
-                self.animate_camera(camera);
+                if !self.animate_camera(camera) {
+                    self.pending_startup_camera = Some(camera);
+                    ctx.request_repaint();
+                }
             }
             CameraStartupAction::Center(camera) => {
                 log::info!("Centered first map view on an available location fix");
-                self.animate_camera(camera);
+                if !self.animate_camera(camera) {
+                    self.pending_startup_camera = Some(camera);
+                    ctx.request_repaint();
+                }
             }
             CameraStartupAction::Retry(delay) => ctx.request_repaint_after(delay),
             CameraStartupAction::KeepCurrent => {
@@ -88,9 +111,11 @@ impl FelraxUi {
         }
     }
 
-    fn animate_camera(&mut self, camera: MapCamera) {
-        let map_handle = self.runtime.map();
-        let mut map = map_handle.write();
+    fn animate_camera(&mut self, camera: MapCamera) -> bool {
+        let shared_map = self.map_state.shared_map();
+        let Some(mut map) = shared_map.try_write() else {
+            return false;
+        };
         let dpi = map.view().dpi_scale_factor().max(1.0) as f64;
         let resolution = web_mercator_resolution_for_zoom(camera.zoom, dpi);
         let target = map
@@ -100,6 +125,7 @@ impl FelraxUi {
             .with_resolution(resolution);
         map.animate_to(target, Duration::from_millis(650));
         map.redraw();
+        true
     }
 
     pub(crate) fn save_map_camera(&mut self) {

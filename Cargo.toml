@@ -81,6 +81,12 @@ opt-level = 2
 [profile.dev.package.galileo-mvt]
 opt-level = 2
 
+[profile.dev.package.avif-rust]
+opt-level = 3
+
+[profile.dev.package.avif-image-buffer]
+opt-level = 3
+
 [profile.android-dev]
 inherits = "dev"
 debug = 0

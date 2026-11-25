@@ -37,8 +37,13 @@ impl FelraxUi {
         self.codex.show(ui);
 
         if self.chat.is_open() {
-            let map = self.map_state.map();
-            self.chat.show(ui, &map, &self.runtime);
+            if let Some(view) = self.map_state.last_rendered_view().cloned() {
+                if self.chat.show(ui, &view, &self.runtime) {
+                    self.map_state.request_redraw();
+                }
+            } else {
+                ui.ctx().request_repaint();
+            }
         }
 
         #[cfg(not(target_arch = "wasm32"))]

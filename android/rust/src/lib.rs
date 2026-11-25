@@ -3,7 +3,7 @@
 #![cfg(target_os = "android")]
 
 mod ime;
-use ime::{with_ime, AndroidImeContext, AndroidImeEditableHandler};
+use ime::{AndroidImeContext, AndroidImeEditableHandler, with_ime};
 mod embedded_view;
 
 use android_activity::AndroidApp;
@@ -15,26 +15,26 @@ use felrax_core::{
     },
     platform::{
         init_platform, jni as platform_jni,
-        plugins::{android as android_plugins, PluginManager},
+        plugins::{PluginManager, android as android_plugins},
     },
     runtime::{HostRuntimeSettings, RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::{
-    control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, Map, MapBuilder,
+    Map, MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
 };
 use galileo_egui::InitBuilder;
 use jni::{
+    Env, EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
     objects::{Global, JClass, JObject, JString},
     sys::{jboolean, jint},
-    Env, EnvUnowned,
 };
 use log::LevelFilter;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex as StdMutex, OnceLock};
 use wgpu::Backends;
 
@@ -557,7 +557,6 @@ fn create_map(tile_cache_dir: std::path::PathBuf) -> Result<Map, String> {
 
 fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
     let core_state = runtime.map_state();
-    let renderer_handle = runtime.renderer();
     let dispatcher_handle = runtime.dispatcher();
     let profile = runtime.profile();
 
@@ -583,7 +582,6 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
         )),
         Box::new(create_selection_handler(
             dispatcher_handle.clone(),
-            renderer_handle.clone(),
             core_state.clone(),
             profile,
         )),

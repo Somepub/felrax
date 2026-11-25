@@ -20,6 +20,17 @@ use felrax_core::{
     },
 };
 use galileo_types::cartesian::CartesianPoint2d as _;
+use galileo_types::cartesian::Point2;
+use std::sync::Arc;
+
+const RADIAL_SELECTION_SNAPSHOT_ID: &str = "felrax_radial_selection_snapshot";
+
+#[derive(Clone)]
+struct RadialObjectSnapshot {
+    revision: Option<u64>,
+    is_pli: bool,
+    info: Option<Arc<MapObjectInfo>>,
+}
 
 impl FelraxUi {
     pub(crate) fn show_radial_menu(&mut self, ui: &mut Ui, dispatcher: &DispatcherHandle) {
@@ -47,13 +58,31 @@ impl FelraxUi {
         }
 
         let map_state = self.runtime.map_state();
-        let self_uid = self.runtime.profile().read().identity.uid.clone();
-        let selection = {
-            let state = map_state.read();
-            let uids = state.selected_features.read().clone();
-            let position = *state.selection_screen_position.read();
-            let coordinates = *state.selection_coordinates.read();
-            position.map(|position| (uids, position, coordinates))
+        let self_uid = self.cached_uid.clone();
+        let updated_selection = map_state.try_read().and_then(|state| {
+            let selected_features = state.selected_features.try_read()?;
+            let selection_screen_position = state.selection_screen_position.try_read()?;
+            let selection_coordinates = state.selection_coordinates.try_read()?;
+            let uids = selected_features.clone();
+            let position = *selection_screen_position;
+            let coordinates = *selection_coordinates;
+            Some(position.map(|position| (uids, position, coordinates)))
+        });
+        let selection = if let Some(selection) = updated_selection {
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(Id::unique(RADIAL_SELECTION_SNAPSHOT_ID), selection.clone());
+            });
+            selection
+        } else {
+            ui.ctx()
+                .request_repaint_after(web_time::Duration::from_millis(16));
+            ui.ctx()
+                .data(|data| {
+                    data.get_temp::<Option<(Vec<String>, Point2, Option<(f64, f64)>)>>(Id::unique(
+                        RADIAL_SELECTION_SNAPSHOT_ID,
+                    ))
+                })
+                .flatten()
         };
         let Some((uids, position, coordinates)) = selection else {
             if let Some(uid) = self.radial_menu_uid.take() {
@@ -79,13 +108,46 @@ impl FelraxUi {
             self.radial_menu_uid = None;
             return;
         };
-        let (is_pli, is_self, object_info) = {
-            let state = map_state.read();
-            let is_pli = state.pli.read().get(&uid).is_some();
-            let is_self = uid == self_uid;
-            let object_info = state.object_info.read().get(&uid).cloned();
-            (is_pli, is_self, object_info)
+        let object_snapshot_id = ui.make_persistent_id(("radial_object_snapshot", uid.as_str()));
+        let cached_object_snapshot = ui
+            .ctx()
+            .data(|data| data.get_temp::<RadialObjectSnapshot>(object_snapshot_id));
+        let updated_object_snapshot = map_state.try_read().and_then(|state| {
+            let pli = state.pli.try_read()?;
+            let objects = state.object_info.try_read()?;
+            let (revision, info) = objects
+                .get_with_revision(&uid)
+                .map(|(info, revision)| {
+                    let info = cached_object_snapshot
+                        .as_ref()
+                        .filter(|snapshot| snapshot.revision == Some(revision))
+                        .and_then(|snapshot| snapshot.info.clone())
+                        .unwrap_or_else(|| Arc::new(info.clone()));
+                    (Some(revision), Some(info))
+                })
+                .unwrap_or((None, None));
+            Some(RadialObjectSnapshot {
+                revision,
+                is_pli: pli.get(&uid).is_some(),
+                info,
+            })
+        });
+        let object_snapshot = if let Some(snapshot) = updated_object_snapshot {
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(object_snapshot_id, snapshot.clone());
+            });
+            snapshot
+        } else {
+            ui.ctx()
+                .request_repaint_after(web_time::Duration::from_millis(16));
+            let Some(snapshot) = cached_object_snapshot else {
+                return;
+            };
+            snapshot
         };
+        let is_pli = object_snapshot.is_pli;
+        let is_self = uid == self_uid;
+        let object_info = object_snapshot.info;
         let chat_uid = uid
             .strip_prefix("tak:")
             .and_then(|contact_uid| {
@@ -97,14 +159,23 @@ impl FelraxUi {
             })
             .unwrap_or_else(|| uid.clone());
         let chat_unread = is_pli && {
-            let chat = map_state.read().chat.clone();
-            let chat = chat.read();
+            let Some(state) = map_state.try_read() else {
+                ui.ctx().request_repaint();
+                return;
+            };
+            let Some(chat) = state.chat.try_read() else {
+                ui.ctx().request_repaint();
+                return;
+            };
             chat.is_unread(&uid) || chat.is_unread(&chat_uid)
         };
-        let object_position = object_info.as_ref().and_then(MapObjectInfo::focus_position);
+        let object_position = object_info.as_ref().and_then(|info| info.focus_position());
         let sendable_groups = {
             let profile = self.runtime.profile();
-            let profile = profile.read();
+            let Some(profile) = profile.try_read() else {
+                ui.ctx().request_repaint();
+                return;
+            };
             profile
                 .groups
                 .entries
@@ -113,46 +184,45 @@ impl FelraxUi {
                 .map(|group| group.id)
                 .collect::<Vec<_>>()
         };
-        let feature_to_send = object_info.as_ref().and_then(|info| {
-            if info.sender_uid != self_uid
-                || !sendable_groups
+        let can_send_feature = object_info.as_ref().is_some_and(|info| {
+            info.sender_uid == self_uid
+                && sendable_groups
                     .iter()
                     .any(|group| !info.groups.contains(group))
-            {
-                return None;
-            }
-            match &info.payload {
-                MapObjectPayload::Feature(feature) => Some(feature.clone()),
-                _ => None,
-            }
+                && matches!(&info.payload, MapObjectPayload::Feature(_))
         });
-        let owned_movable_feature = object_info.as_ref().and_then(|info| {
-            if info.sender_uid != self_uid {
-                return None;
-            }
-            match &info.payload {
-                MapObjectPayload::Feature(feature)
-                    if matches!(
-                        feature.geom.as_ref(),
-                        Some(
-                            Geom::Dot(_)
-                                | Geom::Text(_)
-                                | Geom::PhosphorIcon(_)
-                                | Geom::Image(_)
-                                | Geom::Milsymbol(_)
+        let can_move_feature = object_info.as_ref().is_some_and(|info| {
+            info.sender_uid == self_uid
+                && matches!(
+                    &info.payload,
+                    MapObjectPayload::Feature(feature)
+                        if matches!(
+                            feature.geom.as_ref(),
+                            Some(
+                                Geom::Dot(_)
+                                    | Geom::Text(_)
+                                    | Geom::PhosphorIcon(_)
+                                    | Geom::Image(_)
+                                    | Geom::Milsymbol(_)
+                            )
                         )
-                    ) =>
-                {
-                    Some(feature.clone())
-                }
-                _ => None,
-            }
+                )
         });
-        let editable_feature = owned_movable_feature.clone().filter(|feature| {
-            matches!(
-                feature.geom.as_ref(),
-                Some(Geom::Dot(_) | Geom::Text(_) | Geom::PhosphorIcon(_) | Geom::Milsymbol(_))
-            )
+        let can_edit_feature = object_info.as_ref().is_some_and(|info| {
+            info.sender_uid == self_uid
+                && matches!(
+                    &info.payload,
+                    MapObjectPayload::Feature(feature)
+                        if matches!(
+                            feature.geom.as_ref(),
+                            Some(
+                                Geom::Dot(_)
+                                    | Geom::Text(_)
+                                    | Geom::PhosphorIcon(_)
+                                    | Geom::Milsymbol(_)
+                            )
+                        )
+                )
         });
 
         if self.radial_menu_uid.as_deref() != Some(uid.as_str()) {
@@ -171,9 +241,8 @@ impl FelraxUi {
 
         let desired = object_position
             .and_then(|(lat, lon)| {
-                let shared_map = self.map_state.shared_map();
-                let map = shared_map.try_read()?;
-                map.view()
+                self.map_state
+                    .last_rendered_view()?
                     .map_to_screen(lat_lon_to_web_mercator(lat, lon))
                     .map(|point| self.map_rect.min + vec2(point.x() as f32, point.y() as f32))
             })
@@ -192,17 +261,18 @@ impl FelraxUi {
         };
         let items = marker_radial_items(
             target,
-            feature_to_send.is_some(),
-            editable_feature.is_some(),
-            is_self || owned_movable_feature.is_some(),
+            can_send_feature,
+            can_edit_feature,
+            is_self || can_move_feature,
         );
         let radial_id = Id::unique(("map_radial_menu", uid.as_str()));
-        let coordinate_format = self
-            .profile_store
-            .profile()
-            .read()
-            .settings
-            .coordinate_format;
+        let profile = self.profile_store.profile();
+        let Some(profile) = profile.try_read() else {
+            ui.ctx().request_repaint();
+            return;
+        };
+        let coordinate_format = profile.settings.coordinate_format;
+        drop(profile);
         let result = SelectObjectRadialMenu::new(
             radial_id,
             self.map_rect,
@@ -223,8 +293,14 @@ impl FelraxUi {
             Some(RadialAction::Chat) if is_pli => {
                 let chat_is_open = {
                     let map_state = self.runtime.map_state();
-                    let state = map_state.read();
-                    let chat = state.chat.read();
+                    let Some(state) = map_state.try_read() else {
+                        ui.ctx().request_repaint();
+                        return;
+                    };
+                    let Some(chat) = state.chat.try_read() else {
+                        ui.ctx().request_repaint();
+                        return;
+                    };
                     chat.active_uid.as_deref() == Some(chat_uid.as_str())
                 };
 
@@ -238,35 +314,46 @@ impl FelraxUi {
                 true
             }
             Some(RadialAction::Delete) if target != RadialTarget::SelfMarker => {
-                if self
-                    .profile_store
-                    .profile()
-                    .read()
-                    .settings
-                    .confirm_map_object_delete
-                {
+                let profile = self.profile_store.profile();
+                let Some(profile) = profile.try_read() else {
+                    ui.ctx().request_repaint();
+                    return;
+                };
+                let confirm = profile.settings.confirm_map_object_delete;
+                drop(profile);
+                if confirm {
                     self.pending_map_object_delete = Some(uid);
                 } else {
                     self.delete_map_object(&uid, dispatcher);
                 }
                 true
             }
-            Some(RadialAction::Send) if feature_to_send.is_some() => {
-                if let Some(feature) = feature_to_send {
-                    let pending = map_state.read().pending_feature_shares.clone();
-                    if !pending
-                        .read()
-                        .iter()
-                        .any(|queued| queued.uid == feature.uid)
-                    {
-                        pending.write().push_back(feature);
+            Some(RadialAction::Send) if can_send_feature => {
+                if let Some(MapObjectInfo {
+                    payload: MapObjectPayload::Feature(feature),
+                    ..
+                }) = object_info.as_deref()
+                {
+                    let Some(state) = map_state.try_read() else {
+                        ui.ctx().request_repaint();
+                        return;
+                    };
+                    let Some(mut pending) = state.pending_feature_shares.try_write() else {
+                        ui.ctx().request_repaint();
+                        return;
+                    };
+                    if !pending.iter().any(|queued| queued.uid == feature.uid) {
+                        pending.push_back(feature.clone());
                     }
                 }
                 true
             }
-            Some(RadialAction::Edit) if editable_feature.is_some() => {
-                if let Some(feature) = editable_feature
-                    && self.feature_tools.start_icon_editor(&feature)
+            Some(RadialAction::Edit) if can_edit_feature => {
+                if let Some(MapObjectInfo {
+                    payload: MapObjectPayload::Feature(feature),
+                    ..
+                }) = object_info.as_deref()
+                    && self.feature_tools.start_icon_editor(feature)
                     && let Some((latitude, longitude)) = object_position
                 {
                     self.add_map_context = Some(MapClickContext {
@@ -280,14 +367,18 @@ impl FelraxUi {
                 }
                 true
             }
-            Some(RadialAction::Move) if owned_movable_feature.is_some() => {
+            Some(RadialAction::Move) if can_move_feature => {
                 self.pending_feature_move = Some(uid.clone());
                 true
             }
             Some(RadialAction::Move) if is_self => {
+                let Some(state) = map_state.try_read() else {
+                    ui.ctx().request_repaint();
+                    return;
+                };
                 self.pending_feature_move = None;
                 self.manual_location_placement = true;
-                map_state.read().set_manual_location_mode(true);
+                state.set_manual_location_mode(true);
                 self.add_map_context = None;
                 self.add_map_flow = AddMapFlow::Radial;
                 true
