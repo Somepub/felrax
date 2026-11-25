@@ -174,12 +174,16 @@ jobs:
           sdkmanager --install "platform-tools" "ndk;30.0.14904198"
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.14904198" >> "$GITHUB_ENV"
 
+      - name: Check available disk space for Android emulator
+        run: df -h / /home/runner
+
       - name: Run Android checks on an x86_64 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
           target: google_apis
           arch: x86_64
+          disk-size: 4G
           disable-animations: true
           script: |
             adb devices -l
