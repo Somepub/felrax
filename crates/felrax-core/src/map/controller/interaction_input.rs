@@ -100,6 +100,7 @@ impl MapController {
                 };
                 *self.selection.selection_screen_position.write() = Some(menu_position);
                 *self.selection.selection_coordinates.write() = coordinates;
+                *self.selection.pending_selection_position.write() = None;
 
                 if let Some((latitude, longitude)) = fallback_focus {
                     focus_map_position(
@@ -123,6 +124,7 @@ impl MapController {
                 self.selection.selected_features.write().clear();
                 *self.selection.selection_screen_position.write() = None;
                 *self.selection.selection_coordinates.write() = None;
+                *self.selection.pending_selection_position.write() = None;
 
                 Ok(ControllerResult {
                     map_changed: false,
@@ -138,6 +140,7 @@ impl MapController {
                 self.selection.selected_features.write().clear();
                 *self.selection.selection_screen_position.write() = None;
                 *self.selection.selection_coordinates.write() = None;
+                *self.selection.pending_selection_position.write() = None;
 
                 Ok(ControllerResult {
                     map_changed: false,
@@ -149,6 +152,7 @@ impl MapController {
                 self.selection.selected_features.write().clear();
                 *self.selection.selection_screen_position.write() = None;
                 *self.selection.selection_coordinates.write() = None;
+                *self.selection.pending_selection_position.write() = None;
                 *self.selection.add_menu_request.write() = Some(context);
                 Ok(ControllerResult {
                     map_changed: false,

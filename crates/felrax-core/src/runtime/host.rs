@@ -119,6 +119,7 @@ impl RuntimeHost {
         }
 
         let map_state = platform.dispatcher.map_state();
+        let map_selection_ui = map_state.read().selection_ui_handles();
         let renderer = platform.dispatcher.renderer();
         let profile = platform.dispatcher.profile();
         let context = platform.context.clone();
@@ -185,6 +186,7 @@ impl RuntimeHost {
             tak_servers,
             felrax_servers,
             map_state,
+            map_selection_ui,
             renderer,
             profile,
             context,

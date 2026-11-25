@@ -352,13 +352,8 @@ impl ObjectInfoPanel {
             self.cached_sender_callsign = None;
             self.sender_resolution_current = false;
         }
-        let state = runtime.map_state();
-        let Some(state) = state.try_read() else {
-            ui.ctx()
-                .request_repaint_after(std::time::Duration::from_millis(16));
-            return;
-        };
-        let Some(objects) = state.object_info.try_read() else {
+        let selection_ui = runtime.map_selection_ui();
+        let Some(objects) = selection_ui.object_info.try_read() else {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(16));
             return;

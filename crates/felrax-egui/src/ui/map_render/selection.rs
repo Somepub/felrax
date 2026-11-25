@@ -27,58 +27,112 @@ const SELECTION_RENDER_SNAPSHOT_ID: &str = "felrax_selection_render_snapshot";
 
 impl FelraxUi {
     pub(crate) fn paint_selection_highlights(&self, ui: &mut Ui) {
-        let info_uid = self.object_info.active_uid().map(str::to_owned);
         let snapshot_id = ui.make_persistent_id(SELECTION_RENDER_SNAPSHOT_ID);
         let cached = ui
             .ctx()
             .data(|data| data.get_temp::<SelectionRenderSnapshot>(snapshot_id));
-        let updated = {
-            let state = self.runtime.map_state();
-            state.try_read().and_then(|state| {
-                let objects = state.object_info.try_read()?;
-                let mut uids = state.selected_features.try_read()?.clone();
-                if let Some(uid) = info_uid
-                    && !uids.contains(&uid)
-                {
-                    uids.push(uid);
-                }
-                let selected = uids
-                    .iter()
-                    .filter_map(|uid| {
-                        let (info, revision) = objects.get_with_revision(uid)?;
-                        Some(
-                            cached
-                                .as_ref()
-                                .and_then(|snapshot| {
-                                    snapshot.selected.iter().find(|previous| {
-                                        previous.info.object_id == *uid
-                                            && previous.revision == revision
-                                    })
-                                })
-                                .cloned()
-                                .unwrap_or_else(|| SelectedRenderObject {
-                                    revision,
-                                    info: Arc::new(info.clone()),
-                                }),
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                let heading = state
-                    .current_gps
-                    .try_read()?
+        let pending_hit_test = self
+            .selection_ui
+            .pending_selection_position
+            .try_read()
+            .map(|position| *position)
+            .unwrap_or_else(|| {
+                cached
                     .as_ref()
-                    .and_then(|gps| gps.heading_deg)
-                    .unwrap_or(0.0)
-                    .to_radians();
-                Some(SelectionRenderSnapshot {
-                    selected_uids: uids,
-                    selected,
-                    self_heading_rad: heading,
-                })
+                    .filter(|snapshot| snapshot.hit_test_pending)
+                    .and_then(|snapshot| snapshot.pending_position)
+            });
+        let info_uid = pending_hit_test
+            .is_none()
+            .then(|| self.object_info.active_uid().map(str::to_owned))
+            .flatten();
+        let updated = (|| {
+            let mut uids = if pending_hit_test.is_some() {
+                Vec::new()
+            } else {
+                self.selection_ui
+                    .selected_features
+                    .try_read()
+                    .map(|uids| uids.clone())
+                    .or_else(|| {
+                        cached
+                            .as_ref()
+                            .map(|snapshot| snapshot.selected_uids.clone())
+                    })?
+            };
+            if let Some(uid) = info_uid
+                && !uids.contains(&uid)
+            {
+                uids.push(uid);
+            }
+            let selected: Vec<SelectedRenderObject> =
+                if let Some(objects) = self.selection_ui.object_info.try_read() {
+                    uids.iter()
+                        .filter_map(|uid| {
+                            let (info, revision) = objects.get_with_revision(uid)?;
+                            Some(
+                                cached
+                                    .as_ref()
+                                    .and_then(|snapshot| {
+                                        snapshot.selected.iter().find(|previous| {
+                                            previous.info.object_id == *uid
+                                                && previous.revision == revision
+                                        })
+                                    })
+                                    .cloned()
+                                    .unwrap_or_else(|| SelectedRenderObject {
+                                        revision,
+                                        info: Arc::new(info.clone()),
+                                    }),
+                            )
+                        })
+                        .collect()
+                } else {
+                    cached
+                        .as_ref()
+                        .map(|snapshot| {
+                            snapshot
+                                .selected
+                                .iter()
+                                .filter(|previous| uids.contains(&previous.info.object_id))
+                                .cloned()
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
+            let heading = self
+                .selection_ui
+                .current_gps
+                .try_read()
+                .and_then(|gps| gps.as_ref().and_then(|gps| gps.heading_deg))
+                .map(f64::to_radians)
+                .or_else(|| cached.as_ref().map(|snapshot| snapshot.self_heading_rad))
+                .unwrap_or(0.0);
+            let selection_position = self
+                .selection_ui
+                .selection_screen_position
+                .try_read()
+                .map(|position| *position)
+                .unwrap_or_else(|| {
+                    cached
+                        .as_ref()
+                        .and_then(|snapshot| snapshot.pending_position)
+                });
+            let pending_position = pending_hit_test.or_else(|| {
+                (selected.len() < uids.len())
+                    .then_some(selection_position)
+                    .flatten()
+            });
+            Some(SelectionRenderSnapshot {
+                selected_uids: uids,
+                selected,
+                self_heading_rad: heading,
+                pending_position,
+                hit_test_pending: pending_hit_test.is_some(),
             })
-        };
+        })();
         let snapshot = if let Some(snapshot) = updated {
-            if snapshot.selected.len() < snapshot.selected_uids.len() {
+            if snapshot.hit_test_pending || snapshot.selected.len() < snapshot.selected_uids.len() {
                 ui.ctx()
                     .request_repaint_after(web_time::Duration::from_millis(16));
             }
@@ -96,7 +150,10 @@ impl FelraxUi {
         };
         let selected = &snapshot.selected;
         let self_heading_rad = snapshot.self_heading_rad;
-        if selected.is_empty() {
+        if selected.is_empty()
+            && snapshot.selected_uids.is_empty()
+            && snapshot.pending_position.is_none()
+        {
             return;
         }
 
@@ -108,6 +165,21 @@ impl FelraxUi {
         };
         let theme = UiTheme::tactical_dark();
         let accent = theme.map.selection;
+        if (snapshot.hit_test_pending || selected.len() < snapshot.selected_uids.len())
+            && let Some(position) = snapshot.pending_position
+        {
+            let center = self.map_rect.min + vec2(position.x() as f32, position.y() as f32);
+            ui.painter().circle_stroke(
+                center,
+                15.0,
+                Stroke::new(MAP_POINT_SELECTION_HALO_W, theme.map.selection_halo),
+            );
+            ui.painter().circle_stroke(
+                center,
+                15.0,
+                Stroke::new(MAP_POINT_SELECTION_STROKE_W, accent),
+            );
+        }
         let map_point_to_screen = |point: galileo_types::cartesian::Point2| {
             view.map_to_screen(point)
                 .map(|point| self.map_rect.min + vec2(point.x() as f32, point.y() as f32))
@@ -407,6 +479,8 @@ struct SelectionRenderSnapshot {
     selected_uids: Vec<String>,
     selected: Vec<SelectedRenderObject>,
     self_heading_rad: f64,
+    pending_position: Option<galileo_types::cartesian::Point2>,
+    hit_test_pending: bool,
 }
 
 #[derive(Clone)]

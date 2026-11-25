@@ -157,10 +157,24 @@ pub(crate) struct MapSelectionHandles {
     pub selected_features: Arc<RwLock<Vec<String>>>,
     pub selection_screen_position: Arc<RwLock<Option<Point2>>>,
     pub selection_coordinates: Arc<RwLock<Option<(f64, f64)>>>,
+    pub pending_selection_position: Arc<RwLock<Option<Point2>>>,
     pub add_menu_request: Arc<RwLock<Option<MapClickContext>>>,
     pub empty_map_click: Arc<RwLock<Option<MapClickContext>>>,
     pub object_info: Arc<RwLock<MapObjectInfoStore>>,
     pub hidden_feature_uids: Arc<RwLock<HashSet<String>>>,
+}
+
+#[derive(Clone)]
+pub struct MapSelectionUiHandles {
+    pub selected_features: Arc<RwLock<Vec<String>>>,
+    pub selection_screen_position: Arc<RwLock<Option<Point2>>>,
+    pub selection_coordinates: Arc<RwLock<Option<(f64, f64)>>>,
+    pub pending_selection_position: Arc<RwLock<Option<Point2>>>,
+    pub object_info: Arc<RwLock<MapObjectInfoStore>>,
+    pub pli: PliStateHandle,
+    pub chat: ChatHandle,
+    pub current_gps: GpsStateHandle,
+    pub pending_feature_shares: Arc<RwLock<VecDeque<Feature>>>,
 }
 
 pub struct MapState {
@@ -180,6 +194,7 @@ pub struct MapState {
     pub selected_features: Arc<RwLock<Vec<String>>>,
     pub selection_screen_position: Arc<RwLock<Option<Point2>>>,
     pub selection_coordinates: Arc<RwLock<Option<(f64, f64)>>>,
+    pub pending_selection_position: Arc<RwLock<Option<Point2>>>,
     pub add_menu_request: Arc<RwLock<Option<MapClickContext>>>,
     pub empty_map_click: Arc<RwLock<Option<MapClickContext>>>,
     pub manual_location_mode: Arc<AtomicBool>,
@@ -194,10 +209,25 @@ impl MapState {
             selected_features: self.selected_features.clone(),
             selection_screen_position: self.selection_screen_position.clone(),
             selection_coordinates: self.selection_coordinates.clone(),
+            pending_selection_position: self.pending_selection_position.clone(),
             add_menu_request: self.add_menu_request.clone(),
             empty_map_click: self.empty_map_click.clone(),
             object_info: self.object_info.clone(),
             hidden_feature_uids: self.hidden_feature_uids.clone(),
+        }
+    }
+
+    pub fn selection_ui_handles(&self) -> MapSelectionUiHandles {
+        MapSelectionUiHandles {
+            selected_features: self.selected_features.clone(),
+            selection_screen_position: self.selection_screen_position.clone(),
+            selection_coordinates: self.selection_coordinates.clone(),
+            pending_selection_position: self.pending_selection_position.clone(),
+            object_info: self.object_info.clone(),
+            pli: self.pli.clone(),
+            chat: self.chat.clone(),
+            current_gps: self.current_gps.clone(),
+            pending_feature_shares: self.pending_feature_shares.clone(),
         }
     }
 
@@ -219,6 +249,7 @@ impl MapState {
             selected_features: Arc::new(RwLock::new(Vec::new())),
             selection_screen_position: Arc::new(RwLock::new(None)),
             selection_coordinates: Arc::new(RwLock::new(None)),
+            pending_selection_position: Arc::new(RwLock::new(None)),
             add_menu_request: Arc::new(RwLock::new(None)),
             empty_map_click: Arc::new(RwLock::new(None)),
             manual_location_mode: Arc::new(AtomicBool::new(false)),

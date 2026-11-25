@@ -21,7 +21,10 @@ use eframe::egui::{CentralPanel, Rect, Ui};
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::Point,
-    map::{FeatureInput, MaintenanceInput, MapClickContext, MapObjectPayload, MarkerStateHandle},
+    map::{
+        FeatureInput, MaintenanceInput, MapClickContext, MapObjectPayload, MapSelectionUiHandles,
+        MarkerStateHandle,
+    },
     platform::gps::{GpsLocation, GpsOrigin, GpsStateHandle, apply_profile_settings},
     plugin::PluginCommand,
     profile::{LocationMode, MapCamera, ProfileStoreHandle},
@@ -44,6 +47,7 @@ static STARTUP_PROFILING: std::sync::OnceLock<bool> = std::sync::OnceLock::new()
 pub struct FelraxUi {
     pub(super) map_state: EguiMapState,
     pub(super) runtime: UiRuntime,
+    pub(super) selection_ui: MapSelectionUiHandles,
     pub(super) storage: UiSessionState,
     pub(super) menu_state: UiStateHandle,
     pub(super) tile_cache_dir: PathBuf,

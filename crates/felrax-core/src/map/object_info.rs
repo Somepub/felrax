@@ -303,7 +303,11 @@ pub struct MapObjectInfoStore {
 impl MapObjectInfoStore {
     fn bump_revision(&mut self, uid: &str) {
         self.next_revision = self.next_revision.wrapping_add(1).max(1);
-        self.revisions.insert(uid.to_owned(), self.next_revision);
+        if let Some(revision) = self.revisions.get_mut(uid) {
+            *revision = self.next_revision;
+        } else {
+            self.revisions.insert(uid.to_owned(), self.next_revision);
+        }
     }
 
     pub fn get_with_revision(&self, uid: &str) -> Option<(&MapObjectInfo, u64)> {
