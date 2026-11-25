@@ -2,7 +2,10 @@
 
 use crate::{
     dispatcher::DispatcherHandle,
-    map::{MapClickContext, MapStateHandle, controller::InteractionInput, web_mercator_to_lat_lon},
+    map::{
+        MapClickContext, MapStateHandle, controller::InteractionInput, state::MapSelectionHandles,
+        web_mercator_to_lat_lon,
+    },
     profile::ProfileHandle,
     ui_profile::compact_ui,
 };
@@ -16,6 +19,7 @@ use parking_lot::RwLock;
 pub struct SelectionHandler {
     dispatcher: DispatcherHandle,
     map_state: MapStateHandle,
+    selection: MapSelectionHandles,
     profile: ProfileHandle,
     cached_self_uid: RwLock<String>,
 }
@@ -26,6 +30,7 @@ impl SelectionHandler {
         map_state: MapStateHandle,
         profile: ProfileHandle,
     ) -> Self {
+        let selection = map_state.read().selection_handles();
         let cached_self_uid = profile
             .try_read()
             .map(|profile| profile.identity.uid.clone())
@@ -33,6 +38,7 @@ impl SelectionHandler {
         Self {
             dispatcher,
             map_state,
+            selection,
             profile,
             cached_self_uid: RwLock::new(cached_self_uid),
         }
@@ -94,11 +100,28 @@ impl UserEventHandler for SelectionHandler {
 
         let self_uid = if let Some(profile) = self.profile.try_read() {
             let self_uid = profile.identity.uid.clone();
-            self.cached_self_uid.write().clone_from(&self_uid);
+            if let Some(mut cached_self_uid) = self.cached_self_uid.try_write() {
+                cached_self_uid.clone_from(&self_uid);
+            }
             self_uid
         } else {
-            self.cached_self_uid.read().clone()
+            self.cached_self_uid
+                .try_read()
+                .map(|self_uid| self_uid.clone())
+                .unwrap_or_default()
         };
+        if let Some(mut selected) = self.selection.selected_features.try_write() {
+            selected.clear();
+        }
+        if let Some(mut position) = self.selection.selection_screen_position.try_write() {
+            *position = None;
+        }
+        if let Some(mut coordinates) = self.selection.selection_coordinates.try_write() {
+            *coordinates = None;
+        }
+        if let Some(mut pending) = self.selection.pending_selection_position.try_write() {
+            *pending = Some(click.screen_pointer_position);
+        }
         let accepted = self
             .dispatcher
             .dispatch_interaction(InteractionInput::HitTestAndSelect {
@@ -114,6 +137,9 @@ impl UserEventHandler for SelectionHandler {
                 add_menu_on_empty: compact_ui(),
             });
         if !accepted {
+            if let Some(mut pending) = self.selection.pending_selection_position.try_write() {
+                *pending = None;
+            }
             log::warn!("Map selection click was rejected by the dispatcher");
         } else {
             log::trace!(

@@ -18,7 +18,7 @@ pub use wasm::WasmRuntime;
 
 use crate::{
     dispatcher::DispatcherHandle,
-    map::{MapStateHandle, RendererHandle},
+    map::{MapSelectionUiHandles, MapStateHandle, RendererHandle},
     platform::PlatformContextHandle,
     profile::ProfileHandle,
 };
@@ -63,6 +63,7 @@ pub struct RuntimeHandle {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) felrax_servers: Arc<servers::FelraxServerManager>,
     pub(crate) map_state: MapStateHandle,
+    pub(crate) map_selection_ui: MapSelectionUiHandles,
     pub(crate) renderer: RendererHandle,
     pub(crate) profile: ProfileHandle,
     pub(crate) context: PlatformContextHandle,
@@ -122,6 +123,10 @@ impl RuntimeHandle {
 
     pub fn map_state(&self) -> MapStateHandle {
         self.map_state.clone()
+    }
+
+    pub fn map_selection_ui(&self) -> MapSelectionUiHandles {
+        self.map_selection_ui.clone()
     }
 
     pub fn renderer(&self) -> RendererHandle {

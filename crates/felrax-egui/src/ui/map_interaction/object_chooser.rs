@@ -60,7 +60,6 @@ impl FelraxUi {
         click_coordinates: Option<(f64, f64)>,
         self_uid: &str,
     ) {
-        let map_state = self.runtime.map_state();
         let theme = UiTheme::tactical_dark();
         let profile_snapshot_id = ui.make_persistent_id(OBJECT_CHOOSER_PROFILE_SNAPSHOT_ID);
         let profile_snapshot = if let Some(profile) = self.runtime.profile().try_read() {
@@ -86,130 +85,123 @@ impl FelraxUi {
         };
         let group_names = profile_snapshot.group_names;
         let coordinate_format = profile_snapshot.coordinate_format;
-        let updated_choices = map_state.try_read().and_then(|state| {
-            state.object_info.try_read().map(|info| {
-                let choices = uids
-                    .iter()
-                    .map(|uid| {
-                        let entry = info.get(uid);
-                        let (name, kind, icon, accent, report_ts) =
-                            match entry.map(|entry| &entry.payload) {
-                                Some(MapObjectPayload::SelfMarker(pli)) => (
-                                    pli.callsign.clone(),
-                                    "Self marker".to_owned(),
-                                    UiIcon::Crosshair,
-                                    theme.map.self_marker,
-                                    entry.map_or(pli.ts, MapObjectInfo::last_report_at),
-                                ),
-                                Some(MapObjectPayload::Pli(pli)) => (
-                                    pli.callsign.clone(),
-                                    "PLI".to_owned(),
-                                    UiIcon::Compass,
-                                    theme.map.pli,
-                                    entry.map_or(pli.ts, MapObjectInfo::last_report_at),
-                                ),
-                                Some(MapObjectPayload::Feature(feature)) => {
-                                    let (kind, icon, accent) = match feature.geom.as_ref() {
-                                        Some(Geom::Milsymbol(_)) => {
-                                            ("Military symbol", UiIcon::MapPin, theme.map.marker)
-                                        }
-                                        Some(Geom::Milgraphic(_)) => {
-                                            ("Military graphic", UiIcon::Line, theme.map.drawing)
-                                        }
-                                        Some(Geom::Dot(_)) => {
-                                            ("Marker", UiIcon::MapPin, theme.map.marker)
-                                        }
-                                        Some(Geom::PhosphorIcon(_)) => {
-                                            ("Icon marker", UiIcon::Star, theme.map.marker)
-                                        }
-                                        Some(Geom::Image(_)) => {
-                                            ("Image", UiIcon::Image, theme.map.marker)
-                                        }
-                                        Some(Geom::Rectangle(_)) => {
-                                            ("Rectangle", UiIcon::Rect, theme.map.drawing)
-                                        }
-                                        Some(Geom::Circle(_)) => {
-                                            ("Circle", UiIcon::Circle, theme.map.drawing)
-                                        }
-                                        Some(Geom::Drawing(drawing)) => {
-                                            match Kind::try_from(drawing.kind).ok() {
-                                                Some(Kind::Ellipse) => {
-                                                    ("Ellipse", UiIcon::Circle, theme.map.drawing)
-                                                }
-                                                Some(Kind::Shape) => {
-                                                    ("Shape", UiIcon::Hexagon, theme.map.drawing)
-                                                }
-                                                Some(Kind::Freehand) => {
-                                                    ("Freehand", UiIcon::Pencil, theme.map.drawing)
-                                                }
-                                                Some(Kind::Line) => {
-                                                    ("Line", UiIcon::Line, theme.map.drawing)
-                                                }
-                                                _ => ("Drawing", UiIcon::Line, theme.map.drawing),
-                                            }
-                                        }
-                                        Some(Geom::Text(_)) => {
-                                            ("Text", UiIcon::Text, theme.map.drawing)
-                                        }
-                                        None => ("Feature", UiIcon::Cube, theme.map.marker),
-                                    };
-                                    (
-                                        kind.to_owned(),
-                                        kind.to_owned(),
-                                        icon,
-                                        accent,
-                                        entry.map_or(0, |entry| entry.updated_at),
-                                    )
+        let updated_choices = self.selection_ui.object_info.try_read().map(|info| {
+            let choices = uids
+                .iter()
+                .map(|uid| {
+                    let entry = info.get(uid);
+                    let (name, kind, icon, accent, report_ts) = match entry
+                        .map(|entry| &entry.payload)
+                    {
+                        Some(MapObjectPayload::SelfMarker(pli)) => (
+                            pli.callsign.clone(),
+                            "Self marker".to_owned(),
+                            UiIcon::Crosshair,
+                            theme.map.self_marker,
+                            entry.map_or(pli.ts, MapObjectInfo::last_report_at),
+                        ),
+                        Some(MapObjectPayload::Pli(pli)) => (
+                            pli.callsign.clone(),
+                            "PLI".to_owned(),
+                            UiIcon::Compass,
+                            theme.map.pli,
+                            entry.map_or(pli.ts, MapObjectInfo::last_report_at),
+                        ),
+                        Some(MapObjectPayload::Feature(feature)) => {
+                            let (kind, icon, accent) = match feature.geom.as_ref() {
+                                Some(Geom::Milsymbol(_)) => {
+                                    ("Military symbol", UiIcon::MapPin, theme.map.marker)
                                 }
-                                None if uid == self_uid => (
-                                    "My location".to_owned(),
-                                    "Self marker".to_owned(),
-                                    UiIcon::Crosshair,
-                                    theme.map.self_marker,
-                                    0,
-                                ),
-                                None => (
-                                    short_object_id(uid),
-                                    "Map object".to_owned(),
-                                    UiIcon::MapPin,
-                                    theme.map.marker,
-                                    0,
-                                ),
+                                Some(Geom::Milgraphic(_)) => {
+                                    ("Military graphic", UiIcon::Line, theme.map.drawing)
+                                }
+                                Some(Geom::Dot(_)) => ("Marker", UiIcon::MapPin, theme.map.marker),
+                                Some(Geom::PhosphorIcon(_)) => {
+                                    ("Icon marker", UiIcon::Star, theme.map.marker)
+                                }
+                                Some(Geom::Image(_)) => ("Image", UiIcon::Image, theme.map.marker),
+                                Some(Geom::Rectangle(_)) => {
+                                    ("Rectangle", UiIcon::Rect, theme.map.drawing)
+                                }
+                                Some(Geom::Circle(_)) => {
+                                    ("Circle", UiIcon::Circle, theme.map.drawing)
+                                }
+                                Some(Geom::Drawing(drawing)) => {
+                                    match Kind::try_from(drawing.kind).ok() {
+                                        Some(Kind::Ellipse) => {
+                                            ("Ellipse", UiIcon::Circle, theme.map.drawing)
+                                        }
+                                        Some(Kind::Shape) => {
+                                            ("Shape", UiIcon::Hexagon, theme.map.drawing)
+                                        }
+                                        Some(Kind::Freehand) => {
+                                            ("Freehand", UiIcon::Pencil, theme.map.drawing)
+                                        }
+                                        Some(Kind::Line) => {
+                                            ("Line", UiIcon::Line, theme.map.drawing)
+                                        }
+                                        _ => ("Drawing", UiIcon::Line, theme.map.drawing),
+                                    }
+                                }
+                                Some(Geom::Text(_)) => ("Text", UiIcon::Text, theme.map.drawing),
+                                None => ("Feature", UiIcon::Cube, theme.map.marker),
                             };
-                        let group = entry
-                            .and_then(|entry| entry.groups.first())
-                            .and_then(|id| {
-                                group_names
-                                    .iter()
-                                    .find(|(group_id, _)| group_id == id)
-                                    .map(|(_, name)| name.clone())
-                            })
-                            .unwrap_or_else(|| "Public".to_owned());
-                        let last_report = if report_ts == 0 {
-                            "just now".to_owned()
-                        } else {
-                            format_device_last_report(report_ts).0
-                        };
-                        let is_mine = entry.is_some_and(|entry| entry.internal) || uid == self_uid;
-                        let can_focus = entry.is_some_and(|entry| entry.focus_position().is_some());
-                        (
-                            uid.clone(),
-                            name,
-                            kind,
-                            group,
-                            last_report,
-                            is_mine,
-                            can_focus,
-                            icon,
-                            accent,
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                let complete = uids
-                    .iter()
-                    .all(|uid| uid == self_uid || info.get(uid).is_some());
-                (choices, complete)
-            })
+                            (
+                                kind.to_owned(),
+                                kind.to_owned(),
+                                icon,
+                                accent,
+                                entry.map_or(0, |entry| entry.updated_at),
+                            )
+                        }
+                        None if uid == self_uid => (
+                            "My location".to_owned(),
+                            "Self marker".to_owned(),
+                            UiIcon::Crosshair,
+                            theme.map.self_marker,
+                            0,
+                        ),
+                        None => (
+                            short_object_id(uid),
+                            "Map object".to_owned(),
+                            UiIcon::MapPin,
+                            theme.map.marker,
+                            0,
+                        ),
+                    };
+                    let group = entry
+                        .and_then(|entry| entry.groups.first())
+                        .and_then(|id| {
+                            group_names
+                                .iter()
+                                .find(|(group_id, _)| group_id == id)
+                                .map(|(_, name)| name.clone())
+                        })
+                        .unwrap_or_else(|| "Public".to_owned());
+                    let last_report = if report_ts == 0 {
+                        "just now".to_owned()
+                    } else {
+                        format_device_last_report(report_ts).0
+                    };
+                    let is_mine = entry.is_some_and(|entry| entry.internal) || uid == self_uid;
+                    let can_focus = entry.is_some_and(|entry| entry.focus_position().is_some());
+                    (
+                        uid.clone(),
+                        name,
+                        kind,
+                        group,
+                        last_report,
+                        is_mine,
+                        can_focus,
+                        icon,
+                        accent,
+                    )
+                })
+                .collect::<Vec<_>>();
+            let complete = uids
+                .iter()
+                .all(|uid| uid == self_uid || info.get(uid).is_some());
+            (choices, complete)
         });
         let choices_snapshot_id = ui.make_persistent_id(OBJECT_CHOOSER_CHOICES_SNAPSHOT_ID);
         let cached_choices = || {

@@ -570,8 +570,10 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> GroupR
     let backlog = platform.protocol_worker.has_results();
 
     let mut latest_transient = HashMap::new();
-    let mut history_pli_latest = HashMap::new();
+    let mut history_pli_latest: HashMap<(u8, GroupId, String), GroupMessageWorkerResult> =
+        HashMap::new();
     let mut coalesced = 0;
+    let mut snapshot_pli_prioritized = 0;
     let mut route_samples = Vec::new();
     for index in 0..results.len() {
         let Some(GroupMessageWorkerResult::Application(application)) = results[index].as_ref()
@@ -668,6 +670,22 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> GroupR
             coalesced += 1;
             continue;
         }
+        if application.source.is_snapshot() && key.0 == 0 {
+            if let Some(result) = results[index].take() {
+                let (was_coalesced, dropped) =
+                    retain_latest_transient(&mut history_pli_latest, key, result);
+                if !was_coalesced {
+                    snapshot_pli_prioritized += 1;
+                }
+                if let Some(dropped) = dropped {
+                    mark_superseded_history(platform, &dropped);
+                }
+                if was_coalesced {
+                    coalesced += 1;
+                }
+            }
+            continue;
+        }
         if history_active && !application.source.is_snapshot() {
             if let Some(result) = results[index].take() {
                 let dispatch_pli_early = key.0 == 0
@@ -684,7 +702,15 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> GroupR
                     && let Some(GroupMessageWorkerResult::Application(application)) =
                         platform.history_transients.get(&key)
                 {
-                    history_pli_latest.insert(key, application.clone());
+                    let result = GroupMessageWorkerResult::Application(application.clone());
+                    let (was_coalesced, dropped) =
+                        retain_latest_transient(&mut history_pli_latest, key, result);
+                    if let Some(dropped) = dropped {
+                        mark_superseded_history(platform, &dropped);
+                    }
+                    if was_coalesced {
+                        coalesced += 1;
+                    }
                 }
                 if was_coalesced {
                     coalesced += 1;
@@ -730,9 +756,16 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> GroupR
     if coalesced > 0 {
         log::debug!("Runtime coalesced {coalesced} superseded decoded transient updates");
     }
+    if snapshot_pli_prioritized > 0 {
+        log::debug!(
+            "Runtime prioritized {snapshot_pli_prioritized} current-state PLI updates ahead of snapshot map objects"
+        );
+    }
 
-    for application in history_pli_latest.into_values() {
-        if !dispatcher.dispatch(DispatcherEvent::GroupApplication(application)) {
+    for result in history_pli_latest.into_values() {
+        if let GroupMessageWorkerResult::Application(application) = result
+            && !dispatcher.dispatch(DispatcherEvent::GroupApplication(application))
+        {
             log::error!("Runtime failed to queue early history PLI update");
         }
     }

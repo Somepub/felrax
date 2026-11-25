@@ -376,6 +376,7 @@ impl MapController {
             .retain(|selected| selected != &uid);
         if state.selected_features.read().is_empty() {
             *state.selection_screen_position.write() = None;
+            *state.pending_selection_position.write() = None;
         }
         drop(state);
         self.remove_persisted_object(&uid);

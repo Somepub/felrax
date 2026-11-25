@@ -14,16 +14,36 @@ use crate::ui::widgets::{
 use eframe::egui::{Id, Ui, pos2, vec2};
 use felrax_core::{
     dispatcher::DispatcherHandle,
+    group::GroupId,
     map::{
         ChatInput, FeatureInput, InteractionInput, MapClickContext, MapObjectInfo,
         MapObjectPayload, lat_lon_to_web_mercator,
     },
+    profile::CoordinateFormat,
 };
 use galileo_types::cartesian::CartesianPoint2d as _;
 use galileo_types::cartesian::Point2;
 use std::sync::Arc;
 
 const RADIAL_SELECTION_SNAPSHOT_ID: &str = "felrax_radial_selection_snapshot";
+const RADIAL_PROFILE_SNAPSHOT_ID: &str = "felrax_radial_profile_snapshot";
+
+#[derive(Clone)]
+struct RadialProfileSnapshot {
+    enabled_groups: Vec<GroupId>,
+    coordinate_format: CoordinateFormat,
+    confirm_map_object_delete: bool,
+}
+
+impl Default for RadialProfileSnapshot {
+    fn default() -> Self {
+        Self {
+            enabled_groups: Vec::new(),
+            coordinate_format: CoordinateFormat::default(),
+            confirm_map_object_delete: true,
+        }
+    }
+}
 
 #[derive(Clone)]
 struct RadialObjectSnapshot {
@@ -34,6 +54,18 @@ struct RadialObjectSnapshot {
 
 impl FelraxUi {
     pub(crate) fn show_radial_menu(&mut self, ui: &mut Ui, dispatcher: &DispatcherHandle) {
+        if self
+            .selection_ui
+            .pending_selection_position
+            .try_read()
+            .is_some_and(|position| position.is_some())
+        {
+            self.radial_menu_uid = None;
+            ui.ctx()
+                .request_repaint_after(web_time::Duration::from_millis(16));
+            return;
+        }
+
         if let Some(uid) = self.pending_map_object_delete.clone() {
             match (Confirmation {
                 id: "delete_map_object_confirmation",
@@ -57,17 +89,40 @@ impl FelraxUi {
             return;
         }
 
+        let profile_snapshot_id = ui.make_persistent_id(RADIAL_PROFILE_SNAPSHOT_ID);
+        let cached_profile_snapshot = ui
+            .ctx()
+            .data(|data| data.get_temp::<RadialProfileSnapshot>(profile_snapshot_id));
+        let profile_snapshot = if let Some(profile) = self.runtime.profile().try_read() {
+            let snapshot = RadialProfileSnapshot {
+                enabled_groups: profile
+                    .groups
+                    .entries
+                    .values()
+                    .filter(|group| group.enabled)
+                    .map(|group| group.id)
+                    .collect(),
+                coordinate_format: profile.settings.coordinate_format,
+                confirm_map_object_delete: profile.settings.confirm_map_object_delete,
+            };
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(profile_snapshot_id, snapshot.clone());
+            });
+            snapshot
+        } else {
+            ui.ctx()
+                .request_repaint_after(web_time::Duration::from_millis(16));
+            cached_profile_snapshot.unwrap_or_default()
+        };
+
         let map_state = self.runtime.map_state();
         let self_uid = self.cached_uid.clone();
-        let updated_selection = map_state.try_read().and_then(|state| {
-            let selected_features = state.selected_features.try_read()?;
-            let selection_screen_position = state.selection_screen_position.try_read()?;
-            let selection_coordinates = state.selection_coordinates.try_read()?;
-            let uids = selected_features.clone();
-            let position = *selection_screen_position;
-            let coordinates = *selection_coordinates;
+        let updated_selection = (|| {
+            let uids = self.selection_ui.selected_features.try_read()?.clone();
+            let position = *self.selection_ui.selection_screen_position.try_read()?;
+            let coordinates = *self.selection_ui.selection_coordinates.try_read()?;
             Some(position.map(|position| (uids, position, coordinates)))
-        });
+        })();
         let selection = if let Some(selection) = updated_selection {
             ui.ctx().data_mut(|data| {
                 data.insert_temp(Id::unique(RADIAL_SELECTION_SNAPSHOT_ID), selection.clone());
@@ -112,9 +167,9 @@ impl FelraxUi {
         let cached_object_snapshot = ui
             .ctx()
             .data(|data| data.get_temp::<RadialObjectSnapshot>(object_snapshot_id));
-        let updated_object_snapshot = map_state.try_read().and_then(|state| {
-            let pli = state.pli.try_read()?;
-            let objects = state.object_info.try_read()?;
+        let updated_object_snapshot = (|| {
+            let pli = self.selection_ui.pli.try_read()?;
+            let objects = self.selection_ui.object_info.try_read()?;
             let (revision, info) = objects
                 .get_with_revision(&uid)
                 .map(|(info, revision)| {
@@ -131,7 +186,7 @@ impl FelraxUi {
                 is_pli: pli.get(&uid).is_some(),
                 info,
             })
-        });
+        })();
         let object_snapshot = if let Some(snapshot) = updated_object_snapshot {
             ui.ctx().data_mut(|data| {
                 data.insert_temp(object_snapshot_id, snapshot.clone());
@@ -158,35 +213,25 @@ impl FelraxUi {
                     .map(|server_id| tak_server_contact_chat_id(server_id, contact_uid))
             })
             .unwrap_or_else(|| uid.clone());
-        let chat_unread = is_pli && {
-            let Some(state) = map_state.try_read() else {
-                ui.ctx().request_repaint();
-                return;
-            };
-            let Some(chat) = state.chat.try_read() else {
-                ui.ctx().request_repaint();
-                return;
-            };
-            chat.is_unread(&uid) || chat.is_unread(&chat_uid)
+        let chat_unread = if is_pli {
+            let unread = self
+                .selection_ui
+                .chat
+                .try_read()
+                .map(|chat| chat.is_unread(&uid) || chat.is_unread(&chat_uid));
+            if unread.is_none() {
+                ui.ctx()
+                    .request_repaint_after(web_time::Duration::from_millis(16));
+            }
+            unread.unwrap_or(false)
+        } else {
+            false
         };
         let object_position = object_info.as_ref().and_then(|info| info.focus_position());
-        let sendable_groups = {
-            let profile = self.runtime.profile();
-            let Some(profile) = profile.try_read() else {
-                ui.ctx().request_repaint();
-                return;
-            };
-            profile
-                .groups
-                .entries
-                .values()
-                .filter(|group| group.enabled)
-                .map(|group| group.id)
-                .collect::<Vec<_>>()
-        };
         let can_send_feature = object_info.as_ref().is_some_and(|info| {
             info.sender_uid == self_uid
-                && sendable_groups
+                && profile_snapshot
+                    .enabled_groups
                     .iter()
                     .any(|group| !info.groups.contains(group))
                 && matches!(&info.payload, MapObjectPayload::Feature(_))
@@ -266,20 +311,13 @@ impl FelraxUi {
             is_self || can_move_feature,
         );
         let radial_id = Id::unique(("map_radial_menu", uid.as_str()));
-        let profile = self.profile_store.profile();
-        let Some(profile) = profile.try_read() else {
-            ui.ctx().request_repaint();
-            return;
-        };
-        let coordinate_format = profile.settings.coordinate_format;
-        drop(profile);
         let result = SelectObjectRadialMenu::new(
             radial_id,
             self.map_rect,
             desired,
             &items,
             coordinates,
-            coordinate_format,
+            profile_snapshot.coordinate_format,
         )
         .with_chat_unread(chat_unread)
         .show(ui);
@@ -291,18 +329,13 @@ impl FelraxUi {
                 true
             }
             Some(RadialAction::Chat) if is_pli => {
-                let chat_is_open = {
-                    let map_state = self.runtime.map_state();
-                    let Some(state) = map_state.try_read() else {
-                        ui.ctx().request_repaint();
-                        return;
-                    };
-                    let Some(chat) = state.chat.try_read() else {
-                        ui.ctx().request_repaint();
-                        return;
-                    };
-                    chat.active_uid.as_deref() == Some(chat_uid.as_str())
+                let Some(chat) = self.selection_ui.chat.try_read() else {
+                    ui.ctx()
+                        .request_repaint_after(web_time::Duration::from_millis(16));
+                    return;
                 };
+                let chat_is_open = chat.active_uid.as_deref() == Some(chat_uid.as_str());
+                drop(chat);
 
                 if chat_is_open {
                     log::trace!("Radial menu closing Chat for PLI uid={uid}");
@@ -314,14 +347,7 @@ impl FelraxUi {
                 true
             }
             Some(RadialAction::Delete) if target != RadialTarget::SelfMarker => {
-                let profile = self.profile_store.profile();
-                let Some(profile) = profile.try_read() else {
-                    ui.ctx().request_repaint();
-                    return;
-                };
-                let confirm = profile.settings.confirm_map_object_delete;
-                drop(profile);
-                if confirm {
+                if profile_snapshot.confirm_map_object_delete {
                     self.pending_map_object_delete = Some(uid);
                 } else {
                     self.delete_map_object(&uid, dispatcher);
@@ -334,11 +360,8 @@ impl FelraxUi {
                     ..
                 }) = object_info.as_deref()
                 {
-                    let Some(state) = map_state.try_read() else {
-                        ui.ctx().request_repaint();
-                        return;
-                    };
-                    let Some(mut pending) = state.pending_feature_shares.try_write() else {
+                    let Some(mut pending) = self.selection_ui.pending_feature_shares.try_write()
+                    else {
                         ui.ctx().request_repaint();
                         return;
                     };

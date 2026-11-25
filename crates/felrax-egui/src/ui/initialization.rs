@@ -105,6 +105,7 @@ impl FelraxUi {
         egui_extras::install_image_loaders(egui_ctx);
         ComponentIcons::install_fonts(egui_ctx);
 
+        let selection_ui = runtime.map_selection_ui();
         let profile_store = runtime.context().profile_store.clone();
         let (
             guide_tour_prompt,
@@ -296,6 +297,7 @@ impl FelraxUi {
         Self {
             map_state,
             runtime,
+            selection_ui,
             storage,
             menu_state,
             tile_cache_dir,

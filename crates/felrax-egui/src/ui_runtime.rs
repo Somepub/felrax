@@ -6,7 +6,7 @@ use felrax_core::profile::{
 
 use felrax_core::{
     dispatcher::DispatcherHandle,
-    map::{MapStateHandle, RendererHandle},
+    map::{MapSelectionUiHandles, MapStateHandle, RendererHandle},
     platform::PlatformContextHandle,
     profile::ProfileHandle,
     runtime::{RuntimeHandle, RuntimeSnapshot},
@@ -43,6 +43,10 @@ impl UiRuntime {
 
     pub(crate) fn map_state(&self) -> MapStateHandle {
         self.inner.map_state()
+    }
+
+    pub(crate) fn map_selection_ui(&self) -> MapSelectionUiHandles {
+        self.inner.map_selection_ui()
     }
 
     pub(crate) fn renderer(&self) -> RendererHandle {
