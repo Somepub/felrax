@@ -70,6 +70,12 @@ pub(crate) struct LoadedCache {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+struct CacheLoad {
+    cache: LoadedCache,
+    replace_file: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 struct PersistedCache {
     entries: Vec<LocalMapObject>,
     replay_checkpoints: Vec<LocalReplayCheckpoint>,
@@ -459,19 +465,19 @@ fn spawn_loader_and_writer(
         .spawn(move || {
             let started = web_time::Instant::now();
             let loaded = load_records(&path);
-            let mut restored = Vec::with_capacity(loaded.entries.len());
+            let mut restored = Vec::with_capacity(loaded.cache.entries.len());
             {
                 let mut state = state.write();
                 if !state.replace_file {
                     // Startup loading races with live edits. Do not resurrect
                     // objects removed or replaced in memory while disk was read.
-                    for (uid, info) in loaded.entries {
+                    for (uid, info) in loaded.cache.entries {
                         if !state.entries.contains_key(&uid) && !state.removed.contains(&uid) {
                             state.entries.insert(uid, info.clone());
                             restored.push(info);
                         }
                     }
-                    for (server_id, replay_cache) in loaded.replay_checkpoints {
+                    for (server_id, replay_cache) in loaded.cache.replay_checkpoints {
                         if !state.dirty_replay_checkpoints.contains(&server_id)
                             && !state.removed_replay_checkpoints.contains(&server_id)
                         {
@@ -479,10 +485,13 @@ fn spawn_loader_and_writer(
                         }
                     }
                 }
+                if loaded.replace_file {
+                    state.replace_file = true;
+                }
             }
             ready.store(true, Ordering::Release);
 
-            if should_compact(&path, &state) {
+            if !loaded.replace_file && should_compact(&path, &state) {
                 let current = current_cache(&state.read());
                 if let Err(error) = compact(&path, current) {
                     log::warn!("Unable to compact local map cache after loading: {error}");
@@ -496,6 +505,12 @@ fn spawn_loader_and_writer(
                 path.display()
             );
             let _ = restore.send(restored);
+
+            if loaded.replace_file
+                && let Err(error) = flush_changes(&path, &state, &metrics)
+            {
+                log::warn!("Unable to replace unreadable local map cache: {error}");
+            }
 
             while receiver.recv().is_ok() {
                 while receiver.recv_timeout(Duration::from_millis(150)).is_ok() {}
@@ -713,10 +728,10 @@ fn compact(path: &Path, current: PersistedCache) -> Result<(), String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn load_records(path: &Path) -> LoadedCache {
+fn load_records(path: &Path) -> CacheLoad {
     use std::io::Read as _;
     let backup = path.with_extension("bak");
-    let read = |candidate: &Path| -> Option<(LoadedCache, bool)> {
+    let read = |candidate: &Path| -> Option<(LoadedCache, bool, bool)> {
         let mut file = match std::fs::File::open(candidate) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
@@ -725,7 +740,7 @@ fn load_records(path: &Path) -> LoadedCache {
                     "Unable to open local map cache {}: {error}",
                     candidate.display()
                 );
-                return Some((LoadedCache::default(), false));
+                return Some((LoadedCache::default(), false, false));
             }
         };
         let mut loaded = LoadedCache::default();
@@ -738,11 +753,11 @@ fn load_records(path: &Path) -> LoadedCache {
                         "Unable to read local map cache {}: {error}",
                         candidate.display()
                     );
-                    return Some((loaded, false));
+                    return Some((loaded, false, false));
                 }
             };
             if bytes_read == 0 {
-                return Some((loaded, true));
+                return Some((loaded, true, false));
             }
             let mut length = [0_u8; 4];
             length[0] = first[0];
@@ -751,7 +766,7 @@ fn load_records(path: &Path) -> LoadedCache {
                     "Rejecting truncated local map cache record header {}",
                     candidate.display()
                 );
-                return Some((loaded, false));
+                return Some((loaded, false, false));
             }
             let length = u32::from_le_bytes(length) as usize;
             if length == 0 || length > MAX_RECORD_BYTES {
@@ -759,7 +774,7 @@ fn load_records(path: &Path) -> LoadedCache {
                     "Rejecting corrupt local map cache record {} length={length}",
                     candidate.display()
                 );
-                return Some((loaded, false));
+                return Some((loaded, false, false));
             }
             let mut protected = vec![0_u8; length];
             if file.read_exact(&mut protected).is_err() {
@@ -767,7 +782,7 @@ fn load_records(path: &Path) -> LoadedCache {
                     "Rejecting truncated local map cache record {}",
                     candidate.display()
                 );
-                return Some((loaded, false));
+                return Some((loaded, false, false));
             }
             let bytes = match secure_storage::unprotect(&protected) {
                 Ok(bytes) => bytes,
@@ -776,7 +791,9 @@ fn load_records(path: &Path) -> LoadedCache {
                         "Unable to decrypt local map cache {}: {error}",
                         candidate.display()
                     );
-                    return Some((loaded, false));
+                    let unsupported_envelope =
+                        error.starts_with("Unsupported Linux profile version ");
+                    return Some((loaded, false, unsupported_envelope));
                 }
             };
             let batch = match LocalMapBatch::decode(bytes.as_slice()) {
@@ -786,7 +803,7 @@ fn load_records(path: &Path) -> LoadedCache {
                         "Unable to decode local map cache {}: {error}",
                         candidate.display()
                     );
-                    return Some((loaded, false));
+                    return Some((loaded, false, false));
                 }
             };
             if batch.version != CACHE_VERSION || !valid_integrity(&batch) {
@@ -796,7 +813,7 @@ fn load_records(path: &Path) -> LoadedCache {
                     batch.version,
                     batch.record_count
                 );
-                return Some((loaded, false));
+                return Some((loaded, false, false));
             }
             for uid in batch.removed_ids {
                 loaded.entries.remove(&uid);
@@ -818,26 +835,60 @@ fn load_records(path: &Path) -> LoadedCache {
             }
         }
     };
-    if let Some((entries, complete)) = read(path) {
-        if complete {
-            return entries;
+    let primary_unreadable = path.exists();
+    let primary_has_unsupported_envelope = match read(path) {
+        Some((cache, true, _)) => {
+            return CacheLoad {
+                cache,
+                replace_file: false,
+            };
         }
+        Some((_, false, unsupported_envelope)) => unsupported_envelope,
+        None => false,
+    };
+    if primary_has_unsupported_envelope {
         log::warn!(
-            "Primary local map cache was partially recovered; attempting backup {}",
+            "Local map cache uses an unsupported protection version; discarding this cache generation without loading its backup"
+        );
+        return CacheLoad {
+            cache: LoadedCache::default(),
+            replace_file: true,
+        };
+    }
+
+    if primary_unreadable {
+        log::warn!(
+            "Primary local map cache is unreadable or incompatible; attempting backup {}",
             backup.display()
         );
-        if let Some((backup_entries, backup_complete)) = read(&backup)
-            && (backup_entries.entries.len() > entries.entries.len()
-                || (backup_complete && entries.entries.is_empty()))
-        {
-            return backup_entries;
+    }
+
+    let backup_unreadable = backup.exists();
+    let backup_has_unsupported_envelope = match read(&backup) {
+        Some((cache, true, false)) => {
+            return CacheLoad {
+                cache,
+                replace_file: true,
+            };
         }
-        return entries;
+        Some((_, _, unsupported_envelope)) => unsupported_envelope,
+        None => false,
+    };
+    if backup_has_unsupported_envelope {
+        log::warn!(
+            "Local map cache backup uses an unsupported protection version; discarding this cache generation"
+        );
     }
-    if let Some((entries, _)) = read(&backup) {
-        return entries;
+    let replace_file = primary_unreadable || backup_unreadable;
+    if replace_file {
+        log::warn!(
+            "Local map cache and backup are unreadable or incompatible; starting with an empty cache and rebuilding the disk journal"
+        );
     }
-    LoadedCache::default()
+    CacheLoad {
+        cache: LoadedCache::default(),
+        replace_file,
+    }
 }
 
 #[cfg(test)]

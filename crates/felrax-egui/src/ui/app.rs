@@ -21,8 +21,8 @@ use eframe::egui::{CentralPanel, Rect, Ui};
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::Point,
-    map::{FeatureInput, MaintenanceInput, MapClickContext, MapObjectPayload},
-    platform::gps::{GpsLocation, GpsOrigin, apply_profile_settings},
+    map::{FeatureInput, MaintenanceInput, MapClickContext, MapObjectPayload, MarkerStateHandle},
+    platform::gps::{GpsLocation, GpsOrigin, GpsStateHandle, apply_profile_settings},
     plugin::PluginCommand,
     profile::{LocationMode, MapCamera, ProfileStoreHandle},
     time::now_ts,
@@ -37,6 +37,8 @@ use crate::ui::panels::CameraFeedPanel;
 use crate::ui::panels::NotificationsPanel;
 
 const DISPLAY_SCALE_EPSILON: f32 = 0.01;
+#[cfg(not(target_arch = "wasm32"))]
+static STARTUP_PROFILING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 /// Stateful egui application view for the Felrax map and its panels.
 pub struct FelraxUi {
@@ -51,20 +53,29 @@ pub struct FelraxUi {
     pub(super) radial_menu_uid: Option<String>,
     pub(super) pending_map_object_delete: Option<String>,
     pub(super) pending_feature_move: Option<String>,
+    pub(super) pending_feature_move_context: Option<MapClickContext>,
+    pub(super) pending_map_focus: Option<(f64, f64)>,
     pub(super) editing_feature_uid: Option<String>,
     pub(super) add_map_context: Option<MapClickContext>,
     pub(super) add_map_flow: AddMapFlow,
     pub(super) profile_store: ProfileStoreHandle,
     pub(super) last_saved_camera: Option<MapCamera>,
     pub(super) camera_startup: felrax_core::map::MapCameraStartup,
+    pub(super) pending_startup_camera: Option<MapCamera>,
     pub(super) last_camera_save_at: Instant,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) camera_save_tx: std::sync::mpsc::Sender<MapCamera>,
     pub(super) last_map_dpi: f32,
+    pub(super) startup_started_at: Instant,
     pub(super) last_ui_perf_log_at: Instant,
     pub(super) last_memory_log_at: Instant,
     pub(super) last_invite_poll_at: Instant,
     pub(super) manual_location_placement: bool,
+    pub(super) cached_uid: String,
+    pub(super) cached_callsign: String,
+    pub(super) cached_show_map_grid: bool,
+    pub(super) cached_marker_meta: MarkerStateHandle,
+    pub(super) cached_current_gps: GpsStateHandle,
 
     pub(super) feature_tools: FeatureToolsPanel,
     pub(super) plugins: PluginsPanel,
@@ -104,7 +115,9 @@ pub(super) enum AddMapFlow {
 impl FelraxUi {
     /// Release map and tile caches in response to platform memory pressure.
     pub fn trim_map_memory(&mut self, aggressive: bool) {
-        self.map_state.trim_memory(aggressive);
+        if !self.map_state.try_trim_memory(aggressive) {
+            crate::request_memory_trim(aggressive);
+        }
     }
 
     /// Draw one UI frame into the host egui surface.
@@ -140,63 +153,77 @@ impl FelraxUi {
             .notifications
             .set_app_foreground(true);
         let frame_started_at = Instant::now();
+        self.apply_pending_map_focus(ui.ctx());
         let (frame_time, frame_has_input) = ui
             .ctx()
             .input(|input| (input.time, !input.raw.events.is_empty()));
         let maintenance_started_at = Instant::now();
-        self.run_maintenance(ui.ctx());
+        let camera_poll_ms = self.run_maintenance(ui.ctx());
         let maintenance_ms = maintenance_started_at.elapsed().as_millis();
 
         let dispatcher = self.runtime.dispatcher();
         let map_state_handle = self.runtime.map_state();
         let profile = self.runtime.profile();
 
-        self.manual_location_placement = map_state_handle.read().is_manual_location_mode();
-
-        let (callsign, show_map_grid) = {
-            let profile = profile.read();
-            (
-                profile.identity.callsign.clone(),
-                profile.settings.show_map_grid,
-            )
+        let (mut empty_map_click, mut add_menu_request) =
+            if let Some(state) = map_state_handle.try_read() {
+                self.manual_location_placement = state.is_manual_location_mode();
+                self.cached_marker_meta = state.marker_meta.clone();
+                self.cached_current_gps = state.current_gps.clone();
+                state.try_take_map_requests().unwrap_or_else(|| {
+                    ui.ctx().request_repaint_after(Duration::from_millis(16));
+                    (None, None)
+                })
+            } else {
+                ui.ctx().request_repaint_after(Duration::from_millis(16));
+                (None, None)
+            };
+        let (callsign, show_map_grid) = if let Some(profile) = profile.try_read() {
+            self.cached_uid.clone_from(&profile.identity.uid);
+            self.cached_callsign = profile.identity.callsign.clone();
+            self.cached_show_map_grid = profile.settings.show_map_grid;
+            (self.cached_callsign.clone(), self.cached_show_map_grid)
+        } else {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+            (self.cached_callsign.clone(), self.cached_show_map_grid)
         };
 
-        let (marker_meta, current_gps, mut empty_map_click, mut add_menu_request) = {
-            let state = map_state_handle.read();
-
-            (
-                state.marker_meta.clone(),
-                state.current_gps.clone(),
-                state.take_empty_map_clicked(),
-                state.add_menu_request.write().take(),
-            )
-        };
-
-        if let Some(uid) = self.pending_feature_move.clone()
-            && let Some(context) = add_menu_request.or(empty_map_click)
-        {
-            let feature = {
-                let state = map_state_handle.read();
-                state
-                    .object_info
-                    .read()
-                    .get(&uid)
-                    .and_then(|info| match &info.payload {
+        if self.pending_feature_move.is_some() && self.pending_feature_move_context.is_none() {
+            self.pending_feature_move_context = add_menu_request.or(empty_map_click);
+            if self.pending_feature_move_context.is_some() {
+                add_menu_request = None;
+                empty_map_click = None;
+            }
+        }
+        if let (Some(uid), Some(context)) = (
+            self.pending_feature_move.clone(),
+            self.pending_feature_move_context,
+        ) {
+            if let Some(state) = map_state_handle.try_read() {
+                if let Some(objects) = state.object_info.try_read() {
+                    let feature = objects.get(&uid).and_then(|info| match &info.payload {
                         MapObjectPayload::Feature(feature) => Some(feature.clone()),
                         _ => None,
-                    })
-            };
-            if let Some(mut feature) = feature {
-                feature.pos = Some(Point {
-                    lat: context.latitude,
-                    lon: context.longitude,
-                });
-                dispatcher.dispatch_feature(FeatureInput::Update { feature });
+                    });
+                    if let Some(mut feature) = feature {
+                        feature.pos = Some(Point {
+                            lat: context.latitude,
+                            lon: context.longitude,
+                        });
+                        dispatcher.dispatch_feature(FeatureInput::Update { feature });
+                    }
+                    self.pending_feature_move = None;
+                    self.pending_feature_move_context = None;
+                } else {
+                    ui.ctx().request_repaint_after(Duration::from_millis(16));
+                }
+            } else {
+                ui.ctx().request_repaint_after(Duration::from_millis(16));
             }
-            self.pending_feature_move = None;
-            add_menu_request = None;
-            empty_map_click = None;
         }
+
+        let marker_meta = self.cached_marker_meta.clone();
+        let current_gps = self.cached_current_gps.clone();
 
         if empty_map_click.is_some() || add_menu_request.is_some() {
             self.object_info.close();
@@ -214,6 +241,13 @@ impl FelraxUi {
         let mut map_widget_ms = 0_u128;
         let mut map_widget_duration = Duration::ZERO;
         let mut overlays_ms = 0_u128;
+        let mut map_overlay_ms = 0_u128;
+        let mut map_widgets_ms = 0_u128;
+        let mut panels_ms = 0_u128;
+        let prelude_ms = frame_started_at
+            .elapsed()
+            .as_millis()
+            .saturating_sub(maintenance_ms);
         CentralPanel::default()
             .frame(get_main_frame())
             .show(ui, |ui| {
@@ -226,26 +260,38 @@ impl FelraxUi {
                 if show_map_grid {
                     self.paint_map_grid(ui);
                 }
-                if let Some(map) = self.map_state.shared_map().try_read() {
-                    self.routes.paint_overlay(ui, &map, self.map_rect);
+                if let Some(view) = self.map_state.last_rendered_view().cloned() {
+                    if self.routes.paint_overlay(ui, &view, self.map_rect) {
+                        self.map_state.request_redraw();
+                    }
                 } else {
                     ui.ctx().request_repaint();
                 }
+                let map_overlay_started = Instant::now();
                 self.paint_internal_feature_markers(ui);
                 self.paint_point_overlays(ui);
                 self.paint_selection_highlights(ui);
                 self.paint_marker_cursor_preview(ui, &marker_meta);
+                map_overlay_ms = map_overlay_started.elapsed().as_millis();
+                let map_widgets_started = Instant::now();
                 self.show_map_widgets(ui, current_gps, callsign, marker_meta, dispatcher);
+                map_widgets_ms = map_widgets_started.elapsed().as_millis();
                 if !self.embedded_host {
-                    let mut menu_state = self.menu_state.write();
-                    if menu_state.return_to_codex_when_closed && menu_state.active_panel().is_none()
-                    {
-                        menu_state.return_to_codex_when_closed = false;
-                        menu_state.open_panel(Panel::Codex);
+                    if let Some(mut menu_state) = self.menu_state.try_write() {
+                        if menu_state.return_to_codex_when_closed
+                            && menu_state.active_panel().is_none()
+                        {
+                            menu_state.return_to_codex_when_closed = false;
+                            menu_state.open_panel(Panel::Codex);
+                        }
+                    } else {
+                        ui.ctx().request_repaint();
                     }
                 }
                 if !self.embedded_host {
+                    let panels_started = Instant::now();
                     self.show_panels(ui);
+                    panels_ms = panels_started.elapsed().as_millis();
                 }
                 overlays_ms = overlays_started_at.elapsed().as_millis();
             });
@@ -287,13 +333,25 @@ impl FelraxUi {
                 map_widget_duration.as_secs_f64() * 1000.0,
             );
         }
-        if total_ms >= 50 && self.last_ui_perf_log_at.elapsed() >= Duration::from_secs(5) {
+        #[cfg(not(target_arch = "wasm32"))]
+        let detailed_timing =
+            *STARTUP_PROFILING.get_or_init(|| std::env::var_os("FELRAX_PROFILE_STARTUP").is_some());
+        #[cfg(target_arch = "wasm32")]
+        let detailed_timing = false;
+        let startup_detailed_timing = self.startup_started_at.elapsed() < Duration::from_secs(10);
+        if total_ms >= 50
+            && (detailed_timing
+                || startup_detailed_timing
+                || self.last_ui_perf_log_at.elapsed() >= Duration::from_secs(5))
+        {
             let (map_gpu_render_ms, map_gpu_sample_count) = self.map_state.renderer().gpu_timing();
             let (map_render_cpu_ms, map_draw_batches, map_bundles, map_resolves) =
                 self.map_state.renderer().render_workload();
             log::warn!(
-                "Felrax UI frame breakdown maintenance_ms={} map_ms={} map_render_cpu_ms={:.1} map_draw_batches={} map_bundles={} map_resolves={} map_gpu_ms={:?} map_gpu_samples={} overlays_ms={} toast_ms={} camera_persist_ms={} total_ms={}",
+                "Felrax UI frame breakdown maintenance_ms={} camera_poll_ms={} prelude_ms={} map_ms={} map_render_cpu_ms={:.1} map_draw_batches={} map_bundles={} map_resolves={} map_gpu_ms={:?} map_gpu_samples={} overlays_ms={} map_overlay_ms={} map_widgets_ms={} panels_ms={} toast_ms={} camera_persist_ms={} total_ms={}",
                 maintenance_ms,
+                camera_poll_ms,
+                prelude_ms,
                 map_widget_ms,
                 map_render_cpu_ms,
                 map_draw_batches,
@@ -302,6 +360,9 @@ impl FelraxUi {
                 map_gpu_render_ms,
                 map_gpu_sample_count,
                 overlays_ms,
+                map_overlay_ms,
+                map_widgets_ms,
+                panels_ms,
                 toast_ms,
                 persist_ms,
                 total_ms
@@ -321,12 +382,11 @@ impl FelraxUi {
     fn show_map(&mut self, ui: &mut Ui) {
         self.map_rect = ui.available_rect_before_wrap();
         EguiMap::new(&mut self.map_state).show_ui(ui);
-        let shared_map = self.map_state.shared_map();
-        let Some(map) = shared_map.try_read() else {
+        let Some(view) = self.map_state.last_rendered_view() else {
             ui.ctx().request_repaint();
             return;
         };
-        let dpi = map.view().dpi_scale_factor();
+        let dpi = view.dpi_scale_factor();
         if display_scale_changed(self.last_map_dpi, dpi) {
             self.last_map_dpi = dpi;
             self.runtime

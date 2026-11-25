@@ -372,13 +372,35 @@ impl CameraPanel {
         }
     }
 
-    pub fn poll_network_events(&mut self) {
-        let identity = self.profile_store.profile().read().identity.clone();
-        self.receive.poll_network_events(&self.map_state, identity);
+    pub fn poll_network_events(&mut self) -> Option<bool> {
+        let profile = self.profile_store.profile();
+        let Some(profile) = profile.try_read() else {
+            return None;
+        };
+        let identity = profile.identity.clone();
+        let static_group_ids = profile
+            .groups
+            .entries
+            .values()
+            .filter(|group| group.protocol.requires_group_key())
+            .map(|group| group.id)
+            .collect::<HashSet<_>>();
+        drop(profile);
+        let changed =
+            self.receive
+                .poll_network_events(&self.map_state, identity, &static_group_ids);
         #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
         if self.streaming && capture_error().is_some() {
             self.stop_streaming();
+            return Some(true);
         }
+        changed
+    }
+
+    pub fn poll_stream_frames(&mut self, ctx: &Context) -> bool {
+        let display_frames = self.menu_state.read().show_camera_feed
+            && (self.tab == CameraTab::Watch || self.receive.fullscreen_uid.is_some());
+        self.receive.poll_frames(ctx, display_frames)
     }
 
     pub fn show(&mut self, ui: &mut Ui) {

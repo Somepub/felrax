@@ -13,59 +13,110 @@ use felrax_core::milgraphics::{Cp, MilGraphic as RenderMilGraphic};
 use felrax_core::ui_profile;
 use felrax_core::{
     felrax_message::feature::Geom as FeatureGeom,
-    map::{MapObjectPayload, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator},
+    map::{
+        MapObjectInfo, MapObjectPayload, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator,
+    },
     profile::PliSymbolStyle,
 };
 use galileo_types::cartesian::CartesianPoint2d as _;
 #[cfg(feature = "milgraphics")]
 use galileo_types::cartesian::Point2;
+use std::sync::Arc;
+
+const SELECTION_RENDER_SNAPSHOT_ID: &str = "felrax_selection_render_snapshot";
 
 impl FelraxUi {
     pub(crate) fn paint_selection_highlights(&self, ui: &mut Ui) {
         let info_uid = self.object_info.active_uid().map(str::to_owned);
-        let (selected, self_heading_rad) = {
+        let snapshot_id = ui.make_persistent_id(SELECTION_RENDER_SNAPSHOT_ID);
+        let cached = ui
+            .ctx()
+            .data(|data| data.get_temp::<SelectionRenderSnapshot>(snapshot_id));
+        let updated = {
             let state = self.runtime.map_state();
-            let state = state.read();
-            let objects = state.object_info.read();
-            let mut uids = state.selected_features.read().clone();
-            if let Some(uid) = info_uid
-                && !uids.contains(&uid)
-            {
-                uids.push(uid);
-            }
-            let selected = uids
-                .into_iter()
-                .filter_map(|uid| objects.get(&uid).cloned())
-                .collect::<Vec<_>>();
-            let heading = state
-                .current_gps
-                .read()
-                .as_ref()
-                .and_then(|gps| gps.heading_deg)
-                .unwrap_or(0.0)
-                .to_radians();
-            (selected, heading)
+            state.try_read().and_then(|state| {
+                let objects = state.object_info.try_read()?;
+                let mut uids = state.selected_features.try_read()?.clone();
+                if let Some(uid) = info_uid
+                    && !uids.contains(&uid)
+                {
+                    uids.push(uid);
+                }
+                let selected = uids
+                    .iter()
+                    .filter_map(|uid| {
+                        let (info, revision) = objects.get_with_revision(uid)?;
+                        Some(
+                            cached
+                                .as_ref()
+                                .and_then(|snapshot| {
+                                    snapshot.selected.iter().find(|previous| {
+                                        previous.info.object_id == *uid
+                                            && previous.revision == revision
+                                    })
+                                })
+                                .cloned()
+                                .unwrap_or_else(|| SelectedRenderObject {
+                                    revision,
+                                    info: Arc::new(info.clone()),
+                                }),
+                        )
+                    })
+                    .collect::<Vec<_>>();
+                let heading = state
+                    .current_gps
+                    .try_read()?
+                    .as_ref()
+                    .and_then(|gps| gps.heading_deg)
+                    .unwrap_or(0.0)
+                    .to_radians();
+                Some(SelectionRenderSnapshot {
+                    selected_uids: uids,
+                    selected,
+                    self_heading_rad: heading,
+                })
+            })
         };
+        let snapshot = if let Some(snapshot) = updated {
+            if snapshot.selected.len() < snapshot.selected_uids.len() {
+                ui.ctx()
+                    .request_repaint_after(web_time::Duration::from_millis(16));
+            }
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(snapshot_id, snapshot.clone());
+            });
+            snapshot
+        } else {
+            ui.ctx()
+                .request_repaint_after(web_time::Duration::from_millis(16));
+            let Some(cached) = cached else {
+                return;
+            };
+            cached
+        };
+        let selected = &snapshot.selected;
+        let self_heading_rad = snapshot.self_heading_rad;
         if selected.is_empty() {
             return;
         }
 
-        let shared_map = self.map_state.shared_map();
-        let Some(map) = shared_map.try_read() else {
-            ui.ctx().request_repaint();
+        let view = self.map_state.last_rendered_view().cloned();
+        let Some(view) = view else {
+            ui.ctx()
+                .request_repaint_after(web_time::Duration::from_millis(16));
             return;
         };
         let theme = UiTheme::tactical_dark();
         let accent = theme.map.selection;
         let map_point_to_screen = |point: galileo_types::cartesian::Point2| {
-            map.view()
-                .map_to_screen(point)
+            view.map_to_screen(point)
                 .map(|point| self.map_rect.min + vec2(point.x() as f32, point.y() as f32))
         };
         let lat_lon_to_screen =
             |lat: f64, lon: f64| map_point_to_screen(lat_lon_to_web_mercator(lat, lon));
 
-        for info in selected {
+        for selected in selected {
+            let info = &selected.info;
             match &info.payload {
                 MapObjectPayload::SelfMarker(pli) => {
                     if let Some(pos) = &pli.pos
@@ -349,6 +400,19 @@ impl FelraxUi {
             }
         }
     }
+}
+
+#[derive(Clone)]
+struct SelectionRenderSnapshot {
+    selected_uids: Vec<String>,
+    selected: Vec<SelectedRenderObject>,
+    self_heading_rad: f64,
+}
+
+#[derive(Clone)]
+struct SelectedRenderObject {
+    revision: u64,
+    info: Arc<MapObjectInfo>,
 }
 
 fn paint_selected_frame(ui: &Ui, rect: Rect, theme: UiTheme) {

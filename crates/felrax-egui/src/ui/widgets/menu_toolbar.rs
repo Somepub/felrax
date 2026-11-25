@@ -1,6 +1,6 @@
 //! Menu toolbar handling for reusable UI widgets.
 
-use felrax_core::group::discovery::pending_inbound_invites;
+use felrax_core::group::discovery::pending_inbound_invite_count;
 
 use crate::ui::components::tokens::*;
 use crate::ui::{
@@ -123,6 +123,15 @@ struct ToolbarMetrics {
     badge_radius: f32,
 }
 
+#[derive(Clone, Copy, Default)]
+struct ToolbarStateSnapshot {
+    active_panel: Option<Panel>,
+    unread_group_notifications: usize,
+    unread_notifications: usize,
+    pending_group_invites: usize,
+    unread_group_messages: usize,
+}
+
 impl ToolbarMetrics {
     fn current() -> Self {
         let compact = ui_profile::compact_ui();
@@ -166,27 +175,36 @@ impl MenuToolbar {
 
     pub fn show(&self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
-        let active_panel = self.ui_state.read().active_panel();
-        let pending_group_invites = pending_inbound_invites().len();
-        let unread_group_notifications = self.ui_state.read().unread_group_notifications;
-        let unread_notifications = self.ui_state.read().unread_notifications;
-        let unread_group_messages = {
-            let group_ids = self
-                .profile_store
-                .profile()
-                .read()
-                .groups
-                .entries
-                .values()
-                .map(|group| display_group_id(group.id))
-                .collect::<std::collections::BTreeSet<_>>();
-            let state = self.map_state.read();
-            let chat = state.chat.read();
-            group_ids
-                .iter()
-                .map(|id| chat.unread.get(id).copied().unwrap_or_default())
-                .sum::<usize>()
-        };
+        let snapshot_id = Id::unique("menu_toolbar_state_snapshot");
+        let mut toolbar_state = ctx
+            .data(|data| data.get_temp::<ToolbarStateSnapshot>(snapshot_id))
+            .unwrap_or_default();
+        if let Some(state) = self.ui_state.try_read() {
+            toolbar_state = ToolbarStateSnapshot {
+                active_panel: state.active_panel(),
+                unread_group_notifications: state.unread_group_notifications,
+                unread_notifications: state.unread_notifications,
+                ..toolbar_state
+            };
+        } else {
+            ctx.request_repaint();
+        }
+        if let Some(count) = pending_inbound_invite_count() {
+            toolbar_state.pending_group_invites = count;
+        } else {
+            ctx.request_repaint();
+        }
+        if let Some(count) = self.unread_group_message_count() {
+            toolbar_state.unread_group_messages = count;
+        } else {
+            ctx.request_repaint();
+        }
+        ctx.data_mut(|data| data.insert_temp(snapshot_id, toolbar_state));
+        let active_panel = toolbar_state.active_panel;
+        let pending_group_invites = toolbar_state.pending_group_invites;
+        let unread_group_notifications = toolbar_state.unread_group_notifications;
+        let unread_notifications = toolbar_state.unread_notifications;
+        let unread_group_messages = toolbar_state.unread_group_messages;
 
         let theme = UiTheme::tactical_dark();
         let metrics = ToolbarMetrics::current();
@@ -415,6 +433,27 @@ impl MenuToolbar {
         if let Some(panel) = clicked_panel {
             self.ui_state.write().toggle_panel(panel);
         }
+    }
+
+    fn unread_group_message_count(&self) -> Option<usize> {
+        let profile = self.profile_store.profile();
+        let profile = profile.try_read()?;
+        let state = self.map_state.try_read()?;
+        let chat = state.chat.try_read()?;
+        Some(
+            profile
+                .groups
+                .entries
+                .values()
+                .fold(0usize, |total, group| {
+                    total.saturating_add(
+                        chat.unread
+                            .get(&display_group_id(group.id))
+                            .copied()
+                            .unwrap_or_default(),
+                    )
+                }),
+        )
     }
 
     pub fn map_rect(ctx: &egui::Context) -> Rect {

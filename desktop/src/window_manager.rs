@@ -74,9 +74,10 @@ impl DesktopWindowManager {
                 });
                 let map = self.runtime.map();
                 let logical_size = {
-                    let map = map.read();
-                    let size = map.view().size();
-                    [size.width().max(1.0), size.height().max(1.0)]
+                    map.try_read().map_or([1.0, 1.0], |map| {
+                        let size = map.view().size();
+                        [size.width().max(1.0), size.height().max(1.0)]
+                    })
                 };
                 let scale = f64::from(cc.egui_ctx.pixels_per_point());
                 let physical_size = [

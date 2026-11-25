@@ -104,6 +104,10 @@ impl RuntimeHandle {
         self.snapshot.read().clone()
     }
 
+    pub fn try_snapshot(&self) -> Option<RuntimeSnapshot> {
+        self.snapshot.try_read().map(|snapshot| snapshot.clone())
+    }
+
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
     }

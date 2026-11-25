@@ -13,9 +13,9 @@ use felrax_core::ui_profile;
 use felrax_core::{
     coordinates::{format_coordinates, format_mgrs},
     platform::gps::{
-        GpsLocation, GpsOrigin, GpsStateHandle, LocationFixState, LocationProviderKind,
-        LocationStatus, LocationStatusHandle, MAX_ALTITUDE_METERS, MAX_SPEED_METERS_PER_SECOND,
-        MIN_ALTITUDE_METERS, MIN_SPEED_METERS_PER_SECOND, within,
+        GpsLocation, GpsOrigin, LocationFixState, LocationProviderKind, LocationStatus,
+        MAX_ALTITUDE_METERS, MAX_SPEED_METERS_PER_SECOND, MIN_ALTITUDE_METERS,
+        MIN_SPEED_METERS_PER_SECOND, within,
     },
     profile::CoordinateFormat,
 };
@@ -32,8 +32,8 @@ enum GpsFix {
 }
 
 pub struct Info {
-    gps: GpsStateHandle,
-    location_status: LocationStatusHandle,
+    gps: Option<GpsLocation>,
+    location_status: LocationStatus,
     location_enabled: bool,
     callsign: String,
     coordinate_format: CoordinateFormat,
@@ -41,6 +41,7 @@ pub struct Info {
     map_credits: Vec<MapCredit>,
 }
 
+#[derive(Clone)]
 pub(crate) struct MapCredit {
     pub(crate) label: String,
     pub(crate) url: Option<String>,
@@ -64,8 +65,8 @@ impl MapCredit {
 
 impl Info {
     pub fn new(
-        gps: GpsStateHandle,
-        location_status: LocationStatusHandle,
+        gps: Option<GpsLocation>,
+        location_status: LocationStatus,
         location_enabled: bool,
         callsign: impl Into<String>,
         coordinate_format: CoordinateFormat,
@@ -123,22 +124,18 @@ impl Info {
         };
         let bottom_inset = if panel_bottom > 0.0 { 0.0 } else { bottom };
         let right_inset = if panel_right > 0.0 { 0.0 } else { right };
-        let location = self.gps.read().clone();
-        let location_status = self.location_status.read().clone();
+        let location = self.gps.as_ref();
+        let location_status = &self.location_status;
         let fix = self.gps_fix(ui, location.is_some(), self.cached, manual_location_active);
         let manual_location = manual_location_active
-            || location
-                .as_ref()
-                .is_some_and(|location| location.origin == GpsOrigin::Manual);
+            || location.is_some_and(|location| location.origin == GpsOrigin::Manual);
         let (source, source_color) = location_source(
             location_status.provider,
             location_status.state,
             self.location_enabled,
             manual_location,
         );
-        let can_set_manual = location
-            .as_ref()
-            .is_none_or(|gps| gps.origin == GpsOrigin::Manual);
+        let can_set_manual = location.is_none_or(|gps| gps.origin == GpsOrigin::Manual);
 
         Area::new(Id::unique("info_panel"))
             .anchor(
@@ -163,7 +160,7 @@ impl Info {
                         let status_clicked = self.status_row(
                             ui,
                             theme,
-                            &location_status,
+                            location_status,
                             fix,
                             source,
                             source_color,
@@ -172,7 +169,7 @@ impl Info {
                             manual_location,
                         );
 
-                        let values = gps_values(location.as_ref(), self.coordinate_format);
+                        let values = gps_values(location, self.coordinate_format);
                         let coordinate_labels = match self.coordinate_format {
                             CoordinateFormat::DecimalDegrees => ("LAT", "LON"),
                             CoordinateFormat::DegreesMinutes => ("LAT", "LON"),

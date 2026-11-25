@@ -306,14 +306,21 @@ pub(super) fn resolve_sender_callsign(
     objects: &MapObjectInfoStore,
     own_uid: &str,
     own_callsign: &str,
-) -> String {
+) -> Option<String> {
     if info.sender_uid == own_uid || info.internal {
-        return own_callsign.to_owned();
+        return Some(own_callsign.to_owned());
+    }
+    if let Some(callsign) = info
+        .sender_callsign
+        .as_deref()
+        .filter(|callsign| !callsign.trim().is_empty())
+    {
+        return Some(callsign.to_owned());
     }
     if let MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) = &info.payload
         && !pli.callsign.is_empty()
     {
-        return pli.callsign.clone();
+        return Some(pli.callsign.clone());
     }
 
     objects
@@ -327,13 +334,6 @@ pub(super) fn resolve_sender_callsign(
             }
             _ => None,
         })
-        .or_else(|| {
-            info.sender_callsign
-                .as_deref()
-                .filter(|callsign| !callsign.trim().is_empty())
-                .map(str::to_owned)
-        })
-        .unwrap_or_else(|| "Unknown sender".to_owned())
 }
 
 pub(super) fn group_name(id: GroupId, names: &[(GroupId, String)]) -> String {

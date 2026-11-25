@@ -11,7 +11,9 @@ mod shape;
 mod symbols;
 mod vehicle_model;
 
-use crate::ui_profile::map_render_target_scale;
+use crate::ui_profile::{
+    embedded_map_render_scale, map_drawing_stroke_scale, map_render_target_scale,
+};
 use crate::{
     felrax_message::{self, Feature as FeatureProto},
     map::{
@@ -42,7 +44,10 @@ pub use raster::{
 pub use registry::FeatureRegistry;
 pub use self_marker::SelfMarkerRenderer;
 pub use shape::{LayerType, ShapeFeature, ShapeStyle};
-use std::sync::Arc;
+use std::{
+    collections::{HashSet, VecDeque},
+    sync::Arc,
+};
 pub use vehicle_model::{
     VEHICLE_MODEL_ASSET_PACK_BYTES, VehicleModelCategory, VehicleModelIdentity, vehicle_model_svg,
 };
@@ -62,7 +67,48 @@ pub struct MapRenderer {
     pub pli: PliRenderer,
     pub registry: FeatureRegistry,
     pub draft_points: DraftPointRenderer,
-    display_scale: Option<f32>,
+    display_scale: Option<DisplayScale>,
+    display_scale_feature_uids: HashSet<String>,
+    display_scale_refresh_order: VecDeque<String>,
+    display_scale_refresh_pending: HashSet<String>,
+}
+
+#[derive(Clone, Copy)]
+struct DisplayScale {
+    dpi: f32,
+    embedded: f32,
+    target: f32,
+    stroke: f32,
+}
+
+impl DisplayScale {
+    fn current(map: &Map) -> Self {
+        Self {
+            dpi: map.view().dpi_scale_factor(),
+            embedded: embedded_map_render_scale(),
+            target: map_render_target_scale(),
+            stroke: map_drawing_stroke_scale(),
+        }
+    }
+
+    fn approximately_eq(self, other: Self) -> bool {
+        (self.dpi - other.dpi).abs() <= 0.01
+            && (self.embedded - other.embedded).abs() <= 0.01
+            && (self.target - other.target).abs() <= 0.01
+            && (self.stroke - other.stroke).abs() <= 0.01
+    }
+}
+
+fn feature_uses_display_scale(feature: &FeatureProto) -> bool {
+    match feature.geom.as_ref() {
+        Some(
+            felrax_message::feature::Geom::Dot(_)
+            | felrax_message::feature::Geom::Milsymbol(_)
+            | felrax_message::feature::Geom::PhosphorIcon(_),
+        ) => true,
+        Some(felrax_message::feature::Geom::Image(image)) => !image.show_on_map,
+        _ => false,
+    }
 }
 
 pub type RendererHandle = Arc<RwLock<MapRenderer>>;
@@ -89,6 +135,9 @@ impl MapRenderer {
             registry: FeatureRegistry::new(),
             draft_points: DraftPointRenderer::default(),
             display_scale: None,
+            display_scale_feature_uids: HashSet::new(),
+            display_scale_refresh_order: VecDeque::new(),
+            display_scale_refresh_pending: HashSet::new(),
         }
     }
 
@@ -183,69 +232,87 @@ impl MapRenderer {
         Ok(result)
     }
 
-    fn refresh_display_scale(
-        &mut self,
-        map: &mut Map,
-        map_state: &MapStateHandle,
-    ) -> Result<RenderResult, MapError> {
-        let display_scale_features = {
-            let state = map_state.read();
-            state
-                .object_info
-                .read()
-                .all()
-                .filter_map(|info| match &info.payload {
-                    MapObjectPayload::Feature(feature)
-                        if matches!(
-                            feature.geom.as_ref(),
-                            Some(
-                                felrax_message::feature::Geom::Dot(_)
-                                    | felrax_message::feature::Geom::Milsymbol(_)
-                                    | felrax_message::feature::Geom::PhosphorIcon(_)
-                                    | felrax_message::feature::Geom::Image(_)
-                            )
-                        ) =>
-                    {
-                        Some(feature.clone())
-                    }
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        };
-
+    fn refresh_display_scale(&mut self, map: &mut Map) -> Result<RenderResult, MapError> {
         let mut changed = self.pli.refresh_display_scale(map);
         changed |= self.self_marker.refresh_display_scale(map);
-        for feature in display_scale_features.iter().cloned() {
-            changed |= self
-                .render_feature(map, feature, FeatureSource::Remote)?
-                .map_changed;
+        for uid in &self.display_scale_feature_uids {
+            if self.display_scale_refresh_pending.insert(uid.clone()) {
+                self.display_scale_refresh_order.push_back(uid.clone());
+            }
         }
 
         log::trace!(
-            "Feature display scale refreshed dpi={:.2} features={}",
+            "Feature display scale refresh queued dpi={:.2} features={}",
             map.view().dpi_scale_factor(),
-            display_scale_features.len()
+            self.display_scale_refresh_pending.len()
         );
 
-        self.display_scale = Some(map.view().dpi_scale_factor());
+        self.display_scale = Some(DisplayScale::current(map));
 
         Ok(RenderResult {
             map_changed: changed,
         })
     }
 
-    fn refresh_display_scale_if_needed(
+    pub fn has_pending_display_scale_refresh(&self) -> bool {
+        !self.display_scale_refresh_order.is_empty()
+    }
+
+    pub fn render_display_scale_refresh_step(
         &mut self,
         map: &mut Map,
         map_state: &MapStateHandle,
+        limit: usize,
     ) -> Result<RenderResult, MapError> {
-        let dpi = map.view().dpi_scale_factor();
+        let mut processed = 0;
+        let mut changed = false;
+        while processed < limit {
+            let Some(uid) = self.display_scale_refresh_order.pop_front() else {
+                break;
+            };
+            processed += 1;
+            if !self.display_scale_refresh_pending.remove(&uid)
+                || !self.display_scale_feature_uids.contains(&uid)
+            {
+                continue;
+            }
+            let feature = {
+                let Some(state) = map_state.try_read() else {
+                    self.display_scale_refresh_pending.insert(uid.clone());
+                    self.display_scale_refresh_order.push_front(uid);
+                    break;
+                };
+                let Some(object_info) = state.object_info.try_read() else {
+                    self.display_scale_refresh_pending.insert(uid.clone());
+                    self.display_scale_refresh_order.push_front(uid);
+                    break;
+                };
+                object_info.get(&uid).and_then(|info| match &info.payload {
+                    MapObjectPayload::Feature(feature) => Some(feature.clone()),
+                    MapObjectPayload::Pli(_) | MapObjectPayload::SelfMarker(_) => None,
+                })
+            };
+            let Some(feature) = feature else {
+                self.display_scale_feature_uids.remove(&uid);
+                continue;
+            };
+            changed |= self
+                .render_feature(map, feature, FeatureSource::Remote)?
+                .map_changed;
+        }
+        Ok(RenderResult {
+            map_changed: changed,
+        })
+    }
+
+    fn refresh_display_scale_if_needed(&mut self, map: &mut Map) -> Result<RenderResult, MapError> {
+        let current = DisplayScale::current(map);
         let changed = self
             .display_scale
-            .is_none_or(|previous| (previous - dpi).abs() > 0.01);
+            .is_none_or(|previous| !previous.approximately_eq(current));
 
         if changed {
-            self.refresh_display_scale(map, map_state)
+            self.refresh_display_scale(map)
         } else {
             Ok(RenderResult::unchanged())
         }
@@ -288,6 +355,11 @@ impl MapRenderer {
         };
 
         let shape = ShapeFeatureBuilder::from_proto(feature.clone(), map)?;
+        if feature_uses_display_scale(&feature) {
+            self.display_scale_feature_uids.insert(feature.uid.clone());
+        } else {
+            self.display_scale_feature_uids.remove(&feature.uid);
+        }
 
         if let Some(existing) = self.registry.remove(&feature.uid) {
             self.remove_shape(map, existing.layer, existing.feature_id);
@@ -369,6 +441,7 @@ impl MapRenderer {
     }
 
     fn remove_feature(&mut self, map: &mut Map, uid: String) -> Result<RenderResult, MapError> {
+        self.display_scale_feature_uids.remove(&uid);
         let Some(feature) = self.registry.remove(&uid) else {
             return Ok(RenderResult::unchanged());
         };
@@ -671,13 +744,13 @@ impl RenderReceiver for MapRenderer {
         let mut result = if matches!(&event, RenderEvent::RefreshDisplayScale) {
             RenderResult::unchanged()
         } else {
-            self.refresh_display_scale_if_needed(map, map_state)?
+            self.refresh_display_scale_if_needed(map)?
         };
 
         let current = match event {
             RenderEvent::InitLayers => self.init_layers(map),
 
-            RenderEvent::RefreshDisplayScale => self.refresh_display_scale(map, map_state),
+            RenderEvent::RefreshDisplayScale => self.refresh_display_scale_if_needed(map),
 
             RenderEvent::SelfLocation(gps) => self.render_self_location(map, gps),
 
@@ -744,5 +817,47 @@ impl RenderReceiver for MapRenderer {
 
         result.map_changed |= current.map_changed;
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod display_scale_tests {
+    use super::*;
+    use crate::map::state::MapState;
+    use galileo::MapBuilder;
+
+    #[test]
+    fn repeated_scale_refresh_skips_work_but_dpi_change_updates_scale() {
+        let mut map = MapBuilder::default().build();
+        let state = Arc::new(RwLock::new(MapState::default()));
+        let mut renderer = MapRenderer::new();
+        renderer
+            .render(&mut map, &state, RenderEvent::InitLayers)
+            .unwrap();
+        let same_scale = renderer
+            .render(&mut map, &state, RenderEvent::RefreshDisplayScale)
+            .unwrap();
+        assert!(!same_scale.map_changed);
+        map.set_view(map.view().clone().with_dpi_scale_factor(2.0));
+        let changed_scale = renderer
+            .render(&mut map, &state, RenderEvent::RefreshDisplayScale)
+            .unwrap();
+        assert!(!changed_scale.map_changed);
+        assert!(
+            renderer
+                .display_scale
+                .is_some_and(|scale| (scale.dpi - 2.0).abs() <= 0.01)
+        );
+    }
+
+    #[test]
+    fn display_scale_change_detects_embedded_host_scale() {
+        let map = MapBuilder::default().build();
+        let current = DisplayScale::current(&map);
+        let embedded_host_change = DisplayScale {
+            embedded: if current.embedded < 1.0 { 1.0 } else { 0.8 },
+            ..current
+        };
+        assert!(!current.approximately_eq(embedded_host_change));
     }
 }

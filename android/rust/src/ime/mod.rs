@@ -11,5 +11,5 @@ mod text;
 pub use editable::AndroidImeEditableHandler;
 pub use host::install as install_keyboard_host;
 pub use manager::{
-    init_global, keyboard_editing_active, keyboard_inset_bottom_px, with_ime, AndroidImeContext,
+    AndroidImeContext, init_global, keyboard_editing_active, keyboard_inset_bottom_px, with_ime,
 };

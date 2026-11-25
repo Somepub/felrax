@@ -37,6 +37,7 @@ use galileo::Map;
 use galileo_types::cartesian::Point2;
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 use std::sync::Arc;
+use web_time::Instant;
 
 #[derive(Debug, Clone)]
 pub enum InputEvent {
@@ -93,6 +94,14 @@ pub enum MaintenanceInput {
 
 #[derive(Debug, Clone)]
 pub enum InteractionInput {
+    HitTestAndSelect {
+        screen_position: Point2,
+        coordinates: Option<(f64, f64)>,
+        self_uid: String,
+        enqueued_at: Instant,
+        empty_click_context: Option<MapClickContext>,
+        add_menu_on_empty: bool,
+    },
     Select {
         uids: Vec<String>,
         screen_position: Point2,

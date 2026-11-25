@@ -4,10 +4,7 @@
 //! the bad backup is archived and a fresh profile is saved. Sequence blocks reduce
 //! writes while skipping reserved values after restart.
 
-use super::{
-    LocalProfile, PROFILE_FORMAT_VERSION, PROFILE_SCHEMA_VERSION,
-    settings::default_location_api_url,
-};
+use super::{LocalProfile, PROFILE_FORMAT_VERSION, PROFILE_SCHEMA_VERSION};
 #[cfg(target_arch = "wasm32")]
 use crate::platform;
 use crate::plugin::PluginCommand;
@@ -91,6 +88,34 @@ impl ProfileStore {
         log::debug!("ProfileStore::load: reading {}", protected_path.display());
         let (mut profile, writable) = match load_profile_file(&protected_path) {
             Ok(profile) => (profile, true),
+            Err(primary_error) if is_unsupported_profile_version(&primary_error) => {
+                let writable = if existing_data {
+                    match archive_unreadable_profile_files(&protected_path, &backup_path) {
+                        Ok(archived_paths) => {
+                            log::warn!(
+                                "Unsupported profile version ({}); archived old profile files to [{}] and starting a fresh profile",
+                                primary_error,
+                                archived_paths
+                                    .iter()
+                                    .map(|path| path.display().to_string())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            );
+                            true
+                        }
+                        Err(error) => {
+                            log::error!(
+                                "Unsupported profile version ({}); could not archive old profile files: {error}; disabling persistence",
+                                primary_error
+                            );
+                            false
+                        }
+                    }
+                } else {
+                    true
+                };
+                (LocalProfile::default(), writable)
+            }
             Err(primary_error) => match load_profile_file(&backup_path) {
                 Ok(profile) => {
                     log::warn!(
@@ -140,7 +165,6 @@ impl ProfileStore {
             profile.identity.callsign,
             profile.identity.uid.chars().take(8).collect::<String>(),
         );
-        migrate_profile(&mut profile);
         if profile.identity.normalize_uid() {
             log::warn!("Repaired profile UID to match its signing public key");
         }
@@ -173,14 +197,20 @@ impl ProfileStore {
         let key = key.into();
         let stored = if storage == WasmProfileStorage::Memory {
             None
+        } else if let Some(bytes) = platform::web_store::load_checked(&key).await? {
+            match decode_profile(&bytes) {
+                Ok(profile) => Some(profile),
+                Err(error) => {
+                    let backup_key = format!("{key}.bak");
+                    platform::web_store::save_checked(&backup_key, bytes).await?;
+                    log::warn!(
+                        "Browser profile is unusable ({error}); preserved it as {backup_key:?} and starting a fresh profile"
+                    );
+                    None
+                }
+            }
         } else {
-            platform::web_store::load_checked(&key)
-                .await?
-                .map(|bytes| {
-                    serde_json::from_slice::<LocalProfile>(&bytes)
-                        .map_err(|error| format!("stored browser profile is invalid: {error}"))
-                })
-                .transpose()?
+            None
         };
 
         let mut profile = stored.unwrap_or_else(|| {
@@ -191,7 +221,6 @@ impl ProfileStore {
             }
             LocalProfile::default()
         });
-        migrate_profile(&mut profile);
         if profile.identity.normalize_uid() {
             log::warn!("Repaired profile UID to match its signing public key");
         }
@@ -413,13 +442,37 @@ fn load_profile_file(path: &Path) -> Result<LocalProfile, String> {
         protected.len(),
         path.display()
     );
-    unprotect(&protected)
-        .map_err(|error| format!("unable to decrypt {}: {error}", path.display()))
-        .and_then(|plaintext| {
-            let plaintext = Zeroizing::new(plaintext);
-            serde_json::from_slice::<LocalProfile>(&plaintext)
-                .map_err(|error| format!("invalid profile {}: {error}", path.display()))
-        })
+    let plaintext = unprotect(&protected)
+        .map_err(|error| format!("unable to decrypt {}: {error}", path.display()))?;
+    let plaintext = Zeroizing::new(plaintext);
+    decode_profile(&plaintext)
+        .map_err(|error| format!("invalid profile {}: {error}", path.display()))
+}
+
+fn decode_profile(bytes: &[u8]) -> Result<LocalProfile, String> {
+    let value = serde_json::from_slice::<serde_json::Value>(bytes)
+        .map_err(|error| format!("profile data is invalid: {error}"))?;
+    let format_version = value
+        .get("format_version")
+        .and_then(serde_json::Value::as_u64);
+    let schema_version = value
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64);
+    if format_version != Some(u64::from(PROFILE_FORMAT_VERSION))
+        || schema_version != Some(u64::from(PROFILE_SCHEMA_VERSION))
+    {
+        return Err(format!(
+            "Unsupported profile version format={format_version:?} schema={schema_version:?} (expected format={PROFILE_FORMAT_VERSION} schema={PROFILE_SCHEMA_VERSION})"
+        ));
+    }
+    serde_json::from_slice::<LocalProfile>(bytes)
+        .map_err(|error| format!("profile data is invalid: {error}"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_unsupported_profile_version(error: &str) -> bool {
+    error.starts_with("Unsupported Linux profile version ")
+        || error.contains("Unsupported profile version ")
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -491,49 +544,6 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
         let _ = fs::remove_file(&temporary);
     }
     result
-}
-
-fn migrate_profile(profile: &mut LocalProfile) {
-    profile.settings.ensure_public_felrax_server();
-    let location_api_url = profile.settings.linux_location_api_url.trim();
-    if location_api_url.is_empty()
-        || (!location_api_url.starts_with("http://") && !location_api_url.starts_with("https://"))
-    {
-        profile.settings.linux_location_api_url = default_location_api_url();
-    }
-    if (profile.schema_version < 2 && profile.settings.radio_gnss_port == 4349)
-        || profile.settings.radio_gnss_port == 0
-    {
-        profile.settings.radio_gnss_port = 4350;
-    }
-    if profile.schema_version < 3
-        && matches!(
-            profile.settings.active_map_tile.as_ref(),
-            Some(super::settings::MapTilePreference::Online(tile)) if tile == "OpenFreeMap"
-        )
-    {
-        profile.settings.active_map_tile =
-            Some(super::settings::MapTilePreference::Online("Osm".to_owned()));
-    }
-    if profile.format_version == 0 {
-        profile.format_version = PROFILE_FORMAT_VERSION;
-    }
-    if profile.schema_version == 0 {
-        profile.schema_version = PROFILE_SCHEMA_VERSION;
-    }
-    if profile.format_version != PROFILE_FORMAT_VERSION
-        || profile.schema_version != PROFILE_SCHEMA_VERSION
-    {
-        log::warn!(
-            "Migrating profile format/schema {} / {} to {} / {}",
-            profile.format_version,
-            profile.schema_version,
-            PROFILE_FORMAT_VERSION,
-            PROFILE_SCHEMA_VERSION
-        );
-        profile.format_version = PROFILE_FORMAT_VERSION;
-        profile.schema_version = PROFILE_SCHEMA_VERSION;
-    }
 }
 
 fn reserve_sequence_block(profile: &mut LocalProfile) -> SequenceState {

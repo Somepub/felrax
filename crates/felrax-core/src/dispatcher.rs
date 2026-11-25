@@ -6,7 +6,7 @@ use crate::{
     map::{
         CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver,
         GroupApplicationReceiver, InputEvent, InputReceiver, InteractionInput, MaintenanceInput,
-        MapController, MapError, MapStateHandle, RendererHandle,
+        MapController, MapError, MapStateHandle, RendererHandle, lat_lon_to_web_mercator,
     },
     network::{
         monitor::NetworkIngressSource,
@@ -55,6 +55,7 @@ type GpsForwarder = Arc<RwLock<Option<Sender<PluginCommand>>>>;
 #[derive(Clone)]
 pub struct DispatcherHandle {
     network_tx: Sender<DispatcherEvent>,
+    pli_tx: Sender<DispatcherEvent>,
     interactive_tx: Sender<DispatcherEvent>,
     runtime_waker: RuntimeWaker,
     gps_forwarder: GpsForwarder,
@@ -89,8 +90,20 @@ impl DispatcherHandle {
             });
         }
         let sender = match &event {
-            DispatcherEvent::NetworkControl { .. } => &self.network_tx,
-            DispatcherEvent::GroupApplication(_)
+            DispatcherEvent::GroupApplication(application)
+                if application
+                    .content
+                    .command
+                    .as_ref()
+                    .and_then(|command| command.cmd.as_ref())
+                    .is_some_and(|command| {
+                        matches!(command, crate::felrax_message::command::Cmd::UpdatePli(_))
+                    }) =>
+            {
+                &self.pli_tx
+            }
+            DispatcherEvent::NetworkControl { .. }
+            | DispatcherEvent::GroupApplication(_)
             | DispatcherEvent::ProfileChanged
             | DispatcherEvent::OutboundCompleted(_)
             | DispatcherEvent::PliCompleted { .. }
@@ -224,14 +237,17 @@ impl DispatcherHandle {
 pub struct Dispatcher {
     handle: DispatcherHandle,
     network_rx: Receiver<DispatcherEvent>,
+    pli_rx: Receiver<DispatcherEvent>,
     interactive_rx: Receiver<DispatcherEvent>,
     pending: VecDeque<DispatcherEvent>,
+    profile_identity_refresh_pending: bool,
     controller: MapController,
 }
 
 impl Dispatcher {
     pub fn new(controller: MapController) -> Self {
         let (network_tx, network_rx) = crossbeam_channel::bounded(8_192);
+        let (pli_tx, pli_rx) = crossbeam_channel::bounded(8_192);
         let (interactive_tx, interactive_rx) = crossbeam_channel::unbounded();
 
         let runtime_waker: RuntimeWaker = Arc::new(RwLock::new(None));
@@ -239,13 +255,16 @@ impl Dispatcher {
         Self {
             handle: DispatcherHandle {
                 network_tx,
+                pli_tx,
                 interactive_tx,
                 runtime_waker,
                 gps_forwarder: Arc::new(RwLock::new(None)),
             },
             network_rx,
+            pli_rx,
             interactive_rx,
             pending: VecDeque::new(),
+            profile_identity_refresh_pending: false,
             controller,
         }
     }
@@ -291,20 +310,55 @@ impl Dispatcher {
     }
 
     pub fn has_queued(&self) -> bool {
-        !self.pending.is_empty() || !self.interactive_rx.is_empty() || !self.network_rx.is_empty()
+        !self.pending.is_empty()
+            || !self.interactive_rx.is_empty()
+            || !self.pli_rx.is_empty()
+            || !self.network_rx.is_empty()
+            || self.profile_identity_refresh_pending
+    }
+
+    pub fn has_interactive_queued(&self) -> bool {
+        !self.pending.is_empty() || !self.interactive_rx.is_empty()
     }
 
     pub fn queued_len(&self) -> usize {
-        self.pending.len() + self.interactive_rx.len() + self.network_rx.len()
+        self.pending.len()
+            + self.interactive_rx.len()
+            + self.pli_rx.len()
+            + self.network_rx.len()
+            + usize::from(self.profile_identity_refresh_pending)
+    }
+
+    pub(crate) fn profile_identity_refresh_pending(&self) -> bool {
+        self.profile_identity_refresh_pending
     }
 
     pub fn has_local_restore(&self) -> bool {
         self.controller.has_local_restore()
     }
 
+    pub fn has_pending_display_scale_refresh(&self) -> bool {
+        self.controller.has_pending_display_scale_refresh()
+    }
+
+    pub fn render_display_scale_refresh_step(
+        &mut self,
+        map: &mut Map,
+        limit: usize,
+    ) -> Result<ControllerResult, MapError> {
+        self.controller
+            .render_display_scale_refresh_step(map, limit)
+    }
+
     pub fn has_location(&self) -> bool {
-        let state = self.controller.map_state.read();
-        state.current_gps.read().is_some() && !state.is_current_gps_cached()
+        let Some(state) = self.controller.map_state.try_read() else {
+            return false;
+        };
+        let has_location = state
+            .current_gps
+            .try_read()
+            .is_some_and(|location| location.is_some());
+        has_location && !state.is_current_gps_cached()
     }
 
     pub fn poll_local_restore(&mut self) -> bool {
@@ -368,6 +422,7 @@ impl Dispatcher {
     ) -> Result<ControllerResult, MapError> {
         let mut result = ControllerResult::unchanged();
         let started = web_time::Instant::now();
+        let mut user_interaction_processed = false;
 
         for _ in 0..limit {
             let Some((event, coalescable)) = self.next_event() else {
@@ -378,10 +433,80 @@ impl Dispatcher {
             } else {
                 event
             };
+            let event = match event {
+                DispatcherEvent::Input(InputEvent::Interaction(
+                    request @ InteractionInput::HitTestAndSelect { .. },
+                )) => match self.try_resolve_hit_test(map, request) {
+                    Ok(interaction) => DispatcherEvent::Input(InputEvent::Interaction(interaction)),
+                    Err(request) => {
+                        self.pending
+                            .push_front(DispatcherEvent::Input(InputEvent::Interaction(request)));
+                        break;
+                    }
+                },
+                event => event,
+            };
+            user_interaction_processed |=
+                matches!(&event, DispatcherEvent::Input(InputEvent::Interaction(_)));
+            let kind = match &event {
+                DispatcherEvent::GroupApplication(application) => match application
+                    .content
+                    .command
+                    .as_ref()
+                    .and_then(|command| command.cmd.as_ref())
+                {
+                    Some(crate::felrax_message::command::Cmd::AddFeature(_)) => "group/add-feature",
+                    Some(crate::felrax_message::command::Cmd::UpdateFeature(_)) => {
+                        "group/update-feature"
+                    }
+                    Some(crate::felrax_message::command::Cmd::UpdateStream(_)) => "camera/stream",
+                    Some(crate::felrax_message::command::Cmd::UpdatePli(_)) => "pli",
+                    Some(crate::felrax_message::command::Cmd::RemoveFeatures(_)) => {
+                        "group/remove-features"
+                    }
+                    Some(crate::felrax_message::command::Cmd::MoveFeature(_)) => {
+                        "group/move-feature"
+                    }
+                    Some(crate::felrax_message::command::Cmd::SendChatMessage(_)) => "chat",
+                    Some(crate::felrax_message::command::Cmd::SendPicture(_)) => "picture",
+                    Some(crate::felrax_message::command::Cmd::PublishCameraSignal(_)) => {
+                        "camera/signal"
+                    }
+                    Some(crate::felrax_message::command::Cmd::SetGroupMemberRole(_)) => {
+                        "group/member-role"
+                    }
+                    None => "group/empty-command",
+                },
+                DispatcherEvent::Input(InputEvent::Maintenance(
+                    MaintenanceInput::RefreshDisplayScale,
+                )) => "refresh-display-scale",
+                DispatcherEvent::Input(_) => "input",
+                DispatcherEvent::NetworkControl { .. } => "network-control",
+                _ => "runtime-event",
+            };
+            let event_started = web_time::Instant::now();
             let current = self.process(map, event)?;
+            let elapsed = event_started.elapsed();
+            if elapsed >= web_time::Duration::from_millis(50) {
+                log::warn!(
+                    "Slow dispatcher event kind={kind} elapsed_ms={}",
+                    elapsed.as_millis()
+                );
+            }
             result.merge(current);
             if started.elapsed() >= max_duration {
                 break;
+            }
+        }
+
+        if self.profile_identity_refresh_pending
+            && !user_interaction_processed
+            && !self.has_interactive_queued()
+        {
+            if let Some(refresh) = self.controller.refresh_profile_identity() {
+                self.profile_identity_refresh_pending =
+                    self.controller.has_pending_profile_identity_refresh();
+                result.merge(refresh);
             }
         }
 
@@ -396,6 +521,7 @@ impl Dispatcher {
             .try_recv()
             .ok()
             .map(|event| (event, true))
+            .or_else(|| self.pli_rx.try_recv().ok().map(|event| (event, false)))
             .or_else(|| self.network_rx.try_recv().ok().map(|event| (event, false)))
     }
 
@@ -460,7 +586,11 @@ impl Dispatcher {
             DispatcherEvent::GroupApplication(application) => {
                 self.controller.receive_group_application(map, application)
             }
-            DispatcherEvent::ProfileChanged => Ok(self.controller.refresh_profile_identity()),
+            DispatcherEvent::ProfileChanged => {
+                self.controller.request_profile_identity_refresh();
+                self.profile_identity_refresh_pending = true;
+                Ok(ControllerResult::unchanged())
+            }
             DispatcherEvent::OutboundCompleted(updates) => {
                 Ok(self.controller.observe_outbound_completed(&updates))
             }
@@ -474,8 +604,100 @@ impl Dispatcher {
                 self.controller.on_tak_server_disconnected(&server_id);
                 Ok(ControllerResult::unchanged())
             }
+            DispatcherEvent::Input(InputEvent::Interaction(
+                request @ InteractionInput::HitTestAndSelect { .. },
+            )) => match self.try_resolve_hit_test(map, request) {
+                Ok(interaction) => self
+                    .controller
+                    .receive_input(map, InputEvent::Interaction(interaction)),
+                Err(request) => {
+                    self.pending
+                        .push_front(DispatcherEvent::Input(InputEvent::Interaction(request)));
+                    self.handle.wake_runtime();
+                    Ok(ControllerResult::unchanged())
+                }
+            },
             DispatcherEvent::Input(input) => self.controller.receive_input(map, input),
         }
+    }
+
+    fn try_resolve_hit_test(
+        &self,
+        map: &mut Map,
+        request: InteractionInput,
+    ) -> Result<InteractionInput, InteractionInput> {
+        let (
+            screen_position,
+            coordinates,
+            self_uid,
+            enqueued_at,
+            empty_click_context,
+            add_menu_on_empty,
+        ) = match &request {
+            InteractionInput::HitTestAndSelect {
+                screen_position,
+                coordinates,
+                self_uid,
+                enqueued_at,
+                empty_click_context,
+                add_menu_on_empty,
+            } => (
+                *screen_position,
+                *coordinates,
+                self_uid.as_str(),
+                *enqueued_at,
+                empty_click_context,
+                *add_menu_on_empty,
+            ),
+            _ => return Ok(request),
+        };
+        let Some(renderer) = self.controller.renderer.try_read() else {
+            return Err(request);
+        };
+        let queue_delay = enqueued_at.elapsed();
+        if queue_delay >= web_time::Duration::from_millis(50) {
+            log::warn!(
+                "Map selection waited in runtime queue for {}ms",
+                queue_delay.as_millis()
+            );
+        }
+        let hit_test_started = web_time::Instant::now();
+        let hit_position = coordinates
+            .and_then(|(latitude, longitude)| {
+                map.view()
+                    .map_to_screen(lat_lon_to_web_mercator(latitude, longitude))
+            })
+            .unwrap_or(screen_position);
+        let uids = renderer.features_at_screen_position(map, hit_position, self_uid);
+        let hit_test_elapsed = hit_test_started.elapsed();
+        if hit_test_elapsed >= web_time::Duration::from_millis(20) {
+            log::warn!(
+                "Slow map selection hit-test hits={} elapsed_ms={}",
+                uids.len(),
+                hit_test_elapsed.as_millis()
+            );
+        }
+        drop(renderer);
+        if uids.is_empty() {
+            log::debug!("Deferred map selection hit-test found no objects");
+            let context = empty_click_context.map(|context| crate::map::MapClickContext {
+                screen_position: hit_position,
+                ..context
+            });
+            return Ok(match (add_menu_on_empty, context) {
+                (true, Some(context)) => InteractionInput::OpenAddMenu { context },
+                (_, context) => InteractionInput::ClearSelectionFromMap { context },
+            });
+        }
+        log::debug!(
+            "Deferred map selection hit-test found {} object(s)",
+            uids.len()
+        );
+        Ok(InteractionInput::Select {
+            uids,
+            screen_position: hit_position,
+            coordinates,
+        })
     }
 
     pub fn process_network_control(

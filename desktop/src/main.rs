@@ -58,7 +58,6 @@ fn create_map(tile_cache_dir: PathBuf) -> Result<Map, Box<dyn Error>> {
 
 fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
     let core_state = runtime.map_state();
-    let renderer_handle = runtime.renderer();
     let dispatcher_handle = runtime.dispatcher();
     let profile = runtime.profile();
 
@@ -84,7 +83,6 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
         )),
         Box::new(create_selection_handler(
             dispatcher_handle.clone(),
-            renderer_handle.clone(),
             core_state.clone(),
             profile,
         )),
@@ -202,6 +200,13 @@ fn main() -> Result<(), Box<dyn Error>> {
         if prefer_integrated {
             log::info!("Integrated GPU preference enabled by FELRAX_PREFER_INTEGRATED_GPU");
         }
+        #[cfg(target_os = "linux")]
+        let wayland_session = std::env::var_os("WAYLAND_DISPLAY")
+            .is_some_and(|value| !value.is_empty())
+            && !std::env::var("WINIT_UNIX_BACKEND")
+                .is_ok_and(|value| value.eq_ignore_ascii_case("x11"));
+        #[cfg(not(target_os = "linux"))]
+        let wayland_session = false;
 
         create_new.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
             for adapter in adapters {
@@ -215,20 +220,29 @@ fn main() -> Result<(), Box<dyn Error>> {
                 );
             }
 
-            let adapter = adapters
+            let mut candidates: Vec<_> = adapters
                 .iter()
                 .filter(|adapter| {
                     surface
-                        .is_none_or(|surface| !surface.get_capabilities(adapter).formats.is_empty())
+                        .is_none_or(|surface| surface.get_default_config(adapter, 1, 1).is_some())
                 })
-                .min_by_key(|adapter| match adapter.get_info().device_type {
-                    eframe::wgpu::DeviceType::IntegratedGpu if prefer_integrated => 0,
-                    eframe::wgpu::DeviceType::DiscreteGpu if prefer_integrated => 1,
-                    eframe::wgpu::DeviceType::DiscreteGpu => 0,
-                    eframe::wgpu::DeviceType::IntegratedGpu => 1,
-                    eframe::wgpu::DeviceType::VirtualGpu => 2,
-                    eframe::wgpu::DeviceType::Other => 3,
-                    eframe::wgpu::DeviceType::Cpu => 4,
+                .collect();
+            candidates.sort_by_key(|adapter| match adapter.get_info().device_type {
+                eframe::wgpu::DeviceType::IntegratedGpu if prefer_integrated => 0,
+                eframe::wgpu::DeviceType::DiscreteGpu if prefer_integrated => 1,
+                eframe::wgpu::DeviceType::DiscreteGpu => 0,
+                eframe::wgpu::DeviceType::IntegratedGpu => 1,
+                eframe::wgpu::DeviceType::VirtualGpu => 2,
+                eframe::wgpu::DeviceType::Other => 3,
+                eframe::wgpu::DeviceType::Cpu => 4,
+            });
+
+            let adapter = candidates
+                .into_iter()
+                .find(|adapter| {
+                    !wayland_session
+                        || surface
+                            .is_none_or(|surface| wayland_adapter_can_present(adapter, surface))
                 })
                 .cloned()
                 .ok_or_else(|| "no compatible graphics adapter found".to_owned())?;
@@ -248,4 +262,32 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     log::info!("Starting Felrax desktop application");
     DesktopWindowManager::new(runtime, cache_path, menu_state, native_options).run()
+}
+
+#[cfg(target_os = "linux")]
+fn wayland_adapter_can_present(
+    adapter: &eframe::wgpu::Adapter,
+    surface: &eframe::wgpu::Surface<'_>,
+) -> bool {
+    let Some(config) = surface.get_default_config(adapter, 1, 1) else {
+        return false;
+    };
+    let Ok((device, _queue)) = pollster::block_on(adapter.request_device(&Default::default()))
+    else {
+        log::warn!(
+            "Unable to create Wayland presentation probe device for {}",
+            adapter.get_info().name
+        );
+        return false;
+    };
+    let scope = device.push_error_scope(eframe::wgpu::ErrorFilter::Validation);
+    surface.configure(&device, &config);
+    if let Some(error) = pollster::block_on(scope.pop()) {
+        log::warn!(
+            "GPU {} cannot present to the native Wayland surface; trying the next GPU: {error}",
+            adapter.get_info().name
+        );
+        return false;
+    }
+    true
 }

@@ -38,6 +38,19 @@ use felrax_core::{
 use galileo_types::cartesian::CartesianPoint2d as _;
 
 impl FelraxUi {
+    pub(crate) fn apply_pending_map_focus(&mut self, ctx: &eframe::egui::Context) {
+        let Some((latitude, longitude)) = self.pending_map_focus else {
+            return;
+        };
+        let shared_map = self.map_state.shared_map();
+        let Some(mut map) = shared_map.try_write() else {
+            ctx.request_repaint();
+            return;
+        };
+        focus_map_position(&mut map, latitude, longitude, None, MapFocusViewport::Panel);
+        self.pending_map_focus = None;
+    }
+
     pub(crate) fn show_add_map_radial(
         &mut self,
         ui: &mut Ui,
@@ -72,10 +85,8 @@ impl FelraxUi {
             return;
         }
 
-        let desired = {
-            let map = self.map_state.map();
-            map.view()
-                .map_to_screen(lat_lon_to_web_mercator(context.latitude, context.longitude))
+        let desired = if let Some(view) = self.map_state.last_rendered_view() {
+            view.map_to_screen(lat_lon_to_web_mercator(context.latitude, context.longitude))
                 .map(|point| self.map_rect.min + vec2(point.x() as f32, point.y() as f32))
                 .unwrap_or_else(|| {
                     pos2(
@@ -83,6 +94,12 @@ impl FelraxUi {
                         self.map_rect.top() + context.screen_position.y() as f32,
                     )
                 })
+        } else {
+            ui.ctx().request_repaint();
+            pos2(
+                self.map_rect.left() + context.screen_position.x() as f32,
+                self.map_rect.top() + context.screen_position.y() as f32,
+            )
         };
         let center = pos2(
             desired
@@ -108,15 +125,7 @@ impl FelraxUi {
             Some(AddObjectRadialChoice::AddItems) => {
                 self.feature_tools.start_add_map_picker();
                 self.menu_state.write().open_panel(Panel::Marker);
-                let map_handle = self.runtime.map();
-                let mut map = map_handle.write();
-                focus_map_position(
-                    &mut map,
-                    context.latitude,
-                    context.longitude,
-                    None,
-                    MapFocusViewport::Panel,
-                );
+                self.pending_map_focus = Some((context.latitude, context.longitude));
                 self.add_map_flow = AddMapFlow::FeaturePicker;
             }
             Some(AddObjectRadialChoice::SidebarShortcut) => {
@@ -136,12 +145,14 @@ impl FelraxUi {
         context: MapClickContext,
         action: Option<&AddMapAction>,
     ) {
-        let Some(center) = ({
-            let map = self.map_state.map();
-            map.view()
-                .map_to_screen(lat_lon_to_web_mercator(context.latitude, context.longitude))
-                .map(|point| self.map_rect.min + vec2(point.x() as f32, point.y() as f32))
-        }) else {
+        let Some(view) = self.map_state.last_rendered_view() else {
+            ui.ctx().request_repaint();
+            return;
+        };
+        let Some(center) = view
+            .map_to_screen(lat_lon_to_web_mercator(context.latitude, context.longitude))
+            .map(|point| self.map_rect.min + vec2(point.x() as f32, point.y() as f32))
+        else {
             return;
         };
         if !self.map_rect.contains(center) {
@@ -168,8 +179,11 @@ impl FelraxUi {
                         sidc: sidc.clone(),
                         text_fields: text_fields.clone(),
                     };
-                    let map = self.map_state.map();
-                    if let Some(preview) = marker_cursor_texture(ui, &map, &symbol) {
+                    let dpi_scale = self
+                        .map_state
+                        .last_rendered_view()
+                        .map_or(1.0, |view| view.dpi_scale_factor());
+                    if let Some(preview) = marker_cursor_texture(ui, dpi_scale, &symbol) {
                         let rect = Rect::from_min_size(
                             center
                                 - vec2(

@@ -692,6 +692,10 @@ impl NetworkBus {
         *self.inner.replay_status.read()
     }
 
+    pub fn try_replay_status(&self) -> Option<ReplayStatus> {
+        self.inner.replay_status.try_read().map(|status| *status)
+    }
+
     pub fn request_chat_history(&self) {
         if !self
             .inner
