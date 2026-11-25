@@ -209,6 +209,10 @@ jobs:
           target: google_apis
           arch: x86_64
           disk-size: 4G
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics -verbose -show-kernel
+          pre-emulator-launch-script: |
+            adb start-server
+            df -h /
           disable-animations: true
           script: |
             adb devices -l
