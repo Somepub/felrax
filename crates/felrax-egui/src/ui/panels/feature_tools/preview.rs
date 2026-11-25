@@ -1,5 +1,6 @@
 //! Feature preview display for feature tool application panels.
 
+use crate::ui::components::paint_contrast_outlined_galley;
 use felrax_core::map::{rasterize_symbol_rgba_with_outline, vehicle_model_svg};
 use felrax_core::text::ellipsize;
 
@@ -8,7 +9,6 @@ use felrax_core::map::{MarkerLabelSize, VehicleModelIdentity};
 use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
 
 use super::*;
-use crate::ui::components::paint_contrast_outlined_galley;
 
 pub(super) fn style_row(
     ui: &mut Ui,
@@ -113,17 +113,28 @@ pub(super) fn action_icon_fallback(action: &AddMapAction) -> UiIcon {
     }
 }
 
-pub(super) fn feature_preview_chip(
-    ui: &mut Ui,
-    theme: UiTheme,
-    chip_id: Id,
-    label: &str,
-    fallback_icon: UiIcon,
-    active: bool,
-    width: f32,
-    action: &AddMapAction,
-    favorites_enabled: bool,
-) -> bool {
+pub(super) struct FeaturePreviewChip<'a> {
+    pub(super) theme: UiTheme,
+    pub(super) chip_id: Id,
+    pub(super) label: &'a str,
+    pub(super) fallback_icon: UiIcon,
+    pub(super) active: bool,
+    pub(super) width: f32,
+    pub(super) action: &'a AddMapAction,
+    pub(super) favorites_enabled: bool,
+}
+
+pub(super) fn feature_preview_chip(ui: &mut Ui, chip: FeaturePreviewChip<'_>) -> bool {
+    let FeaturePreviewChip {
+        theme,
+        chip_id,
+        label,
+        fallback_icon,
+        active,
+        width,
+        action,
+        favorites_enabled,
+    } = chip;
     let favorites_enabled = favorites_enabled && !matches!(action, AddMapAction::ImagePreset);
     let (rect, _) = ui.allocate_exact_size(vec2(width, TOOL_CHIP_H), Sense::hover());
     let response = ui.interact(

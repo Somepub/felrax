@@ -24,6 +24,16 @@ struct FrameSample {
     map_gpu_ms: Option<f64>,
 }
 
+pub(crate) struct FrameMeasurements {
+    pub(crate) now: f64,
+    pub(crate) has_input: bool,
+    pub(crate) map_redraw_count: u64,
+    pub(crate) map_gpu_sample_count: u64,
+    pub(crate) map_gpu_ms: Option<f64>,
+    pub(crate) ui_ms: f64,
+    pub(crate) map_ms: f64,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct PerformanceSummary {
     ui_ms: Option<f64>,
@@ -147,16 +157,16 @@ impl FpsCounter {
             });
     }
 
-    pub(crate) fn record_frame(
-        &mut self,
-        now: f64,
-        has_input: bool,
-        map_redraw_count: u64,
-        map_gpu_sample_count: u64,
-        map_gpu_ms: Option<f64>,
-        ui_ms: f64,
-        map_ms: f64,
-    ) {
+    pub(crate) fn record_frame(&mut self, frame: FrameMeasurements) {
+        let FrameMeasurements {
+            now,
+            has_input,
+            map_redraw_count,
+            map_gpu_sample_count,
+            map_gpu_ms,
+            ui_ms,
+            map_ms,
+        } = frame;
         if !self.enabled {
             return;
         }
@@ -309,15 +319,15 @@ fn performance_line(
 
 fn rate_performance(ms: f64) -> (&'static str, Color32) {
     if ms <= FRAME_BUDGET_MS * 0.75 {
-        ("Very good", Color32::from_rgb(74, 222, 128))
+        ("Excellent", Color32::from_rgb(74, 222, 128))
     } else if ms <= FRAME_BUDGET_MS {
         ("Good", Color32::from_rgb(134, 239, 172))
     } else if ms <= FRAME_BUDGET_MS * 1.5 {
-        ("OK", Color32::from_rgb(250, 204, 21))
+        ("Fair", Color32::from_rgb(250, 204, 21))
     } else if ms <= FRAME_BUDGET_MS * 2.0 {
-        ("Bad", Color32::from_rgb(251, 146, 60))
+        ("Poor", Color32::from_rgb(251, 146, 60))
     } else {
-        ("Very bad", Color32::from_rgb(248, 113, 113))
+        ("Critical", Color32::from_rgb(248, 113, 113))
     }
 }
 
@@ -384,11 +394,11 @@ mod tests {
 
     #[test]
     fn rates_performance_with_headroom_against_a_sixty_fps_budget() {
-        assert_eq!(rate_performance(12.0).0, "Very good");
+        assert_eq!(rate_performance(12.0).0, "Excellent");
         assert_eq!(rate_performance(15.0).0, "Good");
-        assert_eq!(rate_performance(20.0).0, "OK");
-        assert_eq!(rate_performance(30.0).0, "Bad");
-        assert_eq!(rate_performance(40.0).0, "Very bad");
+        assert_eq!(rate_performance(20.0).0, "Fair");
+        assert_eq!(rate_performance(30.0).0, "Poor");
+        assert_eq!(rate_performance(40.0).0, "Critical");
         assert_eq!(rate_performance(40.0).1, Color32::from_rgb(248, 113, 113));
     }
 }

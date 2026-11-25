@@ -149,7 +149,7 @@ pub fn default_replay_cache_store() -> Option<ReplayCacheStore> {
     }
     #[cfg(target_os = "windows")]
     {
-        return std::env::var_os("LOCALAPPDATA")
+        std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .map(|path| {
                 ReplayCacheStore::at(
@@ -157,7 +157,7 @@ pub fn default_replay_cache_store() -> Option<ReplayCacheStore> {
                         .join("network-plugin")
                         .join("map-replay.pb"),
                 )
-            });
+            })
     }
     #[cfg(not(target_os = "windows"))]
     {

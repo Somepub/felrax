@@ -21,6 +21,7 @@ pub use chat::Chat;
 pub use confirmation::{Confirmation, ConfirmationResult};
 pub use favorites::{FavoritesWidget, FavoritesWidgetResult};
 pub use fps_counter::FpsCounter;
+pub(crate) use fps_counter::FrameMeasurements;
 pub use group_send::GroupSendWidget;
 pub use info::Info;
 pub(crate) use info::MapCredit;

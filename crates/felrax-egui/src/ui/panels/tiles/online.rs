@@ -1,6 +1,7 @@
 //! Online map source handling for map tile application panels.
 
 use super::*;
+use crate::ui::components::ButtonSpec;
 
 pub(super) fn online_tile_card(
     ui: &mut Ui,
@@ -116,16 +117,18 @@ pub(super) fn online_tile_card(
     let edit_clicked = editable
         && ComponentButtons::button(
             ui,
-            Rect::from_min_size(
-                pos2(rect.right() - 40.0, rect.top() + 8.0),
-                vec2(32.0, 32.0),
-            ),
-            theme,
-            "Edit map",
-            ui.scope_id().with("edit_online_map"),
-            ButtonVariant::Ghost,
-            ButtonContent::IconOnly(UiIcon::Settings),
-            true,
+            ButtonSpec {
+                rect: Rect::from_min_size(
+                    pos2(rect.right() - 40.0, rect.top() + 8.0),
+                    vec2(32.0, 32.0),
+                ),
+                theme,
+                label: "Edit map",
+                id: ui.scope_id().with("edit_online_map"),
+                variant: ButtonVariant::Ghost,
+                content: ButtonContent::IconOnly(UiIcon::Settings),
+                enabled: true,
+            },
         );
     (response.clicked() && !edit_clicked, edit_clicked)
 }

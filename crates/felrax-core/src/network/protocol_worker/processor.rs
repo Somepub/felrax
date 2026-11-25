@@ -107,7 +107,7 @@ impl GroupMessageProcessor {
         match job {
             GroupWorkerJob::Inbound { envelope, source } => {
                 if let InboundOutcome::Complete(Some(result)) =
-                    self.process_inbound(envelope, source, metrics, true)
+                    self.process_inbound(*envelope, source, metrics, true)
                     && results.send(result).is_ok()
                 {
                     wake(runtime_waker);
@@ -200,7 +200,7 @@ mod tests {
         for envelope in envelopes {
             processor.process(
                 GroupWorkerJob::Inbound {
-                    envelope,
+                    envelope: Box::new(envelope),
                     source: NetworkIngressSource::History,
                 },
                 &results,

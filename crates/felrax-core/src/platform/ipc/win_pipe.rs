@@ -109,7 +109,7 @@ impl Read for PipeReader {
 
         match unsafe { GetLastError() } {
             ERROR_IO_PENDING => {
-                if unsafe { GetOverlappedResult(self.handle.0, &mut ov, &mut n, 1) } != 0 {
+                if unsafe { GetOverlappedResult(self.handle.0, &ov, &mut n, 1) } != 0 {
                     Ok(n as usize)
                 } else {
                     let error = unsafe { GetLastError() };
@@ -152,7 +152,7 @@ impl Write for PipeWriter {
 
         match unsafe { GetLastError() } {
             ERROR_IO_PENDING => {
-                if unsafe { GetOverlappedResult(self.handle.0, &mut ov, &mut n, 1) } != 0 {
+                if unsafe { GetOverlappedResult(self.handle.0, &ov, &mut n, 1) } != 0 {
                     Ok(n as usize)
                 } else {
                     Err(io::Error::last_os_error())
@@ -241,7 +241,7 @@ impl PipeServer {
             match unsafe { GetLastError() } {
                 ERROR_IO_PENDING => {
                     let mut dummy: u32 = 0;
-                    if unsafe { GetOverlappedResult(handle.0, &mut ov, &mut dummy, 1) } == 0 {
+                    if unsafe { GetOverlappedResult(handle.0, &ov, &mut dummy, 1) } == 0 {
                         return Err(io::Error::last_os_error());
                     }
                 }

@@ -192,11 +192,10 @@ pub extern "system" fn Java_app_felrax_CameraSender_startNode(
             });
             let addr_json = serde_json::to_vec(&addr).map_err(|e| format!("json: {e}"))?;
 
-            if let Ok(guard) = camera_state().lock() {
-                if let Some(ref s) = guard.sender {
+            if let Ok(guard) = camera_state().lock()
+                && let Some(ref s) = guard.sender {
                     s.shutdown.store(true, Ordering::SeqCst);
                 }
-            }
 
             let session_gen = {
                 let mut state = camera_state()
@@ -471,105 +470,105 @@ pub extern "system" fn Java_app_felrax_CameraSender_sendNalNative(
         return;
     }
     let mut request_sync_frame = false;
-    if let Ok(mut guard) = camera_state().lock() {
-        if let Some(ref mut s) = guard.sender {
-            let count = s.sent_count;
-            if count == 0 || count % 100 == 0 {
-                log::info!("iroh sender: queue NAL #{count} ({} bytes)", nal.len());
+    if let Ok(mut guard) = camera_state().lock()
+        && let Some(ref mut s) = guard.sender
+    {
+        let count = s.sent_count;
+        if count == 0 || count % 100 == 0 {
+            log::info!("iroh sender: queue NAL #{count} ({} bytes)", nal.len());
+        }
+        if s.codec.is_av1() {
+            if let Some(sequence_header) = super::av1::SequenceHeader::find(&nal) {
+                s.sps = Some(sequence_header.as_temporal_unit());
             }
-            if s.codec.is_av1() {
-                if let Some(sequence_header) = super::av1::SequenceHeader::find(&nal) {
-                    s.sps = Some(sequence_header.as_temporal_unit());
+            let config = s.sps.clone();
+            s.viewers.retain_mut(|viewer| {
+                if viewer.waiting_for_keyframe {
+                    clear_viewer_queue(viewer);
+                    let queued = config
+                        .as_deref()
+                        .is_none_or(|header| queue_viewer_nal(viewer, header))
+                        && queue_viewer_nal(viewer, &nal);
+                    viewer.waiting_for_keyframe = !queued;
+                    if !queued {
+                        clear_viewer_queue(viewer);
+                    }
+                    return true;
                 }
-                let config = s.sps.clone();
-                s.viewers.retain_mut(|viewer| {
-                    if viewer.waiting_for_keyframe {
-                        clear_viewer_queue(viewer);
-                        let queued = config
-                            .as_deref()
-                            .is_none_or(|header| queue_viewer_nal(viewer, header))
-                            && queue_viewer_nal(viewer, &nal);
-                        viewer.waiting_for_keyframe = !queued;
-                        if !queued {
-                            clear_viewer_queue(viewer);
-                        }
+                if queue_viewer_nal(viewer, &nal) {
+                    true
+                } else {
+                    clear_viewer_queue(viewer);
+                    viewer.waiting_for_keyframe = true;
+                    request_sync_frame = true;
+                    true
+                }
+            });
+        } else if s.codec.is_vp8() {
+            let keyframe = super::vp8::Vp8Frame::new(&nal).is_keyframe();
+            s.viewers.retain_mut(|viewer| {
+                if viewer.waiting_for_keyframe {
+                    if !keyframe {
                         return true;
                     }
-                    if queue_viewer_nal(viewer, &nal) {
-                        true
-                    } else {
+                    clear_viewer_queue(viewer);
+                    let queued = queue_viewer_nal(viewer, &nal);
+                    viewer.waiting_for_keyframe = !queued;
+                    if !queued {
                         clear_viewer_queue(viewer);
-                        viewer.waiting_for_keyframe = true;
-                        request_sync_frame = true;
-                        true
                     }
-                });
-            } else if s.codec.is_vp8() {
-                let keyframe = super::vp8::Vp8Frame::new(&nal).is_keyframe();
-                s.viewers.retain_mut(|viewer| {
-                    if viewer.waiting_for_keyframe {
-                        if !keyframe {
-                            return true;
-                        }
-                        clear_viewer_queue(viewer);
-                        let queued = queue_viewer_nal(viewer, &nal);
-                        viewer.waiting_for_keyframe = !queued;
-                        if !queued {
-                            clear_viewer_queue(viewer);
-                        }
-                        return true;
-                    }
+                    return true;
+                }
 
-                    if queue_viewer_nal(viewer, &nal) {
-                        true
-                    } else {
-                        clear_viewer_queue(viewer);
-                        viewer.waiting_for_keyframe = true;
-                        request_sync_frame = true;
-                        true
-                    }
-                });
-            } else {
-                let kind = nal[0] & 0x1f;
-                match kind {
-                    7 => s.sps = Some(nal.clone()),
-                    8 => s.pps = Some(nal.clone()),
-                    _ => {}
+                if queue_viewer_nal(viewer, &nal) {
+                    true
+                } else {
+                    clear_viewer_queue(viewer);
+                    viewer.waiting_for_keyframe = true;
+                    request_sync_frame = true;
+                    true
                 }
-                let sps = s.sps.clone();
-                let pps = s.pps.clone();
-                s.viewers.retain_mut(|viewer| {
-                    if viewer.waiting_for_keyframe {
-                        if kind != 5 {
-                            return true;
-                        }
-                        clear_viewer_queue(viewer);
-                        let queued = sps
+            });
+        } else {
+            let kind = nal[0] & 0x1f;
+            match kind {
+                7 => s.sps = Some(nal.clone()),
+                8 => s.pps = Some(nal.clone()),
+                _ => {}
+            }
+            let sps = s.sps.clone();
+            let pps = s.pps.clone();
+            s.viewers.retain_mut(|viewer| {
+                if viewer.waiting_for_keyframe {
+                    if kind != 5 {
+                        return true;
+                    }
+                    clear_viewer_queue(viewer);
+                    let queued = sps
+                        .as_deref()
+                        .is_none_or(|unit| queue_viewer_nal(viewer, unit))
+                        && pps
                             .as_deref()
                             .is_none_or(|unit| queue_viewer_nal(viewer, unit))
-                            && pps
-                                .as_deref()
-                                .is_none_or(|unit| queue_viewer_nal(viewer, unit))
-                            && queue_viewer_nal(viewer, &nal);
-                        viewer.waiting_for_keyframe = !queued;
-                        if !queued {
-                            clear_viewer_queue(viewer);
-                        }
-                        return true;
-                    }
-
-                    if queue_viewer_nal(viewer, &nal) {
-                        true
-                    } else {
+                        && queue_viewer_nal(viewer, &nal);
+                    viewer.waiting_for_keyframe = !queued;
+                    if !queued {
                         clear_viewer_queue(viewer);
-                        viewer.waiting_for_keyframe = true;
-                        request_sync_frame = true;
-                        true
                     }
-                });
-            }
-            s.sent_count = count + 1;
+                    return true;
+                }
+
+                if queue_viewer_nal(viewer, &nal) {
+                    true
+                } else {
+                    clear_viewer_queue(viewer);
+                    viewer.waiting_for_keyframe = true;
+                    request_sync_frame = true;
+                    true
+                }
+            });
         }
+        s.sent_count = count + 1;
     }
     if request_sync_frame {
         request_keyframe();

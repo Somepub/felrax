@@ -50,8 +50,10 @@ fn bbox_is_finite() {
 
 #[test]
 fn with_label() {
-    let mut opts = MilGraphicOptions::default();
-    opts.label = Some("ALPHA".into());
+    let opts = MilGraphicOptions {
+        label: Some("ALPHA".into()),
+        ..Default::default()
+    };
     let g = MilGraphic::with_options("GFGPGLP-------X", two_pts(), opts);
     assert!(g.as_svg().contains("ALPHA"));
 }
@@ -68,8 +70,10 @@ fn phase_line_has_vector_paths_and_labels() {
 
 #[test]
 fn area_vector_keeps_fill_and_outline() {
-    let mut options = MilGraphicOptions::default();
-    options.fill = "#00AEEF".into();
+    let options = MilGraphicOptions {
+        fill: "#00AEEF".into(),
+        ..Default::default()
+    };
     let graphic = MilGraphic::with_options("GFGPGAA-------X", tri_pts(), options);
     let vector = graphic.as_vector().expect("area should vectorize");
 

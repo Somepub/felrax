@@ -1,5 +1,6 @@
 //! Group chat panel.
 
+use crate::ui::components::ButtonSpec;
 use crate::ui::components::tokens::*;
 use crate::ui::components::{
     ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, UiIcon, UiTheme,
@@ -55,13 +56,15 @@ pub(super) fn show_group_chat(
                 let (_, back_rect) = ui.allocate_space(vec2(32.0, 32.0));
                 if ComponentButtons::button(
                     ui,
-                    back_rect,
-                    theme,
-                    "",
-                    Id::unique("groups_chat_back"),
-                    ButtonVariant::Secondary,
-                    ButtonContent::IconOnly(UiIcon::ArrowLeft),
-                    true,
+                    ButtonSpec {
+                        rect: back_rect,
+                        theme,
+                        label: "",
+                        id: Id::unique("groups_chat_back"),
+                        variant: ButtonVariant::Secondary,
+                        content: ButtonContent::IconOnly(UiIcon::ArrowLeft),
+                        enabled: true,
+                    },
                 ) {
                     back = true;
                 }
@@ -135,13 +138,15 @@ pub(super) fn show_group_chat(
                     let (_, send_rect) = ui.allocate_space(Vec2::new(send_width, 30.0));
                     let send = ComponentButtons::button(
                         ui,
-                        send_rect,
-                        theme,
-                        "",
-                        Id::unique("groups_chat_send"),
-                        ButtonVariant::Primary,
-                        ButtonContent::IconOnly(UiIcon::Send),
-                        true,
+                        ButtonSpec {
+                            rect: send_rect,
+                            theme,
+                            label: "",
+                            id: Id::unique("groups_chat_send"),
+                            variant: ButtonVariant::Primary,
+                            content: ButtonContent::IconOnly(UiIcon::Send),
+                            enabled: true,
+                        },
                     );
                     let enter = ui.input(|input| input.key_pressed(eframe::egui::Key::Enter));
                     if (send || enter)

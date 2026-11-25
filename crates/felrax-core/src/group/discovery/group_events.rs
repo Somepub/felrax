@@ -126,7 +126,7 @@ impl GroupEvent {
         let signing_key: [u8; 32] = self.sender_signing_public_key.as_slice().try_into().ok()?;
         let signature: [u8; 64] = self.signature.as_slice().try_into().ok()?;
         let event_type = GroupEventType::try_from(self.event_type).ok()?;
-        if (event_type == GroupEventType::GroupJoined) != !self.invite_id.is_empty()
+        if (event_type == GroupEventType::GroupJoined) == self.invite_id.is_empty()
             || matches!(
                 event_type,
                 GroupEventType::GroupMemberRemoved | GroupEventType::GroupRosterRequest
@@ -172,10 +172,10 @@ impl GroupEvent {
             .filter(|member| member.status == MemberStatus::Active)
             .ok_or_else(|| anyhow::anyhow!("local device is not an active group member"))?;
         if event_type == GroupEventType::GroupMemberRemoved
-            && !group
+            && group
                 .members
                 .get(target_device_id.ok_or_else(|| anyhow::anyhow!("removed member missing"))?)
-                .is_some_and(|member| member.device_id != identity.device_id())
+                .is_none_or(|member| member.device_id == identity.device_id())
         {
             anyhow::bail!("removed member does not exist");
         }

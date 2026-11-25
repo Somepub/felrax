@@ -368,8 +368,10 @@ fn rasterize_symbol_rgba_with_fit(
     dpi_scale: f32,
     contain: bool,
 ) -> Option<RasterizedSymbol> {
-    let mut opts = resvg::usvg::Options::default();
-    opts.fontdb = usvg_fontdb();
+    let opts = resvg::usvg::Options {
+        fontdb: usvg_fontdb(),
+        ..Default::default()
+    };
 
     let tree = Tree::from_str(svg, &opts).ok()?;
 

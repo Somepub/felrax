@@ -188,7 +188,7 @@ impl GroupMessageProcessor {
                 .monitor()
                 .mark_discarded(&envelope.transport_uid, "self-echo");
         }
-        InboundOutcome::Complete(Some(GroupMessageWorkerResult::Application(
+        InboundOutcome::Complete(Some(GroupMessageWorkerResult::Application(Box::new(
             DecodedGroupApplication {
                 envelope,
                 group_id,
@@ -202,7 +202,7 @@ impl GroupMessageProcessor {
                 transport_size,
                 source,
             },
-        )))
+        ))))
     }
 }
 

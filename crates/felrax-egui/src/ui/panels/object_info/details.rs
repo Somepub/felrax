@@ -1,5 +1,6 @@
 //! Detail rows and metadata shown for the selected map object.
 
+use crate::ui::components::{ActionButtonSpec, ButtonSpec};
 use felrax_core::coordinates::format_coordinates;
 use felrax_core::text::ellipsize;
 
@@ -161,13 +162,15 @@ pub(super) fn group_chips(
             let remaining = groups.len() - visible_groups.len();
             if ComponentButtons::action_button(
                 ui,
-                theme,
-                &format!("+{remaining} more"),
-                expanded_id.with("more"),
-                ButtonVariant::Secondary,
-                ButtonContent::Text,
-                ButtonSize::Compact,
-                true,
+                ActionButtonSpec {
+                    theme,
+                    label: &format!("+{remaining} more"),
+                    id: expanded_id.with("more"),
+                    variant: ButtonVariant::Secondary,
+                    content: ButtonContent::Text,
+                    size: ButtonSize::Compact,
+                    enabled: true,
+                },
             ) {
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(expanded_id, true));
@@ -221,13 +224,15 @@ pub(super) fn coordinate_actions(
     let (_, copy_rect) = ui.allocate_space(vec2(available_width, 38.0));
     if ComponentButtons::button(
         ui,
-        copy_rect,
-        theme,
-        if copied { "Copied" } else { "Copy coordinates" },
-        copy_id,
-        ButtonVariant::Secondary,
-        ButtonContent::IconLeading(if copied { UiIcon::Check } else { UiIcon::Copy }),
-        true,
+        ButtonSpec {
+            rect: copy_rect,
+            theme,
+            label: if copied { "Copied" } else { "Copy coordinates" },
+            id: copy_id,
+            variant: ButtonVariant::Secondary,
+            content: ButtonContent::IconLeading(if copied { UiIcon::Check } else { UiIcon::Copy }),
+            enabled: true,
+        },
     ) {
         ui.ctx().copy_text(format_coordinates(format, lat, lon));
         mark_copied(ui, copy_id);

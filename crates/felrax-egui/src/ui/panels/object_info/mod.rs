@@ -3,6 +3,7 @@
 mod content;
 mod details;
 
+use crate::ui::components::ActionButtonSpec;
 use content::*;
 use details::*;
 
@@ -459,16 +460,18 @@ fn show_image_card(
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 open_fullscreen = ComponentButtons::action_button(
                     ui,
-                    theme,
-                    "Fullscreen",
-                    Id::unique("object_info_image_fullscreen"),
-                    ButtonVariant::Secondary,
-                    ButtonContent::IconLeading(UiIcon::Image),
-                    ButtonSize::Compact,
-                    matches!(
-                        preview,
-                        crate::ui::platform::images::FeatureImagePreview::Ready(_)
-                    ),
+                    ActionButtonSpec {
+                        theme,
+                        label: "Fullscreen",
+                        id: Id::unique("object_info_image_fullscreen"),
+                        variant: ButtonVariant::Secondary,
+                        content: ButtonContent::IconLeading(UiIcon::Image),
+                        size: ButtonSize::Compact,
+                        enabled: matches!(
+                            preview,
+                            crate::ui::platform::images::FeatureImagePreview::Ready(_)
+                        ),
+                    },
                 );
             });
         });

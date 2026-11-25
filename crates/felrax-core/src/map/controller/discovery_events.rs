@@ -200,17 +200,12 @@ impl MapController {
                     });
                 }
                 let changed = self.profile_store.edit(|profile| {
-                    let Some(existing) = profile
+                    let existing = profile
                         .groups
                         .entries
                         .values_mut()
-                        .find(|group| group.id == group_id)
-                    else {
-                        return None;
-                    };
-                    let Some(sender) = existing.members.get(&sender_device_id) else {
-                        return None;
-                    };
+                        .find(|group| group.id == group_id)?;
+                    let sender = existing.members.get(&sender_device_id)?;
                     if sender.signing_public_key.as_slice()
                         != event.sender_signing_public_key.as_slice()
                     {
@@ -464,17 +459,12 @@ impl MapController {
                     return Ok(ControllerResult::unchanged());
                 };
                 let transition = self.profile_store.edit(|profile| {
-                    let Some(existing) = profile
+                    let existing = profile
                         .groups
                         .entries
                         .values_mut()
-                        .find(|group| group.id == group_id)
-                    else {
-                        return None;
-                    };
-                    let Some(member) = existing.members.get_mut(&device_id) else {
-                        return None;
-                    };
+                        .find(|group| group.id == group_id)?;
+                    let member = existing.members.get_mut(&device_id)?;
                     if member.status != group::MemberStatus::Pending
                         || member.invite_id.as_deref() != Some(invite_id.as_str())
                         || member.signing_public_key.as_slice()
@@ -954,14 +944,11 @@ impl MapController {
                         .max()
                         .unwrap_or(0);
                     let update = self.profile_store.edit(|profile| {
-                        let Some(existing) = profile
+                        let existing = profile
                             .groups
                             .entries
                             .values_mut()
-                            .find(|group| group.id == group_id)
-                        else {
-                            return None;
-                        };
+                            .find(|group| group.id == group_id)?;
                         let sender_authorized = existing
                             .members
                             .get(&request.sender_device_id)

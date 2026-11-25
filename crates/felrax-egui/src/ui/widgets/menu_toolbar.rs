@@ -1,5 +1,6 @@
 //! Menu toolbar handling for reusable UI widgets.
 
+use crate::ui::components::ButtonSpec;
 use felrax_core::group::discovery::pending_inbound_invite_count;
 
 use crate::ui::components::tokens::*;
@@ -321,17 +322,19 @@ impl MenuToolbar {
                                 .any(|item| active_panel == Some(item.panel));
                             let more_response = ComponentButtons::button_response(
                                 ui,
-                                more_rect,
-                                theme,
-                                "",
-                                Id::unique("menu_toolbar_more"),
-                                if more_active {
-                                    ButtonVariant::Selected
-                                } else {
-                                    ButtonVariant::Ghost
+                                ButtonSpec {
+                                    rect: more_rect,
+                                    theme,
+                                    label: "",
+                                    id: Id::unique("menu_toolbar_more"),
+                                    variant: if more_active {
+                                        ButtonVariant::Selected
+                                    } else {
+                                        ButtonVariant::Ghost
+                                    },
+                                    content: ButtonContent::IconOnly(UiIcon::DotsThree),
+                                    enabled: true,
                                 },
-                                ButtonContent::IconOnly(UiIcon::DotsThree),
-                                true,
                             )
                             .on_hover_text("More");
 
@@ -390,17 +393,19 @@ impl MenuToolbar {
                                         };
                                         if ComponentButtons::button(
                                             ui,
-                                            rect,
-                                            theme,
-                                            &label,
-                                            popup_id.with(item.label),
-                                            if active {
-                                                ButtonVariant::Selected
-                                            } else {
-                                                ButtonVariant::Ghost
+                                            ButtonSpec {
+                                                rect,
+                                                theme,
+                                                label: &label,
+                                                id: popup_id.with(item.label),
+                                                variant: if active {
+                                                    ButtonVariant::Selected
+                                                } else {
+                                                    ButtonVariant::Ghost
+                                                },
+                                                content: ButtonContent::IconLeading(item.icon),
+                                                enabled: true,
                                             },
-                                            ButtonContent::IconLeading(item.icon),
-                                            true,
                                         ) {
                                             clicked_panel = Some(item.panel);
                                             Popup::close_id(ui.ctx(), popup_id);

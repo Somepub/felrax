@@ -1,5 +1,6 @@
 //! Group panel controls for group application panels.
 
+use crate::ui::components::ButtonSpec;
 use felrax_core::text::ellipsize;
 
 use super::*;
@@ -9,32 +10,50 @@ pub(super) fn create_group_button(ui: &mut Ui, theme: UiTheme, enabled: bool) ->
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 40.0));
     ComponentButtons::button(
         ui,
-        rect,
-        theme,
-        "Create group",
-        Id::unique("create_group"),
-        ButtonVariant::Primary,
-        ButtonContent::IconLeading(UiIcon::Plus),
-        enabled,
+        ButtonSpec {
+            rect,
+            theme,
+            label: "Create group",
+            id: Id::unique("create_group"),
+            variant: ButtonVariant::Primary,
+            content: ButtonContent::IconLeading(UiIcon::Plus),
+            enabled,
+        },
     )
+}
+
+pub(super) struct GroupRowState<'a> {
+    pub(super) group_id: GroupId,
+    pub(super) name: &'a str,
+    pub(super) online_members: usize,
+    pub(super) total_members: usize,
+    pub(super) enabled: bool,
+    pub(super) auto_send: bool,
+    pub(super) location_send: bool,
+    pub(super) has_unread_chat: bool,
+    pub(super) is_only_group: bool,
+    pub(super) delete_mode: bool,
+    pub(super) selected_for_delete: bool,
 }
 
 pub(super) fn group_row(
     ui: &mut Ui,
     theme: UiTheme,
-    group_id: GroupId,
-    name: &str,
-    _is_public: bool,
-    online_members: usize,
-    total_members: usize,
-    enabled: bool,
-    auto_send: bool,
-    location_send: bool,
-    has_unread_chat: bool,
-    group_count: usize,
-    delete_mode: bool,
-    selected_for_delete: bool,
+    state: GroupRowState<'_>,
 ) -> Option<GroupRowAction> {
+    let GroupRowState {
+        group_id,
+        name,
+        online_members,
+        total_members,
+        enabled,
+        auto_send,
+        location_send,
+        has_unread_chat,
+        is_only_group,
+        delete_mode,
+        selected_for_delete,
+    } = state;
     let width = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(width, 102.0), Sense::hover());
     let fill = if enabled {
@@ -113,13 +132,15 @@ pub(super) fn group_row(
     }
     if ComponentButtons::button_response(
         ui,
-        chat_rect,
-        theme,
-        "",
-        ui.scope_id().with(("group_chat", group_id)),
-        ButtonVariant::Secondary,
-        ButtonContent::IconOnly(UiIcon::Chat),
-        true,
+        ButtonSpec {
+            rect: chat_rect,
+            theme,
+            label: "",
+            id: ui.scope_id().with(("group_chat", group_id)),
+            variant: ButtonVariant::Secondary,
+            content: ButtonContent::IconOnly(UiIcon::Chat),
+            enabled: true,
+        },
     )
     .on_hover_text("Group chat")
     .clicked()
@@ -181,26 +202,30 @@ pub(super) fn group_row(
     if rect_wide_toggle(
         ui,
         theme,
-        ui.scope_id().with(("group_auto", group_id)),
-        auto_rect,
-        UiIcon::Refresh,
-        "Default group",
-        "Preselect this group in the map-object send dialog. You still press Send.",
-        auto_send,
-        group_count == 1,
+        WideToggleState {
+            id: ui.scope_id().with(("group_auto", group_id)),
+            rect: auto_rect,
+            icon: UiIcon::Refresh,
+            label: "Default group",
+            hover: "Preselect this group in the map-object send dialog. You still press Send.",
+            active: auto_send,
+            locked: is_only_group,
+        },
     ) {
         action = Some(GroupRowAction::SetAutoSend(!auto_send));
     }
     if rect_wide_toggle(
         ui,
         theme,
-        ui.scope_id().with(("group_location", group_id)),
-        location_rect,
-        UiIcon::MapPin,
-        "Location",
-        "Send your reported position to this group.",
-        location_send,
-        false,
+        WideToggleState {
+            id: ui.scope_id().with(("group_location", group_id)),
+            rect: location_rect,
+            icon: UiIcon::MapPin,
+            label: "Location",
+            hover: "Send your reported position to this group.",
+            active: location_send,
+            locked: false,
+        },
     ) {
         action = Some(GroupRowAction::SetLocationSend(!location_send));
     }
@@ -219,47 +244,59 @@ pub(super) fn rect_icon_button(
 ) -> bool {
     ComponentButtons::button_response(
         ui,
-        rect,
-        theme,
-        "",
-        id,
-        if active {
-            ButtonVariant::Selected
-        } else {
-            ButtonVariant::Secondary
+        ButtonSpec {
+            rect,
+            theme,
+            label: "",
+            id,
+            variant: if active {
+                ButtonVariant::Selected
+            } else {
+                ButtonVariant::Secondary
+            },
+            content: ButtonContent::IconOnly(icon),
+            enabled: true,
         },
-        ButtonContent::IconOnly(icon),
-        true,
     )
     .on_hover_text(hover)
     .clicked()
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(super) fn rect_wide_toggle(
-    ui: &mut Ui,
-    theme: UiTheme,
+pub(super) struct WideToggleState<'a> {
     id: Id,
     rect: Rect,
     icon: UiIcon,
-    label: &str,
-    hover: &str,
+    label: &'a str,
+    hover: &'a str,
     active: bool,
     locked: bool,
-) -> bool {
+}
+
+pub(super) fn rect_wide_toggle(ui: &mut Ui, theme: UiTheme, state: WideToggleState<'_>) -> bool {
+    let WideToggleState {
+        id,
+        rect,
+        icon,
+        label,
+        hover,
+        active,
+        locked,
+    } = state;
     let response = ComponentButtons::button_response(
         ui,
-        rect,
-        theme,
-        label,
-        id,
-        if active {
-            ButtonVariant::Accent
-        } else {
-            ButtonVariant::Secondary
+        ButtonSpec {
+            rect,
+            theme,
+            label,
+            id,
+            variant: if active {
+                ButtonVariant::Accent
+            } else {
+                ButtonVariant::Secondary
+            },
+            content: ButtonContent::IconLeading(icon),
+            enabled: !locked,
         },
-        ButtonContent::IconLeading(icon),
-        !locked,
     );
     if locked {
         response.on_hover_text("This is the only group, so it stays the default destination.");
@@ -336,13 +373,15 @@ pub(super) fn invitation_card(
     );
     let decline_clicked = ComponentButtons::button(
         ui,
-        decline_rect,
-        theme,
-        "Decline",
-        ui.scope_id().with(("invite_decline", request_id)),
-        ButtonVariant::Secondary,
-        ButtonContent::Text,
-        true,
+        ButtonSpec {
+            rect: decline_rect,
+            theme,
+            label: "Decline",
+            id: ui.scope_id().with(("invite_decline", request_id)),
+            variant: ButtonVariant::Secondary,
+            content: ButtonContent::Text,
+            enabled: true,
+        },
     );
     let join_rect = Rect::from_min_size(
         pos2(rect.right() - 68.0, rect.center().y - 14.0),
@@ -350,13 +389,15 @@ pub(super) fn invitation_card(
     );
     let join_clicked = ComponentButtons::button(
         ui,
-        join_rect,
-        theme,
-        "Join",
-        ui.scope_id().with(("invite_join", request_id)),
-        ButtonVariant::Primary,
-        ButtonContent::Text,
-        true,
+        ButtonSpec {
+            rect: join_rect,
+            theme,
+            label: "Join",
+            id: ui.scope_id().with(("invite_join", request_id)),
+            variant: ButtonVariant::Primary,
+            content: ButtonContent::Text,
+            enabled: true,
+        },
     );
 
     if decline_clicked {

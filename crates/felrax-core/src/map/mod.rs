@@ -152,6 +152,11 @@ pub fn web_mercator_to_lat_lon(point: Point2) -> (f64, f64) {
     (lat, lon)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub fn map_tiles_loading() -> bool {
+    vector_tiles::is_busy()
+}
+
 #[cfg(test)]
 mod zoom_resolution_tests {
     use super::*;
@@ -176,11 +181,6 @@ mod zoom_resolution_tests {
             MIN_MAP_ZOOM
         );
     }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub fn map_tiles_loading() -> bool {
-    vector_tiles::is_busy()
 }
 #[cfg(target_arch = "wasm32")]
 pub fn map_tiles_loading() -> bool {
