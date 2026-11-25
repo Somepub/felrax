@@ -33,10 +33,6 @@ impl DraftPointRenderer {
         points: Vec<Point2>,
         connect_draft_points: bool,
         _draft_sidc: Option<&str>,
-        _draft_label: Option<&str>,
-        _draft_stroke: Option<&str>,
-        _draft_fill: Option<&str>,
-        _draft_stroke_width: Option<f32>,
     ) -> bool {
         self.clear(map, layers);
 

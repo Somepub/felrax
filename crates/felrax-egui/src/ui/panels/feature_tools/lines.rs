@@ -1,12 +1,21 @@
 //! Line drawing tools for feature tool application panels.
 
-use super::{FeatureToolsPanel, style_row};
+use super::{FeatureToolsPanel, actions::FeatureChoiceChip, style_row};
 use crate::ui::components::{UiIcon, UiTheme};
 use crate::ui::widgets::{AddMapAction, AddMapDrawing};
 use eframe::egui::{Slider, Ui, color_picker};
 use felrax_core::map::DrawMode;
 #[cfg(feature = "milgraphics")]
 use felrax_core::milgraphics::GraphicSidc;
+
+struct DrawingChoiceChip<'a> {
+    width: f32,
+    label: &'a str,
+    icon: UiIcon,
+    mode: DrawMode,
+    drawing: AddMapDrawing,
+    theme: UiTheme,
+}
 
 impl FeatureToolsPanel {
     pub(super) fn lines_body(&mut self, ui: &mut Ui, theme: UiTheme) {
@@ -16,60 +25,72 @@ impl FeatureToolsPanel {
             ui.horizontal_wrapped(|ui| {
                 this.drawing_choice_chip(
                     ui,
-                    chip_width,
-                    "Rectangle",
-                    UiIcon::Rect,
-                    DrawMode::Rectangle,
-                    AddMapDrawing::Rectangle,
-                    theme,
+                    DrawingChoiceChip {
+                        width: chip_width,
+                        label: "Rectangle",
+                        icon: UiIcon::Rect,
+                        mode: DrawMode::Rectangle,
+                        drawing: AddMapDrawing::Rectangle,
+                        theme,
+                    },
                 );
                 this.drawing_choice_chip(
                     ui,
-                    chip_width,
-                    "Circle",
-                    UiIcon::Circle,
-                    DrawMode::Circle,
-                    AddMapDrawing::Circle,
-                    theme,
+                    DrawingChoiceChip {
+                        width: chip_width,
+                        label: "Circle",
+                        icon: UiIcon::Circle,
+                        mode: DrawMode::Circle,
+                        drawing: AddMapDrawing::Circle,
+                        theme,
+                    },
                 );
                 this.drawing_choice_chip(
                     ui,
-                    chip_width,
-                    "Ellipse",
-                    UiIcon::Circle,
-                    DrawMode::Ellipse,
-                    AddMapDrawing::Ellipse,
-                    theme,
+                    DrawingChoiceChip {
+                        width: chip_width,
+                        label: "Ellipse",
+                        icon: UiIcon::Circle,
+                        mode: DrawMode::Ellipse,
+                        drawing: AddMapDrawing::Ellipse,
+                        theme,
+                    },
                 );
             });
             ui.add_space(10.0);
             ui.horizontal_wrapped(|ui| {
                 this.drawing_choice_chip(
                     ui,
-                    chip_width,
-                    "Shape",
-                    UiIcon::Hexagon,
-                    DrawMode::Shape,
-                    AddMapDrawing::Shape,
-                    theme,
+                    DrawingChoiceChip {
+                        width: chip_width,
+                        label: "Shape",
+                        icon: UiIcon::Hexagon,
+                        mode: DrawMode::Shape,
+                        drawing: AddMapDrawing::Shape,
+                        theme,
+                    },
                 );
                 this.drawing_choice_chip(
                     ui,
-                    chip_width,
-                    "Freehand",
-                    UiIcon::Pencil,
-                    DrawMode::Freehand,
-                    AddMapDrawing::Freehand,
-                    theme,
+                    DrawingChoiceChip {
+                        width: chip_width,
+                        label: "Freehand",
+                        icon: UiIcon::Pencil,
+                        mode: DrawMode::Freehand,
+                        drawing: AddMapDrawing::Freehand,
+                        theme,
+                    },
                 );
                 this.drawing_choice_chip(
                     ui,
-                    chip_width,
-                    "Line",
-                    UiIcon::Line,
-                    DrawMode::Line,
-                    AddMapDrawing::Line,
-                    theme,
+                    DrawingChoiceChip {
+                        width: chip_width,
+                        label: "Line",
+                        icon: UiIcon::Line,
+                        mode: DrawMode::Line,
+                        drawing: AddMapDrawing::Line,
+                        theme,
+                    },
                 );
             });
         });
@@ -154,29 +175,30 @@ impl FeatureToolsPanel {
         });
     }
 
-    fn drawing_choice_chip(
-        &mut self,
-        ui: &mut Ui,
-        width: f32,
-        label: &str,
-        icon: UiIcon,
-        mode: DrawMode,
-        drawing: AddMapDrawing,
-        theme: UiTheme,
-    ) {
-        let style = self.drawing.read().style;
-        if self.choice_chip(
-            ui,
+    fn drawing_choice_chip(&mut self, ui: &mut Ui, chip: DrawingChoiceChip<'_>) {
+        let DrawingChoiceChip {
             width,
             label,
             icon,
-            self.drawing.read().mode == mode,
+            mode,
+            drawing,
             theme,
-            AddMapAction::DrawingPreset {
-                drawing,
-                rgba: style.color.to_array(),
-                fill: style.fill,
-                stroke_width: style.stroke_width,
+        } = chip;
+        let style = self.drawing.read().style;
+        if self.choice_chip(
+            ui,
+            FeatureChoiceChip {
+                width,
+                label,
+                icon,
+                active: self.drawing.read().mode == mode,
+                theme,
+                drag_action: AddMapAction::DrawingPreset {
+                    drawing,
+                    rgba: style.color.to_array(),
+                    fill: style.fill,
+                    stroke_width: style.stroke_width,
+                },
             },
         ) {
             self.start_drawing(mode);

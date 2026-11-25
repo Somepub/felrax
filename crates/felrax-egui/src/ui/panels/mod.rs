@@ -38,7 +38,7 @@ pub use object_info::ObjectInfoPanel;
 pub use plugins::PluginsPanel;
 #[cfg(not(target_arch = "wasm32"))]
 pub use power_profiler::PowerProfilerPanel;
-pub use settings::SettingsPanel;
+pub use settings::{SettingsPanel, SettingsPanelDependencies};
 pub use tiles::TileSwitch;
 pub(crate) use tiles::{ACTIVE_LOCAL_TILE_ID, LOCAL_TILES_ID};
 pub use track_history::TrackHistoryPanel;

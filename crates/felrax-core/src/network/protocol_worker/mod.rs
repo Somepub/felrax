@@ -42,7 +42,7 @@ pub struct DecodedGroupApplication {
 
 #[derive(Debug)]
 pub enum GroupMessageWorkerResult {
-    Application(DecodedGroupApplication),
+    Application(Box<DecodedGroupApplication>),
     ProfileChanged,
     OutboundCompleted(Vec<OutboundObjectUpdate>),
     PliCompleted { group_id: GroupId, success: bool },
@@ -72,7 +72,7 @@ pub struct OutboundGroupMessage {
 
 enum GroupWorkerJob {
     Inbound {
-        envelope: Envelope,
+        envelope: Box<Envelope>,
         source: NetworkIngressSource,
     },
     Outbound(Vec<OutboundGroupMessage>),
@@ -141,7 +141,13 @@ impl GroupMessageWorkerHandle {
         } else {
             "inbound"
         };
-        self.try_submit(GroupWorkerJob::Inbound { envelope, source }, kind)
+        self.try_submit(
+            GroupWorkerJob::Inbound {
+                envelope: Box::new(envelope),
+                source,
+            },
+            kind,
+        )
     }
 
     pub fn submit_group_messages(&self, messages: Vec<OutboundGroupMessage>) -> bool {

@@ -124,7 +124,7 @@ mod camera_event_tests {
 
     #[test]
     fn queued_stream_keeps_newest_announcement() {
-        let mut state = MapState::default();
+        let state = MapState::default();
         let event = |sent_at, active| CameraUiEvent::Stream {
             group_id: 1,
             stream: StreamAnnounce {

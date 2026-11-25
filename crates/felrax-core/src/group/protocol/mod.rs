@@ -3,7 +3,7 @@
 mod shared_key;
 
 use serde::{Deserialize, Serialize};
-pub use shared_key::{KEY_ID_LEN, STATE_KEY_LEN, SharedGroupKey};
+pub use shared_key::{KEY_ID_LEN, STATE_KEY_LEN, SharedGroupKey, StateMetadata};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

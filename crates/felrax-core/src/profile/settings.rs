@@ -957,9 +957,11 @@ mod tests {
 
     #[test]
     fn manual_interval_supports_seconds_and_minutes() {
-        let mut settings = Settings::default();
-        settings.reporting_rate = ReportingRate::Manual;
-        settings.manual_interval_seconds = 2;
+        let mut settings = Settings {
+            reporting_rate: ReportingRate::Manual,
+            manual_interval_seconds: 2,
+            ..Default::default()
+        };
         assert_eq!(settings.location_interval_seconds(), 2);
         settings.manual_interval_unit = ManualIntervalUnit::Minutes;
         assert_eq!(settings.location_interval_seconds(), 120);

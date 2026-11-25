@@ -66,6 +66,29 @@ struct QueuedCot {
     requires_send_enabled: bool,
 }
 
+struct TakManagerChannels {
+    outbound_rx: Receiver<TakOutboundMessage>,
+    api_rx: Receiver<TakServerApiCommand>,
+    delivery_ack_rx: Receiver<(String, u64, bool)>,
+    delivery_ack_tx: Sender<(String, u64, bool)>,
+}
+
+type ActiveTakServer = (
+    TakServer,
+    Arc<AtomicBool>,
+    Arc<AtomicBool>,
+    Sender<QueuedCot>,
+    JoinHandle<()>,
+);
+
+type TakGroupWatcher = (
+    TakServer,
+    Arc<AtomicBool>,
+    Arc<AtomicBool>,
+    Sender<TakServerApiCommand>,
+    JoinHandle<()>,
+);
+
 pub struct TakServerManager {
     stop: Arc<AtomicBool>,
     outbound_tx: Sender<TakOutboundMessage>,
@@ -95,12 +118,14 @@ impl TakServerManager {
                     profile,
                     dispatcher,
                     thread_stop,
-                    outbound_rx,
-                    api_rx,
                     thread_status,
                     data_dir,
-                    delivery_ack_rx,
-                    delivery_ack_tx,
+                    TakManagerChannels {
+                        outbound_rx,
+                        api_rx,
+                        delivery_ack_rx,
+                        delivery_ack_tx,
+                    },
                 )
             })
             .expect("failed to start TAK server manager");
@@ -181,36 +206,21 @@ fn run_manager(
     profile: ProfileHandle,
     dispatcher: DispatcherHandle,
     stop: Arc<AtomicBool>,
-    outbound_rx: Receiver<TakOutboundMessage>,
-    api_rx: Receiver<TakServerApiCommand>,
     status: Arc<RwLock<HashMap<String, TakServerStatus>>>,
     data_dir: Option<PathBuf>,
-    delivery_ack_rx: Receiver<(String, u64, bool)>,
-    delivery_ack_tx: Sender<(String, u64, bool)>,
+    channels: TakManagerChannels,
 ) {
-    let mut active: HashMap<
-        String,
-        (
-            TakServer,
-            Arc<AtomicBool>,
-            Arc<AtomicBool>,
-            Sender<QueuedCot>,
-            JoinHandle<()>,
-        ),
-    > = HashMap::new();
+    let TakManagerChannels {
+        outbound_rx,
+        api_rx,
+        delivery_ack_rx,
+        delivery_ack_tx,
+    } = channels;
+    let mut active: HashMap<String, ActiveTakServer> = HashMap::new();
     let mut pending: HashMap<String, VecDeque<QueuedCot>> = HashMap::new();
     let mut in_flight: HashMap<String, u64> = HashMap::new();
     let mut next_delivery_id = 1_u64;
-    let mut group_watchers: HashMap<
-        String,
-        (
-            TakServer,
-            Arc<AtomicBool>,
-            Arc<AtomicBool>,
-            Sender<TakServerApiCommand>,
-            JoinHandle<()>,
-        ),
-    > = HashMap::new();
+    let mut group_watchers: HashMap<String, TakGroupWatcher> = HashMap::new();
     while !stop.load(Ordering::SeqCst) {
         let configured = profile.read().settings.tak_servers.clone();
         let configured_ids: std::collections::HashSet<&str> =
@@ -515,10 +525,7 @@ fn run_manager(
             let Some(queue) = pending.get_mut(server_id) else {
                 continue;
             };
-            loop {
-                let Some(front) = queue.front() else {
-                    break;
-                };
+            while let Some(front) = queue.front() {
                 let is_chat =
                     front.cot.contains("type='b-t-f'") || front.cot.contains("type=\"b-t-f\"");
                 let is_expired = if is_chat {
@@ -1067,13 +1074,15 @@ fn run_server(
                     });
                     read_cot_stream(
                         stream,
-                        &server,
-                        &dispatcher,
-                        &stop,
-                        &delivery_ack_tx,
-                        &outbound_rx,
-                        &status,
-                        server.receive_from_tak,
+                        CotReadContext {
+                            server: &server,
+                            dispatcher: &dispatcher,
+                            stop: &stop,
+                            delivery_ack_tx: &delivery_ack_tx,
+                            outbound_rx: &outbound_rx,
+                            status: &status,
+                            receive_from_tak: server.receive_from_tak,
+                        },
                     )
                 })()
             }),
@@ -1087,13 +1096,15 @@ fn run_server(
                     });
                     read_cot_stream(
                         stream,
-                        &server,
-                        &dispatcher,
-                        &stop,
-                        &delivery_ack_tx,
-                        &outbound_rx,
-                        &status,
-                        server.receive_from_tak,
+                        CotReadContext {
+                            server: &server,
+                            dispatcher: &dispatcher,
+                            stop: &stop,
+                            delivery_ack_tx: &delivery_ack_tx,
+                            outbound_rx: &outbound_rx,
+                            status: &status,
+                            receive_from_tak: server.receive_from_tak,
+                        },
                     )
                 })()
             }),
@@ -1222,7 +1233,7 @@ impl Write for TlsStream {
 
 enum TakStream {
     Tcp(TcpStream),
-    Tls(TlsStream),
+    Tls(Box<TlsStream>),
 }
 
 impl Read for TakStream {
@@ -1250,16 +1261,29 @@ impl Write for TakStream {
     }
 }
 
+struct CotReadContext<'a> {
+    server: &'a TakServer,
+    dispatcher: &'a DispatcherHandle,
+    stop: &'a Arc<AtomicBool>,
+    delivery_ack_tx: &'a Sender<(String, u64, bool)>,
+    outbound_rx: &'a Receiver<QueuedCot>,
+    status: &'a Arc<RwLock<HashMap<String, TakServerStatus>>>,
+    receive_from_tak: bool,
+}
+
 fn read_cot_stream<S: Into<TakStream>>(
     stream: S,
-    server: &TakServer,
-    dispatcher: &DispatcherHandle,
-    stop: &Arc<AtomicBool>,
-    delivery_ack_tx: &Sender<(String, u64, bool)>,
-    outbound_rx: &Receiver<QueuedCot>,
-    status: &Arc<RwLock<HashMap<String, TakServerStatus>>>,
-    receive_from_tak: bool,
+    context: CotReadContext<'_>,
 ) -> Result<(), String> {
+    let CotReadContext {
+        server,
+        dispatcher,
+        stop,
+        delivery_ack_tx,
+        outbound_rx,
+        status,
+        receive_from_tak,
+    } = context;
     let mut stream = stream.into();
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 16 * 1024];
@@ -1425,7 +1449,7 @@ impl From<TcpStream> for TakStream {
 
 impl From<TlsStream> for TakStream {
     fn from(stream: TlsStream) -> Self {
-        Self::Tls(stream)
+        Self::Tls(Box::new(stream))
     }
 }
 

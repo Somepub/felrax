@@ -5,20 +5,11 @@ version.workspace = true
 edition.workspace = true
 default-run = "felrax"
 
-[features]
-default = ["native", "codec-av1", "codec-vp8"]
-native = ["felrax-core/native"]
-codec-av1 = ["felrax-core/codec-av1"]
-codec-vp8 = ["felrax-core/codec-vp8"]
-codec-h264 = ["felrax-core/codec-h264"]
-
 [[bin]]
 name = "felrax"
 path = "src/main.rs"
 
 [dependencies]
-felrax-core = { workspace = true, default-features = false }
-
 anyhow = { workspace = true }
 serde_json = { workspace = true }
 

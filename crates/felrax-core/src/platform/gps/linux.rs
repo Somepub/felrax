@@ -151,12 +151,14 @@ impl LinuxGpsManager {
         let handle = thread::spawn(move || {
             run_gpsd(
                 dispatcher,
-                settings,
-                endpoint,
-                location_api,
-                serial_port,
-                serial_baud_rate,
-                radio_port,
+                GpsdConfig {
+                    settings,
+                    endpoint,
+                    location_api,
+                    serial_port,
+                    serial_baud_rate,
+                    radio_port,
+                },
                 stop_rx,
             );
         });
@@ -192,16 +194,24 @@ impl LinuxGpsManager {
     }
 }
 
-fn run_gpsd(
-    dispatcher: DispatcherHandle,
+struct GpsdConfig {
     settings: Arc<Mutex<GpsSettings>>,
     endpoint: Arc<Mutex<String>>,
     location_api: Arc<Mutex<String>>,
     serial_port: Arc<Mutex<String>>,
     serial_baud_rate: Arc<Mutex<u32>>,
     radio_port: Arc<Mutex<u16>>,
-    stop_rx: mpsc::Receiver<()>,
-) {
+}
+
+fn run_gpsd(dispatcher: DispatcherHandle, config: GpsdConfig, stop_rx: mpsc::Receiver<()>) {
+    let GpsdConfig {
+        settings,
+        endpoint,
+        location_api,
+        serial_port,
+        serial_baud_rate,
+        radio_port,
+    } = config;
     let address = endpoint
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())

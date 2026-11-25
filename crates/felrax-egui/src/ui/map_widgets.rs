@@ -226,10 +226,6 @@ impl FelraxUi {
                                             points,
                                             connect_draft_points: false,
                                             graphic_sidc: None,
-                                            graphic_label: None,
-                                            graphic_stroke: None,
-                                            graphic_fill: None,
-                                            graphic_stroke_width: None,
                                         },
                                     );
                                 }

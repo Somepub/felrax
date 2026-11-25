@@ -168,23 +168,27 @@ impl MilSymbolBuilder {
 
         changed |= value_combo_char(
             ui,
-            "ms_context",
-            "Context",
-            &mut state.context,
-            value_table("context"),
-            colors,
-            base.clone(),
+            ValueComboCharArgs {
+                id_salt: "ms_context",
+                label: "Context",
+                current: &mut state.context,
+                variants: value_table("context"),
+                colors,
+                base: base.clone(),
+            },
             |state, value| state.context = value,
         );
 
         changed |= value_combo_char(
             ui,
-            "ms_sid",
-            "Standard identity",
-            &mut state.sid,
-            value_table("standard_identity"),
-            colors,
-            base.clone(),
+            ValueComboCharArgs {
+                id_salt: "ms_sid",
+                label: "Standard identity",
+                current: &mut state.sid,
+                variants: value_table("standard_identity"),
+                colors,
+                base: base.clone(),
+            },
             |state, value| state.sid = value,
         );
 
@@ -192,23 +196,27 @@ impl MilSymbolBuilder {
 
         changed |= value_combo_char(
             ui,
-            "ms_status",
-            "Status",
-            &mut state.status,
-            value_table("status"),
-            colors,
-            base.clone(),
+            ValueComboCharArgs {
+                id_salt: "ms_status",
+                label: "Status",
+                current: &mut state.status,
+                variants: value_table("status"),
+                colors,
+                base: base.clone(),
+            },
             |state, value| state.status = value,
         );
 
         changed |= value_combo_char(
             ui,
-            "ms_hqtf",
-            "HQ / TF / Dummy",
-            &mut state.hq_tf_dummy,
-            value_table("hq_tf_dummy"),
-            colors,
-            base.clone(),
+            ValueComboCharArgs {
+                id_salt: "ms_hqtf",
+                label: "HQ / TF / Dummy",
+                current: &mut state.hq_tf_dummy,
+                variants: value_table("hq_tf_dummy"),
+                colors,
+                base: base.clone(),
+            },
             |state, value| state.hq_tf_dummy = value,
         );
 
@@ -763,16 +771,28 @@ fn paint_chevron(ui: &mut Ui, center: egui::Pos2, open: bool, color: Color32) {
     }
 }
 
-fn value_combo_char(
-    ui: &mut Ui,
-    id_salt: &str,
-    label: &str,
-    current: &mut char,
-    variants: &[ValueText],
+struct ValueComboCharArgs<'a> {
+    id_salt: &'a str,
+    label: &'a str,
+    current: &'a mut char,
+    variants: &'a [ValueText],
     colors: BuilderColors,
     base: MilSymbolBuilderState,
+}
+
+fn value_combo_char(
+    ui: &mut Ui,
+    args: ValueComboCharArgs<'_>,
     set_value: impl Fn(&mut MilSymbolBuilderState, char),
 ) -> bool {
+    let ValueComboCharArgs {
+        id_salt,
+        label,
+        current,
+        variants,
+        colors,
+        base,
+    } = args;
     let mut changed = false;
 
     let selected_text = variants

@@ -191,7 +191,7 @@ impl PluginHost {
                             .remove(id)
                             .unwrap_or_else(system_context);
                         events.push(PluginEvent::MapObjectAdded {
-                            object: object.clone(),
+                            object: Box::new(object.clone()),
                             context,
                         })
                     }
@@ -202,8 +202,8 @@ impl PluginHost {
                             .remove(id)
                             .unwrap_or_else(system_context);
                         events.push(PluginEvent::MapObjectUpdated {
-                            before,
-                            object: object.clone(),
+                            before: Box::new(before),
+                            object: Box::new(object.clone()),
                             context,
                         })
                     }
@@ -221,7 +221,10 @@ impl PluginHost {
                     .pending_context
                     .remove(&id)
                     .unwrap_or_else(system_context);
-                events.push(PluginEvent::MapObjectRemoved { object, context });
+                events.push(PluginEvent::MapObjectRemoved {
+                    object: Box::new(object),
+                    context,
+                });
             }
             let removed_owned = state
                 .owners

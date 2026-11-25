@@ -90,14 +90,12 @@ impl FelraxUi {
             .priority_marker_positions
             .iter()
             .find(|(_, _, is_self)| *is_self)
+            && let Some(screen) = view.map_to_screen(lat_lon_to_web_mercator(*latitude, *longitude))
         {
-            if let Some(screen) = view.map_to_screen(lat_lon_to_web_mercator(*latitude, *longitude))
-            {
-                self_marker = Some((
-                    self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32),
-                    MapSymbolSize::GpsMarker.render_points() * 1.5,
-                ));
-            }
+            self_marker = Some((
+                self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32),
+                MapSymbolSize::GpsMarker.render_points() * 1.5,
+            ));
         }
         let index_us = index_started_at.elapsed().as_micros();
         let previous_self_hidden = ui.ctx().data(|data| {

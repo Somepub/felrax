@@ -35,7 +35,7 @@ pub fn select_source(format: LocalTileFormat) -> Result<Option<String>, String> 
             LocalTileFormat::Pmtiles => open_local_tile_file("pmtiles"),
             LocalTileFormat::Directory => open_xyz_tile_directory(),
         }?;
-        return Ok(None);
+        Ok(None)
     }
 
     #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]

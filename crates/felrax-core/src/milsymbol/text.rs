@@ -14,25 +14,30 @@ fn approx_text_width(text: &str, font_size: f64) -> f64 {
     }
 }
 
+#[derive(Clone, Copy)]
+struct TextOutline<'a> {
+    color: &'a str,
+    width: f64,
+}
+
 impl<'a> ModifierCtx<'a> {
     fn push_text(
         &mut self,
-        x: f64,
-        y: f64,
+        position: (f64, f64),
         anchor: &'static str,
         font_size: f64,
         text: &str,
-        outline_color: &str,
-        outline_width: f64,
+        outline: TextOutline<'_>,
     ) {
         if text.is_empty() || self.color.is_empty() {
             return;
         }
+        let (x, y) = position;
         let mut e = Elem::text(x, y, text, font_size).with_fill_dyn(self.color);
         e.set_anchor(anchor);
-        if outline_width > 0.0 && !outline_color.is_empty() {
-            e.stroke = Some(outline_color.into());
-            e.stroke_width = Some(outline_width);
+        if outline.width > 0.0 && !outline.color.is_empty() {
+            e.stroke = Some(outline.color.into());
+            e.stroke_width = Some(outline.width);
         }
         self.elems.push(e);
 
@@ -61,7 +66,16 @@ impl<'a> ModifierCtx<'a> {
                 continue;
             }
             let y = 100.0 + (i as f64 - 1.5) * font_size;
-            self.push_text(x, y, anchor, font_size, line, oc, ow);
+            self.push_text(
+                (x, y),
+                anchor,
+                font_size,
+                line,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
         }
     }
 
@@ -78,19 +92,64 @@ impl<'a> ModifierCtx<'a> {
         let ow = opts.text_outline_width;
 
         if let Some(ref s) = tf.special_headquarters {
-            self.push_text(100.0, 103.0, "middle", 45.0, s, oc, ow);
+            self.push_text(
+                (100.0, 103.0),
+                "middle",
+                45.0,
+                s,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
         }
         if let Some(ref s) = tf.engagement_bar_text {
-            self.push_text(100.0, geom_bbox.y1() - 30.0, "middle", font_size, s, oc, ow);
+            self.push_text(
+                (100.0, geom_bbox.y1() - 30.0),
+                "middle",
+                font_size,
+                s,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
         }
         if let Some(ref s) = tf.quantity {
-            self.push_text(100.0, geom_bbox.y1() - 10.0, "middle", font_size, s, oc, ow);
+            self.push_text(
+                (100.0, geom_bbox.y1() - 10.0),
+                "middle",
+                font_size,
+                s,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
         }
         if let Some(ref s) = tf.unlisted_point_information {
-            self.push_text(100.0, geom_bbox.y2() + 35.0, "middle", font_size, s, oc, ow);
+            self.push_text(
+                (100.0, geom_bbox.y2() + 35.0),
+                "middle",
+                font_size,
+                s,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
         }
         if let Some(ref s) = tf.headquarters_element {
-            self.push_text(100.0, geom_bbox.y2() + 55.0, "middle", 35.0, s, oc, ow);
+            self.push_text(
+                (100.0, geom_bbox.y2() + 55.0),
+                "middle",
+                35.0,
+                s,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
         }
 
         let l1 = join(&tf.dtg, &tf.dtg_period);
@@ -130,10 +189,28 @@ impl<'a> ModifierCtx<'a> {
         self.push_text_column(rx, "start", font_size, &[r1, r2, r3, r4, &r5], oc, ow);
 
         if let Some(ref s) = tf.guarded_unit {
-            self.push_text(lx, geom_bbox.y1() - 10.0, "end", font_size, s, oc, ow);
+            self.push_text(
+                (lx, geom_bbox.y1() - 10.0),
+                "end",
+                font_size,
+                s,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
         }
         if let Some(ref s) = tf.special_designator {
-            self.push_text(rx, geom_bbox.y2() + 20.0, "start", font_size, s, oc, ow);
+            self.push_text(
+                (rx, geom_bbox.y2() + 20.0),
+                "start",
+                font_size,
+                s,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
         }
     }
 }
