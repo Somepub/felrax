@@ -209,6 +209,7 @@ jobs:
           target: google_apis
           arch: x86_64
           disk-size: 4G
+          emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics -verbose -show-kernel
           pre-emulator-launch-script: |
             adb start-server
@@ -219,3 +220,5 @@ jobs:
             cargo run --locked --no-default-features --package felrax -- lint --platform android
             cargo run --locked --no-default-features --package felrax -- clippy --platform android
             cargo run --locked --no-default-features --package felrax -- test --platform android
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
