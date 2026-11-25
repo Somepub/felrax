@@ -51,6 +51,7 @@ impl MapController {
                 state.selected_features.write().clear();
                 *state.selection_screen_position.write() = None;
                 *state.selection_coordinates.write() = None;
+                *state.pending_selection_position.write() = None;
                 log::info!("Cleared {removed} locally stored map objects");
                 Ok(result)
             }

@@ -43,7 +43,16 @@ impl GroupSendWidget {
         runtime: &UiRuntime,
     ) {
         if self.current.is_none() {
-            self.current = map_state.read().pending_feature_shares.write().pop_front();
+            let Some(state) = map_state.try_read() else {
+                ui.ctx().request_repaint();
+                return;
+            };
+            let Some(mut pending) = state.pending_feature_shares.try_write() else {
+                ui.ctx().request_repaint();
+                return;
+            };
+            self.current = pending.pop_front();
+            drop(pending);
             self.selected_groups.clear();
             self.selected_tak_destinations.clear();
         }
@@ -66,7 +75,10 @@ impl GroupSendWidget {
 
         let (groups, tak_servers) = {
             let profile = profile_store.profile();
-            let profile = profile.read();
+            let Some(profile) = profile.try_read() else {
+                ui.ctx().request_repaint();
+                return;
+            };
             let mut groups = profile.groups.entries.values().cloned().collect::<Vec<_>>();
             groups.sort_by_key(|a| a.name.to_lowercase());
             let mut tak_servers = profile
@@ -104,10 +116,15 @@ impl GroupSendWidget {
             })
             .collect::<Vec<_>>();
         let sent_groups = {
-            let state = map_state.read();
-            state
-                .object_info
-                .read()
+            let Some(state) = map_state.try_read() else {
+                ui.ctx().request_repaint();
+                return;
+            };
+            let Some(object_info) = state.object_info.try_read() else {
+                ui.ctx().request_repaint();
+                return;
+            };
+            object_info
                 .get(&feature.uid)
                 .map(|info| info.groups.iter().copied().collect::<HashSet<_>>())
                 .unwrap_or_default()

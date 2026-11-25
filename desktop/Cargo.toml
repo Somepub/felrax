@@ -26,14 +26,20 @@ galileo = { workspace = true }
 galileo-egui = { workspace = true }
 galileo-types = { workspace = true }
 
-eframe = { workspace = true }
-
 env_logger = { workspace = true }
 log = { workspace = true }
 parking_lot = { workspace = true }
+raw-window-handle = "0.6"
 web-time = { workspace = true }
 
 ctrlc = "3.5.0"
 dioxus-devtools = { version = "0.8.0-alpha.3", optional = true }
 image = "0.25.10"
 subsecond = { version = "0.8.0-alpha.3", optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { workspace = true, features = ["wayland", "x11"] }
+pollster = "1.0"
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+eframe = { workspace = true }

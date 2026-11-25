@@ -18,7 +18,7 @@ pub use wasm::WasmRuntime;
 
 use crate::{
     dispatcher::DispatcherHandle,
-    map::{MapStateHandle, RendererHandle},
+    map::{MapSelectionUiHandles, MapStateHandle, RendererHandle},
     platform::PlatformContextHandle,
     profile::ProfileHandle,
 };
@@ -63,16 +63,18 @@ pub struct RuntimeHandle {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) felrax_servers: Arc<servers::FelraxServerManager>,
     pub(crate) map_state: MapStateHandle,
+    pub(crate) map_selection_ui: MapSelectionUiHandles,
     pub(crate) renderer: RendererHandle,
     pub(crate) profile: ProfileHandle,
     pub(crate) context: PlatformContextHandle,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) worker: Arc<parking_lot::Mutex<Option<std::thread::JoinHandle<()>>>>,
 }
 
 impl RuntimeHandle {
     /// Stop server managers and request termination of the runtime worker.
     ///
-    /// This handle does not expose a join for the runtime worker; returning does
-    /// not mean every holder of shared runtime/map resources has been released.
+    /// Returning does not mean the worker has exited; use [`Self::shutdown`] to wait.
     pub fn stop(&self) {
         #[cfg(not(target_arch = "wasm32"))]
         self.tak_servers.stop();
@@ -81,6 +83,15 @@ impl RuntimeHandle {
         let _ = self.command_tx.send(RuntimeCommand::Stop);
         self.running.store(false, Ordering::SeqCst);
         self.wake();
+    }
+
+    /// Stop the runtime and wait for its worker to release the shared map.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn shutdown(&self) {
+        self.stop();
+        if let Some(worker) = self.worker.lock().take() {
+            let _ = worker.join();
+        }
     }
 
     /// Notify the worker to inspect its queues. Multiple wakes may coalesce.
@@ -92,6 +103,10 @@ impl RuntimeHandle {
 
     pub fn snapshot(&self) -> RuntimeSnapshot {
         self.snapshot.read().clone()
+    }
+
+    pub fn try_snapshot(&self) -> Option<RuntimeSnapshot> {
+        self.snapshot.try_read().map(|snapshot| snapshot.clone())
     }
 
     pub fn is_running(&self) -> bool {
@@ -108,6 +123,10 @@ impl RuntimeHandle {
 
     pub fn map_state(&self) -> MapStateHandle {
         self.map_state.clone()
+    }
+
+    pub fn map_selection_ui(&self) -> MapSelectionUiHandles {
+        self.map_selection_ui.clone()
     }
 
     pub fn renderer(&self) -> RendererHandle {

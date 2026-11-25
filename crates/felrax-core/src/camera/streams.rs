@@ -1,10 +1,13 @@
 use super::{RgbaFrame, StreamViewer, VideoCodec};
-use crate::camera::{IrohStream, RtpStream, STREAM_ANNOUNCE_STALE_AFTER, rtp::SrtpCredentials};
+use crate::camera::{
+    IrohStream, RtpStream, STREAM_ANNOUNCE_STALE_AFTER, rtp::SrtpCredentials,
+    stream_announcement_is_fresh,
+};
 use crate::felrax_message::{CameraSignalType, StreamAnnounce, StreamTransport};
 use crate::group::GroupId;
 use crate::map::{CameraUiEvent, MapStateHandle};
 use crate::profile::Identity;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use web_time::{Duration, Instant};
 
 const MAX_WATCHED_STREAMS: usize = 8;
@@ -64,6 +67,7 @@ pub struct CameraStreamManager {
     callsigns: HashMap<String, String>,
     pending_removal: HashMap<String, Instant>,
     stream_groups: HashMap<String, HashMap<GroupId, Instant>>,
+    announcement_times: HashMap<(String, GroupId), u64>,
     active_tickets: HashMap<String, Vec<u8>>,
     rtp_credentials: HashMap<(String, GroupId), SrtpCredentials>,
     next_generation: u64,
@@ -126,8 +130,18 @@ impl CameraStreamManager {
         updates
     }
 
-    pub fn poll_network_events(&mut self, map_state: &MapStateHandle, identity: Identity) {
-        let events = map_state.write().take_camera_ui_events();
+    pub fn poll_network_events(
+        &mut self,
+        map_state: &MapStateHandle,
+        identity: Identity,
+        static_group_ids: &HashSet<GroupId>,
+    ) -> Option<bool> {
+        let Some(state) = map_state.try_read() else {
+            return None;
+        };
+        let events = state.take_camera_ui_events();
+        drop(state);
+        let changed = !events.is_empty();
         for event in events {
             match event {
                 CameraUiEvent::Stream {
@@ -143,6 +157,11 @@ impl CameraStreamManager {
                     signal,
                     callsign,
                 } => {
+                    if (!signal.to_uid.is_empty() && signal.to_uid != identity.uid)
+                        || signal.from_uid == identity.uid
+                    {
+                        continue;
+                    }
                     if CameraSignalType::try_from(signal.r#type).ok()
                         != Some(CameraSignalType::Offer)
                     {
@@ -150,7 +169,23 @@ impl CameraStreamManager {
                     }
                     use base64::Engine as _;
                     let sent_at = signal.ts_ms.max(0) as u64 / 1_000;
+                    let now = crate::time::now_ts().seconds.max(0) as u64;
+                    if !stream_announcement_is_fresh(sent_at, now)
+                        || self
+                            .announcement_times
+                            .get(&(signal.from_uid.clone(), group_id))
+                            .is_some_and(|previous| *previous > sent_at)
+                    {
+                        continue;
+                    }
                     if signal.payload.starts_with("SRTP1:") {
+                        if !static_group_ids.contains(&group_id) {
+                            log::warn!(
+                                "Ignoring SRTP key offer outside an encrypted Felrax group sender={}",
+                                signal.from_uid
+                            );
+                            continue;
+                        }
                         if let Err(error) = self.on_srtp_offer(
                             group_id,
                             &signal.from_uid,
@@ -182,9 +217,14 @@ impl CameraStreamManager {
                 }
             }
         }
+        Some(changed)
     }
 
-    pub fn tick_removals(&mut self) {
+    pub fn tick_removals(&mut self) -> bool {
+        let previous_count = self.streams.len();
+        let now_seconds = crate::time::now_ts().seconds.max(0) as u64;
+        self.announcement_times
+            .retain(|_, sent_at| stream_announcement_is_fresh(*sent_at, now_seconds));
         let now = Instant::now();
         let mut expired_groups = Vec::new();
         let mut expired_streams = Vec::new();
@@ -226,6 +266,7 @@ impl CameraStreamManager {
             log::info!("Stream {stream_uid} expired or deactivated and was removed");
             false
         });
+        self.streams.len() != previous_count
     }
 
     fn upsert_stream(
@@ -235,24 +276,25 @@ impl CameraStreamManager {
         callsign: &str,
         sent_at: u64,
     ) {
+        let now = crate::time::now_ts().seconds.max(0) as u64;
+        if !stream_announcement_is_fresh(sent_at, now) {
+            return;
+        }
+        let key = (stream.stream_uid.clone(), group_id);
+        if self
+            .announcement_times
+            .get(&key)
+            .is_some_and(|previous| *previous > sent_at)
+        {
+            return;
+        }
+        self.announcement_times.insert(key, sent_at);
+        let last_seen = lease_last_seen(sent_at);
         if stream.active {
-            let now = crate::time::now_ts().seconds.max(0) as u64;
-            let age = now.saturating_sub(sent_at);
-            if sent_at == 0
-                || age > STREAM_ANNOUNCE_STALE_AFTER.as_secs()
-                || sent_at.saturating_sub(now) > 30
-            {
-                log::debug!(
-                    "Ignoring stale camera stream announcement uid={} age={}s",
-                    stream.stream_uid,
-                    age
-                );
-                return;
-            }
             self.stream_groups
                 .entry(stream.stream_uid.clone())
                 .or_default()
-                .insert(group_id, lease_last_seen(sent_at));
+                .insert(group_id, last_seen);
             self.callsigns
                 .insert(stream.stream_uid.clone(), callsign.to_owned());
             self.upsert_active_stream(group_id, stream, callsign);
@@ -267,7 +309,9 @@ impl CameraStreamManager {
                         .entry(stream.stream_uid.clone())
                         .or_insert_with(Instant::now);
                 }
-            } else {
+            } else if self.streams.contains_key(&stream.stream_uid)
+                || self.viewers.contains_key(&stream.stream_uid)
+            {
                 self.pending_removal
                     .entry(stream.stream_uid.clone())
                     .or_insert_with(Instant::now);
@@ -506,5 +550,87 @@ impl Drop for CameraStreamManager {
             session.viewer.stop();
         }
         self.viewers.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn announcement(active: bool) -> StreamAnnounce {
+        StreamAnnounce {
+            stream_uid: "camera".to_owned(),
+            active,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn old_and_unknown_stops_do_not_schedule_removal() {
+        let mut manager = CameraStreamManager::default();
+        let group = GroupId::from_be_bytes([1; 16]);
+        let now = crate::time::now_ts().seconds.max(0) as u64;
+        for _ in 0..1_000 {
+            manager.upsert_stream(group, &announcement(false), "sender", now);
+            manager.upsert_stream(group, &announcement(true), "sender", now.saturating_sub(91));
+            manager.upsert_stream(
+                group,
+                &announcement(false),
+                "sender",
+                now.saturating_sub(91),
+            );
+            manager.tick_removals();
+        }
+        assert!(manager.streams_empty());
+        assert!(manager.pending_removal.is_empty());
+    }
+
+    #[test]
+    fn older_stop_does_not_remove_newer_live_stream() {
+        let mut manager = CameraStreamManager::default();
+        let group = GroupId::from_be_bytes([2; 16]);
+        let now = crate::time::now_ts().seconds.max(0) as u64;
+        manager.upsert_stream(group, &announcement(true), "sender", now);
+        manager.upsert_stream(group, &announcement(false), "sender", now.saturating_sub(1));
+        assert_eq!(manager.stream_count(), 1);
+        assert!(manager.pending_removal.is_empty());
+        manager.upsert_stream(group, &announcement(false), "sender", now);
+        assert!(manager.pending_removal.contains_key("camera"));
+    }
+
+    #[test]
+    fn expired_stream_is_removed_once() {
+        let mut manager = CameraStreamManager::default();
+        let group = GroupId::from_be_bytes([3; 16]);
+        let now = crate::time::now_ts().seconds.max(0) as u64;
+        manager.upsert_stream(group, &announcement(true), "sender", now);
+        manager
+            .stream_groups
+            .get_mut("camera")
+            .unwrap()
+            .insert(group, Instant::now() - STREAM_ANNOUNCE_STALE_AFTER);
+        assert!(!manager.tick_removals());
+        manager
+            .pending_removal
+            .insert("camera".to_owned(), Instant::now() - Duration::from_secs(1));
+        assert!(manager.tick_removals());
+        assert!(!manager.tick_removals());
+    }
+
+    #[test]
+    fn delayed_start_does_not_resurrect_a_stopped_stream() {
+        let mut manager = CameraStreamManager::default();
+        let group = GroupId::from_be_bytes([4; 16]);
+        let now = crate::time::now_ts().seconds.max(0) as u64;
+        manager.upsert_stream(group, &announcement(true), "sender", now.saturating_sub(2));
+        manager.upsert_stream(group, &announcement(false), "sender", now);
+        manager
+            .pending_removal
+            .insert("camera".to_owned(), Instant::now() - Duration::from_secs(1));
+        assert!(manager.tick_removals());
+        manager.upsert_stream(group, &announcement(true), "sender", now.saturating_sub(1));
+        assert!(manager.streams_empty());
+        manager.upsert_stream(group, &announcement(true), "sender", now.saturating_add(1));
+        assert_eq!(manager.stream_count(), 1);
     }
 }

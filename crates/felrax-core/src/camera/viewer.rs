@@ -77,15 +77,51 @@ impl StreamViewer {
 impl Drop for StreamViewer {
     fn drop(&mut self) {
         self.stop();
-        if let Some(thread) = self.transport_thread.take() {
-            let _ = thread.join();
-        }
-        if let Some(thread) = self.decoder_thread.take() {
+        let transport = self.transport_thread.take();
+        let decoder = self.decoder_thread.take();
+        if transport.is_some() || decoder.is_some() {
             let _ = std::thread::Builder::new()
-                .name("camera-decoder-reaper".to_owned())
+                .name("camera-viewer-reaper".to_owned())
                 .spawn(move || {
-                    let _ = thread.join();
+                    if let Some(thread) = transport {
+                        let _ = thread.join();
+                    }
+                    if let Some(thread) = decoder {
+                        let _ = thread.join();
+                    }
                 });
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn dropping_a_viewer_does_not_wait_for_transport() {
+        let (release_tx, release_rx) = bounded::<()>(1);
+        let transport_thread = std::thread::spawn(move || {
+            let _ = release_rx.recv();
+        });
+        let (_, frame_rx) = bounded(1);
+        let viewer = StreamViewer {
+            frame_rx,
+            running: Arc::new(AtomicBool::new(true)),
+            label: String::new(),
+            decoder_error: Arc::new(Mutex::new(None)),
+            transport_thread: Some(transport_thread),
+            decoder_thread: None,
+        };
+        let (dropped_tx, dropped_rx) = bounded(1);
+        let dropper = std::thread::spawn(move || {
+            drop(viewer);
+            let _ = dropped_tx.send(());
+        });
+        let dropped_without_waiting = dropped_rx.recv_timeout(Duration::from_secs(2)).is_ok();
+        let _ = release_tx.send(());
+        dropper.join().unwrap();
+        assert!(dropped_without_waiting);
     }
 }

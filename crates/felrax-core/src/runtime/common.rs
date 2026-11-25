@@ -20,6 +20,8 @@ use crate::{
 };
 use galileo::SharedMap;
 use std::collections::{HashMap, HashSet};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::Ordering;
 use web_time::Duration;
 use web_time::Instant;
 
@@ -60,19 +62,32 @@ const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(4);
 const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(2);
 
 const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
+const DISPLAY_SCALE_REFRESH_BUDGET: usize = 1;
 const SLOW_PASS_THRESHOLD: Duration = Duration::from_millis(100);
 const STARTUP_CONTENTION_WINDOW: Duration = Duration::from_secs(5);
 const DEFERRED_GROUP_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFERRED_GROUP_CAPACITY: usize = 4096;
+const DISPATCHER_QUEUE_PAUSE_AT: usize = 4096;
+
+struct GroupResultDrain {
+    remaining: bool,
+    route_samples: Vec<(PliLocationUpdate, map::RoutePointSource)>,
+}
 
 pub(crate) fn process_runtime_once(
     platform: &mut PlatformRuntime,
     map: &SharedMap,
     shared: &RuntimeShared,
 ) {
-    platform.context.plugins.maintain();
-    platform.protocol_worker.pump();
-    let auxiliary_restore_changed = platform.dispatcher.poll_local_restore();
+    let interaction_waiting = platform.dispatcher.has_interactive_queued();
+    if !interaction_waiting {
+        platform.protocol_worker.pump();
+    }
+    let auxiliary_restore_changed = if interaction_waiting {
+        false
+    } else {
+        platform.dispatcher.poll_local_restore()
+    };
     for (group_id, sender_uid, timestamp) in platform.dispatcher.take_local_restore_watermarks() {
         platform
             .cache_transient_watermarks
@@ -80,17 +95,38 @@ pub(crate) fn process_runtime_once(
             .and_modify(|cached| *cached = (*cached).max(timestamp))
             .or_insert(timestamp);
     }
-    let network_remaining = drain_network_into_dispatcher(platform);
-    let mut group_results_remaining = drain_group_results_into_dispatcher(platform);
+    let network_remaining = if platform.dispatcher.has_interactive_queued()
+        || platform.dispatcher.queued_len() >= DISPATCHER_QUEUE_PAUSE_AT
+    {
+        platform.context.network.has_inbound() || !platform.deferred_groups.is_empty()
+    } else {
+        drain_network_into_dispatcher(platform)
+    };
+    let mut route_samples = Vec::new();
+    let mut group_results_remaining = if platform.dispatcher.has_interactive_queued()
+        || platform.dispatcher.queued_len() >= DISPATCHER_QUEUE_PAUSE_AT
+    {
+        platform.protocol_worker.has_results()
+            || !platform.history_transients.is_empty()
+            || !platform.pending_transients.is_empty()
+    } else {
+        let drained = drain_group_results_into_dispatcher(platform);
+        route_samples.extend(drained.route_samples);
+        drained.remaining
+    };
     // A fetch-complete cursor must not outrun decoded/application work. Wait for
     // a worker barrier and dispatcher drain before staging the local checkpoint.
     let checkpoint_ready = if platform.context.network.has_pending_server_checkpoints()
         && !platform.context.network.has_inbound()
         && platform.deferred_groups.is_empty()
         && !platform.context.network.replay_status().active
+        && !platform.dispatcher.has_interactive_queued()
+        && platform.dispatcher.queued_len() < DISPATCHER_QUEUE_PAUSE_AT
     {
         let ready = platform.protocol_worker.poll_barrier();
-        group_results_remaining |= drain_group_results_into_dispatcher(platform);
+        let drained = drain_group_results_into_dispatcher(platform);
+        group_results_remaining |= drained.remaining;
+        route_samples.extend(drained.route_samples);
         ready
     } else {
         false
@@ -110,58 +146,62 @@ pub(crate) fn process_runtime_once(
 
     let pli_maintenance_due = {
         let last = *shared.last_pli_maintenance.read();
-        if last.elapsed() >= PLI_MAINTENANCE_INTERVAL {
-            *shared.last_pli_maintenance.write() = Instant::now();
-            true
-        } else {
-            false
-        }
+        last.elapsed() >= PLI_MAINTENANCE_INTERVAL
     };
-    let location_interval = Duration::from_secs(
-        platform
-            .context
-            .profile
-            .read()
-            .settings
-            .location_interval_seconds()
-            .max(1) as u64,
-    );
-    let location_maintenance_due = platform.dispatcher.has_location() && {
-        let last = *shared.last_location_maintenance.read();
-        if last.elapsed() >= location_interval {
-            *shared.last_location_maintenance.write() = Instant::now();
-            true
-        } else {
-            false
-        }
+    let location_maintenance_due = if platform.dispatcher.has_location() {
+        platform.context.profile.try_read().is_some_and(|profile| {
+            let interval =
+                Duration::from_secs(profile.settings.location_interval_seconds().max(1) as u64);
+            shared.last_location_maintenance.read().elapsed() >= interval
+        })
+    } else {
+        false
     };
     let pli_send_due = platform.dispatcher.pli_send_due();
     let has_queued = platform.dispatcher.has_queued();
     let has_local_restore = platform.dispatcher.has_local_restore();
+    let display_scale_refresh_pending = platform.dispatcher.has_pending_display_scale_refresh();
+    refresh_plugin_observers_if_idle(platform, &shared.wake_tx);
     if !has_queued
         && !has_local_restore
         && !auxiliary_restore_changed
         && !pli_maintenance_due
         && !location_maintenance_due
         && !pli_send_due
+        && !display_scale_refresh_pending
     {
+        record_route_samples(platform, route_samples);
         if network_remaining || group_results_remaining || platform.protocol_worker.has_results() {
             let _ = shared.wake_tx.try_send(());
             #[cfg(not(target_arch = "wasm32"))]
             std::thread::yield_now();
         }
+        if !platform.dispatcher.has_interactive_queued() {
+            platform.context.plugins.maintain();
+        }
         return;
     }
 
     let map_wait_started = Instant::now();
-    let mut map_guard = map.write();
+    let Some(mut map_guard) = map.try_write() else {
+        record_route_samples(platform, route_samples);
+        #[cfg(not(target_arch = "wasm32"))]
+        std::thread::sleep(Duration::from_millis(1));
+        let _ = shared.wake_tx.try_send(());
+        return;
+    };
     let map_wait = map_wait_started.elapsed();
     let map_work_started = Instant::now();
+    let mut local_restore_work = Duration::ZERO;
+    let mut restored_count = 0;
+    let mut dispatch_work = Duration::ZERO;
+    let queued_before = platform.dispatcher.queued_len();
 
     let result = (|| {
         let mut result = ControllerResult::unchanged();
         result.ui_changed = auxiliary_restore_changed;
-        if has_local_restore {
+        if has_local_restore && !platform.dispatcher.has_interactive_queued() {
+            let restore_started = Instant::now();
             let restore_before = platform.dispatcher.local_restore_remaining();
             let restore_total = platform.dispatcher.local_restore_total();
             if restore_before == restore_total && restore_total > 0 {
@@ -191,22 +231,40 @@ pub(crate) fn process_runtime_once(
             }
             let restored =
                 restore_before.saturating_sub(platform.dispatcher.local_restore_remaining());
+            restored_count = restored;
             if restored > 0 && platform.dispatcher.local_restore_remaining() == 0 {
                 monitor.complete_cache_restore(restore_total);
             }
+            local_restore_work = restore_started.elapsed();
         }
-        if has_queued {
+        if platform.dispatcher.has_queued() {
+            let dispatch_started = Instant::now();
             result.merge(platform.dispatcher.process_queued(
                 &mut map_guard,
                 DISPATCH_BUDGET,
                 MAP_LOCK_WORK_BUDGET,
             )?);
+            dispatch_work = dispatch_started.elapsed();
         }
-        if pli_maintenance_due {
+        if pli_maintenance_due && !platform.dispatcher.has_interactive_queued() {
+            *shared.last_pli_maintenance.write() = Instant::now();
             result.merge(platform.dispatcher.tick_pli(&mut map_guard)?);
         }
-        if location_maintenance_due {
+        if location_maintenance_due && !platform.dispatcher.has_interactive_queued() {
+            *shared.last_location_maintenance.write() = Instant::now();
             result.merge(platform.dispatcher.tick_location(&mut map_guard)?);
+        }
+        if platform.dispatcher.has_pending_display_scale_refresh()
+            && !platform.dispatcher.has_interactive_queued()
+        {
+            let refresh_started = Instant::now();
+            result.merge(
+                platform.dispatcher.render_display_scale_refresh_step(
+                    &mut map_guard,
+                    DISPLAY_SCALE_REFRESH_BUDGET,
+                )?,
+            );
+            dispatch_work += refresh_started.elapsed();
         }
         Ok::<_, MapError>(result)
     })();
@@ -227,24 +285,30 @@ pub(crate) fn process_runtime_once(
 
     let map_work = map_work_started.elapsed();
     drop(map_guard);
+    record_route_samples(platform, route_samples);
     update_snapshot(
         shared,
         platform.dispatcher.local_restore_remaining(),
         platform.dispatcher.local_restore_total(),
         map_wait.as_millis() as u64,
         map_work.as_millis() as u64,
-        platform.dispatcher.has_queued(),
+        platform.dispatcher.has_queued() || platform.dispatcher.has_pending_display_scale_refresh(),
         platform.dispatcher.queued_len(),
         platform.dispatcher.local_persistence_snapshot(),
     );
-    if pli_send_due {
+    if pli_send_due && !platform.dispatcher.has_interactive_queued() {
         platform.dispatcher.flush_pending_pli();
     }
     if map_work >= SLOW_PASS_THRESHOLD {
         log::warn!(
-            "Runtime slow map work wait={}ms work={}ms queued={}",
+            "Runtime slow map work wait={}ms work={}ms local_restore={}ms restored={} dispatch={}ms queued_before={} queued_after={} queued={}",
             map_wait.as_millis(),
             map_work.as_millis(),
+            local_restore_work.as_millis(),
+            restored_count,
+            dispatch_work.as_millis(),
+            queued_before,
+            platform.dispatcher.queued_len(),
             platform.dispatcher.has_queued()
         );
     } else if map_wait >= SLOW_PASS_THRESHOLD {
@@ -262,9 +326,13 @@ pub(crate) fn process_runtime_once(
             );
         }
     }
-    platform.dispatcher.flush_deferred_network();
-    if observed_state_changed {
-        platform.context.plugins.refresh_observed_state();
+    if !platform.dispatcher.has_interactive_queued() {
+        platform.dispatcher.flush_deferred_network();
+    }
+    platform.observed_state_refresh_pending |= observed_state_changed;
+    refresh_plugin_observers_if_idle(platform, &shared.wake_tx);
+    if !platform.dispatcher.has_interactive_queued() {
+        platform.context.plugins.maintain();
     }
 
     if network_remaining
@@ -273,17 +341,78 @@ pub(crate) fn process_runtime_once(
         || platform.dispatcher.has_queued()
         || platform.dispatcher.has_local_restore()
         || platform.dispatcher.pli_send_due()
+        || platform.dispatcher.has_pending_display_scale_refresh()
     {
+        #[cfg(not(target_arch = "wasm32"))]
+        if platform.dispatcher.profile_identity_refresh_pending()
+            && !platform.dispatcher.has_interactive_queued()
+        {
+            std::thread::sleep(Duration::from_millis(2));
+        }
         let _ = shared.wake_tx.try_send(());
         #[cfg(not(target_arch = "wasm32"))]
         std::thread::yield_now();
     }
 }
 
+fn refresh_plugin_observers_if_idle(
+    platform: &mut PlatformRuntime,
+    wake_tx: &crossbeam_channel::Sender<()>,
+) {
+    if !platform.observed_state_refresh_pending
+        || platform.context.network.replay_status().active
+        || platform.context.network.has_inbound()
+        || !platform.deferred_groups.is_empty()
+        || platform.protocol_worker.has_results()
+        || platform.dispatcher.has_queued()
+        || platform.dispatcher.has_local_restore()
+    {
+        return;
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    {
+        platform.context.plugins.refresh_observed_state();
+        platform.observed_state_refresh_pending = false;
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let running = &platform.observed_state_refresh_running;
+        if running
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+
+        let running = running.clone();
+        let plugins = platform.context.plugins.clone();
+        let wake_tx = wake_tx.clone();
+        match std::thread::Builder::new()
+            .name("felrax-plugin-observers".to_owned())
+            .spawn(move || {
+                plugins.refresh_observed_state();
+                running.store(false, Ordering::Release);
+                let _ = wake_tx.try_send(());
+            }) {
+            Ok(_) => platform.observed_state_refresh_pending = false,
+            Err(error) => {
+                platform
+                    .observed_state_refresh_running
+                    .store(false, Ordering::Release);
+                log::warn!("Unable to start plugin observer refresh: {error}");
+            }
+        }
+    }
+}
+
 fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     let dispatcher = platform.dispatcher.handle();
     let profile = platform.dispatcher.profile();
-    let profile = profile.read();
+    let Some(profile) = profile.try_read() else {
+        return platform.context.network.has_inbound() || !platform.deferred_groups.is_empty();
+    };
     let receive_groups = profile
         .groups
         .active_receive_groups()
@@ -292,6 +421,11 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     drop(profile);
 
     for iteration in 0..NETWORK_DRAIN_BUDGET {
+        if platform.dispatcher.has_interactive_queued()
+            || platform.dispatcher.queued_len() >= DISPATCHER_QUEUE_PAUSE_AT
+        {
+            break;
+        }
         let mut deferred = || {
             platform
                 .deferred_groups
@@ -373,7 +507,10 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             continue;
         }
         if matches!(env.body, Some(Body::Discovery(_))) {
-            if !dispatcher.dispatch(DispatcherEvent::NetworkControl { envelope: env, source }) {
+            if !dispatcher.dispatch(DispatcherEvent::NetworkControl {
+                envelope: env,
+                source,
+            }) {
                 log::error!("Runtime failed to queue discovery message");
             }
             continue;
@@ -409,16 +546,22 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             }
         );
 
-        dispatcher.dispatch(DispatcherEvent::NetworkControl { envelope: env, source });
+        dispatcher.dispatch(DispatcherEvent::NetworkControl {
+            envelope: env,
+            source,
+        });
     }
     platform.context.network.has_inbound() || !platform.deferred_groups.is_empty()
 }
 
-fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
+fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> GroupResultDrain {
     let dispatcher = platform.dispatcher.handle();
     let history_active = platform.context.network.replay_status().active;
     let mut results = Vec::with_capacity(GROUP_RESULT_DRAIN_BUDGET);
     for _ in 0..GROUP_RESULT_DRAIN_BUDGET {
+        if platform.dispatcher.has_interactive_queued() {
+            break;
+        }
         let Some(result) = platform.protocol_worker.try_recv() else {
             break;
         };
@@ -427,7 +570,10 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     let backlog = platform.protocol_worker.has_results();
 
     let mut latest_transient = HashMap::new();
+    let mut history_pli_latest: HashMap<(u8, GroupId, String), GroupMessageWorkerResult> =
+        HashMap::new();
     let mut coalesced = 0;
+    let mut snapshot_pli_prioritized = 0;
     let mut route_samples = Vec::new();
     for index in 0..results.len() {
         let Some(GroupMessageWorkerResult::Application(application)) = results[index].as_ref()
@@ -524,12 +670,47 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             coalesced += 1;
             continue;
         }
-        if history_active && !application.source.is_snapshot() {
+        if application.source.is_snapshot() && key.0 == 0 {
             if let Some(result) = results[index].take() {
                 let (was_coalesced, dropped) =
-                    retain_latest_transient(&mut platform.history_transients, key, result);
+                    retain_latest_transient(&mut history_pli_latest, key, result);
+                if !was_coalesced {
+                    snapshot_pli_prioritized += 1;
+                }
                 if let Some(dropped) = dropped {
                     mark_superseded_history(platform, &dropped);
+                }
+                if was_coalesced {
+                    coalesced += 1;
+                }
+            }
+            continue;
+        }
+        if history_active && !application.source.is_snapshot() {
+            if let Some(result) = results[index].take() {
+                let dispatch_pli_early = key.0 == 0
+                    && platform
+                        .history_transients
+                        .get(&key)
+                        .is_none_or(|current| transient_rank(&result) >= transient_rank(current));
+                let (was_coalesced, dropped) =
+                    retain_latest_transient(&mut platform.history_transients, key.clone(), result);
+                if let Some(dropped) = dropped {
+                    mark_superseded_history(platform, &dropped);
+                }
+                if dispatch_pli_early
+                    && let Some(GroupMessageWorkerResult::Application(application)) =
+                        platform.history_transients.get(&key)
+                {
+                    let result = GroupMessageWorkerResult::Application(application.clone());
+                    let (was_coalesced, dropped) =
+                        retain_latest_transient(&mut history_pli_latest, key, result);
+                    if let Some(dropped) = dropped {
+                        mark_superseded_history(platform, &dropped);
+                    }
+                    if was_coalesced {
+                        coalesced += 1;
+                    }
                 }
                 if was_coalesced {
                     coalesced += 1;
@@ -572,23 +753,41 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             coalesced += 1;
         }
     }
-    record_route_samples(platform, route_samples);
     if coalesced > 0 {
         log::debug!("Runtime coalesced {coalesced} superseded decoded transient updates");
+    }
+    if snapshot_pli_prioritized > 0 {
+        log::debug!(
+            "Runtime prioritized {snapshot_pli_prioritized} current-state PLI updates ahead of snapshot map objects"
+        );
+    }
+
+    for result in history_pli_latest.into_values() {
+        if let GroupMessageWorkerResult::Application(application) = result
+            && !dispatcher.dispatch(DispatcherEvent::GroupApplication(application))
+        {
+            log::error!("Runtime failed to queue early history PLI update");
+        }
     }
 
     if !history_active && !backlog {
         for key in latest_transient.keys() {
             platform.pending_transients.remove(key);
         }
+        let deferred_budget = GROUP_RESULT_DRAIN_BUDGET.saturating_sub(results.len());
         let mut deferred = platform
             .history_transients
             .drain()
             .chain(platform.pending_transients.drain())
-            .map(|(_, result)| result)
             .collect::<Vec<_>>();
-        deferred.sort_by_key(transient_timestamp);
-        results.extend(deferred.into_iter().map(Some));
+        deferred.sort_by_key(|(_, result)| transient_timestamp(result));
+        for (index, (key, result)) in deferred.into_iter().enumerate() {
+            if index < deferred_budget {
+                results.push(Some(result));
+            } else {
+                platform.pending_transients.insert(key, result);
+            }
+        }
     }
 
     for result in results.into_iter().flatten() {
@@ -608,7 +807,13 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
             log::error!("Runtime failed to queue group-message worker result");
         }
     }
-    platform.protocol_worker.has_results()
+    GroupResultDrain {
+        remaining: platform.protocol_worker.has_results()
+            || (!history_active
+                && (!platform.history_transients.is_empty()
+                    || !platform.pending_transients.is_empty())),
+        route_samples,
+    }
 }
 
 fn collect_route_samples(

@@ -254,6 +254,12 @@ impl DiscoveryService {
             .collect()
     }
 
+    pub fn pending_inbound_invite_count(&self) -> Option<usize> {
+        self.state
+            .try_lock()
+            .map(|state| state.inbound_invites.len())
+    }
+
     pub fn take_inbound_invite(&self, request_id: &str) -> Option<NearbyInviteRequest> {
         self.state.lock().inbound_invites.remove(request_id)
     }

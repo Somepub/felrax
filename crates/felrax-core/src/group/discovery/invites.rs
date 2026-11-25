@@ -558,6 +558,10 @@ pub fn pending_inbound_invites() -> Vec<NearbyInviteRequest> {
     active_service().map_or_else(Vec::new, |service| service.pending_inbound_invites())
 }
 
+pub fn pending_inbound_invite_count() -> Option<usize> {
+    active_service()?.pending_inbound_invite_count()
+}
+
 pub fn take_inbound_invite(request_id: &str) -> Option<NearbyInviteRequest> {
     active_service()?.take_inbound_invite(request_id)
 }

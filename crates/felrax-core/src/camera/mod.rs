@@ -4,6 +4,12 @@ pub(crate) const STREAM_ANNOUNCE_INTERVAL: web_time::Duration = web_time::Durati
 pub(crate) const STREAM_ANNOUNCE_STALE_AFTER: web_time::Duration =
     web_time::Duration::from_secs(90);
 
+pub(crate) fn stream_announcement_is_fresh(sent_at: u64, now: u64) -> bool {
+    sent_at != 0
+        && now.saturating_sub(sent_at) < STREAM_ANNOUNCE_STALE_AFTER.as_secs()
+        && sent_at.saturating_sub(now) <= 30
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform;
 #[cfg(target_os = "android")]

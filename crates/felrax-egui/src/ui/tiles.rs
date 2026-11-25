@@ -116,16 +116,20 @@ impl FelraxUi {
             }
         }
         if self.active_local_tile.is_none() {
-            let interval = self
-                .profile_store
-                .profile()
-                .read()
+            let profile_store = self.profile_store.profile();
+            let Some(profile) = profile_store.try_read() else {
+                ctx.request_repaint_after(web_time::Duration::from_millis(50));
+                return;
+            };
+            let interval = profile
                 .settings
                 .online_map_sources
                 .iter()
                 .find(|source| matches!(self.base_tile, BaseTile::Custom(id) | BaseTile::CustomOverlay(id) if id == source.id))
                 .map(|source| self.base_tile.refresh_interval_for(Some(source)))
                 .unwrap_or_else(|| self.base_tile.refresh_interval());
+            let limit = profile.settings.tile_cache_limit;
+            drop(profile);
             let refresh = ctx.data_mut(|data| {
                 let id = Id::unique("online_tile_refresh");
                 let previous = data.get_temp::<(BaseTile, web_time::Instant)>(id);
@@ -138,12 +142,6 @@ impl FelraxUi {
                 previous.is_some_and(|(tile, _)| tile == self.base_tile)
             });
             if refresh {
-                let limit = self
-                    .profile_store
-                    .profile()
-                    .read()
-                    .settings
-                    .tile_cache_limit;
                 self.apply_tile_cache_limit(limit);
             }
         }

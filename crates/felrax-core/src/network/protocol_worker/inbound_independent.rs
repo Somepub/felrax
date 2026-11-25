@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
     diagnostics::short_binary_id,
-    felrax_message::{ApplicationContent, Envelope, envelope::Body},
+    felrax_message::{ApplicationContent, Envelope, compact_feature, envelope::Body},
     group::{
         GroupId, MemberStatus, discovery, display_group_id, presence::PRESENCE_LIVE_WINDOW_SECS,
     },
@@ -169,6 +169,9 @@ impl GroupMessageProcessor {
                 sequence
             );
         }
+        if !source.is_route_history() && !self_sender {
+            precache_image_feature(&content);
+        }
         if !source.is_route_history() {
             self.network.monitor().annotate_application(
                 &envelope.transport_uid,
@@ -200,5 +203,25 @@ impl GroupMessageProcessor {
                 source,
             },
         )))
+    }
+}
+
+fn precache_image_feature(content: &ApplicationContent) {
+    let feature = match content
+        .command
+        .as_ref()
+        .and_then(|command| command.cmd.as_ref())
+    {
+        Some(crate::felrax_message::command::Cmd::AddFeature(add)) => add.feature.as_ref(),
+        Some(crate::felrax_message::command::Cmd::UpdateFeature(update)) => update.feature.as_ref(),
+        _ => None,
+    };
+    let Some(compact_feature::Geom::Image(image)) =
+        feature.and_then(|feature| feature.geom.as_ref())
+    else {
+        return;
+    };
+    if image.show_on_map {
+        let _ = crate::map::decode_image_feature(image);
     }
 }

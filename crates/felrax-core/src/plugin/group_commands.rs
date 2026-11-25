@@ -528,6 +528,7 @@ impl PluginHost {
             .find(|group| group.id == presence.group_id)
             .and_then(|group| group.members.get(&presence.device_id));
         self.state.lock().presence.observe(presence.clone(), member);
+        drop(profile);
         self.publish(super::PluginEvent::GroupPresenceUpdated { presence });
         self.dispatcher
             .dispatch(super::DispatcherEvent::ProfileChanged);

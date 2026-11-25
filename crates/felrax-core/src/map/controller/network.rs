@@ -2,6 +2,7 @@
 
 use crate::map;
 use crate::{
+    camera::stream_announcement_is_fresh,
     diagnostics::{feature_kind, short_binary_id, short_id},
     envelope::{EnvelopeError, builder},
     felrax_message::{
@@ -45,6 +46,7 @@ impl GroupApplicationReceiver for MapController {
         map: &mut Map,
         application: DecodedGroupApplication,
     ) -> Result<ControllerResult, MapError> {
+        let total_started = web_time::Instant::now();
         let DecodedGroupApplication {
             envelope: env,
             group_id,
@@ -58,31 +60,49 @@ impl GroupApplicationReceiver for MapController {
             transport_size,
             source,
         } = application;
+        if let Some(profile) = self.profile.try_read() {
+            self.own_uid.clone_from(&profile.identity.uid);
+            self.notification_settings
+                .clone_from(&profile.settings.notifications);
+        }
+        let own_uid = self.own_uid.clone();
         let content_clone = content.clone();
         let should_notify = !self_sender
             && matches!(
                 source,
                 crate::network::monitor::NetworkIngressSource::Stream
             );
+        let camera_message = matches!(
+            content
+                .command
+                .as_ref()
+                .and_then(|command| command.cmd.as_ref()),
+            Some(Cmd::UpdateStream(_) | Cmd::PublishCameraSignal(_))
+        );
+        let context_started = web_time::Instant::now();
         let notification_group_name = {
-            let profile = self.profile.read();
-            profile
-                .groups
-                .name_for_id(group_id)
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-                .map(str::to_owned)
+            self.profile
+                .try_read()
+                .and_then(|profile| {
+                    profile
+                        .groups
+                        .name_for_id(group_id)
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                        .map(str::to_owned)
+                })
                 .unwrap_or_else(|| group_name.clone())
         };
         let message_id = short_binary_id(&env.transport_uid);
         let sender_callsign = group_member_callsign(&self.profile, group_id, &sender_uid);
+        let sender_label = sender_callsign.as_deref().unwrap_or("Group member");
+        let context_us = context_started.elapsed().as_micros();
         let mut notification = None;
         let cmd = content.command.ok_or(EnvelopeError::InvalidBody)?;
         let cmd = match cmd.cmd {
             Some(Cmd::MoveFeature(moved)) => {
                 let feature = self
-                    .map_state
-                    .read()
+                    .selection
                     .object_info
                     .read()
                     .get(&moved.uid)
@@ -109,6 +129,7 @@ impl GroupApplicationReceiver for MapController {
             }
             other => other,
         };
+        let handler_started = web_time::Instant::now();
         let mut result = match cmd {
             Some(Cmd::AddFeature(add)) => {
                 let mut feature =
@@ -120,8 +141,7 @@ impl GroupApplicationReceiver for MapController {
                 self.discard_pending_local(&feature.uid);
 
                 if self
-                    .map_state
-                    .read()
+                    .selection
                     .hidden_feature_uids
                     .read()
                     .contains(&feature.uid)
@@ -153,7 +173,7 @@ impl GroupApplicationReceiver for MapController {
                         "New",
                         &feature,
                         &notification_group_name,
-                        &sender_callsign,
+                        sender_label,
                         content_timestamp(&content_clone),
                     ));
                 }
@@ -162,13 +182,14 @@ impl GroupApplicationReceiver for MapController {
                     feature.clone(),
                     &content_clone,
                     group_id,
-                    &self.profile,
+                    &own_uid,
                     transport_size,
                     &sender_uid,
+                    sender_callsign.as_deref(),
                 );
                 let feature_uid = feature.uid.clone();
                 let result = self.receive_feature(map, feature, false)?;
-                self.map_state.read().object_info.write().upsert(info);
+                self.selection.object_info.write().upsert(info);
                 self.persist_object(&feature_uid);
                 Ok(result)
             }
@@ -183,8 +204,7 @@ impl GroupApplicationReceiver for MapController {
                 self.discard_pending_local(&feature.uid);
 
                 if self
-                    .map_state
-                    .read()
+                    .selection
                     .hidden_feature_uids
                     .read()
                     .contains(&feature.uid)
@@ -216,7 +236,7 @@ impl GroupApplicationReceiver for MapController {
                         "Updated",
                         &feature,
                         &notification_group_name,
-                        &sender_callsign,
+                        sender_label,
                         content_timestamp(&content_clone),
                     ));
                 }
@@ -225,13 +245,14 @@ impl GroupApplicationReceiver for MapController {
                     feature.clone(),
                     &content_clone,
                     group_id,
-                    &self.profile,
+                    &own_uid,
                     transport_size,
                     &sender_uid,
+                    sender_callsign.as_deref(),
                 );
                 let feature_uid = feature.uid.clone();
                 let result = self.receive_feature(map, feature, false)?;
-                self.map_state.read().object_info.write().upsert(info);
+                self.selection.object_info.write().upsert(info);
                 self.persist_object(&feature_uid);
                 Ok(result)
             }
@@ -246,19 +267,17 @@ impl GroupApplicationReceiver for MapController {
                     return Ok(ControllerResult::unchanged());
                 }
 
-                let removed_description = rem.uids.iter().find_map(|uid| {
-                    let state = self.map_state.read();
-                    state
-                        .object_info
-                        .read()
-                        .get(uid)
-                        .and_then(|info| match &info.payload {
+                let removed_description = {
+                    let objects = self.selection.object_info.read();
+                    rem.uids.iter().find_map(|uid| {
+                        objects.get(uid).and_then(|info| match &info.payload {
                             MapObjectPayload::Feature(feature) => {
                                 Some(map_feature_description(feature).0)
                             }
                             _ => None,
                         })
-                });
+                    })
+                };
                 let timestamp = content_timestamp(&content_clone);
                 let mut result = ControllerResult::unchanged();
                 let mut removed = 0;
@@ -267,12 +286,12 @@ impl GroupApplicationReceiver for MapController {
                         continue;
                     }
                     self.discard_pending_local(&uid);
-                    let exists = self.map_state.read().object_info.read().get(&uid).is_some();
+                    let exists = self.selection.object_info.read().get(&uid).is_some();
                     if !exists {
                         continue;
                     }
                     result.merge(self.remove_feature(map, uid.clone(), false)?);
-                    self.map_state.read().object_info.write().remove(&uid);
+                    self.selection.object_info.write().remove(&uid);
                     self.remove_persisted_object(&uid);
                     removed += 1;
                 }
@@ -293,7 +312,7 @@ impl GroupApplicationReceiver for MapController {
                         kind: NotificationKind::MapObject,
                         title: format!("Removed {removed_description}"),
                         body: format!(
-                            "{sender_callsign} removed {} from {notification_group_name}",
+                            "{sender_label} removed {} from {notification_group_name}",
                             notification_object_noun(&removed_description)
                         ),
                         created_at: timestamp,
@@ -303,7 +322,6 @@ impl GroupApplicationReceiver for MapController {
             }
 
             Some(Cmd::UpdatePli(update)) => {
-                let own_uid = self.profile.read().identity.uid.clone();
                 if self_sender || sender_uid == own_uid {
                     log::trace!(
                         "Ignoring self-originated PLI message={}",
@@ -315,15 +333,8 @@ impl GroupApplicationReceiver for MapController {
                 let update = update.location.ok_or(EnvelopeError::InvalidCommand)?;
                 let advertised_callsign = update.callsign.trim().to_owned();
                 let callsign = if advertised_callsign.is_empty() {
-                    self.profile
-                        .read()
-                        .groups
-                        .entries
-                        .values()
-                        .find(|group| group.id == group_id)
-                        .and_then(|group| group.members.get(&sender_uid))
-                        .map(|member| member.display_name.clone())
-                        .filter(|name| !name.is_empty())
+                    sender_callsign
+                        .clone()
                         .unwrap_or_else(|| sender_uid.chars().take(10).collect())
                 } else {
                     advertised_callsign.clone()
@@ -432,8 +443,7 @@ impl GroupApplicationReceiver for MapController {
                     });
                 }
                 let duplicate = self
-                    .map_state
-                    .read()
+                    .selection
                     .object_info
                     .read()
                     .get(&location.uid)
@@ -446,8 +456,11 @@ impl GroupApplicationReceiver for MapController {
                             )
                     });
                 if duplicate {
+                    self.selection
+                        .object_info
+                        .write()
+                        .mark_received(&location.uid, now);
                     let state = self.map_state.read();
-                    state.object_info.write().mark_received(&location.uid, now);
                     state.pli.write().mark_received(&location.uid, now);
                     log::trace!(
                         "Network PLI ignored source={} sender={} group=\"{}\" reason=duplicate-observation",
@@ -462,8 +475,7 @@ impl GroupApplicationReceiver for MapController {
                 }
                 self.discard_pending_local(&location.uid);
 
-                self.map_state
-                    .read()
+                self.selection
                     .hidden_feature_uids
                     .write()
                     .remove(&location.uid);
@@ -516,7 +528,7 @@ impl GroupApplicationReceiver for MapController {
                     sender_uid == own_uid,
                     transport_size,
                 );
-                self.map_state.read().object_info.write().upsert(info);
+                self.selection.object_info.write().upsert(info);
                 self.persist_object(&pli_uid);
 
                 Ok(ControllerResult {
@@ -544,12 +556,19 @@ impl GroupApplicationReceiver for MapController {
             Some(Cmd::UpdateStream(cmd)) => {
                 let stream = cmd.stream.ok_or(EnvelopeError::InvalidCommand)?;
 
-                if should_notify && stream.active && !stream.lease_renewal {
+                if should_notify
+                    && stream.active
+                    && !stream.lease_renewal
+                    && stream_announcement_is_fresh(
+                        content_clone.sent_at,
+                        now_ts().seconds.max(0) as u64,
+                    )
+                {
                     notification = Some(NotificationEvent {
                         id: format!("video-stream:{message_id}"),
                         kind: NotificationKind::VideoStream,
                         title: "Video stream available".to_owned(),
-                        body: format!("Stream from {sender_callsign} in {notification_group_name}"),
+                        body: format!("Stream from {sender_label} in {notification_group_name}"),
                         created_at: content_timestamp(&content_clone),
                     });
                 }
@@ -559,7 +578,7 @@ impl GroupApplicationReceiver for MapController {
                     CameraEvent::StreamAnnounce {
                         group_id,
                         stream,
-                        callsign: sender_callsign.clone(),
+                        callsign: sender_label.to_owned(),
                         sent_at: content_clone.sent_at,
                     },
                 )
@@ -573,7 +592,7 @@ impl GroupApplicationReceiver for MapController {
                     CameraEvent::IrohOffer {
                         group_id,
                         signal,
-                        callsign: sender_callsign,
+                        callsign: sender_label.to_owned(),
                     },
                 )
             }
@@ -592,33 +611,45 @@ impl GroupApplicationReceiver for MapController {
                 Err(EnvelopeError::InvalidCommand.into())
             }
         }?;
+        let handler_us = handler_started.elapsed().as_micros();
         result.ui_changed |= member_activity_changed;
+        let notification_started = web_time::Instant::now();
         if let Some(notification) = notification
-            && self
-                .profile
-                .read()
-                .settings
-                .notifications
-                .allows(notification.kind)
+            && self.notification_settings.allows(notification.kind)
             && let Some(context) = platform::try_get_platform_context()
         {
             context.notifications.publish(notification);
+        }
+        let notification_us = notification_started.elapsed().as_micros();
+        let total_us = total_started.elapsed().as_micros();
+        if camera_message && total_us >= 10_000 {
+            log::warn!(
+                "Felrax camera event stages context_us={} handler_us={} notification_us={} total_us={}",
+                context_us,
+                handler_us,
+                notification_us,
+                total_us
+            );
         }
         Ok(result)
     }
 }
 
-fn group_member_callsign(profile: &ProfileHandle, group_id: GroupId, device_id: &str) -> String {
-    profile
-        .read()
-        .groups
-        .entries
-        .values()
-        .find(|group| group.id == group_id)
-        .and_then(|group| group.members.get(device_id))
-        .map(|member| member.display_name.trim().to_owned())
-        .filter(|callsign| !callsign.is_empty())
-        .unwrap_or_else(|| "Group member".to_owned())
+fn group_member_callsign(
+    profile: &ProfileHandle,
+    group_id: GroupId,
+    device_id: &str,
+) -> Option<String> {
+    profile.try_read().and_then(|profile| {
+        profile
+            .groups
+            .entries
+            .values()
+            .find(|group| group.id == group_id)
+            .and_then(|group| group.members.get(device_id))
+            .map(|member| member.display_name.trim().to_owned())
+            .filter(|callsign| !callsign.is_empty())
+    })
 }
 
 fn map_feature_notification(
@@ -767,8 +798,7 @@ fn body_kind(env: &Envelope) -> &'static str {
 
 impl MapController {
     fn object_is_newer(&self, uid: &str, incoming_timestamp: u64) -> bool {
-        self.map_state
-            .read()
+        self.selection
             .object_info
             .read()
             .get(uid)
@@ -780,19 +810,24 @@ fn network_feature_info(
     feature: Feature,
     content: &ApplicationContent,
     group_id: GroupId,
-    profile: &ProfileHandle,
+    own_uid: &str,
     transport_size: usize,
     sender_uid: &str,
+    sender_callsign: Option<&str>,
 ) -> MapObjectInfo {
-    let own_uid = profile.read().identity.uid.clone();
-    MapObjectInfo::feature(
+    let mut info = MapObjectInfo::feature(
         feature,
         content_timestamp(content),
         sender_uid.to_owned(),
         vec![group_id],
         sender_uid == own_uid,
         transport_size,
-    )
+    );
+    info.sender_callsign = sender_callsign
+        .map(str::trim)
+        .filter(|callsign| !callsign.is_empty())
+        .map(str::to_owned);
+    info
 }
 
 fn content_timestamp(content: &ApplicationContent) -> u64 {

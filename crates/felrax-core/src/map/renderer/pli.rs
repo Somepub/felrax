@@ -22,6 +22,7 @@ use galileo_types::{
     cartesian::{CartesianPoint2d as _, Point2},
     geometry::Geom,
 };
+use web_time::Instant;
 #[derive(Debug, Clone)]
 pub struct PliRenderFeature {
     pub uid: String,
@@ -311,6 +312,10 @@ impl PliRenderer {
     }
 
     pub fn hit_test_all(&self, map: &mut GalileoMap, screen_pos: Point2<f64>) -> Vec<String> {
+        let started_at = Instant::now();
+        let feature_count = self.features.len();
+        let mut candidate_count = 0;
+        let mut milsymbol_layouts = HashMap::<String, MilSymbolHitLayout>::new();
         let Some(layer) = &self.layer else {
             log::trace!("PLI hit-test skipped because the PLI layer is not initialized");
             return Vec::new();
@@ -345,6 +350,27 @@ impl PliRenderer {
                 PliSymbolStyle::VehicleModel => MapSymbolSize::PliVehicleModel.display_points(),
             } as f64;
 
+            if closest
+                .as_ref()
+                .is_none_or(|(_, _, closest_distance)| center_distance < *closest_distance)
+            {
+                closest = Some((uid, screen_anchor, center_distance));
+            }
+
+            let label_size = MapSymbolSize::PliLabel.display_points() as f64;
+            let broad_phase_radius = marker_size * 4.0
+                + feature.callsign.chars().count() as f64 * label_size
+                + MapSymbolSize::PliCourseArrowLength.points() as f64
+                + MapSymbolSize::PliHitTolerance.points() as f64
+                + 16.0;
+            if center_distance > broad_phase_radius {
+                continue;
+            }
+            candidate_count += 1;
+
+            let milsymbol_layout = (style == PliSymbolStyle::Milsymbol)
+                .then(|| milsymbol_hit_layout(feature, marker_size, &mut milsymbol_layouts))
+                .flatten();
             let marker_distance = match style {
                 PliSymbolStyle::Dot => {
                     let dx = screen_pos.x() - screen_anchor.x();
@@ -355,29 +381,15 @@ impl PliRenderer {
                     let marker_polygon = hexagon_polygon(screen_anchor, marker_size);
                     distance_to_screen_polygon(screen_pos, &marker_polygon)
                 }
-                PliSymbolStyle::Milsymbol => {
-                    let milsymbol = symbol.map(|symbol| {
-                        MilSymbol::with_options(
-                            &symbol.milsymbol_sidc,
-                            MilSymbolOptions {
-                                size: marker_size,
-                                ..MilSymbolOptions::default()
-                            },
-                        )
-                    });
-                    milsymbol.map_or(marker_size, |symbol| {
-                        let width = symbol.width().ceil().max(1.0);
-                        let height = symbol.height().ceil().max(1.0);
-                        let (anchor_x, anchor_y) = symbol.anchor();
-                        distance_to_rect(
-                            screen_pos,
-                            screen_anchor.x() - anchor_x,
-                            screen_anchor.y() - anchor_y,
-                            screen_anchor.x() - anchor_x + width,
-                            screen_anchor.y() - anchor_y + height,
-                        )
-                    })
-                }
+                PliSymbolStyle::Milsymbol => milsymbol_layout.map_or(marker_size, |layout| {
+                    distance_to_rect(
+                        screen_pos,
+                        screen_anchor.x() - layout.anchor_x,
+                        screen_anchor.y() - layout.anchor_y,
+                        screen_anchor.x() - layout.anchor_x + layout.width,
+                        screen_anchor.y() - layout.anchor_y + layout.height,
+                    )
+                }),
                 PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => distance_to_rect(
                     screen_pos,
                     screen_anchor.x() - marker_size * 0.5,
@@ -387,7 +399,6 @@ impl PliRenderer {
                 ),
             };
 
-            let label_size = MapSymbolSize::PliLabel.display_points() as f64;
             let label_width = feature.callsign.chars().count() as f64 * label_size
                 + MapSymbolSize::PliLabelWidthPadding.points() as f64;
             let label_height = label_size * MapSymbolSize::PliLabelHeightScale.points() as f64;
@@ -395,7 +406,7 @@ impl PliRenderer {
                 MapSymbolSize::PliLabelGap.points() as f64,
                 MapSymbolSize::PliLabelGapMax.points() as f64,
             );
-            let label_offset = pli_symbol_top_extent(feature, marker_size)
+            let label_offset = pli_symbol_top_extent(feature, marker_size, milsymbol_layout)
                 + label_gap
                 + label_height
                 + pli_heading_label_clearance(feature, style);
@@ -451,13 +462,6 @@ impl PliRenderer {
                         .min(label_distance),
                 ));
             }
-
-            if closest
-                .as_ref()
-                .is_none_or(|(_, _, closest_distance)| center_distance < *closest_distance)
-            {
-                closest = Some((uid, screen_anchor, center_distance));
-            }
         }
 
         if hits.is_empty()
@@ -471,6 +475,15 @@ impl PliRenderer {
         }
 
         hits.sort_by(|left, right| left.1.total_cmp(&right.1));
+        let elapsed = started_at.elapsed();
+        if elapsed >= web_time::Duration::from_millis(20) {
+            log::warn!(
+                "Slow PLI selection hit-test features={feature_count} candidates={candidate_count} hits={} cached_milsymbol_layouts={} elapsed_ms={}",
+                hits.len(),
+                milsymbol_layouts.len(),
+                elapsed.as_millis()
+            );
+        }
         hits.into_iter().map(|(uid, _)| uid).collect()
     }
 
@@ -507,7 +520,47 @@ fn distance_to_rect(point: Point2, left: f64, top: f64, right: f64, bottom: f64)
     (dx * dx + dy * dy).sqrt()
 }
 
-fn pli_symbol_top_extent(feature: &PliRenderFeature, marker_size: f64) -> f64 {
+#[derive(Clone, Copy)]
+struct MilSymbolHitLayout {
+    width: f64,
+    height: f64,
+    anchor_x: f64,
+    anchor_y: f64,
+}
+
+fn milsymbol_hit_layout(
+    feature: &PliRenderFeature,
+    marker_size: f64,
+    cache: &mut HashMap<String, MilSymbolHitLayout>,
+) -> Option<MilSymbolHitLayout> {
+    let symbol = feature.symbol.as_ref()?;
+    if let Some(layout) = cache.get(&symbol.milsymbol_sidc) {
+        return Some(*layout);
+    }
+
+    let milsymbol = MilSymbol::with_options(
+        &symbol.milsymbol_sidc,
+        MilSymbolOptions {
+            size: marker_size,
+            ..MilSymbolOptions::default()
+        },
+    );
+    let (anchor_x, anchor_y) = milsymbol.anchor();
+    let layout = MilSymbolHitLayout {
+        width: milsymbol.width().ceil().max(1.0),
+        height: milsymbol.height().ceil().max(1.0),
+        anchor_x,
+        anchor_y,
+    };
+    cache.insert(symbol.milsymbol_sidc.clone(), layout);
+    Some(layout)
+}
+
+fn pli_symbol_top_extent(
+    feature: &PliRenderFeature,
+    marker_size: f64,
+    milsymbol_layout: Option<MilSymbolHitLayout>,
+) -> f64 {
     match feature
         .symbol
         .as_ref()
@@ -518,19 +571,8 @@ fn pli_symbol_top_extent(feature: &PliRenderFeature, marker_size: f64) -> f64 {
         PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => {
             marker_size * MapSymbolSize::PliSymbolHalfSize.points() as f64
         }
-        PliSymbolStyle::Milsymbol => feature
-            .symbol
-            .as_ref()
-            .map(|symbol| {
-                let image = MilSymbol::with_options(
-                    &symbol.milsymbol_sidc,
-                    MilSymbolOptions {
-                        size: MapSymbolSize::PliMilSymbol.display_points() as f64,
-                        ..MilSymbolOptions::default()
-                    },
-                );
-                image.anchor().1
-            })
+        PliSymbolStyle::Milsymbol => milsymbol_layout
+            .map(|layout| layout.anchor_y)
             .unwrap_or(marker_size * 0.5),
     }
 }
