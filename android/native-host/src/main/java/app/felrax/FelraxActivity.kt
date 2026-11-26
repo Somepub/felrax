@@ -73,6 +73,7 @@ open class FelraxActivity : NativeActivity() {
     private var embeddedRuntime: FelraxRuntimeHandle? = null
 
     private var notificationPermissionRequested = false
+    private var backgroundLocationPromptShown = false
     @Volatile private var qrScanResult: String? = null
     @Volatile private var encfxImportResult: String? = null
     @Volatile private var encfxExportResult: String? = null
@@ -727,13 +728,12 @@ open class FelraxActivity : NativeActivity() {
             ) == PackageManager.PERMISSION_GRANTED
         ) return
 
-        val preferences = getSharedPreferences("felrax_location_permission", MODE_PRIVATE)
-        if (preferences.getBoolean("background_prompted", false)) return
-        preferences.edit().putBoolean("background_prompted", true).apply()
+        if (backgroundLocationPromptShown) return
+        backgroundLocationPromptShown = true
 
         AlertDialog.Builder(this)
             .setTitle("Allow background location")
-            .setMessage("Felrax needs background location permission to resume location sharing after Android restarts its service.")
+            .setMessage("Choose ‘Allow all the time’ in Location permission so sharing can resume after Android restarts Felrax. The manufacturer’s ‘Allow background activity’ setting does not grant this Android permission.")
             .setPositiveButton("Open app settings") { _, _ ->
                 runCatching {
                     startActivity(
