@@ -177,6 +177,15 @@ class FelraxRuntimeService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (serviceDestroyed.get()) return START_NOT_STICKY
+        val backgroundLocationGranted = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
+            checkSelfPermission(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (intent == null && !backgroundLocationGranted) {
+            Log.e(
+                TAG,
+                "Android restarted the runtime service without ACCESS_BACKGROUND_LOCATION; background location restart may be blocked",
+            )
+        }
         if (intent?.hasExtra(EXTRA_KILL_PROCESS) == true) {
             killProcessOnExit = intent.getBooleanExtra(EXTRA_KILL_PROCESS, false)
         }
