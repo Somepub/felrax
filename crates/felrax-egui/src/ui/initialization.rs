@@ -16,7 +16,7 @@ use crate::{
         panels::{
             ACTIVE_LOCAL_TILE_ID, AboutPanel, CodexPanel, FeatureToolsPanel, GroupsPanel,
             LOCAL_TILES_ID, MapObjectsPanel, NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel,
-            SettingsPanel, TrackHistoryPanel,
+            SettingsPanel, SettingsPanelDependencies, TrackHistoryPanel,
         },
         state::{UiSessionState, UiState, UiStateHandle},
         toast::{Toast, Toasts},
@@ -34,6 +34,17 @@ use galileo_egui::EguiMapState;
 use parking_lot::RwLock;
 use std::{path::PathBuf, sync::Arc};
 use web_time::Instant;
+
+struct UiInitialization<'a> {
+    map_state: EguiMapState,
+    runtime: UiRuntime,
+    egui_ctx: &'a egui::Context,
+    storage: UiSessionState,
+    tile_cache_dir: PathBuf,
+    menu_state: UiStateHandle,
+    embedded_host: bool,
+    embedded_layout: bool,
+}
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::panels::CameraFeedPanel;
@@ -56,16 +67,16 @@ impl FelraxUi {
         tile_cache_dir: PathBuf,
         menu_state: UiStateHandle,
     ) -> Self {
-        Self::new_with_context(
+        Self::new_with_context(UiInitialization {
             map_state,
             runtime,
-            &cc.egui_ctx,
-            UiSessionState::default(),
+            egui_ctx: &cc.egui_ctx,
+            storage: UiSessionState::default(),
             tile_cache_dir,
             menu_state,
-            false,
-            false,
-        )
+            embedded_host: false,
+            embedded_layout: false,
+        })
     }
 
     /// Create a Felrax UI inside an existing egui host and runtime.
@@ -76,28 +87,29 @@ impl FelraxUi {
         tile_cache_dir: PathBuf,
         menu_state: UiStateHandle,
     ) -> Self {
-        Self::new_with_context(
+        Self::new_with_context(UiInitialization {
             map_state,
             runtime,
             egui_ctx,
-            UiSessionState::default(),
+            storage: UiSessionState::default(),
             tile_cache_dir,
             menu_state,
-            false,
-            true,
-        )
+            embedded_host: false,
+            embedded_layout: true,
+        })
     }
 
-    fn new_with_context(
-        mut map_state: EguiMapState,
-        runtime: UiRuntime,
-        egui_ctx: &egui::Context,
-        mut storage: UiSessionState,
-        tile_cache_dir: PathBuf,
-        menu_state: UiStateHandle,
-        embedded_host: bool,
-        embedded_layout: bool,
-    ) -> Self {
+    fn new_with_context(context: UiInitialization<'_>) -> Self {
+        let UiInitialization {
+            mut map_state,
+            runtime,
+            egui_ctx,
+            mut storage,
+            tile_cache_dir,
+            menu_state,
+            embedded_host,
+            embedded_layout,
+        } = context;
         ui_profile::set_embedded_host(embedded_layout);
         log::info!("Starting Felrax UI");
         register_shutdown_context(egui_ctx.clone());
@@ -235,16 +247,16 @@ impl FelraxUi {
 
         let plugins = PluginsPanel::new(menu_state.clone(), discovered_plugins);
 
-        let settings = SettingsPanel::new(
-            menu_state.clone(),
-            platform.profile_store.clone(),
-            platform.gps.clone(),
-            dispatcher.clone(),
+        let settings = SettingsPanel::new(SettingsPanelDependencies {
+            menu_state: menu_state.clone(),
+            profile_store: platform.profile_store.clone(),
+            gps: platform.gps.clone(),
+            dispatcher: dispatcher.clone(),
             location_status,
-            current_gps.clone(),
-            map_state_handle.clone(),
-            storage.settings_open_sections,
-        );
+            gps_state: current_gps.clone(),
+            map_state: map_state_handle.clone(),
+            open_sections: storage.settings_open_sections,
+        });
 
         let groups = GroupsPanel::new(
             menu_state.clone(),

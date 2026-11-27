@@ -13,7 +13,7 @@ use thiserror::Error;
 
 #[derive(Debug, Clone)]
 pub enum TakCotObject {
-    Upsert(MapObjectInfo),
+    Upsert(Box<MapObjectInfo>),
     Remove(String),
     Chat(TakCotChat),
     Ignore,
@@ -234,14 +234,14 @@ impl TakCotParser {
                 symbol_icon: vehicle_model.map(|model| model.icon_identifier()),
                 ..Default::default()
             };
-            return Ok(TakCotObject::Upsert(MapObjectInfo::pli(
+            return Ok(TakCotObject::Upsert(Box::new(MapObjectInfo::pli(
                 pli,
                 received_at,
                 format!("tak:{uid}"),
                 Vec::new(),
                 false,
                 xml.len(),
-            )));
+            ))));
         }
 
         if let Some(model) = Self::vehicle_model_from_xml(&event_type, xml) {
@@ -271,7 +271,7 @@ impl TakCotParser {
                 xml.len(),
             );
             info.sender_callsign = sender_callsign;
-            return Ok(TakCotObject::Upsert(info));
+            return Ok(TakCotObject::Upsert(Box::new(info)));
         }
 
         let point = point.or_else(|| shape.as_ref().and_then(TakShape::center));
@@ -367,7 +367,7 @@ impl TakCotParser {
             xml.len(),
         );
         info.sender_callsign = sender_callsign;
-        Ok(TakCotObject::Upsert(info))
+        Ok(TakCotObject::Upsert(Box::new(info)))
     }
 
     fn is_pli(event_type: &str, xml: &str) -> bool {

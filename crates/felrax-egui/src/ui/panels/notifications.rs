@@ -1,5 +1,6 @@
 //! Notifications panel for application panels.
 
+use crate::ui::components::ActionButtonSpec;
 use crate::ui::{
     components::{ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, PanelShell, UiIcon},
     state::UiStateHandle,
@@ -100,13 +101,15 @@ impl NotificationsPanel {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         clear_requested = ComponentButtons::action_button(
                             ui,
-                            theme,
-                            "Clear",
-                            Id::unique("notifications_clear"),
-                            ButtonVariant::Ghost,
-                            ButtonContent::IconLeading(UiIcon::Trash),
-                            ButtonSize::Compact,
-                            count > 0,
+                            ActionButtonSpec {
+                                theme,
+                                label: "Clear",
+                                id: Id::unique("notifications_clear"),
+                                variant: ButtonVariant::Ghost,
+                                content: ButtonContent::IconLeading(UiIcon::Trash),
+                                size: ButtonSize::Compact,
+                                enabled: count > 0,
+                            },
                         );
                     });
                 });

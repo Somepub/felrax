@@ -1,5 +1,6 @@
 //! Group send handling for reusable UI widgets.
 
+use crate::ui::components::{ActionButtonSpec, ButtonSpec};
 use felrax_core::tak::is_tak_broadcast_chatroom;
 use felrax_core::text::ellipsize;
 
@@ -192,16 +193,7 @@ impl GroupSendWidget {
                                             .color(theme.text_muted),
                                     );
                                     ui.add_space(S12);
-                                    if ComponentButtons::action_button(
-                                        ui,
-                                        theme,
-                                        "Open Groups",
-                                        Id::unique("group_send_open_groups"),
-                                        ButtonVariant::Secondary,
-                                        ButtonContent::IconLeading(UiIcon::Users),
-                                        ButtonSize::Regular,
-                                        true,
-                                    ) {
+                                    if ComponentButtons::action_button(ui, ActionButtonSpec { theme, label: "Open Groups", id: Id::unique("group_send_open_groups"), variant: ButtonVariant::Secondary, content: ButtonContent::IconLeading(UiIcon::Users), size: ButtonSize::Regular, enabled: true }) {
                                         open_groups = true;
                                         close = true;
                                     }
@@ -572,17 +564,19 @@ fn action_button(
     let rect = allocated_rect.shrink2(vec2(S10, 0.0));
     ComponentButtons::button_response(
         ui,
-        rect,
-        theme,
-        label,
-        ui.scope_id().with(("group_send_action", label)),
-        if primary {
-            ButtonVariant::Primary
-        } else {
-            ButtonVariant::Secondary
+        ButtonSpec {
+            rect,
+            theme,
+            label,
+            id: ui.scope_id().with(("group_send_action", label)),
+            variant: if primary {
+                ButtonVariant::Primary
+            } else {
+                ButtonVariant::Secondary
+            },
+            content: ButtonContent::IconLeading(icon),
+            enabled,
         },
-        ButtonContent::IconLeading(icon),
-        enabled,
     )
 }
 
@@ -616,13 +610,15 @@ fn header(ui: &mut Ui, theme: UiTheme, object_label: &str, close: &mut bool) {
                 let (_, rect) = ui.allocate_space(vec2(28.0, 28.0));
                 if ComponentButtons::button(
                     ui,
-                    rect,
-                    theme,
-                    "",
-                    ui.scope_id().with("group_send_close"),
-                    ButtonVariant::Ghost,
-                    ButtonContent::IconOnly(UiIcon::Close),
-                    true,
+                    ButtonSpec {
+                        rect,
+                        theme,
+                        label: "",
+                        id: ui.scope_id().with("group_send_close"),
+                        variant: ButtonVariant::Ghost,
+                        content: ButtonContent::IconOnly(UiIcon::Close),
+                        enabled: true,
+                    },
                 ) {
                     *close = true;
                 }

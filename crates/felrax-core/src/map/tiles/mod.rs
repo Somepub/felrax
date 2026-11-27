@@ -645,7 +645,7 @@ fn build_openfreemap_layer(
         builder = builder.with_messenger(messenger);
     }
 
-    Ok(builder.build()?)
+    builder.build()
 }
 
 fn openfreemap_style(transparent_background: bool) -> VectorTileStyle {
@@ -783,8 +783,7 @@ pub fn switch_base_layer(
             if source.needs_configuration() {
                 return Err(galileo::error::GalileoError::Configuration(
                     "Add your API key in the map source editor before using this source.".into(),
-                )
-                .into());
+                ));
             }
             #[cfg(not(target_arch = "wasm32"))]
             {
@@ -900,17 +899,17 @@ pub fn switch_local_base_layer(
     })?;
     enum LocalBaseLayer {
         Raster(RasterTileLayer),
-        Vector(VectorTileLayer),
+        Vector(Box<VectorTileLayer>),
     }
     let layer = match loader {
-        LocalRasterLoader::Mbtiles(loader) if loader.is_vector => {
-            LocalBaseLayer::Vector(LocalVectorLoader::Mbtiles(loader).layer(map_state.messenger())?)
-        }
-        LocalRasterLoader::Pmtiles(loader) if loader.is_vector => {
-            LocalBaseLayer::Vector(LocalVectorLoader::Pmtiles(loader).layer(map_state.messenger())?)
-        }
+        LocalRasterLoader::Mbtiles(loader) if loader.is_vector => LocalBaseLayer::Vector(Box::new(
+            LocalVectorLoader::Mbtiles(loader).layer(map_state.messenger())?,
+        )),
+        LocalRasterLoader::Pmtiles(loader) if loader.is_vector => LocalBaseLayer::Vector(Box::new(
+            LocalVectorLoader::Pmtiles(loader).layer(map_state.messenger())?,
+        )),
         LocalRasterLoader::Directory(loader) if loader.is_vector => LocalBaseLayer::Vector(
-            LocalVectorLoader::Directory(loader).layer(map_state.messenger())?,
+            Box::new(LocalVectorLoader::Directory(loader).layer(map_state.messenger())?),
         ),
         loader => {
             let mut builder = RasterTileLayerBuilder::new_with_loader(loader.clone())
@@ -938,7 +937,7 @@ pub fn switch_local_base_layer(
             layers.insert(0, layer);
         }
         LocalBaseLayer::Vector(layer) => {
-            layers.insert(0, layer);
+            layers.insert(0, *layer);
         }
     }
     map.redraw();
@@ -1000,8 +999,7 @@ fn ensure_local_tile_format_enabled(source: &LocalTileSource) -> Result<(), Gali
         return Err(galileo::error::GalileoError::Configuration(
             "XYZ folder import is temporarily unavailable. Use an MBTiles or PMTiles file."
                 .to_owned(),
-        )
-        .into());
+        ));
     }
 
     Ok(())
@@ -1900,22 +1898,18 @@ mod local_tests {
     #[test]
     fn tile_cache_expires_without_losing_offline_copy() {
         let root = temp_path("cache");
-        let cache = BoundedTileCache::new(&root, None, std::time::Duration::from_secs(60)).unwrap();
+        let mut cache =
+            BoundedTileCache::new(&root, None, std::time::Duration::from_secs(60)).unwrap();
         let url = BaseTile::OpenFreeMap.tile_url(0, 0, 0);
         let bytes = Bytes::from_static(b"cached tile");
         cache.insert(&url, &bytes).unwrap();
         assert_eq!(cache.get(&url), Some(bytes.clone()));
-        let file = fs::OpenOptions::new()
-            .write(true)
-            .open(cache.path_for(&url))
-            .unwrap();
-        file.set_modified(SystemTime::now() - std::time::Duration::from_secs(120))
-            .unwrap();
+        cache.max_age = std::time::Duration::ZERO;
         assert_eq!(cache.get(&url), None);
         assert_eq!(cache.get_stale(&url), Some(bytes.clone()));
+        cache.max_age = std::time::Duration::from_secs(60);
         cache.insert(&url, &bytes).unwrap();
         assert_eq!(cache.get(&url), Some(bytes));
-        drop(file);
         fs::remove_dir_all(root).unwrap();
     }
 

@@ -296,16 +296,20 @@ impl MapObjectsPanel {
                     top_layer(
                         ui,
                         theme,
-                        "pli",
-                        "PLI",
-                        UiIcon::Compass,
-                        &pli,
-                        &mut visibility.pli,
-                        &mut self.expanded,
-                        map_state,
-                        deleting.get(),
-                        &mut selected,
-                        &mut self.pending_focus,
+                        TopLayerState {
+                            id: "pli",
+                            label: "PLI",
+                            icon: UiIcon::Compass,
+                            objects: &pli,
+                            visible: &mut visibility.pli,
+                            expanded: &mut self.expanded,
+                            actions: ObjectLayerActions {
+                                map_state,
+                                deleting: deleting.get(),
+                                selected: &mut selected,
+                                pending_focus: &mut self.pending_focus,
+                            },
+                        },
                     );
                     ui.add_space(8.0);
 
@@ -313,15 +317,19 @@ impl MapObjectsPanel {
                     map_objects_group(
                         ui,
                         theme,
-                        map_object_count,
-                        &markers,
-                        &drawings,
-                        &mut visibility,
-                        &mut self.expanded,
-                        map_state,
-                        deleting.get(),
-                        &mut selected,
-                        &mut self.pending_focus,
+                        MapObjectsGroupState {
+                            count: map_object_count,
+                            markers: &markers,
+                            drawings: &drawings,
+                            visibility: &mut visibility,
+                            expanded: &mut self.expanded,
+                            actions: ObjectLayerActions {
+                                map_state,
+                                deleting: deleting.get(),
+                                selected: &mut selected,
+                                pending_focus: &mut self.pending_focus,
+                            },
+                        },
                     );
 
                     if !query.is_empty() && total_items == 0 {

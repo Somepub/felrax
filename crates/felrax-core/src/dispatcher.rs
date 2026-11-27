@@ -31,7 +31,7 @@ pub enum DispatcherEvent {
         envelope: Envelope,
         source: NetworkIngressSource,
     },
-    GroupApplication(DecodedGroupApplication),
+    GroupApplication(Box<DecodedGroupApplication>),
     ProfileChanged,
     OutboundCompleted(Vec<OutboundObjectUpdate>),
     PliCompleted {
@@ -440,7 +440,7 @@ impl Dispatcher {
                     Ok(interaction) => DispatcherEvent::Input(InputEvent::Interaction(interaction)),
                     Err(request) => {
                         self.pending
-                            .push_front(DispatcherEvent::Input(InputEvent::Interaction(request)));
+                            .push_front(DispatcherEvent::Input(InputEvent::Interaction(*request)));
                         break;
                     }
                 },
@@ -502,12 +502,11 @@ impl Dispatcher {
         if self.profile_identity_refresh_pending
             && !user_interaction_processed
             && !self.has_interactive_queued()
+            && let Some(refresh) = self.controller.refresh_profile_identity()
         {
-            if let Some(refresh) = self.controller.refresh_profile_identity() {
-                self.profile_identity_refresh_pending =
-                    self.controller.has_pending_profile_identity_refresh();
-                result.merge(refresh);
-            }
+            self.profile_identity_refresh_pending =
+                self.controller.has_pending_profile_identity_refresh();
+            result.merge(refresh);
         }
 
         Ok(result)
@@ -584,7 +583,7 @@ impl Dispatcher {
                 self.controller.receive_network_control(envelope, source)
             }
             DispatcherEvent::GroupApplication(application) => {
-                self.controller.receive_group_application(map, application)
+                self.controller.receive_group_application(map, *application)
             }
             DispatcherEvent::ProfileChanged => {
                 self.controller.request_profile_identity_refresh();
@@ -612,7 +611,7 @@ impl Dispatcher {
                     .receive_input(map, InputEvent::Interaction(interaction)),
                 Err(request) => {
                     self.pending
-                        .push_front(DispatcherEvent::Input(InputEvent::Interaction(request)));
+                        .push_front(DispatcherEvent::Input(InputEvent::Interaction(*request)));
                     self.handle.wake_runtime();
                     Ok(ControllerResult::unchanged())
                 }
@@ -625,7 +624,7 @@ impl Dispatcher {
         &self,
         map: &mut Map,
         request: InteractionInput,
-    ) -> Result<InteractionInput, InteractionInput> {
+    ) -> Result<InteractionInput, Box<InteractionInput>> {
         let (
             screen_position,
             coordinates,
@@ -652,7 +651,7 @@ impl Dispatcher {
             _ => return Ok(request),
         };
         let Some(renderer) = self.controller.renderer.try_read() else {
-            return Err(request);
+            return Err(Box::new(request));
         };
         let queue_delay = enqueued_at.elapsed();
         if queue_delay >= web_time::Duration::from_millis(50) {

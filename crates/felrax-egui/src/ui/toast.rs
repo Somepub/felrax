@@ -2,12 +2,13 @@
 
 #![allow(dead_code)]
 
-use crate::ui::components::tokens::{FM, FS};
+use crate::ui::components::{ActionButtonSpec, tokens};
 use crate::ui::components::{
     ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, UiIcon, UiTheme,
 };
 use eframe::egui::{Align2, Area, Color32, Frame, Order, Pos2, RichText, Stroke, Ui};
 use std::collections::{HashSet, VecDeque};
+use tokens::{FM, FS};
 
 const DEFAULT_TOAST_SECONDS: f32 = 1.2;
 const MAX_VISIBLE_TOASTS: usize = 3;
@@ -174,13 +175,15 @@ impl Toasts {
                                 if let Some(action) = action.as_ref()
                                     && ComponentButtons::action_button(
                                         ui,
-                                        UiTheme::tactical_dark(),
-                                        &action.label,
-                                        ui.scope_id().with(("felrax_toast_action", index)),
-                                        ButtonVariant::Secondary,
-                                        ButtonContent::IconLeading(UiIcon::CaretRight),
-                                        ButtonSize::Tiny,
-                                        true,
+                                        ActionButtonSpec {
+                                            theme: UiTheme::tactical_dark(),
+                                            label: &action.label,
+                                            id: ui.scope_id().with(("felrax_toast_action", index)),
+                                            variant: ButtonVariant::Secondary,
+                                            content: ButtonContent::IconLeading(UiIcon::CaretRight),
+                                            size: ButtonSize::Tiny,
+                                            enabled: true,
+                                        },
                                     )
                                 {
                                     action_clicked = Some(action.action);

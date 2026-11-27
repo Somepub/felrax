@@ -14,8 +14,8 @@ use std::collections::HashMap;
 use web_time::Instant;
 
 use crate::ui::components::{
-    ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentMedia, TextureFit, UiIcon,
-    UiTheme,
+    ActionButtonSpec, ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentMedia,
+    TextureFit, UiIcon, UiTheme,
 };
 
 const STREAM_TEXTURE_UPDATE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
@@ -227,13 +227,15 @@ impl StreamPanel {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ComponentButtons::action_button(
                                 ui,
-                                theme,
-                                "Close",
-                                eframe::egui::Id::unique("camera_fullscreen_close"),
-                                ButtonVariant::Secondary,
-                                ButtonContent::IconLeading(UiIcon::Close),
-                                ButtonSize::Regular,
-                                true,
+                                ActionButtonSpec {
+                                    theme,
+                                    label: "Close",
+                                    id: eframe::egui::Id::unique("camera_fullscreen_close"),
+                                    variant: ButtonVariant::Secondary,
+                                    content: ButtonContent::IconLeading(UiIcon::Close),
+                                    size: ButtonSize::Regular,
+                                    enabled: true,
+                                },
                             ) {
                                 self.fullscreen_uid = None;
                             }
@@ -284,13 +286,15 @@ impl StreamPanel {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ComponentButtons::action_button(
                         ui,
-                        theme,
-                        "Fullscreen",
-                        eframe::egui::Id::unique(("camera_fullscreen", &stream.stream_uid)),
-                        ButtonVariant::Secondary,
-                        ButtonContent::Text,
-                        ButtonSize::Compact,
-                        true,
+                        ActionButtonSpec {
+                            theme,
+                            label: "Fullscreen",
+                            id: eframe::egui::Id::unique(("camera_fullscreen", &stream.stream_uid)),
+                            variant: ButtonVariant::Secondary,
+                            content: ButtonContent::Text,
+                            size: ButtonSize::Compact,
+                            enabled: true,
+                        },
                     ) {
                         self.sessions.set_watched(&stream.stream_uid, true);
                         self.fullscreen_uid = Some(stream.stream_uid.clone());
@@ -298,17 +302,19 @@ impl StreamPanel {
 
                     if ComponentButtons::action_button(
                         ui,
-                        theme,
-                        if watched { "Stop" } else { "Watch" },
-                        eframe::egui::Id::unique(("camera_watch", &stream.stream_uid)),
-                        if watched {
-                            ButtonVariant::Danger
-                        } else {
-                            ButtonVariant::Primary
+                        ActionButtonSpec {
+                            theme,
+                            label: if watched { "Stop" } else { "Watch" },
+                            id: eframe::egui::Id::unique(("camera_watch", &stream.stream_uid)),
+                            variant: if watched {
+                                ButtonVariant::Danger
+                            } else {
+                                ButtonVariant::Primary
+                            },
+                            content: ButtonContent::Text,
+                            size: ButtonSize::Compact,
+                            enabled: true,
                         },
-                        ButtonContent::Text,
-                        ButtonSize::Compact,
-                        true,
                     ) {
                         self.sessions.set_watched(&stream.stream_uid, !watched);
                     }

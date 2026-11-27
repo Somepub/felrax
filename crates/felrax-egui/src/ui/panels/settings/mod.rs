@@ -78,17 +78,38 @@ pub struct SettingsPanel {
     browser_notification_default_initialized: bool,
 }
 
+/// Runtime dependencies used to create the settings panel.
+pub struct SettingsPanelDependencies {
+    /// Shared UI state controlling panel visibility.
+    pub menu_state: UiStateHandle,
+    /// Profile storage and update handle.
+    pub profile_store: ProfileStoreHandle,
+    /// Optional native GNSS manager.
+    pub gps: Option<Arc<GpsManager>>,
+    /// Runtime dispatcher for settings actions.
+    pub dispatcher: DispatcherHandle,
+    /// Current location provider status.
+    pub location_status: LocationStatusHandle,
+    /// Current location fix state.
+    pub gps_state: GpsStateHandle,
+    /// Shared map state used by location controls.
+    pub map_state: MapStateHandle,
+    /// Bitmask of settings sections that should start open.
+    pub open_sections: u8,
+}
+
 impl SettingsPanel {
-    pub fn new(
-        menu_state: UiStateHandle,
-        profile_store: ProfileStoreHandle,
-        gps: Option<Arc<GpsManager>>,
-        dispatcher: DispatcherHandle,
-        location_status: LocationStatusHandle,
-        gps_state: GpsStateHandle,
-        map_state: MapStateHandle,
-        open_sections: u8,
-    ) -> Self {
+    pub fn new(dependencies: SettingsPanelDependencies) -> Self {
+        let SettingsPanelDependencies {
+            menu_state,
+            profile_store,
+            gps,
+            dispatcher,
+            location_status,
+            gps_state,
+            map_state,
+            open_sections,
+        } = dependencies;
         Self {
             menu_state,
             profile_store,

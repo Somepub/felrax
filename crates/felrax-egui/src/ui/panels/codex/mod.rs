@@ -26,6 +26,7 @@ mod troubleshooting;
 mod video;
 
 use crate::ui::components::tokens::*;
+use crate::ui::components::{ActionButtonSpec, ButtonSpec};
 use crate::ui::{
     components::{
         ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentIcons, UiIcon, UiTheme,
@@ -258,13 +259,15 @@ impl CodexPanel {
                 ui.horizontal(|ui| {
                     if ComponentButtons::action_button(
                         ui,
-                        theme,
-                        "All topics",
-                        Id::unique("codex_mobile_back"),
-                        ButtonVariant::Ghost,
-                        ButtonContent::IconLeading(UiIcon::ArrowLeft),
-                        ButtonSize::Compact,
-                        true,
+                        ActionButtonSpec {
+                            theme,
+                            label: "All topics",
+                            id: Id::unique("codex_mobile_back"),
+                            variant: ButtonVariant::Ghost,
+                            content: ButtonContent::IconLeading(UiIcon::ArrowLeft),
+                            size: ButtonSize::Compact,
+                            enabled: true,
+                        },
                     ) {
                         self.mobile_article_open = false;
                     }
@@ -337,13 +340,15 @@ impl CodexPanel {
                         ui.allocate_exact_size(vec2(ui.available_width(), 62.0), Sense::hover());
                     if ComponentButtons::button(
                         ui,
-                        rect,
-                        theme,
-                        topic.title(),
-                        Id::unique(("codex_mobile_topic", topic)),
-                        ButtonVariant::Secondary,
-                        ButtonContent::IconLeading(topic.icon()),
-                        true,
+                        ButtonSpec {
+                            rect,
+                            theme,
+                            label: topic.title(),
+                            id: Id::unique(("codex_mobile_topic", topic)),
+                            variant: ButtonVariant::Secondary,
+                            content: ButtonContent::IconLeading(topic.icon()),
+                            enabled: true,
+                        },
                     ) {
                         self.selected = topic;
                         self.mobile_article_open = true;
@@ -397,17 +402,19 @@ impl CodexPanel {
                         );
                         if ComponentButtons::button(
                             ui,
-                            rect,
-                            theme,
-                            topic.title(),
-                            Id::unique(("codex_topic", topic)),
-                            if active {
-                                ButtonVariant::Selected
-                            } else {
-                                ButtonVariant::Ghost
+                            ButtonSpec {
+                                rect,
+                                theme,
+                                label: topic.title(),
+                                id: Id::unique(("codex_topic", topic)),
+                                variant: if active {
+                                    ButtonVariant::Selected
+                                } else {
+                                    ButtonVariant::Ghost
+                                },
+                                content: ButtonContent::IconLeading(topic.icon()),
+                                enabled: true,
                             },
-                            ButtonContent::IconLeading(topic.icon()),
-                            true,
                         ) {
                             self.selected = topic;
                         }
@@ -505,11 +512,11 @@ pub(crate) fn show_first_launch_prompt(
                     let (row, _) = ui.allocate_exact_size(vec2(width, BUTTON_H_LARGE), Sense::hover());
                     let later = Rect::from_min_size(row.min, vec2(button_width, BUTTON_H_LARGE));
                     let start = Rect::from_min_size(pos2(later.right() + gap, row.top()), vec2(button_width, BUTTON_H_LARGE));
-                    if ComponentButtons::button(ui, later, theme, "Not now", Id::unique("codex_first_launch_later"), ButtonVariant::Secondary, ButtonContent::Text, true) {
+                    if ComponentButtons::button(ui, ButtonSpec { rect: later, theme, label: "Not now", id: Id::unique("codex_first_launch_later"), variant: ButtonVariant::Secondary, content: ButtonContent::Text, enabled: true }) {
                         profile_store.edit(|profile| profile.settings.guide_tour_seen = true);
                         decision = true;
                     }
-                    if ComponentButtons::button(ui, start, theme, "Open Guide", Id::unique("codex_first_launch_start"), ButtonVariant::Primary, ButtonContent::IconLeading(UiIcon::Guide), true) {
+                    if ComponentButtons::button(ui, ButtonSpec { rect: start, theme, label: "Open Guide", id: Id::unique("codex_first_launch_start"), variant: ButtonVariant::Primary, content: ButtonContent::IconLeading(UiIcon::Guide), enabled: true }) {
                         profile_store.edit(|profile| profile.settings.guide_tour_seen = true);
                         menu_state.write().open_panel(Panel::Codex);
                         decision = true;
@@ -681,13 +688,15 @@ fn codex_link(
     let (rect, _) = ui.allocate_exact_size(vec2(width, BUTTON_H_REGULAR), Sense::hover());
     if ComponentButtons::button(
         ui,
-        rect,
-        theme,
-        label,
-        Id::unique(("codex_link", panel, label)),
-        ButtonVariant::Secondary,
-        ButtonContent::IconLeading(icon),
-        true,
+        ButtonSpec {
+            rect,
+            theme,
+            label,
+            id: Id::unique(("codex_link", panel, label)),
+            variant: ButtonVariant::Secondary,
+            content: ButtonContent::IconLeading(icon),
+            enabled: true,
+        },
     ) {
         let mut menu = menu_state.write();
         menu.open_panel(panel);

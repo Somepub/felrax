@@ -2,6 +2,7 @@
 
 use super::tokens::*;
 use super::{ComponentButtons, UiIcon, UiTheme, phosphor_icon};
+use crate::ui::components::ButtonSpec;
 use crate::ui::platform::margin::panel_screen_geometry;
 use eframe::egui::{
     Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, ScrollArea,
@@ -244,13 +245,15 @@ where
     } else {
         ComponentButtons::button(
             &mut header_ui,
-            close_rect,
-            theme,
-            "",
-            spec.id.with("close"),
-            super::ButtonVariant::Secondary,
-            super::ButtonContent::IconOnly(UiIcon::Close),
-            true,
+            ButtonSpec {
+                rect: close_rect,
+                theme,
+                label: "",
+                id: spec.id.with("close"),
+                variant: super::ButtonVariant::Secondary,
+                content: super::ButtonContent::IconOnly(UiIcon::Close),
+                enabled: true,
+            },
         )
     }
 }

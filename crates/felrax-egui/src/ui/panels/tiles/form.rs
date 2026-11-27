@@ -1,6 +1,7 @@
 //! Tile source form handling for map tile application panels.
 
 use super::*;
+use crate::ui::components::ButtonSpec;
 
 pub(super) fn add_local_form(
     ui: &mut Ui,
@@ -229,13 +230,15 @@ pub(super) fn form_primary_button(
     let (_, rect) = ui.allocate_space(vec2(width, 36.0));
     ComponentButtons::button(
         ui,
-        rect,
-        theme,
-        label,
-        Id::unique(("tile_form_primary", label)),
-        ButtonVariant::Primary,
-        ButtonContent::Text,
-        enabled,
+        ButtonSpec {
+            rect,
+            theme,
+            label,
+            id: Id::unique(("tile_form_primary", label)),
+            variant: ButtonVariant::Primary,
+            content: ButtonContent::Text,
+            enabled,
+        },
     )
 }
 
@@ -243,13 +246,15 @@ pub(super) fn form_secondary_button(ui: &mut Ui, theme: UiTheme, label: &str) ->
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 36.0));
     ComponentButtons::button(
         ui,
-        rect,
-        theme,
-        label,
-        Id::unique(("tile_form_secondary", label)),
-        ButtonVariant::Secondary,
-        ButtonContent::Text,
-        true,
+        ButtonSpec {
+            rect,
+            theme,
+            label,
+            id: Id::unique(("tile_form_secondary", label)),
+            variant: ButtonVariant::Secondary,
+            content: ButtonContent::Text,
+            enabled: true,
+        },
     )
 }
 
@@ -257,13 +262,15 @@ pub(super) fn source_picker_button(ui: &mut Ui, theme: UiTheme, label: &str) -> 
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 40.0));
     ComponentButtons::button(
         ui,
-        rect,
-        theme,
-        label,
-        Id::unique(("tile_source_picker", label)),
-        ButtonVariant::Secondary,
-        ButtonContent::IconLeading(UiIcon::Local),
-        true,
+        ButtonSpec {
+            rect,
+            theme,
+            label,
+            id: Id::unique(("tile_source_picker", label)),
+            variant: ButtonVariant::Secondary,
+            content: ButtonContent::IconLeading(UiIcon::Local),
+            enabled: true,
+        },
     )
 }
 

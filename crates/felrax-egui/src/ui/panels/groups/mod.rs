@@ -1,5 +1,6 @@
 //! Group chat, controls, and member management.
 
+use crate::ui::components::{ActionButtonSpec, ButtonSpec};
 use felrax_core::group::discovery::{
     begin_static_invite, complete_outbound_invite, publish_group_roster, retry_outbound_invite,
     visible,
@@ -770,42 +771,42 @@ impl GroupsPanel {
                 if let Some(action) = group_row(
                     ui,
                     theme,
-                    group.id,
-                    &name,
-                    is_public,
-                    {
-                        let now = now_ts().seconds.max(0) as u64;
-                        let online = discovery::visible(now)
-                            .into_iter()
-                            .map(|device| device.device_id)
-                            .collect::<std::collections::BTreeSet<_>>();
-                        let mut online = online;
-                        online.insert(identity.device_id().to_owned());
-                        group
+                    GroupRowState {
+                        group_id: group.id,
+                        name: &name,
+                        online_members: {
+                            let now = now_ts().seconds.max(0) as u64;
+                            let online = discovery::visible(now)
+                                .into_iter()
+                                .map(|device| device.device_id)
+                                .chain(std::iter::once(identity.device_id().to_owned()))
+                                .collect::<std::collections::BTreeSet<_>>();
+                            group
+                                .members
+                                .values()
+                                .filter(|member| {
+                                    member.status == MemberStatus::Active
+                                        && online.contains(&member.device_id)
+                                })
+                                .count()
+                        },
+                        total_members: group
                             .members
                             .values()
-                            .filter(|member| {
-                                member.status == MemberStatus::Active
-                                    && online.contains(&member.device_id)
-                            })
-                            .count()
+                            .filter(|member| member.status == MemberStatus::Active)
+                            .count(),
+                        enabled: group.enabled,
+                        auto_send: group.auto_send,
+                        location_send: group.location_send,
+                        has_unread_chat: {
+                            let state = self.map_state.read();
+                            let chat = state.chat.read();
+                            chat.is_unread(&display_group_id(group.id))
+                        },
+                        is_only_group: group_count == 1,
+                        delete_mode: self.delete_mode,
+                        selected_for_delete: self.selected_for_delete.contains(&name),
                     },
-                    group
-                        .members
-                        .values()
-                        .filter(|member| member.status == MemberStatus::Active)
-                        .count(),
-                    group.enabled,
-                    group.auto_send,
-                    group.location_send,
-                    {
-                        let state = self.map_state.read();
-                        let chat = state.chat.read();
-                        chat.is_unread(&display_group_id(group.id))
-                    },
-                    group_count,
-                    self.delete_mode,
-                    self.selected_for_delete.contains(&name),
                 ) {
                     match action {
                         GroupRowAction::Delete => {
@@ -978,16 +979,18 @@ fn show_tak_virtual_groups(
                 if show_tak_group_card(
                     ui,
                     theme,
-                    &server.id,
-                    &server.name,
-                    &group.name,
-                    &mut group.active_outbound,
-                    outbound,
-                    "Members",
-                    members,
-                    members_checked,
-                    members_error,
-                    runtime,
+                    TakGroupCardState {
+                        server_id: &server.id,
+                        server_name: &server.name,
+                        group_name: &group.name,
+                        enabled: &mut group.active_outbound,
+                        toggle_available: outbound,
+                        members_label: "Members",
+                        members,
+                        members_checked,
+                        members_error,
+                        runtime,
+                    },
                 ) {
                     group.active = group.active_inbound || group.active_outbound;
                     groups_changed = true;
@@ -1035,16 +1038,18 @@ fn show_tak_virtual_groups(
         if show_tak_group_card(
             ui,
             theme,
-            &server.id,
-            &server.name,
-            TAK_BROADCAST_CHATROOM,
-            &mut server.tak_broadcast_chat_enabled,
-            true,
-            members_label,
-            members,
-            members_checked,
-            members_error,
-            runtime,
+            TakGroupCardState {
+                server_id: &server.id,
+                server_name: &server.name,
+                group_name: TAK_BROADCAST_CHATROOM,
+                enabled: &mut server.tak_broadcast_chat_enabled,
+                toggle_available: true,
+                members_label,
+                members,
+                members_checked,
+                members_error,
+                runtime,
+            },
         ) {
             profile_changed = true;
         }
@@ -1053,20 +1058,32 @@ fn show_tak_virtual_groups(
     profile_changed
 }
 
-fn show_tak_group_card(
-    ui: &mut Ui,
-    theme: UiTheme,
-    server_id: &str,
-    server_name: &str,
-    group_name: &str,
-    enabled: &mut bool,
+struct TakGroupCardState<'a> {
+    server_id: &'a str,
+    server_name: &'a str,
+    group_name: &'a str,
+    enabled: &'a mut bool,
     toggle_available: bool,
-    members_label: &str,
-    members: &[TakServerContact],
+    members_label: &'a str,
+    members: &'a [TakServerContact],
     members_checked: bool,
-    members_error: Option<&str>,
-    runtime: &UiRuntime,
-) -> bool {
+    members_error: Option<&'a str>,
+    runtime: &'a UiRuntime,
+}
+
+fn show_tak_group_card(ui: &mut Ui, theme: UiTheme, state: TakGroupCardState<'_>) -> bool {
+    let TakGroupCardState {
+        server_id,
+        server_name,
+        group_name,
+        enabled,
+        toggle_available,
+        members_label,
+        members,
+        members_checked,
+        members_error,
+        runtime,
+    } = state;
     let mut changed = false;
     let fill = if *enabled {
         theme.group_row_active
@@ -1121,17 +1138,19 @@ fn show_tak_group_card(
                     let (_, members_rect) = ui.allocate_space(vec2(36.0, 36.0));
                     if ComponentButtons::button_response(
                         ui,
-                        members_rect,
-                        theme,
-                        "",
-                        expanded_id.with("toggle"),
-                        if expanded {
-                            ButtonVariant::Selected
-                        } else {
-                            ButtonVariant::Secondary
+                        ButtonSpec {
+                            rect: members_rect,
+                            theme,
+                            label: "",
+                            id: expanded_id.with("toggle"),
+                            variant: if expanded {
+                                ButtonVariant::Selected
+                            } else {
+                                ButtonVariant::Secondary
+                            },
+                            content: ButtonContent::IconOnly(UiIcon::Users),
+                            enabled: true,
                         },
-                        ButtonContent::IconOnly(UiIcon::Users),
-                        true,
                     )
                     .on_hover_text("TAK server contacts")
                     .clicked()
@@ -1145,13 +1164,15 @@ fn show_tak_group_card(
                     let (_, chat_rect) = ui.allocate_space(vec2(36.0, 36.0));
                     if ComponentButtons::button_response(
                         ui,
-                        chat_rect,
-                        theme,
-                        "",
-                        expanded_id.with("chat"),
-                        ButtonVariant::Secondary,
-                        ButtonContent::IconOnly(UiIcon::Chat),
-                        true,
+                        ButtonSpec {
+                            rect: chat_rect,
+                            theme,
+                            label: "",
+                            id: expanded_id.with("chat"),
+                            variant: ButtonVariant::Secondary,
+                            content: ButtonContent::IconOnly(UiIcon::Chat),
+                            enabled: true,
+                        },
                     )
                     .on_hover_text("Group chat")
                     .clicked()
@@ -1195,13 +1216,15 @@ fn show_tak_group_card(
                             }
                             if ComponentButtons::action_button(
                                 ui,
-                                theme,
-                                "Chat",
-                                Id::unique(("tak_contact_chat", server_id, &contact.uid)),
-                                ButtonVariant::Secondary,
-                                ButtonContent::IconLeading(UiIcon::Chat),
-                                ButtonSize::Compact,
-                                true,
+                                ActionButtonSpec {
+                                    theme,
+                                    label: "Chat",
+                                    id: Id::unique(("tak_contact_chat", server_id, &contact.uid)),
+                                    variant: ButtonVariant::Secondary,
+                                    content: ButtonContent::IconLeading(UiIcon::Chat),
+                                    size: ButtonSize::Compact,
+                                    enabled: true,
+                                },
                             ) {
                                 let _ = runtime.dispatcher().dispatch_chat(ChatInput::Open {
                                     uid: tak_server_contact_chat_id(server_id, &contact.uid),

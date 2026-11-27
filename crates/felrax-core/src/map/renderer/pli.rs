@@ -92,17 +92,17 @@ impl PliRenderer {
         let chat_size_px = MapSymbolSize::PliChatBadge.render_pixels(map);
         let label_size_px = MapSymbolSize::PliLabel.render_pixels(map);
         let label_outline_px = MapSymbolSize::PliLabelOutline.render_pixels(map);
-        PliArrowSymbol::new(
-            size_px,
-            dot_size_px,
-            milsymbol_size_px,
+        PliArrowSymbol::new(super::symbols::pli_point::PliArrowSymbolSizes {
+            hexagon: size_px,
+            dot: dot_size_px,
+            milsymbol: milsymbol_size_px,
             milsymbol_raster_scale,
-            icon_size_px,
-            vehicle_model_size_px,
-            chat_size_px,
-            label_size_px,
-            label_outline_px,
-        )
+            icon: icon_size_px,
+            vehicle_model: vehicle_model_size_px,
+            chat: chat_size_px,
+            label: label_size_px,
+            label_outline: label_outline_px,
+        })
     }
 
     pub fn upsert_location(

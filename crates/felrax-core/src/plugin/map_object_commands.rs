@@ -85,7 +85,9 @@ impl PluginHost {
             self.dispatcher
                 .dispatch_feature(FeatureInput::Add { feature });
         }
-        Ok(PluginResult::MapObject { object: snapshot })
+        Ok(PluginResult::MapObject {
+            object: Box::new(snapshot),
+        })
     }
 
     pub(super) fn update_map_object(
@@ -118,7 +120,9 @@ impl PluginHost {
             .insert(feature.uid.clone(), context(plugin_id, request_id));
         self.dispatcher
             .dispatch_feature(FeatureInput::Update { feature });
-        Ok(PluginResult::MapObject { object: snapshot })
+        Ok(PluginResult::MapObject {
+            object: Box::new(snapshot),
+        })
     }
 
     pub(super) fn remove_map_object(

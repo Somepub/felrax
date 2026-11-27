@@ -72,7 +72,7 @@ impl PluginHost {
         let mut settings = profile.settings.clone();
         settings.apply_platform_location_capabilities();
         Ok(PluginResult::UiSnapshot {
-            snapshot: PluginUiSnapshot {
+            snapshot: Box::new(PluginUiSnapshot {
                 device_id: profile.identity.uid.clone(),
                 callsign: profile.identity.callsign.clone(),
                 settings,
@@ -87,7 +87,7 @@ impl PluginHost {
                 chats: self.chat_snapshot(),
                 network_monitor: self.network.monitor().wire_snapshot(),
                 plugins: self.managed_plugins(),
-            },
+            }),
         })
     }
 

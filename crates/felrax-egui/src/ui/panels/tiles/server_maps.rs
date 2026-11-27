@@ -1,6 +1,7 @@
 //! Server maps handling for map tile application panels.
 
 use super::*;
+use crate::ui::components::{ActionButtonSpec, ButtonSize};
 use felrax_core::profile::{OnlineMapSource, RemoteTileLayer, RemoteTileRequest};
 
 #[derive(Clone)]
@@ -51,13 +52,15 @@ pub(super) fn action(
 ) -> bool {
     ComponentButtons::action_button(
         ui,
-        theme,
-        label,
-        ui.scope_id().with(key),
-        ButtonVariant::Secondary,
-        ButtonContent::Text,
-        crate::ui::components::ButtonSize::Regular,
-        enabled,
+        ActionButtonSpec {
+            theme,
+            label,
+            id: ui.scope_id().with(key),
+            variant: ButtonVariant::Secondary,
+            content: ButtonContent::Text,
+            size: ButtonSize::Regular,
+            enabled,
+        },
     )
 }
 

@@ -3,43 +3,47 @@
 #![cfg(target_os = "android")]
 
 mod ime;
-use ime::{AndroidImeContext, AndroidImeEditableHandler, with_ime};
+use ime::{with_ime, AndroidImeContext, AndroidImeEditableHandler};
 mod embedded_view;
 
 use android_activity::AndroidApp;
 use egui_wgpu::WgpuSetup;
 use felrax_core::{
+    group::GroupProtocol,
     map::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
         create_selection_handler,
     },
     platform::{
         init_platform, jni as platform_jni,
-        plugins::{PluginManager, android as android_plugins},
+        plugins::{android as android_plugins, PluginManager},
     },
     runtime::{HostRuntimeSettings, RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::{
-    Map, MapBuilder, control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder,
+    control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, Map, MapBuilder,
 };
 use galileo_egui::InitBuilder;
 use jni::{
-    Env, EnvUnowned,
     errors::ThrowRuntimeExAndDefault,
     objects::{Global, JClass, JObject, JString},
     sys::{jboolean, jint},
+    Env, EnvUnowned,
 };
 use log::LevelFilter;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use std::sync::{Mutex as StdMutex, OnceLock};
+use std::time::SystemTime;
 use wgpu::Backends;
 
 struct AndroidRuntimeState {
     runtime: Option<RuntimeHandle>,
+    runtime_data_dir: Option<PathBuf>,
+    runtime_protocol: Option<GroupProtocol>,
     egui_context: Option<eframe::egui::Context>,
     ui_started: bool,
     rendering_active: bool,
@@ -55,6 +59,8 @@ fn android_state() -> &'static StdMutex<AndroidRuntimeState> {
     ANDROID_STATE.get_or_init(|| {
         StdMutex::new(AndroidRuntimeState {
             runtime: None,
+            runtime_data_dir: None,
+            runtime_protocol: None,
             egui_context: None,
             ui_started: false,
             rendering_active: true,
@@ -94,6 +100,8 @@ fn reset_android_state(clear_runtime: bool) {
         state.rendering_active = true;
         if clear_runtime {
             state.runtime = None;
+            state.runtime_data_dir = None;
+            state.runtime_protocol = None;
         }
     }
 }
@@ -255,7 +263,7 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
         startup_started.elapsed()
     );
 
-    let _ = init_fonts();
+    init_fonts();
     log::debug!(
         "Android startup fonts ready elapsed={:?}",
         startup_started.elapsed()
@@ -264,6 +272,7 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     let data_dir = app
         .internal_data_path()
         .ok_or_else(|| "Android internal data path missing".to_owned())?;
+    let data_dir = resolve_android_runtime_data_dir(&data_dir, GroupProtocol::StaticGroupKey);
 
     let tile_cache_dir = data_dir.join("tile_cache");
     std::fs::create_dir_all(&tile_cache_dir)
@@ -285,10 +294,12 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     let handlers = create_handlers(&runtime);
     let menu_state = UiStateHandle::default();
 
-    let mut native_options = eframe::NativeOptions::default();
-    native_options.android_app = Some(app.clone());
-    native_options.persist_window = false;
-    native_options.persistence_path = None;
+    let mut native_options = eframe::NativeOptions {
+        android_app: Some(app.clone()),
+        persist_window: false,
+        persistence_path: None,
+        ..Default::default()
+    };
 
     match &mut native_options.wgpu_options.wgpu_setup {
         WgpuSetup::CreateNew(create_new) => {
@@ -309,7 +320,7 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
                 let adapter = adapters
                     .iter()
                     .find(|adapter| {
-                        surface.map_or(true, |surface| {
+                        surface.is_none_or(|surface| {
                             !surface.get_capabilities(adapter).formats.is_empty()
                         })
                     })
@@ -410,17 +421,34 @@ fn ensure_android_runtime(
         .get_or_init(|| StdMutex::new(()))
         .lock()
         .map_err(|_| "Android runtime initialization lock poisoned".to_owned())?;
+    let data_dir = resolve_android_runtime_data_dir(data_dir.as_ref(), settings.default_protocol);
     if let Ok(mut state) = android_state().lock() {
         if let Some(runtime) = state.runtime.as_ref() {
             if runtime.is_running() {
+                if state.runtime_data_dir.as_ref() != Some(&data_dir)
+                    || state.runtime_protocol != Some(settings.default_protocol)
+                {
+                    return Err(format!(
+                        "Android runtime is already active for data directory {} and protocol {:?}; requested {} and {:?}",
+                        state
+                            .runtime_data_dir
+                            .as_deref()
+                            .unwrap_or_else(|| Path::new("<unknown>"))
+                            .display(),
+                        state.runtime_protocol,
+                        data_dir.display(),
+                        settings.default_protocol,
+                    ));
+                }
                 return Ok(runtime.clone());
             }
             log::warn!("Discarding stopped Android runtime before restart");
             state.runtime = None;
+            state.runtime_data_dir = None;
+            state.runtime_protocol = None;
         }
     }
 
-    let data_dir = data_dir.as_ref().to_path_buf();
     let tile_cache_dir = data_dir.join("tile_cache");
     std::fs::create_dir_all(&tile_cache_dir)
         .map_err(|error| format!("Failed to create tile cache dir: {error}"))?;
@@ -432,11 +460,52 @@ fn ensure_android_runtime(
         .map_err(|error| format!("Failed to start Android runtime: {error:?}"))?;
     #[cfg(feature = "stress-visual")]
     felrax_core::stress::start_visual_workload(&runtime, false);
-    android_state()
+    let mut state = android_state()
         .lock()
-        .map_err(|_| "Android runtime state lock poisoned".to_owned())?
-        .runtime = Some(runtime.clone());
+        .map_err(|_| "Android runtime state lock poisoned".to_owned())?;
+    log::info!(
+        "Android runtime initialized data_dir={} protocol={:?}",
+        data_dir.display(),
+        settings.default_protocol,
+    );
+    state.runtime = Some(runtime.clone());
+    state.runtime_data_dir = Some(data_dir);
+    state.runtime_protocol = Some(settings.default_protocol);
     Ok(runtime)
+}
+
+fn resolve_android_runtime_data_dir(data_dir: &Path, protocol: GroupProtocol) -> PathBuf {
+    if protocol != GroupProtocol::StaticGroupKey {
+        return data_dir.to_path_buf();
+    }
+
+    if data_dir.file_name().and_then(|name| name.to_str()) == Some("static-group-key")
+        && data_dir
+            .parent()
+            .and_then(Path::file_name)
+            .and_then(|name| name.to_str())
+            == Some("protocols")
+    {
+        return data_dir.to_path_buf();
+    }
+
+    let namespaced_data_dir = data_dir.join("protocols").join("static-group-key");
+    let data_modified = profile_modified_at(data_dir);
+    let namespaced_modified = profile_modified_at(&namespaced_data_dir);
+    if namespaced_modified
+        .is_some_and(|modified| data_modified.is_none_or(|current| modified > current))
+    {
+        namespaced_data_dir
+    } else {
+        data_dir.to_path_buf()
+    }
+}
+
+fn profile_modified_at(data_dir: &Path) -> Option<SystemTime> {
+    ["profile.enc", "profile.enc.bak"]
+        .into_iter()
+        .filter_map(|name| std::fs::metadata(data_dir.join(name)).ok()?.modified().ok())
+        .max()
 }
 
 #[unsafe(no_mangle)]
