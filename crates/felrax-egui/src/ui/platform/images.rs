@@ -40,7 +40,7 @@ pub fn choose_image() -> Result<Option<ImageFeature>, String> {
     #[cfg(target_os = "android")]
     {
         open_image_file()?;
-        return Ok(None);
+        Ok(None)
     }
 
     #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
@@ -69,11 +69,11 @@ pub fn begin_browser_image_selection()
 #[cfg(target_os = "android")]
 pub fn poll_image_selection() -> Option<Result<Option<PathBuf>, String>> {
     poll_image_file_selection().map(|result| {
-        result.and_then(|path| {
+        result.map(|path| {
             if path == "cancelled" {
-                return Ok(None);
+                return None;
             }
-            Ok(Some(PathBuf::from(path)))
+            Some(PathBuf::from(path))
         })
     })
 }

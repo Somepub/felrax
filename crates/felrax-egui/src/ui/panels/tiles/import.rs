@@ -73,15 +73,14 @@ where
         if ui.ctx().data(|data| {
             data.get_temp::<bool>(Id::unique("map_import_android_picker"))
                 .unwrap_or(false)
-        }) {
-            if let Some(result) = poll_map_source_selection() {
-                ui.ctx()
-                    .data_mut(|data| data.remove::<bool>(Id::unique("map_import_android_picker")));
-                match result {
-                    Ok(Some(path)) => import_path(ui.ctx().clone(), path.into()),
-                    Ok(None) => complete(ui.ctx(), Ok(MapImportReport::default())),
-                    Err(error) => complete(ui.ctx(), Err(error)),
-                }
+        }) && let Some(result) = poll_map_source_selection()
+        {
+            ui.ctx()
+                .data_mut(|data| data.remove::<bool>(Id::unique("map_import_android_picker")));
+            match result {
+                Ok(Some(path)) => import_path(ui.ctx().clone(), path.into()),
+                Ok(None) => complete(ui.ctx(), Ok(MapImportReport::default())),
+                Err(error) => complete(ui.ctx(), Err(error)),
             }
         }
         if action(

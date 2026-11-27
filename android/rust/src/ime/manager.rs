@@ -3,8 +3,8 @@
 use super::connection::AndroidImeConnectionRegistry;
 use super::editable::{AndroidImeEditable, AndroidImeEditableHandler};
 use super::jni_view::JImeView;
-use jni::Env;
 use jni::objects::JObject;
+use jni::Env;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -23,7 +23,7 @@ pub fn init_global(ctx: AndroidImeContext, handler: impl AndroidImeEditableHandl
 
 pub fn with_ime<R>(f: impl FnOnce(&mut ImeManager) -> R) -> Option<R> {
     let cell = GLOBAL_IME.get()?;
-    Some(f(&mut *cell.lock()))
+    Some(f(&mut cell.lock()))
 }
 
 pub fn keyboard_inset_bottom_px() -> u32 {

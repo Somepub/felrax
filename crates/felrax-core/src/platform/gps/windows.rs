@@ -85,16 +85,12 @@ impl WindowsLocationApi {
     ) -> windows::core::Result<WindowsLocationHandler<'_>> {
         let handler = TypedEventHandler::new(
             move |_sender: &Option<Geolocator>, args: &Option<PositionChangedEventArgs>| {
-                if let Some(args) = args {
-                    if let Ok(position) = args.Position() {
-                        if let Ok(coordinate) = position.Coordinate() {
-                            if let Ok(coordinate) =
-                                WindowsCoordinate::from_geocoordinate(&coordinate)
-                            {
-                                callback(coordinate);
-                            }
-                        }
-                    }
+                if let Some(args) = args
+                    && let Ok(position) = args.Position()
+                    && let Ok(coordinate) = position.Coordinate()
+                    && let Ok(coordinate) = WindowsCoordinate::from_geocoordinate(&coordinate)
+                {
+                    callback(coordinate);
                 }
                 Ok(())
             },

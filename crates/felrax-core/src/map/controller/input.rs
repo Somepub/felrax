@@ -78,7 +78,7 @@ pub enum FeatureInput {
         uid: String,
     },
     MirrorUpsert {
-        info: MapObjectInfo,
+        info: Box<MapObjectInfo>,
     },
     MirrorRemove {
         uid: String,
@@ -118,10 +118,6 @@ pub enum InteractionInput {
         points: Vec<Point2>,
         connect_draft_points: bool,
         graphic_sidc: Option<String>,
-        graphic_label: Option<String>,
-        graphic_stroke: Option<String>,
-        graphic_fill: Option<String>,
-        graphic_stroke_width: Option<f32>,
     },
     SetDraftPreview {
         feature: Option<Feature>,
@@ -494,10 +490,10 @@ impl MapController {
                         false,
                         &self.camera_stream_groups,
                     );
-                    return Ok(ControllerResult {
+                    Ok(ControllerResult {
                         map_changed: false,
                         ui_changed: true,
-                    });
+                    })
                 }
 
                 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]

@@ -42,13 +42,16 @@ pub fn import_tak_file(
     }
     if extension.eq_ignore_ascii_case("p12") || extension.eq_ignore_ascii_case("pfx") {
         let identity = open_pkcs12(bytes, &[password, "atakatak", ""])?;
-        let (certificate, key, chain, common_name) = extract_identity(identity)?;
+        let identity = extract_identity(identity)?;
         return Ok(vec![TakServerImport {
-            name: common_name.clone().unwrap_or_else(|| filename.to_owned()),
-            callsign: common_name,
-            client_certificate_pem: certificate,
-            client_private_key_pem: key,
-            ca_certificate_pem: join_pem(chain),
+            name: identity
+                .common_name
+                .clone()
+                .unwrap_or_else(|| filename.to_owned()),
+            callsign: identity.common_name,
+            client_certificate_pem: identity.certificate,
+            client_private_key_pem: identity.private_key,
+            ca_certificate_pem: join_pem(identity.chain),
             ..Default::default()
         }]);
     }
@@ -122,13 +125,13 @@ fn import_data_package(bytes: &[u8], password: &str) -> Result<Vec<TakServerImpo
                 let passwords = passwords(&prefs, index, "clientPassword", password);
                 let identity = open_pkcs12(data, &passwords)
                     .map_err(|error| format!("cannot read TAK identity {file_name}: {error}"))?;
-                let (certificate, key, chain, common_name) = extract_identity(identity)
+                let identity = extract_identity(identity)
                     .map_err(|error| format!("cannot read TAK identity {file_name}: {error}"))?;
-                client_certificate_pem = certificate;
-                client_private_key_pem = key;
-                chain_certificates.extend(chain);
+                client_certificate_pem = identity.certificate;
+                client_private_key_pem = identity.private_key;
+                chain_certificates.extend(identity.chain);
                 if callsign.is_none() {
-                    callsign = common_name;
+                    callsign = identity.common_name;
                 }
             }
         }
@@ -255,9 +258,14 @@ fn open_pkcs12(bytes: &[u8], passwords: &[impl AsRef<str>]) -> Result<P12, Strin
     })
 }
 
-fn extract_identity(
-    identity: P12,
-) -> Result<(Option<String>, Option<String>, Vec<String>, Option<String>), String> {
+struct ExtractedIdentity {
+    certificate: Option<String>,
+    private_key: Option<String>,
+    chain: Vec<String>,
+    common_name: Option<String>,
+}
+
+fn extract_identity(identity: P12) -> Result<ExtractedIdentity, String> {
     let key = identity
         .keys
         .first()
@@ -281,12 +289,12 @@ fn extract_identity(
         .filter(|(index, _)| *index != leaf_index)
         .map(|(_, certificate)| certificate.pem.clone())
         .collect();
-    Ok((
-        Some(leaf.pem.clone()),
-        Some(key.pem.clone()),
+    Ok(ExtractedIdentity {
+        certificate: Some(leaf.pem.clone()),
+        private_key: Some(key.pem.clone()),
         chain,
-        leaf.common_name.clone(),
-    ))
+        common_name: leaf.common_name.clone(),
+    })
 }
 
 fn join_pem(values: Vec<String>) -> Option<String> {

@@ -68,7 +68,8 @@ pub fn check_ffmpeg(codec: VideoCodec) -> Option<FfmpegInfo> {
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 fn detect_ffmpeg(codec: VideoCodec) -> Option<FfmpegInfo> {
     use std::process::Command;
-    let result = (|| {
+
+    (|| {
         let path = std::env::current_exe()
             .ok()
             .and_then(|p| {
@@ -168,8 +169,7 @@ fn detect_ffmpeg(codec: VideoCodec) -> Option<FfmpegInfo> {
             hwaccel,
             decoder,
         })
-    })();
-    result
+    })()
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
@@ -470,10 +470,10 @@ pub fn decode_loop(
         if stop.load(Ordering::Relaxed) {
             return Ok(());
         }
-        return Err(format!(
+        Err(format!(
             "This device has no working {} decoder.",
             codec.label()
-        ));
+        ))
     }
     #[cfg(not(any(
         target_os = "windows",

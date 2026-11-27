@@ -55,12 +55,12 @@ impl LocalVectorLoader {
             Arc::new(self),
             Arc::new(MapTileProcessor::new(schema.clone())),
         );
-        Ok(VectorTileLayerBuilder::new_with_provider(provider)
+        VectorTileLayerBuilder::new_with_provider(provider)
             .with_tile_schema(schema)
             .with_style(Self::style())
             .with_messenger(messenger)
             .with_fade_in_duration(web_time::Duration::ZERO)
-            .build()?)
+            .build()
     }
 
     fn style() -> VectorTileStyle {

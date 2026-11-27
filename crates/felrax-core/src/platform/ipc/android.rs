@@ -278,7 +278,7 @@ pub extern "system" fn Java_app_felrax_CameraCapture_sendCameraSignal(
     to_uid: JString,
     payload: JString,
 ) {
-    let _ = crate::platform::jni::with_unowned_env(&mut env, |env| {
+    crate::platform::jni::with_unowned_env(&mut env, |env| {
         let result = catch_unwind(AssertUnwindSafe(|| {
             let Some(ctx) = try_get_platform_context() else {
                 return;

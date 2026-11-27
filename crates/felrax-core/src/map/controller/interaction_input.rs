@@ -164,10 +164,6 @@ impl MapController {
                 points,
                 connect_draft_points,
                 graphic_sidc,
-                graphic_label,
-                graphic_stroke,
-                graphic_fill,
-                graphic_stroke_width,
             } => {
                 self.renderer.write().render(
                     map,
@@ -176,10 +172,6 @@ impl MapController {
                         points,
                         connect_draft_points,
                         draft_graphic_sidc: graphic_sidc,
-                        draft_graphic_label: graphic_label,
-                        draft_graphic_stroke: graphic_stroke,
-                        draft_graphic_fill: graphic_fill,
-                        draft_graphic_stroke_width: graphic_stroke_width,
                     },
                 )?;
 

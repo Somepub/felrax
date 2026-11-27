@@ -294,6 +294,7 @@ fn previous_target_scale() -> f32 {
 #[cfg(test)]
 mod tests {
     use super::MapSymbolSize;
+    use crate::ui_profile::{embedded_host, map_render_target_scale};
 
     #[test]
     fn feature_dot_diameter_matches_pli_dot_diameter() {
@@ -347,32 +348,52 @@ mod tests {
 
     #[test]
     fn map_symbols_match_across_render_target_scales() {
-        let target_scale = crate::ui_profile::map_render_target_scale();
+        let target_scale = map_render_target_scale();
+        let host_scale = if cfg!(target_os = "android") && !embedded_host() {
+            target_scale
+        } else {
+            1.0
+        };
         let logical_render_size = |size: f32| size / target_scale;
 
         assert!(
-            (logical_render_size(MapSymbolSize::FeatureMilSymbol.render_points()) - 22.0).abs()
+            (logical_render_size(MapSymbolSize::FeatureMilSymbol.render_points())
+                - 22.0 * host_scale)
+                .abs()
                 < 0.001
         );
         assert!(
-            (logical_render_size(MapSymbolSize::PliHexagon.render_points()) - 10.0).abs() < 0.001
-        );
-        assert!(
-            (logical_render_size(MapSymbolSize::render_points_at_points(48.0)) - 48.0).abs()
+            (logical_render_size(MapSymbolSize::PliHexagon.render_points()) - 10.0 * host_scale)
+                .abs()
                 < 0.001
         );
-        assert!((logical_render_size(MapSymbolSize::PliDot.render_points()) - 6.0).abs() < 0.001);
         assert!(
-            (logical_render_size(MapSymbolSize::PliChatBadge.render_points()) - 25.0).abs() < 0.001
+            (logical_render_size(MapSymbolSize::render_points_at_points(48.0)) - 48.0 * host_scale)
+                .abs()
+                < 0.001
         );
         assert!(
-            (logical_render_size(MapSymbolSize::PliLabel.render_points()) - 12.0).abs() < 0.001
+            (logical_render_size(MapSymbolSize::PliDot.render_points()) - 6.0 * host_scale).abs()
+                < 0.001
         );
         assert!(
-            (logical_render_size(MapSymbolSize::PliMilSymbol.render_points()) - 20.0).abs() < 0.001
+            (logical_render_size(MapSymbolSize::PliChatBadge.render_points()) - 25.0 * host_scale)
+                .abs()
+                < 0.001
         );
         assert!(
-            (logical_render_size(MapSymbolSize::FeaturePhosphorIcon.render_points()) - 48.0).abs()
+            (logical_render_size(MapSymbolSize::PliLabel.render_points()) - 12.0 * host_scale)
+                .abs()
+                < 0.001
+        );
+        assert!(
+            (logical_render_size(MapSymbolSize::PliMilSymbol.render_points()) - 20.0 * host_scale)
+                .abs()
+                < 0.001
+        );
+        assert!(
+            (logical_render_size(MapSymbolSize::FeaturePhosphorIcon.render_points())
+                - 48.0 * host_scale)
                 < 0.001
         );
     }

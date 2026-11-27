@@ -3,7 +3,7 @@ use crate::camera::{
     IrohStream, RtpStream, STREAM_ANNOUNCE_STALE_AFTER, rtp::SrtpCredentials,
     stream_announcement_is_fresh,
 };
-use crate::felrax_message::{CameraSignalType, StreamAnnounce, StreamTransport};
+use crate::felrax_message::{CameraSignal, CameraSignalType, StreamAnnounce, StreamTransport};
 use crate::group::GroupId;
 use crate::map::{CameraUiEvent, MapStateHandle};
 use crate::profile::Identity;
@@ -559,15 +559,13 @@ impl CameraStreamManager {
                         }
                         continue;
                     }
-                    match base64::engine::general_purpose::STANDARD.decode(signal.payload) {
+                    match base64::engine::general_purpose::STANDARD.decode(&signal.payload) {
                         Ok(ticket) => self.on_iroh_offer(
                             ticket,
-                            &signal.from_uid,
-                            &callsign,
+                            &signal,
                             group_id,
-                            sent_at,
+                            &callsign,
                             identity.clone(),
-                            VideoCodec::from_wire(signal.video_codec),
                         ),
                         Err(error) => log::warn!(
                             "Ignoring invalid camera stream offer from={}: {error}",
@@ -690,13 +688,14 @@ impl CameraStreamManager {
     fn on_iroh_offer(
         &mut self,
         ticket_bytes: Vec<u8>,
-        from_uid: &str,
-        callsign: &str,
+        signal: &CameraSignal,
         group_id: GroupId,
-        sent_at: u64,
+        callsign: &str,
         identity: Identity,
-        codec: VideoCodec,
     ) {
+        let from_uid = signal.from_uid.as_str();
+        let sent_at = signal.ts_ms.max(0) as u64 / 1_000;
+        let codec = VideoCodec::from_wire(signal.video_codec);
         self.pending_removal.remove(from_uid);
         self.stream_groups
             .entry(from_uid.to_owned())

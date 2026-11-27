@@ -288,13 +288,16 @@ pub(crate) fn process_runtime_once(
     record_route_samples(platform, route_samples);
     update_snapshot(
         shared,
-        platform.dispatcher.local_restore_remaining(),
-        platform.dispatcher.local_restore_total(),
-        map_wait.as_millis() as u64,
-        map_work.as_millis() as u64,
-        platform.dispatcher.has_queued() || platform.dispatcher.has_pending_display_scale_refresh(),
-        platform.dispatcher.queued_len(),
-        platform.dispatcher.local_persistence_snapshot(),
+        RuntimeSnapshotUpdate {
+            local_restore_remaining: platform.dispatcher.local_restore_remaining(),
+            local_restore_total: platform.dispatcher.local_restore_total(),
+            wait_ms: map_wait.as_millis() as u64,
+            work_ms: map_work.as_millis() as u64,
+            queued: platform.dispatcher.has_queued()
+                || platform.dispatcher.has_pending_display_scale_refresh(),
+            queued_events: platform.dispatcher.queued_len(),
+            persistence: platform.dispatcher.local_persistence_snapshot(),
+        },
     );
     if pli_send_due && !platform.dispatcher.has_interactive_queued() {
         platform.dispatcher.flush_pending_pli();
@@ -975,8 +978,7 @@ fn should_accept_group_envelope(envelope: &Envelope, receive_groups: &HashSet<Gr
     }
 }
 
-fn update_snapshot(
-    shared: &RuntimeShared,
+struct RuntimeSnapshotUpdate {
     local_restore_remaining: usize,
     local_restore_total: usize,
     wait_ms: u64,
@@ -984,19 +986,21 @@ fn update_snapshot(
     queued: bool,
     queued_events: usize,
     persistence: LocalPersistenceSnapshot,
-) {
+}
+
+fn update_snapshot(shared: &RuntimeShared, update: RuntimeSnapshotUpdate) {
     let mut snapshot = shared.snapshot.write();
 
     snapshot.tick = snapshot.tick.saturating_add(1);
     snapshot.last_tick_ms = shared.started_at.elapsed().as_millis();
-    snapshot.local_restore_remaining = local_restore_remaining;
-    snapshot.local_restore_total = local_restore_total;
-    snapshot.last_wait_ms = wait_ms;
-    snapshot.last_work_ms = work_ms;
-    snapshot.queued = queued;
-    snapshot.queued_events = queued_events;
-    snapshot.persistence_pending = persistence.pending;
-    snapshot.persistence_last_flush_ms = persistence.last_flush_ms;
+    snapshot.local_restore_remaining = update.local_restore_remaining;
+    snapshot.local_restore_total = update.local_restore_total;
+    snapshot.last_wait_ms = update.wait_ms;
+    snapshot.last_work_ms = update.work_ms;
+    snapshot.queued = update.queued;
+    snapshot.queued_events = update.queued_events;
+    snapshot.persistence_pending = update.persistence.pending;
+    snapshot.persistence_last_flush_ms = update.persistence.last_flush_ms;
 }
 
 #[cfg(test)]

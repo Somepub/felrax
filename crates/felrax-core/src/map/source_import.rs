@@ -304,6 +304,83 @@ pub fn source_error(id: uuid::Uuid) -> Option<String> {
     SOURCE_ERRORS.read().get(&id).cloned()
 }
 
+pub async fn download_sources(url: &str) -> Result<MapImportReport, String> {
+    let client = reqwest::Client::builder()
+        .user_agent(concat!(
+            "Felrax/",
+            env!("CARGO_PKG_VERSION"),
+            " (+https://felrax.app; info@felrax.app)"
+        ))
+        .timeout(std::time::Duration::from_secs(30))
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            if attempt.previous().len() >= 3 || !matches!(attempt.url().scheme(), "http" | "https")
+            {
+                attempt.stop()
+            } else {
+                attempt.follow()
+            }
+        }))
+        .build()
+        .map_err(|_| "Cannot initialize map downloader.".to_owned())?;
+    let mut response = client
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| format!("Map download failed: {}", error.without_url()))?
+        .error_for_status()
+        .map_err(|error| format!("Map server rejected the download: {}", error.without_url()))?;
+    let resolved = response.url().clone();
+    if response
+        .content_length()
+        .is_some_and(|size| size > MAX_IMPORT_BYTES as u64)
+    {
+        return Err("Map import exceeds 16 MB.".into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| "Map download was interrupted.")?
+    {
+        if bytes.len().saturating_add(chunk.len()) > MAX_IMPORT_BYTES {
+            return Err("Map import exceeds 16 MB.".into());
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{')
+        && let Ok(mut json) = serde_json::from_slice::<serde_json::Value>(&bytes)
+        && let Some(tiles) = json.get_mut("tiles").and_then(|value| value.as_array_mut())
+    {
+        for tile in tiles {
+            if let Some(template) = tile.as_str()
+                && let Ok(joined) = resolved.join(template)
+            {
+                *tile = serde_json::Value::String(normalize_template_url(joined.as_str()));
+            }
+        }
+        bytes = serde_json::to_vec(&json).map_err(|_| "Cannot read TileJSON.".to_owned())?;
+    }
+    let mut report = import_map_sources(&bytes, "remote-map.xml")?;
+    for source in &mut report.sources {
+        for layer in &mut source.layers {
+            if let RemoteTileRequest::Template { url, .. } = &mut layer.request
+                && let Ok(joined) = resolved.join(url.as_str())
+            {
+                *url = normalize_template_url(joined.as_str());
+            }
+        }
+        source.validate()?;
+    }
+    Ok(report)
+}
+
+fn normalize_template_url(url: &str) -> String {
+    url.replace("%7B", "{")
+        .replace("%7D", "}")
+        .replace("%7b", "{")
+        .replace("%7d", "}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -387,81 +464,4 @@ mod tests {
         assert!(report.sources.iter().any(|s| s.layers.len() > 1));
         assert!(report.sources.iter().any(|s| s.overlay));
     }
-}
-
-pub async fn download_sources(url: &str) -> Result<MapImportReport, String> {
-    let client = reqwest::Client::builder()
-        .user_agent(concat!(
-            "Felrax/",
-            env!("CARGO_PKG_VERSION"),
-            " (+https://felrax.app; info@felrax.app)"
-        ))
-        .timeout(std::time::Duration::from_secs(30))
-        .redirect(reqwest::redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() >= 3 || !matches!(attempt.url().scheme(), "http" | "https")
-            {
-                attempt.stop()
-            } else {
-                attempt.follow()
-            }
-        }))
-        .build()
-        .map_err(|_| "Cannot initialize map downloader.".to_owned())?;
-    let mut response = client
-        .get(url)
-        .send()
-        .await
-        .map_err(|error| format!("Map download failed: {}", error.without_url()))?
-        .error_for_status()
-        .map_err(|error| format!("Map server rejected the download: {}", error.without_url()))?;
-    let resolved = response.url().clone();
-    if response
-        .content_length()
-        .is_some_and(|size| size > MAX_IMPORT_BYTES as u64)
-    {
-        return Err("Map import exceeds 16 MB.".into());
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| "Map download was interrupted.")?
-    {
-        if bytes.len().saturating_add(chunk.len()) > MAX_IMPORT_BYTES {
-            return Err("Map import exceeds 16 MB.".into());
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    if bytes.iter().find(|byte| !byte.is_ascii_whitespace()) == Some(&b'{')
-        && let Ok(mut json) = serde_json::from_slice::<serde_json::Value>(&bytes)
-        && let Some(tiles) = json.get_mut("tiles").and_then(|value| value.as_array_mut())
-    {
-        for tile in tiles {
-            if let Some(template) = tile.as_str()
-                && let Ok(joined) = resolved.join(template)
-            {
-                *tile = serde_json::Value::String(normalize_template_url(joined.as_str()));
-            }
-        }
-        bytes = serde_json::to_vec(&json).map_err(|_| "Cannot read TileJSON.".to_owned())?;
-    }
-    let mut report = import_map_sources(&bytes, "remote-map.xml")?;
-    for source in &mut report.sources {
-        for layer in &mut source.layers {
-            if let RemoteTileRequest::Template { url, .. } = &mut layer.request
-                && let Ok(joined) = resolved.join(url.as_str())
-            {
-                *url = normalize_template_url(joined.as_str());
-            }
-        }
-        source.validate()?;
-    }
-    Ok(report)
-}
-
-fn normalize_template_url(url: &str) -> String {
-    url.replace("%7B", "{")
-        .replace("%7D", "}")
-        .replace("%7b", "{")
-        .replace("%7d", "}")
 }

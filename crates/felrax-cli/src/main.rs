@@ -1,6 +1,7 @@
 //! Felrax CLI entry point and command dispatch.
 
 mod publishing;
+mod quality;
 mod versioning;
 
 use anyhow::{Context as _, Result, bail};
@@ -60,6 +61,12 @@ enum CliCommand {
     Start(StartArgs),
     #[command(about = "Run the Felrax server")]
     Server(PassthroughArgs),
+    #[command(about = "Run formatting and Clippy checks across supported platforms")]
+    Lint(QualityArgs),
+    #[command(about = "Run Rust tests across supported platforms")]
+    Test(QualityArgs),
+    #[command(about = "Run strict Clippy checks and report compiler warnings")]
+    Clippy(ClippyArgs),
     #[command(subcommand, about = "Build Felrax packages")]
     Build(BuildCommand),
     #[command(subcommand, about = "Inspect or update the workspace version")]
@@ -85,6 +92,28 @@ enum StartTarget {
 struct PassthroughArgs {
     #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
     options: Vec<String>,
+}
+
+#[derive(Debug, Args)]
+struct ClippyArgs {
+    #[command(flatten)]
+    quality: QualityArgs,
+    #[arg(
+        long,
+        help = "Apply machine-applicable Clippy fixes before checking again"
+    )]
+    fix: bool,
+}
+
+#[derive(Debug, Args)]
+struct QualityArgs {
+    #[arg(
+        long,
+        value_enum,
+        default_value = "host",
+        help = "Platform to check (defaults to the host OS; 'all' runs every configured platform)"
+    )]
+    platform: quality::Platform,
 }
 
 #[derive(Debug, Subcommand)]
@@ -318,6 +347,9 @@ fn main() -> Result<()> {
             StartTarget::Web => start_web(&workspace),
         },
         CliCommand::Server(args) => start_server(&workspace, &args.options),
+        CliCommand::Lint(args) => quality::lint(&workspace, args.platform),
+        CliCommand::Test(args) => quality::test(&workspace, args.platform),
+        CliCommand::Clippy(args) => quality::clippy(&workspace, args.quality.platform, args.fix),
         CliCommand::Build(BuildCommand::Wasm(args)) => build_wasm(&workspace, &args.options()),
         CliCommand::Build(BuildCommand::Npm(args)) => build_npm(&workspace, &args.options()),
         CliCommand::Build(BuildCommand::Android(args)) => {

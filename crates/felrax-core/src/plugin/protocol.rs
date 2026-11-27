@@ -114,7 +114,7 @@ pub enum PluginCommand {
     GetUiSnapshot,
     UpdateUiProfile {
         callsign: String,
-        settings: Settings,
+        settings: Box<Settings>,
         map_camera: Option<MapCamera>,
     },
     DispatchGps {
@@ -195,10 +195,10 @@ pub enum PluginCommand {
         discovery_id: String,
     },
     AcceptNearbyInvite {
-        request: NearbyInviteRequest,
+        request: Box<NearbyInviteRequest>,
     },
     StageNearbyInvite {
-        request: NearbyInviteRequest,
+        request: Box<NearbyInviteRequest>,
     },
     ListGroupPresence {
         id: String,
@@ -274,7 +274,7 @@ pub enum PluginResult {
         map_objects: Option<Vec<PluginMapObject>>,
     },
     UiSnapshot {
-        snapshot: PluginUiSnapshot,
+        snapshot: Box<PluginUiSnapshot>,
     },
     Groups {
         groups: Vec<PluginGroup>,
@@ -301,7 +301,7 @@ pub enum PluginResult {
         objects: Vec<PluginMapObject>,
     },
     MapObject {
-        object: PluginMapObject,
+        object: Box<PluginMapObject>,
     },
     NetworkAck {
         data_base64: String,
@@ -351,16 +351,16 @@ pub enum PluginEvent {
         context: PluginEventContext,
     },
     MapObjectAdded {
-        object: PluginMapObject,
+        object: Box<PluginMapObject>,
         context: PluginEventContext,
     },
     MapObjectUpdated {
-        before: PluginMapObject,
-        object: PluginMapObject,
+        before: Box<PluginMapObject>,
+        object: Box<PluginMapObject>,
         context: PluginEventContext,
     },
     MapObjectRemoved {
-        object: PluginMapObject,
+        object: Box<PluginMapObject>,
         context: PluginEventContext,
     },
     MapObjectPublishQueued {
@@ -393,7 +393,7 @@ pub enum PluginEvent {
         discovery_id: String,
     },
     NearbyInviteUpdated {
-        invite: NearbyInviteRequest,
+        invite: Box<NearbyInviteRequest>,
     },
     NearbyInviteRemoved {
         request_id: String,
@@ -402,7 +402,7 @@ pub enum PluginEvent {
         presence: GroupPresence,
     },
     UiProfileUpdated {
-        profile: PluginUiProfile,
+        profile: Box<PluginUiProfile>,
     },
     LocationUpdated {
         status: LocationStatus,

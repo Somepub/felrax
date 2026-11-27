@@ -69,6 +69,10 @@ class FelraxRuntimeHandle internal constructor(
 object FelraxRuntime {
     @Volatile
     private var handle: FelraxRuntimeHandle? = null
+    @Volatile
+    private var activeDataDirectory: String? = null
+    @Volatile
+    private var activeProtocol: FelraxGroupProtocol? = null
 
     val isRunning: Boolean
         get() = runCatching(FelraxNative::isReady).getOrDefault(false)
@@ -80,7 +84,21 @@ object FelraxRuntime {
         context: Context,
         config: FelraxConfig = FelraxConfig(),
     ): FelraxRuntimeHandle {
+        val appContext = context.applicationContext
+        val namespace = config.dataNamespace?.trim()?.takeIf { it.isNotEmpty() }
+        val runtimeDataDir = when {
+            namespace != null -> appContext.filesDir.resolve("protocols").resolve(namespace)
+            config.defaultProtocol == FelraxGroupProtocol.STATIC_GROUP_KEY -> appContext.filesDir
+            else -> appContext.filesDir.resolve("protocols")
+                .resolve(config.defaultProtocol.storageNamespace)
+        }
         handle?.takeIf { isRunning }?.let { existing ->
+            check(
+                activeDataDirectory == runtimeDataDir.absolutePath &&
+                    activeProtocol == config.defaultProtocol,
+            ) {
+                "Felrax runtime is already running with a different data directory or group protocol"
+            }
             config.transport?.let(existing::attachTransport)
             return existing
         }
@@ -88,10 +106,6 @@ object FelraxRuntime {
             runCatching { stale.stop() }
             handle = null
         }
-        val appContext = context.applicationContext
-        val namespace = config.dataNamespace?.trim()?.takeIf { it.isNotEmpty() }
-            ?: config.defaultProtocol.storageNamespace
-        val runtimeDataDir = appContext.filesDir.resolve("protocols").resolve(namespace)
         check(
             FelraxNative.startRuntimeWithProtocol(
                 appContext,
@@ -104,6 +118,8 @@ object FelraxRuntime {
         }
         return FelraxRuntimeHandle(appContext).also { runtime ->
             handle = runtime
+            activeDataDirectory = runtimeDataDir.absolutePath
+            activeProtocol = config.defaultProtocol
             config.transport?.let(runtime::attachTransport)
         }
     }
@@ -116,6 +132,8 @@ object FelraxRuntime {
     fun stop() {
         handle?.close()
         handle = null
+        activeDataDirectory = null
+        activeProtocol = null
     }
 
 }

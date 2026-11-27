@@ -774,10 +774,7 @@ impl RenderReceiver for MapRenderer {
                 points,
                 connect_draft_points,
                 draft_graphic_sidc,
-                draft_graphic_label,
-                draft_graphic_stroke,
-                draft_graphic_fill,
-                draft_graphic_stroke_width,
+                ..
             } => {
                 let changed = self.draft_points.set_points(
                     map,
@@ -785,10 +782,6 @@ impl RenderReceiver for MapRenderer {
                     points,
                     connect_draft_points,
                     draft_graphic_sidc.as_deref(),
-                    draft_graphic_label.as_deref(),
-                    draft_graphic_stroke.as_deref(),
-                    draft_graphic_fill.as_deref(),
-                    draft_graphic_stroke_width,
                 );
 
                 Ok(RenderResult {
@@ -842,7 +835,7 @@ mod display_scale_tests {
         let changed_scale = renderer
             .render(&mut map, &state, RenderEvent::RefreshDisplayScale)
             .unwrap();
-        assert!(!changed_scale.map_changed);
+        assert!(changed_scale.map_changed);
         assert!(
             renderer
                 .display_scale

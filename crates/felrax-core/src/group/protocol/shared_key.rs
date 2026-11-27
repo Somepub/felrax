@@ -26,6 +26,14 @@ pub const NONCE_LEN: usize = 12;
 pub const KEY_ID_LEN: usize = 8;
 pub const STATE_KEY_LEN: usize = 16;
 
+#[derive(Debug, Clone, Default)]
+pub struct StateMetadata {
+    pub state_key: Option<Vec<u8>>,
+    pub expires_at: u64,
+    pub state_tombstone: bool,
+    pub retain_state_history: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Zeroize, ZeroizeOnDrop)]
 #[serde(transparent)]
 pub struct SharedGroupKey([u8; KEY_LEN]);
@@ -88,7 +96,11 @@ impl SharedGroupKey {
         plaintext: &[u8],
     ) -> anyhow::Result<StaticGroupPayload> {
         self.encrypt_signed_with_state(
-            identity, group_id, sequence, plaintext, None, 0, false, false,
+            identity,
+            group_id,
+            sequence,
+            plaintext,
+            StateMetadata::default(),
         )
     }
 
@@ -98,17 +110,14 @@ impl SharedGroupKey {
         group_id: GroupId,
         sequence: u64,
         plaintext: &[u8],
-        state_key: Option<Vec<u8>>,
-        expires_at: u64,
-        state_tombstone: bool,
-        retain_state_history: bool,
+        metadata: StateMetadata,
     ) -> anyhow::Result<StaticGroupPayload> {
         let sender_device_id = wire_device_id_from_public_key(&identity.signing_public_key());
         let mut payload = self.encrypt(group_id, &sender_device_id, sequence, plaintext)?;
-        payload.state_key = state_key.unwrap_or_default();
-        payload.expires_at = expires_at;
-        payload.state_tombstone = state_tombstone;
-        payload.retain_state_history = retain_state_history;
+        payload.state_key = metadata.state_key.unwrap_or_default();
+        payload.expires_at = metadata.expires_at;
+        payload.state_tombstone = metadata.state_tombstone;
+        payload.retain_state_history = metadata.retain_state_history;
         payload.state_metadata_signed = true;
         payload.signature = identity
             .sign_bytes(&signing_bytes(group_id, &payload))
@@ -379,10 +388,12 @@ mod tests {
                 7,
                 1,
                 b"pli",
-                Some(vec![1; 32]),
-                1_000,
-                false,
-                true,
+                StateMetadata {
+                    state_key: Some(vec![1; 32]),
+                    expires_at: 1_000,
+                    retain_state_history: true,
+                    ..Default::default()
+                },
             )
             .unwrap();
         assert!(SharedGroupKey::verify_signature(

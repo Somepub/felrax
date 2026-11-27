@@ -149,7 +149,7 @@ pub fn start_visual_workload(runtime: &RuntimeHandle, cache_seeded: bool) {
                             })),
                         }),
                     };
-                    dispatcher.dispatch(DispatcherEvent::GroupApplication(
+                    dispatcher.dispatch(DispatcherEvent::GroupApplication(Box::new(
                         DecodedGroupApplication {
                             envelope: EnvelopeBuilder::transport(
                                 group_id,
@@ -166,7 +166,7 @@ pub fn start_visual_workload(runtime: &RuntimeHandle, cache_seeded: bool) {
                             transport_size: 0,
                             source: NetworkIngressSource::History,
                         },
-                    ))
+                    )))
                 } else if mode == "cache" {
                     dispatcher.dispatch_feature(FeatureInput::Add { feature })
                 } else {

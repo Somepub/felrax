@@ -330,9 +330,7 @@ impl FavoritesWidget {
             }
         };
 
-        let Some(pointer_pos) = ui.input(|input| input.pointer.interact_pos()) else {
-            return None;
-        };
+        let pointer_pos = ui.input(|input| input.pointer.interact_pos())?;
 
         let screen_point = galileo_types::cartesian::Point2::new(
             (pointer_pos.x - map_rect.left()) as f64,
