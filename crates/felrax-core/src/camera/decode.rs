@@ -523,6 +523,9 @@ fn decode_loop_android_hw(
     let mut last_input_at: Option<Instant> = None;
     let mut last_failure_check = Instant::now();
     let mut stalled_recreations = 0_u8;
+    let mut waiting_for_keyframe = true;
+    let mut h264_sps = None;
+    let mut h264_pps = None;
 
     loop {
         if !stop.load(Ordering::Relaxed) {
@@ -540,6 +543,46 @@ fn decode_loop_android_hw(
                         continue;
                     }
                     received += 1;
+
+                    if codec.is_av1() {
+                        if waiting_for_keyframe && super::av1::SequenceHeader::find(data).is_none()
+                        {
+                            continue;
+                        }
+                        waiting_for_keyframe = false;
+                    } else if codec.is_vp8() {
+                        if waiting_for_keyframe && !super::vp8::Vp8Frame::new(data).is_keyframe() {
+                            continue;
+                        }
+                        waiting_for_keyframe = false;
+                    } else {
+                        let Some(nal_type) = data.first().map(|byte| byte & 0x1f) else {
+                            continue;
+                        };
+                        match nal_type {
+                            7 => h264_sps = Some(data.to_vec()),
+                            8 => h264_pps = Some(data.to_vec()),
+                            _ => {}
+                        }
+                        if waiting_for_keyframe {
+                            if nal_type != 5 {
+                                continue;
+                            }
+                            for config in [h264_sps.as_deref(), h264_pps.as_deref()]
+                                .into_iter()
+                                .flatten()
+                            {
+                                let mut packet = Vec::with_capacity(4 + config.len());
+                                packet.extend_from_slice(&[0, 0, 0, 1]);
+                                packet.extend_from_slice(config);
+                                if hw_decoder_push(handle, &packet) {
+                                    pushed += 1;
+                                }
+                            }
+                            waiting_for_keyframe = false;
+                        }
+                    }
+
                     let input_at = Instant::now();
                     let input_resumed = last_input_at
                         .is_none_or(|last_input| last_input.elapsed() >= Duration::from_secs(1));
@@ -642,6 +685,7 @@ fn decode_loop_android_hw(
             decoder_progress_at = None;
             last_input_at = None;
             last_failure_check = Instant::now();
+            waiting_for_keyframe = true;
             log::info!("[{uid}] decoder recreated");
         }
     }

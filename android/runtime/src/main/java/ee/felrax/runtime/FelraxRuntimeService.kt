@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Binder
 import android.os.Handler
@@ -79,6 +81,9 @@ class FelraxRuntimeService : Service() {
     private val notificationActive = AtomicBoolean(false)
     private val notificationPermissionMissing = AtomicBoolean(false)
     private var notificationThread: Thread? = null
+    private val networkMonitorLock = Any()
+    @Volatile private var defaultNetwork: Network? = null
+    private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val runtimeBinder = object : IFelraxRuntime.Stub() {
         override fun protocolVersion(): Int = 1
@@ -168,6 +173,7 @@ class FelraxRuntimeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        monitorDefaultNetwork()
         ensureNotificationChannel()
         restoreRuntimeConfiguration()
         logPreviousProcessExit()
@@ -196,6 +202,32 @@ class FelraxRuntimeService : Service() {
             return START_NOT_STICKY
         }
         if (exitRequested.get()) return START_NOT_STICKY
+
+        if (intent?.action == ACTION_VOICE_STARTED) {
+            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                Log.e(TAG, "Cannot enable voice foreground mode without microphone permission")
+                return START_NOT_STICKY
+            }
+            return try {
+                startForegroundCompat(buildNotification(microphone = true), microphone = true)
+                startNotificationPump()
+                START_STICKY
+            } catch (error: Throwable) {
+                Log.e(TAG, "Unable to enable microphone foreground mode", error)
+                START_NOT_STICKY
+            }
+        }
+        if (intent?.action == ACTION_VOICE_STOPPED) {
+            return try {
+                startForegroundCompat(buildNotification())
+                START_STICKY
+            } catch (error: Throwable) {
+                Log.e(TAG, "Unable to disable microphone foreground mode", error)
+                START_NOT_STICKY
+            }
+        }
 
         return try {
             startForegroundCompat(buildNotification())
@@ -242,6 +274,7 @@ class FelraxRuntimeService : Service() {
 
     override fun onDestroy() {
         serviceDestroyed.set(true)
+        stopMonitoringDefaultNetwork()
         LocationProvider.setForegroundActive(false)
         lifecycleHandler.removeCallbacks(backgroundFallback)
         lifecycleHandler.removeCallbacks(runtimeStartRetry)
@@ -258,6 +291,53 @@ class FelraxRuntimeService : Service() {
         releaseRuntimeWakeLock()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         super.onDestroy()
+    }
+
+    private fun monitorDefaultNetwork() {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (manager == null) {
+            Log.w(TAG, "ConnectivityManager unavailable; Iroh network handovers will not be signalled")
+            return
+        }
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val changed = synchronized(networkMonitorLock) {
+                    if (defaultNetwork == network) {
+                        false
+                    } else {
+                        defaultNetwork = network
+                        true
+                    }
+                }
+                if (changed) {
+                    Log.i(TAG, "Default network changed; notifying Iroh endpoints")
+                    runCatching { FelraxNative.notifyNetworkChanged() }
+                        .onFailure { Log.e(TAG, "Unable to notify Iroh about network change", it) }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                synchronized(networkMonitorLock) {
+                    if (defaultNetwork == network) defaultNetwork = null
+                }
+            }
+        }
+
+        try {
+            manager.registerDefaultNetworkCallback(callback)
+            defaultNetworkCallback = callback
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Unable to monitor default network changes", error)
+        }
+    }
+
+    private fun stopMonitoringDefaultNetwork() {
+        val callback = defaultNetworkCallback ?: return
+        defaultNetworkCallback = null
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        runCatching { manager?.unregisterNetworkCallback(callback) }
+            .onFailure { Log.w(TAG, "Unable to stop default network monitor", it) }
     }
 
     private fun callerHasHostSignature(): Boolean =
@@ -480,19 +560,25 @@ class FelraxRuntimeService : Service() {
         Log.i(TAG, "Closed Felrax app tasks count=${tasks.size}")
     }
 
-    private fun startForegroundCompat(notification: Notification) {
+    private fun startForegroundCompat(notification: Notification, microphone: Boolean = false) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val serviceTypes = if (microphone && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            } else {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            }
             startForeground(
                 NOTIFICATION_ID,
                 notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION,
+                serviceTypes,
             )
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(microphone: Boolean = false): Notification {
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
             ?: Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_LAUNCHER)
@@ -515,7 +601,7 @@ class FelraxRuntimeService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(applicationInfo.icon.takeIf { it != 0 } ?: R.drawable.felrax_icon)
             .setContentTitle("Felrax")
-            .setContentText("Runtime active")
+            .setContentText(if (microphone) "Voice active — microphone in use" else "Runtime active")
             .setContentIntent(contentIntent)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOnlyAlertOnce(true)
@@ -681,6 +767,8 @@ class FelraxRuntimeService : Service() {
 
     companion object {
         const val ACTION_EXIT = "ee.felrax.runtime.action.EXIT"
+        const val ACTION_VOICE_STARTED = "ee.felrax.runtime.action.VOICE_STARTED"
+        const val ACTION_VOICE_STOPPED = "ee.felrax.runtime.action.VOICE_STOPPED"
         const val EXTRA_SERVER_URL = "felrax.serverUrl"
         const val EXTRA_GROUP_PROTOCOL = "felrax.groupProtocol"
         const val EXTRA_KILL_PROCESS = "felrax.killProcessOnExit"

@@ -80,11 +80,24 @@ fun Exec.useAndroidNdkToolchain() {
     val ndkDir = findNdkDir()
         ?: throw GradleException("Android NDK was not found: set ANDROID_NDK_HOME or sdk.dir in local.properties")
     val bin = ndkDir.resolve("toolchains/llvm/prebuilt/$ndkHostTag/bin")
+    val sdkDir = ndkDir.parentFile.parentFile
+    val ninjaName = if (OperatingSystem.current().isWindows) "ninja.exe" else "ninja"
+    val sdkNinja = sdkDir.resolve("cmake").listFiles()
+        ?.sortedByDescending(File::getName)
+        ?.map { it.resolve("bin/$ninjaName") }
+        ?.firstOrNull(File::isFile)
     val scriptSuffix = if (OperatingSystem.current().isWindows) ".cmd" else ""
     val clang = bin.resolve("${felraxRustTarget}24-clang$scriptSuffix")
     val clangxx = bin.resolve("${felraxRustTarget}24-clang++$scriptSuffix")
     check(clang.isFile) { "NDK clang was not found: $clang" }
     val tripleEnv = felraxRustTarget.uppercase().replace('-', '_')
+    environment("ANDROID_NDK_HOME", ndkDir.absolutePath)
+    environment(
+        "CMAKE_TOOLCHAIN_FILE",
+        ndkDir.resolve("build/cmake/android.toolchain.cmake").absolutePath,
+    )
+    environment("CMAKE_MAKE_PROGRAM", System.getenv("CMAKE_MAKE_PROGRAM") ?: sdkNinja?.absolutePath ?: ninjaName)
+    environment("RUST_FONTCONFIG_DLOPEN", "1")
     environment("CARGO_TARGET_${tripleEnv}_LINKER", clang.absolutePath)
     environment("CC_$felraxRustTarget", clang.absolutePath)
     environment("CXX_$felraxRustTarget", clangxx.absolutePath)

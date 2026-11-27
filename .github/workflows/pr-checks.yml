@@ -58,6 +58,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
             build-essential \
+            cmake \
+            libasound2-dev \
             libayatana-appindicator3-dev \
             libprotobuf-dev \
             libssl-dev \
@@ -220,6 +222,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
             build-essential \
+            cmake \
             libayatana-appindicator3-dev \
             libprotobuf-dev \
             libssl-dev \

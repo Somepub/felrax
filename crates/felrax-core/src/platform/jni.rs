@@ -150,6 +150,48 @@ pub fn with_activity<R>(
     })
 }
 
+pub fn microphone_permission_granted() -> JniResult<bool> {
+    with_activity(|env, activity| {
+        env.call_method(
+            &activity,
+            jni::jni_str!("microphonePermissionGranted"),
+            jni::jni_sig!("()Z"),
+            &[],
+        )
+        .map_err(|error| format!("FelraxActivity.microphonePermissionGranted failed: {error:?}"))?
+        .z()
+        .map_err(|error| format!("microphone permission result was invalid: {error:?}"))
+    })
+}
+
+pub fn request_microphone_permission() -> JniResult<()> {
+    with_activity(|env, activity| {
+        env.call_method(
+            &activity,
+            jni::jni_str!("requestMicrophonePermission"),
+            jni::jni_sig!("()V"),
+            &[],
+        )
+        .map_err(|error| format!("FelraxActivity.requestMicrophonePermission failed: {error:?}"))?;
+        Ok(())
+    })
+}
+
+pub fn set_microphone_foreground_active(active: bool) -> JniResult<()> {
+    with_activity(|env, activity| {
+        env.call_method(
+            &activity,
+            jni::jni_str!("setMicrophoneForegroundActive"),
+            jni::jni_sig!("(Z)V"),
+            &[JValue::Bool(active)],
+        )
+        .map_err(|error| {
+            format!("FelraxActivity.setMicrophoneForegroundActive failed: {error:?}")
+        })?;
+        Ok(())
+    })
+}
+
 pub fn set_activity(env: &mut Env<'_>, activity: &JObject<'_>) -> JniResult<()> {
     let state = JNI
         .get()

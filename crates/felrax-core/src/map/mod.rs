@@ -29,6 +29,7 @@ use crate::envelope::EnvelopeError;
 pub use camera_startup::{CameraStartupAction, MapCameraStartup};
 pub use chat::{ChatHandle, ChatMessage, ChatState};
 pub(crate) use controller::RestoredMapObject;
+pub(crate) use controller::command_publish_policy;
 pub use controller::{
     CameraEvent, CameraInput, CameraReceiver, ChatInput, ControllerResult, FeatureInput,
     GpsReceiver, GroupApplicationReceiver, InputEvent, InputReceiver, InteractionInput,

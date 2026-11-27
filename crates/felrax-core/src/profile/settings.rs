@@ -16,6 +16,23 @@ pub enum TakServerProtocol {
     Quic,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum VoiceMode {
+    #[default]
+    PushToTalk,
+    AlwaysOn,
+}
+
+impl VoiceMode {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::PushToTalk => "Push to talk",
+            Self::AlwaysOn => "Always on",
+        }
+    }
+}
+
 impl TakServerProtocol {
     pub const ALL: &'static [Self] = &[Self::Tcp, Self::Ssl, Self::Quic];
 
@@ -661,6 +678,12 @@ pub struct Settings {
     #[serde(default)]
     pub guide_tour_seen: bool,
 
+    #[serde(default)]
+    pub voice_mode: VoiceMode,
+
+    #[serde(default = "default_voice_volume")]
+    pub voice_volume: u8,
+
     #[serde(default = "default_location_enabled")]
     pub location_enabled: bool,
 
@@ -777,6 +800,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             guide_tour_seen: false,
+            voice_mode: VoiceMode::PushToTalk,
+            voice_volume: default_voice_volume(),
             location_enabled: default_location_enabled(),
             location_mode: LocationMode::default(),
             manual_location_device_override: true,
@@ -816,6 +841,10 @@ impl Default for Settings {
             screen_orientation: ScreenOrientation::Auto,
         }
     }
+}
+
+fn default_voice_volume() -> u8 {
+    80
 }
 
 fn default_manual_interval() -> u32 {

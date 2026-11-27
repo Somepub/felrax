@@ -76,8 +76,16 @@ object CameraSender {
         override fun run() {
             if (!running) return
             val uid = activeOfferUid
-            val offer = if (mode == Mode.RTP_UDP) buildRtpOffer() else activeOfferPayload
+            val offer = when (mode) {
+                Mode.RTP_UDP -> buildRtpOffer()
+                Mode.IROH -> currentNodeAddress()?.let {
+                    android.util.Base64.encodeToString(it, android.util.Base64.NO_WRAP)
+                } ?: activeOfferPayload
+            }
             if (uid != null && offer != null && (mode == Mode.RTP_UDP || nodeStarted)) {
+                if (mode == Mode.IROH && offer != activeOfferPayload) {
+                    Log.i(TAG, "Iroh camera offer address refreshed")
+                }
                 activeOfferPayload = offer
                 CameraCapture.sendCameraSignal(0, uid, "", offer)
                 offerHandler.postDelayed(this, OFFER_RENEW_INTERVAL_MS)
@@ -88,6 +96,7 @@ object CameraSender {
     @Volatile var nodeStarted = false
 
     @JvmStatic external fun startNode(): ByteArray?
+    @JvmStatic external fun currentNodeAddress(): ByteArray?
     @JvmStatic external fun stopNode()
     @JvmStatic external fun sendNalNative(nal: ByteArray)
     @JvmStatic external fun configureRtpSrtp(key: ByteArray, salt: ByteArray, ssrc: Int): Boolean

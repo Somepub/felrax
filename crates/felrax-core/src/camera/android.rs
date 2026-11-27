@@ -7,6 +7,8 @@ use crate::{
     platform::jni::{find_app_class, with_activity, with_env, with_unowned_env},
 };
 #[cfg(target_os = "android")]
+use base64::Engine as _;
+#[cfg(target_os = "android")]
 use libsrtp::SendSession;
 use std::sync::OnceLock;
 use std::sync::{
@@ -51,6 +53,7 @@ struct AndroidCameraState {
     generation: u64,
     settings: IrohSettings,
     sender: Option<SenderState>,
+    last_offer_payload: Option<String>,
     max_fps: i32,
     decoder_class: Option<Arc<Global<JClass<'static>>>>,
 }
@@ -80,6 +83,7 @@ fn camera_state() -> &'static Mutex<AndroidCameraState> {
                 video_codec: VideoCodec::default_codec() as i32,
             },
             sender: None,
+            last_offer_payload: None,
             max_fps: 30,
             decoder_class: None,
         })
@@ -108,7 +112,31 @@ pub fn video_codec() -> i32 {
 }
 
 #[cfg(target_os = "android")]
+pub(crate) fn current_camera_offer_payload() -> Option<String> {
+    let state = camera_state().lock().ok()?;
+    if let Some(sender) = state.sender.as_ref() {
+        serde_json::to_vec(&sender.endpoint.addr())
+            .ok()
+            .map(|address| base64::engine::general_purpose::STANDARD.encode(address))
+    } else {
+        state
+            .last_offer_payload
+            .as_ref()
+            .filter(|payload| payload.starts_with("SRTP1:"))
+            .cloned()
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn set_camera_offer_payload(payload: Option<String>) {
+    if let Ok(mut state) = camera_state().lock() {
+        state.last_offer_payload = payload;
+    }
+}
+
+#[cfg(target_os = "android")]
 struct SenderState {
+    endpoint: iroh::Endpoint,
     viewers: Vec<ViewerQueue>,
     next_viewer_id: u64,
     sps: Option<Vec<u8>>,
@@ -116,6 +144,24 @@ struct SenderState {
     sent_count: u64,
     codec: VideoCodec,
     shutdown: Arc<AtomicBool>,
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn notify_network_change() {
+    let endpoint = camera_state()
+        .lock()
+        .ok()
+        .and_then(|state| state.sender.as_ref().map(|sender| sender.endpoint.clone()));
+    let Some(endpoint) = endpoint else {
+        return;
+    };
+    let Some(runtime) = IROH_RT.as_ref() else {
+        return;
+    };
+
+    runtime.handle().spawn(async move {
+        endpoint.network_change().await;
+    });
 }
 
 #[cfg(target_os = "android")]
@@ -211,6 +257,7 @@ pub extern "system" fn Java_app_felrax_CameraSender_startNode(
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 let codec = VideoCodec::from_wire(guard.settings.video_codec);
                 guard.sender = Some(SenderState {
+                    endpoint: ep.clone(),
                     viewers: Vec::new(),
                     next_viewer_id: 0,
                     sps: None,
@@ -219,6 +266,7 @@ pub extern "system" fn Java_app_felrax_CameraSender_startNode(
                     codec,
                     shutdown: shutdown.clone(),
                 });
+                guard.last_offer_payload = None;
             }
 
             let shut = shutdown.clone();
@@ -392,6 +440,26 @@ pub extern "system" fn Java_app_felrax_CameraSender_startNode(
 }
 
 #[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_felrax_CameraSender_currentNodeAddress(
+    mut env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+) -> jbyteArray {
+    let address = camera_state()
+        .lock()
+        .ok()
+        .and_then(|state| state.sender.as_ref().map(|sender| sender.endpoint.addr()))
+        .and_then(|address| serde_json::to_vec(&address).ok());
+    let Some(address) = address else {
+        return std::ptr::null_mut();
+    };
+    with_unowned_env(&mut env, |env| {
+        env.byte_array_from_slice(&address)
+            .map(|array| array.into_raw())
+    })
+}
+
+#[cfg(target_os = "android")]
 fn selected_group_member_ids() -> Vec<[u8; 32]> {
     let groups = camera_state()
         .lock()
@@ -454,6 +522,7 @@ pub extern "system" fn Java_app_felrax_CameraSender_stopNode(
             s.shutdown.store(true, Ordering::SeqCst);
         }
         guard.sender = None;
+        guard.last_offer_payload = None;
     }
     log::info!("iroh sender: stopNode done");
 }
@@ -685,6 +754,11 @@ fn request_keyframe() {
 }
 
 #[cfg(target_os = "android")]
+pub(crate) fn request_preview_keyframe() {
+    request_keyframe();
+}
+
+#[cfg(target_os = "android")]
 async fn wait_for_shutdown(shutdown: &AtomicBool) {
     while !shutdown.load(Ordering::Acquire) {
         tokio::time::sleep(web_time::Duration::from_millis(100)).await;
@@ -802,6 +876,7 @@ pub fn configure_camera(
     s.settings.front_camera = front;
     s.settings.iframe_interval = iframe;
     s.settings.video_codec = video_codec;
+    s.last_offer_payload = None;
 }
 
 #[cfg(target_os = "android")]

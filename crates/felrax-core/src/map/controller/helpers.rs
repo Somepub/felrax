@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn command_publish_policy(
+pub(crate) fn command_publish_policy(
     content: &ApplicationContent,
     group_id: GroupId,
     own_uid: &str,
@@ -65,7 +65,11 @@ pub(super) fn command_publish_policy(
             coalesce_key: signal.signal.as_ref().map(|signal| {
                 (
                     group,
-                    format!("camera:{}:{}", signal.from_uid, signal.to_uid).into_bytes(),
+                    format!(
+                        "camera:{}:{}:{}",
+                        signal.media_kind, signal.from_uid, signal.to_uid
+                    )
+                    .into_bytes(),
                 )
             }),
             persist_state: true,

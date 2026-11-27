@@ -99,7 +99,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
             build-essential clang cmake libdbus-1-dev libfontconfig1-dev \
-            libprotobuf-dev libssl-dev libsystemd-dev libudev-dev \
+            libasound2-dev libprotobuf-dev libssl-dev libsystemd-dev libudev-dev \
             libxkbcommon-dev pkg-config protobuf-compiler gnupg rpm
 
       - name: Install Rust 1.96

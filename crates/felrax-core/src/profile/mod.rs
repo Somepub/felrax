@@ -20,7 +20,7 @@ pub use settings::{
     NotificationSettings, PliSymbolSettings, PliSymbolStyle, ReportingRate, ScreenOrientation,
     Settings, TakServer, TakServerConnectionState, TakServerContact, TakServerGroup,
     TakServerGroupStatus, TakServerMission, TakServerMissionContent, TakServerProtocol,
-    TakServerStatus, TileCacheLimit,
+    TakServerStatus, TileCacheLimit, VoiceMode,
 };
 use std::sync::Arc;
 

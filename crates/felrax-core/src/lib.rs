@@ -32,6 +32,8 @@ pub mod stress;
 pub mod tak;
 pub mod text;
 pub mod time;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod voice;
 
 use crate::{map::MapError, network::NetworkError, platform::PlatformError};
 use thiserror::Error;

@@ -273,6 +273,12 @@ message CameraSignal {
   string payload = 4;
   int64 ts_ms = 5;
   VideoCodec video_codec = 6;
+  CameraMediaKind media_kind = 7;
+}
+
+enum CameraMediaKind {
+  VIDEO = 0;
+  VOICE = 1;
 }
 
 enum CameraSignalType {
