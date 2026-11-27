@@ -23,6 +23,8 @@ use crate::{
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::camera;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::voice::{VoiceService, VoiceServiceHandle};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::profile::load_profile_store;
@@ -48,6 +50,8 @@ pub struct PlatformContext {
     pub(crate) map_checkpoints: map::LocalMapCheckpointStore,
     #[cfg(not(target_arch = "wasm32"))]
     pub camera: camera::CameraServiceHandle,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub voice: VoiceServiceHandle,
     #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
     pub desktop_camera: camera::desktop::DesktopCameraServiceHandle,
     #[cfg(not(target_os = "android"))]
@@ -200,12 +204,20 @@ fn init_platform_with_store(
         discovery.clone(),
     )?;
 
-    let controller = MapController::new_with_discovery(
+    #[cfg(not(target_arch = "wasm32"))]
+    let voice = Arc::new(VoiceService::new(
+        profile_store.clone(),
+        protocol_worker.handle(),
+    ));
+
+    let mut controller = MapController::new_with_discovery(
         profile_store.clone(),
         protocol_worker.handle(),
         last_known_location,
         discovery.clone(),
     );
+    #[cfg(not(target_arch = "wasm32"))]
+    controller.attach_voice_service(voice.clone());
     let map_checkpoints = controller.local_checkpoint_store();
     let dispatcher = Dispatcher::new(controller);
     let plugins = PluginHost::new_with_discovery(
@@ -228,6 +240,8 @@ fn init_platform_with_store(
         map_checkpoints,
         #[cfg(not(target_arch = "wasm32"))]
         camera,
+        #[cfg(not(target_arch = "wasm32"))]
+        voice,
         #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
         desktop_camera,
         #[cfg(not(target_os = "android"))]

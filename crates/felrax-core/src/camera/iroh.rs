@@ -23,6 +23,22 @@ struct SharedEndpoint {
 
 static ENDPOINTS: OnceLock<Mutex<HashMap<String, Arc<SharedEndpoint>>>> = OnceLock::new();
 
+#[cfg(target_os = "android")]
+pub(crate) fn notify_network_change() {
+    let shared_endpoints = ENDPOINTS
+        .get()
+        .and_then(|endpoints| endpoints.lock().ok())
+        .map(|endpoints| endpoints.values().cloned().collect::<Vec<_>>())
+        .unwrap_or_default();
+
+    for shared in shared_endpoints {
+        let endpoint = shared.endpoint.clone();
+        shared.runtime.handle().spawn(async move {
+            endpoint.network_change().await;
+        });
+    }
+}
+
 fn shared_endpoint(identity: &Identity, sender_uid: &str) -> Result<Arc<SharedEndpoint>> {
     let endpoints = ENDPOINTS.get_or_init(|| Mutex::new(HashMap::new()));
     let mut endpoints = endpoints

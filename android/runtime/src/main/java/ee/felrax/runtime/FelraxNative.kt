@@ -32,4 +32,5 @@ object FelraxNative {
         activateEmbeddedTransport: Boolean,
         protocol: Int,
     ): Boolean
+    external fun notifyNetworkChanged()
 }

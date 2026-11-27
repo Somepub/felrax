@@ -86,6 +86,31 @@ impl ViewerSession {
             last_frame_time: None,
         }
     }
+
+    fn should_restart_for_updated_offer(&self) -> bool {
+        if self
+            .viewer
+            .decoder_error()
+            .as_deref()
+            .is_some_and(is_permanent_stream_failure)
+        {
+            return false;
+        }
+
+        match self.viewer.transport_state() {
+            StreamTransportState::Reconnecting(_) | StreamTransportState::Stopped => true,
+            StreamTransportState::Failed(error) => !is_permanent_stream_failure(&error),
+            StreamTransportState::Starting | StreamTransportState::Connecting => {
+                self.started_at.elapsed() > Duration::from_secs(45)
+            }
+            StreamTransportState::Connected
+            | StreamTransportState::WaitingForKeyframe
+            | StreamTransportState::Receiving => self.last_frame_time.map_or_else(
+                || self.started_at.elapsed() > Duration::from_secs(45),
+                |last_frame| last_frame.elapsed() > Duration::from_secs(20),
+            ),
+        }
+    }
 }
 
 struct RetryState {
@@ -372,20 +397,10 @@ impl CameraStreamManager {
                 }
                 let stale = match session.last_frame_time {
                     Some(last_frame) => last_frame.elapsed() > Duration::from_secs(20),
-                    None => {
-                        session.started_at.elapsed() > Duration::from_secs(45)
-                            && matches!(
-                                &transport_state,
-                                StreamTransportState::Connected
-                                    | StreamTransportState::WaitingForKeyframe
-                                    | StreamTransportState::Receiving
-                            )
-                    }
+                    None => session.started_at.elapsed() > Duration::from_secs(45),
                 };
                 let stopped = !session.viewer.is_running();
-                let retryable_stall =
-                    stale && !matches!(&transport_state, StreamTransportState::Reconnecting(_));
-                (stopped || retryable_stall).then(|| {
+                (stopped || stale).then(|| {
                     let error = decoder_error.or_else(|| match transport_state {
                             StreamTransportState::Failed(error)
                             | StreamTransportState::Reconnecting(error) => Some(error),
@@ -703,8 +718,14 @@ impl CameraStreamManager {
             .insert(group_id, lease_last_seen(sent_at));
         let ticket_changed = self.active_tickets.get(from_uid) != Some(&ticket_bytes);
         if ticket_changed {
-            self.stop_viewer(from_uid);
-            log::info!("IROH offer updated from={from_uid}");
+            let restart_viewer = self
+                .viewers
+                .get(from_uid)
+                .is_some_and(ViewerSession::should_restart_for_updated_offer);
+            if restart_viewer {
+                self.stop_viewer(from_uid);
+            }
+            log::info!("IROH offer updated from={from_uid} restart_viewer={restart_viewer}");
         }
         self.callsigns
             .insert(from_uid.to_owned(), callsign.to_owned());

@@ -29,7 +29,7 @@ use crate::{
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 use crate::{
     envelope::EnvelopeBuilder,
-    felrax_message::{CameraSignal, CameraSignalType, StreamAnnounce},
+    felrax_message::{CameraMediaKind, CameraSignal, CameraSignalType, StreamAnnounce},
     network::protocol_worker::{GroupMessageWorkerHandle, OutboundGroupMessage},
     profile::{ProfileHandle, ProfileStoreHandle},
 };
@@ -463,6 +463,7 @@ impl MapController {
 
                 #[cfg(target_os = "android")]
                 {
+                    self.camera_offer_payload = None;
                     configure_camera(
                         fps as i32,
                         bitrate as i32,
@@ -498,6 +499,7 @@ impl MapController {
 
                 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
                 {
+                    let offer_payload = Arc::new(parking_lot::Mutex::new(None));
                     let viewer_authorizer = desktop_camera_viewer_authorizer(
                         self.profile.clone(),
                         self.camera_stream_groups.clone(),
@@ -507,6 +509,7 @@ impl MapController {
                         self.protocol_worker.clone(),
                         self.camera_stream_groups.clone(),
                         codec,
+                        offer_payload.clone(),
                     );
                     let publish_started = desktop_camera_announce_publisher(
                         self.profile_store.clone(),
@@ -534,6 +537,7 @@ impl MapController {
                         log::error!("Unable to start desktop camera stream: {error}");
                         self.camera_stream_groups.clear();
                         self.active_camera_stream = None;
+                        self.camera_offer_payload = None;
                         self.last_camera_stream_announce_at = None;
                         return Ok(ControllerResult {
                             map_changed: false,
@@ -541,6 +545,7 @@ impl MapController {
                         });
                     }
                     self.active_camera_stream = Some((device_uid, transport, codec));
+                    self.camera_offer_payload = Some(offer_payload);
                     self.last_camera_stream_announce_at = Some(web_time::Instant::now());
                     Ok(ControllerResult {
                         map_changed: false,
@@ -605,6 +610,7 @@ impl MapController {
                 }
 
                 self.active_camera_stream = None;
+                self.camera_offer_payload = None;
                 self.last_camera_stream_announce_at = None;
                 Ok(ControllerResult {
                     map_changed: false,
@@ -621,8 +627,10 @@ fn desktop_camera_offer_publisher(
     protocol_worker: GroupMessageWorkerHandle,
     groups: Vec<GroupId>,
     codec: VideoCodec,
+    offer_payload: Arc<parking_lot::Mutex<Option<String>>>,
 ) -> OfferPublisher {
     Arc::new(move |payload| {
+        *offer_payload.lock() = Some(payload.clone());
         let now_ms = web_time::SystemTime::now()
             .duration_since(web_time::UNIX_EPOCH)
             .unwrap_or_default()
@@ -651,6 +659,7 @@ fn desktop_camera_offer_publisher(
             payload,
             ts_ms: now_ms,
             video_codec: codec as i32,
+            media_kind: CameraMediaKind::Video as i32,
         };
         let messages = destinations
             .into_iter()

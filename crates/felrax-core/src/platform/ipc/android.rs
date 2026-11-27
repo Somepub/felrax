@@ -3,7 +3,15 @@
 use crate::group::GroupProtocol;
 use crate::notifications::{NotificationCenterHandle, NotificationEvent};
 use crate::{
-    camera::android::stream_groups, platform::try_get_platform_context, plugin::capability,
+    camera::{
+        android::{
+            notify_network_change as notify_camera_network_change, set_camera_offer_payload,
+            stream_groups,
+        },
+        iroh::notify_network_change as notify_viewer_network_change,
+    },
+    platform::try_get_platform_context,
+    plugin::capability,
 };
 use crossbeam_channel::Receiver;
 use jni::{
@@ -26,6 +34,15 @@ struct AndroidNotificationStream {
 }
 
 static NOTIFICATION_STREAM: OnceLock<Mutex<Option<AndroidNotificationStream>>> = OnceLock::new();
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_notifyNetworkChanged(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+) {
+    notify_viewer_network_change();
+    notify_camera_network_change();
+}
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_dispatchExternalLocation(
@@ -289,7 +306,7 @@ pub extern "system" fn Java_app_felrax_CameraCapture_sendCameraSignal(
 
             use crate::{
                 envelope::EnvelopeBuilder,
-                felrax_message::{CameraSignal, CameraSignalType},
+                felrax_message::{CameraMediaKind, CameraSignal, CameraSignalType},
                 network::{bus::PublishPolicy, protocol_worker::OutboundGroupMessage},
             };
             use web_time::{SystemTime, UNIX_EPOCH};
@@ -303,6 +320,11 @@ pub extern "system" fn Java_app_felrax_CameraCapture_sendCameraSignal(
                 2 => CameraSignalType::IceCandidate,
                 _ => CameraSignalType::Leave,
             };
+            match sig_type {
+                CameraSignalType::Offer => set_camera_offer_payload(Some(pay.clone())),
+                CameraSignalType::Leave => set_camera_offer_payload(None),
+                _ => {}
+            }
 
             let srtp_offer = pay.starts_with("SRTP1:");
             let (identity, destinations) = {
@@ -331,6 +353,7 @@ pub extern "system" fn Java_app_felrax_CameraCapture_sendCameraSignal(
                 video_codec: crate::camera::VideoCodec::from_wire(
                     crate::camera::android::video_codec(),
                 ) as i32,
+                media_kind: CameraMediaKind::Video as i32,
             };
 
             let mut messages = Vec::with_capacity(destinations.len());
@@ -356,7 +379,7 @@ pub extern "system" fn Java_app_felrax_CameraCapture_sendCameraSignal(
                             crate::group::encode_group_id(group).to_vec(),
                             format!("camera:{}:{}", signal.from_uid, signal.to_uid).into_bytes(),
                         )),
-                        persist_state: false,
+                        persist_state: true,
                         retain_state_history: false,
                         expires_at: signal.ts_ms.max(0) as u64 / 1000 + 60,
                         state_tombstone: false,
