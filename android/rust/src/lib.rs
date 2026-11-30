@@ -143,7 +143,7 @@ pub extern "system" fn Java_app_felrax_FelraxActivity_nativeSetRenderingActive(
         state.rendering_active = active;
     }
     if active {
-        felrax_core::camera::notify_android_app_resumed();
+        felrax_core::camera::notify_android_preview_refresh();
     }
 }
 

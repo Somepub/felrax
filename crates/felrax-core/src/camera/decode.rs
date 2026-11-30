@@ -2,8 +2,12 @@
 
 use crate::camera::{RgbaFrame, VideoCodec};
 use crossbeam_channel::{Receiver, Sender};
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use std::sync::{Mutex, OnceLock};
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 use web_time::Duration;
 use web_time::Instant;
@@ -46,6 +50,23 @@ pub struct FfmpegInfo {
 
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 pub fn check_ffmpeg(codec: VideoCodec) -> Option<FfmpegInfo> {
+    static CACHE: OnceLock<Mutex<HashMap<i32, Option<FfmpegInfo>>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(cache) = cache.lock()
+        && let Some(result) = cache.get(&(codec as i32))
+    {
+        return result.clone();
+    }
+
+    let result = detect_ffmpeg(codec);
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(codec as i32, result.clone());
+    }
+    result
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+fn detect_ffmpeg(codec: VideoCodec) -> Option<FfmpegInfo> {
     use std::process::Command;
 
     (|| {
@@ -91,17 +112,36 @@ pub fn check_ffmpeg(codec: VideoCodec) -> Option<FfmpegInfo> {
         }
 
         let decoder_list = String::from_utf8_lossy(&decoders.stdout);
-        if codec.is_vp8() {
-            let has_vp8_decoder = decoder_list
-                .lines()
-                .any(|line| line.split_whitespace().nth(1) == Some("vp8"));
-            return has_vp8_decoder.then_some(FfmpegInfo {
-                path,
-                hwaccel: "none",
-                decoder: "vp8",
-            });
-        }
-
+        let generic_decoder = match codec {
+            VideoCodec::Av1 => "av1",
+            VideoCodec::H264 => "h264",
+            VideoCodec::Vp8 => "vp8",
+        };
+        let generic_decoder_available = decoder_list
+            .lines()
+            .any(|line| line.split_whitespace().nth(1) == Some(generic_decoder));
+        let decoder_arg = format!("decoder={generic_decoder}");
+        let supported_hwaccels = Command::new(&path)
+            .args(["-hide_banner", "-h", decoder_arg.as_str()])
+            .output()
+            .ok()
+            .map(|output| {
+                let help = format!(
+                    "{}\n{}",
+                    String::from_utf8_lossy(&output.stdout),
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                help.lines()
+                    .find_map(|line| line.trim().strip_prefix("Supported hardware devices:"))
+                    .map(|devices| {
+                        devices
+                            .split_whitespace()
+                            .map(str::to_owned)
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default();
         let stdout = String::from_utf8_lossy(&output.stdout);
         let available = stdout.lines().map(str::trim).collect::<Vec<_>>();
         let priority: &[&str] = if cfg!(target_os = "windows") {
@@ -112,40 +152,159 @@ pub fn check_ffmpeg(codec: VideoCodec) -> Option<FfmpegInfo> {
             &["vaapi", "qsv", "cuda"]
         };
         let hwaccel = priority.iter().copied().find(|candidate| {
+            let specific_decoder_available = match (*candidate, codec) {
+                ("cuda", VideoCodec::Av1) => decoder_list.contains("av1_cuvid"),
+                ("cuda", VideoCodec::H264) => decoder_list.contains("h264_cuvid"),
+                ("cuda", VideoCodec::Vp8) => decoder_list.contains("vp8_cuvid"),
+                ("qsv", VideoCodec::Av1) => decoder_list.contains("av1_qsv"),
+                ("qsv", VideoCodec::H264) => decoder_list.contains("h264_qsv"),
+                ("qsv", VideoCodec::Vp8) => decoder_list.contains("vp8_qsv"),
+                _ => false,
+            };
+            let generic_decoder_available = generic_decoder_available
+                && supported_hwaccels
+                    .iter()
+                    .any(|supported| supported == *candidate);
             available.contains(candidate)
-                && decoder_list.lines().any(|line| {
-                    let name = line.split_whitespace().last().unwrap_or_default();
-                    match (*candidate, codec) {
-                        ("cuda", VideoCodec::Av1) => name == "av1_cuvid",
-                        ("cuda", VideoCodec::H264) => name == "h264_cuvid" || name == "h264",
-                        ("cuda", VideoCodec::Vp8) => name == "vp8_cuvid",
-                        ("qsv", VideoCodec::Av1) => name == "av1_qsv" || name == "av1",
-                        ("qsv", VideoCodec::H264) => name == "h264_qsv" || name == "h264",
-                        ("qsv", VideoCodec::Vp8) => name == "vp8_qsv",
-                        (_, VideoCodec::Av1) => name == "av1",
-                        (_, VideoCodec::H264) => name == "h264",
-                        (_, VideoCodec::Vp8) => false,
-                    }
-                })
-        })?;
+                && (specific_decoder_available || generic_decoder_available)
+                && hardware_device_is_usable(&path, *candidate)
+        });
+        let Some(hwaccel) = hwaccel else {
+            if codec.is_vp8()
+                && !gpu_device_present()
+                && decoder_list
+                    .lines()
+                    .any(|line| line.split_whitespace().nth(1) == Some("vp8"))
+            {
+                return Some(FfmpegInfo {
+                    path,
+                    hwaccel: "none",
+                    decoder: "vp8",
+                });
+            }
+            return None;
+        };
         let decoder = match (hwaccel, codec) {
             ("cuda", VideoCodec::Av1) if decoder_list.contains("av1_cuvid") => "av1_cuvid",
             ("cuda", VideoCodec::H264) if decoder_list.contains("h264_cuvid") => "h264_cuvid",
-            ("cuda", VideoCodec::Vp8) => "vp8",
+            ("cuda", VideoCodec::Vp8) if decoder_list.contains("vp8_cuvid") => "vp8_cuvid",
             ("qsv", VideoCodec::Av1) if decoder_list.contains("av1_qsv") => "av1_qsv",
             ("qsv", VideoCodec::H264) if decoder_list.contains("h264_qsv") => "h264_qsv",
-            ("qsv", VideoCodec::Vp8) => "vp8",
+            ("qsv", VideoCodec::Vp8) if decoder_list.contains("vp8_qsv") => "vp8_qsv",
             (_, VideoCodec::Av1) => "av1",
             (_, VideoCodec::H264) => "h264",
             (_, VideoCodec::Vp8) => "vp8",
         };
-        log::info!("FFmpeg hardware decoder backend available: {hwaccel}");
+        log::info!("FFmpeg hardware decoder backend selected: {hwaccel}");
         Some(FfmpegInfo {
             path,
             hwaccel,
             decoder,
         })
     })()
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+fn gpu_device_present() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        std::path::Path::new("/dev/nvidia0").exists()
+            || std::fs::read_dir("/dev/dri").is_ok_and(|entries| {
+                entries.flatten().any(|entry| {
+                    let name = entry.file_name();
+                    let name = name.to_string_lossy();
+                    name.starts_with("card") || name.starts_with("renderD")
+                })
+            })
+    }
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Graphics::Dxgi::{
+            CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, DXGI_ERROR_NOT_FOUND, IDXGIFactory1,
+        };
+
+        let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+            log::warn!("Unable to enumerate Windows GPU adapters; keeping CPU decode disabled");
+            return true;
+        };
+        for index in 0.. {
+            let adapter = match unsafe { factory.EnumAdapters1(index) } {
+                Ok(adapter) => adapter,
+                Err(error) if error.code() == DXGI_ERROR_NOT_FOUND => break,
+                Err(error) => {
+                    log::warn!("Unable to enumerate Windows GPU adapter {index}: {error}");
+                    return true;
+                }
+            };
+            let Ok(description) = (unsafe { adapter.GetDesc1() }) else {
+                log::warn!(
+                    "Unable to read Windows GPU adapter {index}; keeping CPU decode disabled"
+                );
+                return true;
+            };
+            if description.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32) == 0 {
+                return true;
+            }
+        }
+        false
+    }
+    #[cfg(target_os = "macos")]
+    {
+        false
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+fn hardware_device_is_usable(path: &std::path::Path, hwaccel: &str) -> bool {
+    static CACHE: OnceLock<Mutex<HashMap<(std::path::PathBuf, String), bool>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let key = (path.to_path_buf(), hwaccel.to_owned());
+    if let Ok(cache) = cache.lock()
+        && let Some(usable) = cache.get(&key)
+    {
+        return *usable;
+    }
+
+    use std::process::Command;
+
+    let device = format!("{hwaccel}=felrax_probe");
+    let output = Command::new(path)
+        .args([
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-init_hw_device",
+            device.as_str(),
+            "-f",
+            "lavfi",
+            "-i",
+            "color=size=16x16:rate=1",
+            "-frames:v",
+            "1",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output();
+
+    let usable = match output {
+        Ok(output) if output.status.success() => true,
+        Ok(output) => {
+            log::warn!(
+                "FFmpeg {hwaccel} runtime probe failed: {}",
+                String::from_utf8_lossy(&output.stderr).trim()
+            );
+            false
+        }
+        Err(error) => {
+            log::warn!("Unable to run FFmpeg {hwaccel} runtime probe: {error}");
+            false
+        }
+    };
+    if let Ok(mut cache) = cache.lock() {
+        cache.insert(key, usable);
+    }
+    usable
 }
 
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
@@ -165,7 +324,7 @@ pub fn decode_loop_ffmpeg(
 ) -> Result<(), String> {
     use ffmpeg_sidecar::child::FfmpegChild;
     use ffmpeg_sidecar::command::FfmpegCommand;
-    use ffmpeg_sidecar::event::{FfmpegEvent, OutputVideoFrame};
+    use ffmpeg_sidecar::event::{FfmpegEvent, LogLevel, OutputVideoFrame};
     use std::io::Write;
     let uid = sender_uid.to_string();
     let hwaccel = ffmpeg_info.hwaccel;
@@ -173,7 +332,8 @@ pub fn decode_loop_ffmpeg(
 
     if hardware_accelerated {
         log::info!(
-            "[{uid}] starting hardware-accelerated FFmpeg decode with {hwaccel} path={:?}",
+            "[{uid}] starting hardware-accelerated FFmpeg decode with backend={hwaccel} decoder={} path={:?}",
+            ffmpeg_info.decoder,
             ffmpeg_info.path
         );
     } else {
@@ -184,7 +344,9 @@ pub fn decode_loop_ffmpeg(
     }
 
     let mut cmd = FfmpegCommand::new_with_path(&ffmpeg_info.path);
-    if hardware_accelerated {
+    let decoder_owns_hardware_device =
+        ffmpeg_info.decoder.ends_with("_cuvid") || ffmpeg_info.decoder.ends_with("_qsv");
+    if hardware_accelerated && !decoder_owns_hardware_device {
         cmd.hwaccel(hwaccel);
     }
     let output_format = match hwaccel {
@@ -202,7 +364,7 @@ pub fn decode_loop_ffmpeg(
             ));
         }
     };
-    if hardware_accelerated {
+    if hardware_accelerated && !decoder_owns_hardware_device {
         if hwaccel == "cuda" {
             cmd.args(["-hwaccel_output_format", "cuda"]);
         } else {
@@ -252,6 +414,7 @@ pub fn decode_loop_ffmpeg(
     let feeder_active = Arc::new(AtomicBool::new(true));
     let feeder_active_clone = feeder_active.clone();
     let uid_clone = uid.clone();
+    let (feeder_error_tx, feeder_error_rx) = crossbeam_channel::bounded(1);
 
     let feeder = std::thread::spawn(move || {
         let mut total_written: u64 = 0;
@@ -294,7 +457,9 @@ pub fn decode_loop_ffmpeg(
                             .write_all(&[0, 0, 0, 1])
                             .and_then(|()| stdin.write_all(unit))
                     };
-                    if write_result.is_err() {
+                    if let Err(error) = write_result {
+                        let _ = feeder_error_tx
+                            .send(format!("FFmpeg input pipe write failed: {error}"));
                         break;
                     }
                     total_written += unit.len() as u64;
@@ -354,6 +519,13 @@ pub fn decode_loop_ffmpeg(
                     );
                 }
                 frame_count += 1;
+                if frame_count == 1 {
+                    log::info!(
+                        "[{uid}] first frame decoded codec={} backend={hwaccel} decoder={}",
+                        codec.label(),
+                        ffmpeg_info.decoder
+                    );
+                }
                 let now = Instant::now();
                 let elapsed = now.duration_since(last_fps_log).as_secs_f64();
                 if elapsed >= 2.0 {
@@ -365,9 +537,14 @@ pub fn decode_loop_ffmpeg(
                     last_fps_count = frame_count;
                 }
             }
-            FfmpegEvent::Log(_level, msg) => {
-                log::debug!("[{uid}] FFmpeg: {msg}");
-            }
+            FfmpegEvent::Log(level, msg) => match level {
+                LogLevel::Error | LogLevel::Fatal => {
+                    log::error!("[{uid}] FFmpeg: {msg}");
+                    last_ffmpeg_error = Some(msg);
+                }
+                LogLevel::Warning => log::warn!("[{uid}] FFmpeg: {msg}"),
+                _ => log::debug!("[{uid}] FFmpeg: {msg}"),
+            },
             FfmpegEvent::Error(e) => {
                 log::warn!("[{uid}] FFmpeg error: {e}");
                 last_ffmpeg_error = Some(e.to_string());
@@ -376,17 +553,33 @@ pub fn decode_loop_ffmpeg(
         }
     }
 
+    if !stop.load(Ordering::Relaxed) {
+        let _ = ffmpeg.kill();
+    }
     feeder_active.store(false, Ordering::Release);
     let _ = feeder.join();
+    let feeder_error = feeder_error_rx.try_recv().ok();
+    let exit_status = ffmpeg.wait();
+    let exit_detail = match &exit_status {
+        Ok(status) => format!(
+            "exit_code={:?}, success={}",
+            status.code(),
+            status.success()
+        ),
+        Err(error) => format!("exit_status_unavailable={error}"),
+    };
     let total_s = start.elapsed().as_secs_f64();
     log::info!(
-        "[{uid}] FFmpeg decode ended, frames={frame_count} avg_fps={:.1} hw={hwaccel}",
-        frame_count as f64 / total_s.max(0.001)
+        "[{uid}] FFmpeg decode ended, frames={frame_count} avg_fps={:.1} hw={hwaccel} {exit_detail}",
+        frame_count as f64 / total_s.max(0.001),
     );
     if stop.load(Ordering::Relaxed) {
-        Err(last_ffmpeg_error.unwrap_or_else(|| {
-            format!("FFmpeg hardware decoder ({hwaccel}) stopped unexpectedly.")
-        }))
+        let detail = last_ffmpeg_error
+            .or(feeder_error)
+            .unwrap_or_else(|| "FFmpeg emitted no error message".to_owned());
+        Err(format!(
+            "FFmpeg decoder ({hwaccel}) stopped after {frame_count} frames: {detail}; {exit_detail}"
+        ))
     } else {
         Ok(())
     }
@@ -422,7 +615,11 @@ pub fn decode_loop(
         }
         .ok_or_else(|| {
             if codec.is_vp8() {
-                "FFmpeg with VP8 decoding support is unavailable.".to_owned()
+                if gpu_device_present() {
+                    "A GPU is present, but FFmpeg could not initialize a hardware VP8 decoder; CPU fallback is disabled.".to_owned()
+                } else {
+                    "FFmpeg with VP8 decoding support is unavailable.".to_owned()
+                }
             } else {
                 format!("Hardware {} decoding is unavailable. Install FFmpeg with matching GPU decoding support and ensure that a supported driver is active.", codec.label())
             }
@@ -443,7 +640,7 @@ pub fn decode_loop(
         if decode_loop_android_hw(nal_rx, frame_tx, frame_rx, sender_uid, stop.clone(), codec) {
             return Ok(());
         }
-        if stop.load(Ordering::Relaxed) {
+        if !stop.load(Ordering::Acquire) {
             return Ok(());
         }
         Err(format!(
@@ -499,6 +696,9 @@ fn decode_loop_android_hw(
     let mut last_input_at: Option<Instant> = None;
     let mut last_failure_check = Instant::now();
     let mut stalled_recreations = 0_u8;
+    let mut waiting_for_keyframe = true;
+    let mut h264_sps = None;
+    let mut h264_pps = None;
 
     loop {
         if !stop.load(Ordering::Relaxed) {
@@ -516,6 +716,46 @@ fn decode_loop_android_hw(
                         continue;
                     }
                     received += 1;
+
+                    if codec.is_av1() {
+                        if waiting_for_keyframe && super::av1::SequenceHeader::find(data).is_none()
+                        {
+                            continue;
+                        }
+                        waiting_for_keyframe = false;
+                    } else if codec.is_vp8() {
+                        if waiting_for_keyframe && !super::vp8::Vp8Frame::new(data).is_keyframe() {
+                            continue;
+                        }
+                        waiting_for_keyframe = false;
+                    } else {
+                        let Some(nal_type) = data.first().map(|byte| byte & 0x1f) else {
+                            continue;
+                        };
+                        match nal_type {
+                            7 => h264_sps = Some(data.to_vec()),
+                            8 => h264_pps = Some(data.to_vec()),
+                            _ => {}
+                        }
+                        if waiting_for_keyframe {
+                            if nal_type != 5 {
+                                continue;
+                            }
+                            for config in [h264_sps.as_deref(), h264_pps.as_deref()]
+                                .into_iter()
+                                .flatten()
+                            {
+                                let mut packet = Vec::with_capacity(4 + config.len());
+                                packet.extend_from_slice(&[0, 0, 0, 1]);
+                                packet.extend_from_slice(config);
+                                if hw_decoder_push(handle, &packet) {
+                                    pushed += 1;
+                                }
+                            }
+                            waiting_for_keyframe = false;
+                        }
+                    }
+
                     let input_at = Instant::now();
                     let input_resumed = last_input_at
                         .is_none_or(|last_input| last_input.elapsed() >= Duration::from_secs(1));
@@ -618,6 +858,7 @@ fn decode_loop_android_hw(
             decoder_progress_at = None;
             last_input_at = None;
             last_failure_check = Instant::now();
+            waiting_for_keyframe = true;
             log::info!("[{uid}] decoder recreated");
         }
     }

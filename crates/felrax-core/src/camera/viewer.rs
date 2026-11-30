@@ -12,11 +12,34 @@ use std::thread::JoinHandle;
 const NAL_QUEUE_CAPACITY: usize = 32;
 const FRAME_QUEUE_CAPACITY: usize = 3;
 
+#[derive(Clone, Debug, Default)]
+pub enum StreamTransportState {
+    #[default]
+    Starting,
+    Connecting,
+    Connected,
+    WaitingForKeyframe,
+    Receiving,
+    Reconnecting(String),
+    Failed(String),
+    Stopped,
+}
+
+pub(crate) fn set_transport_state(
+    state: &Arc<Mutex<StreamTransportState>>,
+    next: StreamTransportState,
+) {
+    if let Ok(mut current) = state.lock() {
+        *current = next;
+    }
+}
+
 pub struct StreamViewer {
     pub frame_rx: Receiver<RgbaFrame>,
     running: Arc<AtomicBool>,
     pub label: String,
     decoder_error: Arc<Mutex<Option<String>>>,
+    transport_state: Arc<Mutex<StreamTransportState>>,
     transport_thread: Option<JoinHandle<()>>,
     decoder_thread: Option<JoinHandle<()>>,
 }
@@ -29,8 +52,26 @@ impl StreamViewer {
         let transport_rx = nal_rx.clone();
         let transport_running = running.clone();
         let transport_finished = running.clone();
+        let transport_state = Arc::new(Mutex::new(StreamTransportState::Starting));
+        let transport_state_thread = transport_state.clone();
         let transport_thread = std::thread::spawn(move || {
-            transport.run(nal_tx, transport_rx, transport_running);
+            transport.run(
+                nal_tx,
+                transport_rx,
+                transport_running.clone(),
+                transport_state_thread.clone(),
+            );
+            if !transport_running.load(std::sync::atomic::Ordering::Acquire) {
+                set_transport_state(&transport_state_thread, StreamTransportState::Stopped);
+            } else if let Ok(mut current) = transport_state_thread.lock()
+                && !matches!(
+                    &*current,
+                    StreamTransportState::Failed(_) | StreamTransportState::Reconnecting(_)
+                )
+            {
+                *current =
+                    StreamTransportState::Failed("transport stopped unexpectedly".to_owned());
+            }
             transport_finished.store(false, std::sync::atomic::Ordering::Release);
         });
         let st = running.clone();
@@ -53,6 +94,7 @@ impl StreamViewer {
             running,
             label,
             decoder_error,
+            transport_state,
             transport_thread: Some(transport_thread),
             decoder_thread: Some(decoder_thread),
         }
@@ -60,6 +102,7 @@ impl StreamViewer {
     pub fn stop(&self) {
         self.running
             .store(false, std::sync::atomic::Ordering::SeqCst);
+        set_transport_state(&self.transport_state, StreamTransportState::Stopped);
     }
 
     pub fn is_running(&self) -> bool {
@@ -71,6 +114,13 @@ impl StreamViewer {
             .lock()
             .ok()
             .and_then(|error| error.clone())
+    }
+
+    pub fn transport_state(&self) -> StreamTransportState {
+        self.transport_state
+            .lock()
+            .map(|state| state.clone())
+            .unwrap_or(StreamTransportState::Stopped)
     }
 }
 
@@ -111,6 +161,7 @@ mod tests {
             running: Arc::new(AtomicBool::new(true)),
             label: String::new(),
             decoder_error: Arc::new(Mutex::new(None)),
+            transport_state: Arc::new(Mutex::new(StreamTransportState::Starting)),
             transport_thread: Some(transport_thread),
             decoder_thread: None,
         };

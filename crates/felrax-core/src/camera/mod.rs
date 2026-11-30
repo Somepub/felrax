@@ -13,6 +13,8 @@ pub(crate) fn stream_announcement_is_fresh(sent_at: u64, now: u64) -> bool {
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform;
 #[cfg(target_os = "android")]
+use android::request_preview_keyframe;
+#[cfg(target_os = "android")]
 use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(target_os = "android")]
 pub mod android;
@@ -49,6 +51,7 @@ pub trait StreamReceiver: Send + 'static {
         nal_tx: crossbeam_channel::Sender<Vec<u8>>,
         nal_rx: crossbeam_channel::Receiver<Vec<u8>>,
         keep_running: std::sync::Arc<std::sync::atomic::AtomicBool>,
+        state: std::sync::Arc<std::sync::Mutex<viewer::StreamTransportState>>,
     );
 
     fn label(&self) -> &str {
@@ -65,21 +68,21 @@ pub use rtp::RtpStream;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::{Arc, Mutex};
 #[cfg(not(target_arch = "wasm32"))]
-pub use streams::{CameraStreamManager, ReceivedCameraFrame, StreamInfo};
+pub use streams::{CameraStreamManager, ReceivedCameraFrame, StreamInfo, StreamViewStatus};
 #[cfg(not(target_arch = "wasm32"))]
-pub use viewer::StreamViewer;
+pub use viewer::{StreamTransportState, StreamViewer};
 
 #[cfg(target_os = "android")]
-static ANDROID_PREVIEW_RESUME_GENERATION: AtomicU64 = AtomicU64::new(0);
+static ANDROID_PREVIEW_REFRESH_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(target_os = "android")]
-pub fn notify_android_app_resumed() {
-    ANDROID_PREVIEW_RESUME_GENERATION.fetch_add(1, Ordering::AcqRel);
+pub fn notify_android_preview_refresh() {
+    ANDROID_PREVIEW_REFRESH_GENERATION.fetch_add(1, Ordering::AcqRel);
 }
 
 #[cfg(target_os = "android")]
-pub fn android_preview_resume_generation() -> u64 {
-    ANDROID_PREVIEW_RESUME_GENERATION.load(Ordering::Acquire)
+pub fn android_preview_refresh_generation() -> u64 {
+    ANDROID_PREVIEW_REFRESH_GENERATION.load(Ordering::Acquire)
 }
 
 #[derive(Clone)]
@@ -218,12 +221,14 @@ impl Default for CameraService {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn start_preview() -> crossbeam_channel::Receiver<Vec<u8>> {
-    platform::try_get_platform_context()
-        .map(|context| context.camera.start_preview())
-        .unwrap_or_else(|| {
-            let (_tx, rx) = crossbeam_channel::bounded::<Vec<u8>>(1);
-            rx
-        })
+    let Some(context) = platform::try_get_platform_context() else {
+        let (_tx, rx) = crossbeam_channel::bounded::<Vec<u8>>(1);
+        return rx;
+    };
+    let receiver = context.camera.start_preview();
+    #[cfg(target_os = "android")]
+    request_preview_keyframe();
+    receiver
 }
 
 #[cfg(not(target_arch = "wasm32"))]
