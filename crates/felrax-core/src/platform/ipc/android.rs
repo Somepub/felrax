@@ -306,7 +306,7 @@ pub extern "system" fn Java_app_felrax_CameraCapture_sendCameraSignal(
 
             use crate::{
                 envelope::EnvelopeBuilder,
-                felrax_message::{CameraMediaKind, CameraSignal, CameraSignalType},
+                felrax_message::{CameraSignal, CameraSignalType},
                 network::{bus::PublishPolicy, protocol_worker::OutboundGroupMessage},
             };
             use web_time::{SystemTime, UNIX_EPOCH};
@@ -353,7 +353,6 @@ pub extern "system" fn Java_app_felrax_CameraCapture_sendCameraSignal(
                 video_codec: crate::camera::VideoCodec::from_wire(
                     crate::camera::android::video_codec(),
                 ) as i32,
-                media_kind: CameraMediaKind::Video as i32,
             };
 
             let mut messages = Vec::with_capacity(destinations.len());

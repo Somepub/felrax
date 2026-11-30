@@ -21,7 +21,6 @@ import android.provider.OpenableColumns
 import android.provider.MediaStore
 import android.provider.Settings
 import androidx.core.content.FileProvider
-import androidx.annotation.Keep
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
@@ -34,7 +33,6 @@ import ee.felrax.runtime.LocationProvider
 import ee.felrax.runtime.FelraxRestTransport
 import ee.felrax.runtime.FelraxRuntime
 import ee.felrax.runtime.FelraxRuntimeHandle
-import ee.felrax.runtime.FelraxRuntimeService
 import ee.felrax.runtime.FelraxTransport
 import ee.felrax.sdk.FelraxRuntimeHost
 import java.util.concurrent.atomic.AtomicBoolean
@@ -52,7 +50,6 @@ open class FelraxActivity : NativeActivity() {
         const val REQ_OPEN_IMAGE = 1008
         const val REQ_CAPTURE_IMAGE = 1009
         const val REQ_CAPTURE_IMAGE_CAMERA_PERMISSION = 1010
-        const val REQ_MICROPHONE = 1011
         const val MAX_IMAGE_IMPORT_BYTES = 32L * 1024L * 1024L
         const val STARTUP_TIMEOUT_MS = 15_000L
         val REDRAW_DELAYS_MS = longArrayOf(0L, 50L, 200L, 500L)
@@ -87,33 +84,6 @@ open class FelraxActivity : NativeActivity() {
     @Volatile private var imageFileSelectionResult: String? = null
     private var pendingImageCapturePath: String? = null
     private var pendingImageCapturePermission = false
-
-    @Keep
-    fun microphonePermissionGranted(): Boolean =
-        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
-            PackageManager.PERMISSION_GRANTED
-
-    @Keep
-    fun requestMicrophonePermission() {
-        runOnUiThread {
-            if (!microphonePermissionGranted()) {
-                requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MICROPHONE)
-            }
-        }
-    }
-
-    @Keep
-    fun setMicrophoneForegroundActive(active: Boolean) {
-        runOnUiThread {
-            val action = if (active) {
-                FelraxRuntimeService.ACTION_VOICE_STARTED
-            } else {
-                FelraxRuntimeService.ACTION_VOICE_STOPPED
-            }
-            runCatching { startService(Intent(this, FelraxRuntimeService::class.java).setAction(action)) }
-                .onFailure { Log.e(TAG, "Unable to update microphone foreground mode", it) }
-        }
-    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         Log.i(TAG, "onCreate pid=${Process.myPid()} restored=${savedInstanceState != null}")

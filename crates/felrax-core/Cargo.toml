@@ -68,7 +68,6 @@ jni = "0.22.4"
 ndk = "0.9.0"
 ndk-context = "0.1.1"
 ndk-sys = "0.6.0"
-oboe = "0.6.1"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 named_pipe = "0.4.1"
@@ -94,7 +93,6 @@ serialport = "4.10.1"
 
 [target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
 ffmpeg-sidecar = "2.7.0"
-cpal = { workspace = true }
 
 [target.'cfg(target_arch = "x86_64")'.dependencies]
 nokhwa = { version = "0.10.11", features = ["input-native"] }
@@ -103,7 +101,6 @@ nokhwa = { version = "0.10.11", features = ["input-native"] }
 felrax-network-engine = { workspace = true }
 felrax-network-plugin = { workspace = true }
 libsrtp = "0.1.0"
-opus = { workspace = true }
 
 tokio = { workspace = true, features = ["rt-multi-thread", "time", "sync"] }
 rusqlite = { version = "0.42.0", features = ["bundled"] }

@@ -8,12 +8,11 @@ use super::CameraFeedPanel;
 pub(super) fn poll_and_schedule(ctx: &Context, camera_feed: &mut CameraFeedPanel) {
     let camera_changed = poll_camera(ctx, camera_feed);
     let video_active = camera_feed.should_schedule_video_repaint();
-    let voice_active = camera_feed.should_schedule_voice_repaint();
 
     if camera_changed {
         ctx.request_repaint();
     }
-    if video_active || voice_active {
+    if video_active {
         ctx.request_repaint_after(Duration::from_millis(33));
     } else if !camera_feed.receive.streams_empty() {
         ctx.request_repaint_after(Duration::from_secs(1));

@@ -6,9 +6,7 @@ use crate::camera::android::current_camera_offer_payload;
 use crate::{
     camera::{VideoCodec, stream_announcement_is_fresh},
     envelope::EnvelopeBuilder,
-    felrax_message::{
-        CameraMediaKind, CameraSignal, CameraSignalType, StreamAnnounce, StreamTransport,
-    },
+    felrax_message::{CameraSignal, CameraSignalType, StreamAnnounce, StreamTransport},
     group::GroupId,
     map::{
         MapError,
@@ -118,7 +116,6 @@ impl MapController {
             payload,
             ts_ms: now_ms,
             video_codec: *codec as i32,
-            media_kind: CameraMediaKind::Video as i32,
         };
         let content = EnvelopeBuilder::camera_signal_command(&identity, group_id, 0, signal);
         let message = OutboundGroupMessage {
@@ -181,20 +178,6 @@ impl MapController {
 
         if signal.payload.len() > 16 * 1024 {
             return Ok(ControllerResult::unchanged());
-        }
-
-        if CameraMediaKind::try_from(signal.media_kind).ok() == Some(CameraMediaKind::Voice) {
-            if matches!(
-                CameraSignalType::try_from(signal.r#type).ok(),
-                Some(CameraSignalType::Offer | CameraSignalType::Leave)
-            ) && let Some(voice) = self.voice.as_ref()
-            {
-                voice.receive_signal(group_id, signal, callsign);
-            }
-            return Ok(ControllerResult {
-                map_changed: false,
-                ui_changed: true,
-            });
         }
 
         if CameraSignalType::try_from(signal.r#type).ok() != Some(CameraSignalType::Offer) {

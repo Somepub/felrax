@@ -65,11 +65,7 @@ pub(crate) fn command_publish_policy(
             coalesce_key: signal.signal.as_ref().map(|signal| {
                 (
                     group,
-                    format!(
-                        "camera:{}:{}:{}",
-                        signal.media_kind, signal.from_uid, signal.to_uid
-                    )
-                    .into_bytes(),
+                    format!("camera:{}:{}", signal.from_uid, signal.to_uid).into_bytes(),
                 )
             }),
             persist_state: true,
