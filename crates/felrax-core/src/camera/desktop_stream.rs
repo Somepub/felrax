@@ -1,3 +1,4 @@
+use super::iroh::camera_endpoint;
 use crate::{
     camera::{
         RgbaFrame, VideoCodec,
@@ -25,7 +26,6 @@ use std::{
 };
 use zeroize::Zeroize;
 
-const VIDEO_ALPN: &[u8] = b"felrax-video";
 const RTP_PORT: u16 = 5004;
 const RTP_PAYLOAD_MAX: usize = 1200;
 const CAMERA_UNIT_QUEUE: usize = 64;
@@ -258,30 +258,16 @@ fn run_iroh_sender(
             return;
         }
     };
+    let endpoint = match camera_endpoint(&identity) {
+        Ok(endpoint) => endpoint,
+        Err(error) => {
+            let _ = ready_tx.send(Err(format!(
+                "Unable to initialize Iroh camera endpoint: {error:#}"
+            )));
+            return;
+        }
+    };
     let result = runtime.block_on(async move {
-        let mut identity = identity;
-        let expected_public_key = identity.signing_public_key();
-        let secret_key = iroh::SecretKey::from_bytes(&identity.signing_secret);
-        identity.signing_secret.zeroize();
-        if secret_key.public().as_bytes() != &expected_public_key {
-            anyhow::bail!("Iroh camera identity does not match the Felrax identity");
-        }
-        let endpoint = tokio::time::timeout(Duration::from_secs(15), async {
-            iroh::Endpoint::builder(iroh::endpoint::presets::N0)
-                .secret_key(secret_key)
-                .clear_address_lookup()
-                .alpns(vec![VIDEO_ALPN.to_vec()])
-                .bind()
-                .await
-        })
-        .await
-        .map_err(|_| anyhow::anyhow!("Iroh camera endpoint bind timed out"))??;
-
-        if endpoint.id().as_bytes() != &expected_public_key {
-            endpoint.close().await;
-            anyhow::bail!("Iroh camera endpoint does not match the Felrax identity");
-        }
-
         let addr = tokio::time::timeout(Duration::from_secs(8), async {
             let mut watcher = endpoint.watch_addr();
             loop {
@@ -425,7 +411,11 @@ fn run_iroh_sender(
         }
 
         stop.store(true, Ordering::Release);
-        endpoint.close().await;
+        if let Ok(state) = state.lock() {
+            for viewer in &state.viewers {
+                viewer.connection.close(0u32.into(), b"camera stream stopped");
+            }
+        }
         if let Ok(worker) = nal_worker {
             let _ = worker.join();
         }

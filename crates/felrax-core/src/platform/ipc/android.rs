@@ -1,15 +1,20 @@
 //! Android handling for IPC transport.
 
-use crate::group::GroupProtocol;
-use crate::notifications::{NotificationCenterHandle, NotificationEvent};
 use crate::{
     camera::{
+        VideoCodec,
         android::{
             notify_network_change as notify_camera_network_change, set_camera_offer_payload,
-            stream_groups,
+            stream_groups, video_codec,
         },
         iroh::notify_network_change as notify_viewer_network_change,
+        notify_android_preview_refresh,
     },
+    envelope::EnvelopeBuilder,
+    felrax_message::{CameraSignal, CameraSignalType},
+    group::{GroupProtocol, encode_group_id},
+    network::{bus::PublishPolicy, protocol_worker::OutboundGroupMessage},
+    notifications::{NotificationCenterHandle, NotificationEvent},
     platform::try_get_platform_context,
     plugin::capability,
 };
@@ -35,6 +40,94 @@ struct AndroidNotificationStream {
 
 static NOTIFICATION_STREAM: OnceLock<Mutex<Option<AndroidNotificationStream>>> = OnceLock::new();
 
+pub(crate) fn publish_camera_offer(payload: String) {
+    queue_camera_signal(CameraSignalType::Offer, String::new(), payload);
+}
+
+fn queue_camera_signal(signal_type: CameraSignalType, to: String, payload: String) {
+    let Some(context) = try_get_platform_context() else {
+        log::warn!("Unable to publish camera signal: Felrax platform context is unavailable");
+        return;
+    };
+
+    match signal_type {
+        CameraSignalType::Offer => set_camera_offer_payload(Some(payload.clone())),
+        CameraSignalType::Leave => set_camera_offer_payload(None),
+        _ => {}
+    }
+
+    let srtp_offer = payload.starts_with("SRTP1:");
+    let (identity, destinations) = {
+        let profile = context.profile.read();
+        let identity = profile.identity.clone();
+        let destinations = stream_groups()
+            .into_iter()
+            .filter_map(|group_id| {
+                profile
+                    .groups
+                    .send_group(group_id)
+                    .filter(|group| !srtp_offer || group.protocol == GroupProtocol::StaticGroupKey)
+                    .map(|group| (group.id, group.key_epoch, group.protocol))
+            })
+            .collect::<Vec<_>>();
+        (identity, destinations)
+    };
+    if destinations.is_empty() {
+        log::debug!("Skipping camera signal publish: no active camera stream groups");
+        return;
+    }
+
+    let now_ms = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    let signal = CameraSignal {
+        from_uid: identity.uid.clone(),
+        to_uid: to,
+        r#type: signal_type as i32,
+        payload,
+        ts_ms: now_ms,
+        video_codec: VideoCodec::from_wire(video_codec()) as i32,
+    };
+
+    let mut messages = Vec::with_capacity(destinations.len());
+    for (group_id, epoch, protocol) in destinations {
+        let content =
+            EnvelopeBuilder::camera_signal_command(&identity, group_id, 0, signal.clone());
+        messages.push(OutboundGroupMessage {
+            group_id,
+            group_name: context
+                .profile
+                .read()
+                .groups
+                .name_for_id(group_id)
+                .map(str::to_owned)
+                .unwrap_or_else(|| group_id.to_string()),
+            protocol,
+            epoch,
+            summary: "action=send kind=camera-offer".to_owned(),
+            content,
+            sequence: 0,
+            policy: PublishPolicy {
+                coalesce_key: Some((
+                    encode_group_id(group_id).to_vec(),
+                    format!("camera:{}:{}", signal.from_uid, signal.to_uid).into_bytes(),
+                )),
+                persist_state: true,
+                retain_state_history: false,
+                expires_at: signal.ts_ms.max(0) as u64 / 1000 + 60,
+                state_tombstone: false,
+            },
+            publication: None,
+            object_id: None,
+            is_pli: false,
+        });
+    }
+    if !context.protocol_worker.submit_group_messages(messages) {
+        log::error!("Failed to queue camera signal group-protocol batch");
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_notifyNetworkChanged(
     _env: EnvUnowned<'_>,
@@ -42,6 +135,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_notifyNetworkChanged(
 ) {
     notify_viewer_network_change();
     notify_camera_network_change();
+    notify_android_preview_refresh();
 }
 
 #[unsafe(no_mangle)]
@@ -297,100 +391,15 @@ pub extern "system" fn Java_app_felrax_CameraCapture_sendCameraSignal(
 ) {
     crate::platform::jni::with_unowned_env(&mut env, |env| {
         let result = catch_unwind(AssertUnwindSafe(|| {
-            let Some(ctx) = try_get_platform_context() else {
-                return;
-            };
-
             let to: String = to_uid.try_to_string(env).unwrap_or_default();
-            let pay: String = payload.try_to_string(env).unwrap_or_default();
-
-            use crate::{
-                envelope::EnvelopeBuilder,
-                felrax_message::{CameraSignal, CameraSignalType},
-                network::{bus::PublishPolicy, protocol_worker::OutboundGroupMessage},
-            };
-            use web_time::{SystemTime, UNIX_EPOCH};
-
-            let d = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap_or_default();
+            let payload: String = payload.try_to_string(env).unwrap_or_default();
             let sig_type = match signal_type {
                 0 => CameraSignalType::Offer,
                 1 => CameraSignalType::Answer,
                 2 => CameraSignalType::IceCandidate,
                 _ => CameraSignalType::Leave,
             };
-            match sig_type {
-                CameraSignalType::Offer => set_camera_offer_payload(Some(pay.clone())),
-                CameraSignalType::Leave => set_camera_offer_payload(None),
-                _ => {}
-            }
-
-            let srtp_offer = pay.starts_with("SRTP1:");
-            let (identity, destinations) = {
-                let profile = ctx.profile.read();
-                let identity = profile.identity.clone();
-                let destinations = stream_groups()
-                    .into_iter()
-                    .filter_map(|group_id| {
-                        profile
-                            .groups
-                            .send_group(group_id)
-                            .filter(|group| {
-                                !srtp_offer || group.protocol == GroupProtocol::StaticGroupKey
-                            })
-                            .map(|group| (group.id, group.key_epoch, group.protocol))
-                    })
-                    .collect::<Vec<_>>();
-                (identity, destinations)
-            };
-            let signal = CameraSignal {
-                from_uid: identity.uid.clone(),
-                to_uid: to,
-                r#type: sig_type as i32,
-                payload: pay,
-                ts_ms: d.as_millis() as i64,
-                video_codec: crate::camera::VideoCodec::from_wire(
-                    crate::camera::android::video_codec(),
-                ) as i32,
-            };
-
-            let mut messages = Vec::with_capacity(destinations.len());
-            for (group, epoch, protocol) in destinations {
-                let content =
-                    EnvelopeBuilder::camera_signal_command(&identity, group, 0, signal.clone());
-                messages.push(OutboundGroupMessage {
-                    group_id: group,
-                    group_name: ctx
-                        .profile
-                        .read()
-                        .groups
-                        .name_for_id(group)
-                        .map(str::to_owned)
-                        .unwrap_or_else(|| group.to_string()),
-                    protocol,
-                    epoch,
-                    summary: "action=send kind=camera-offer".to_owned(),
-                    content,
-                    sequence: 0,
-                    policy: PublishPolicy {
-                        coalesce_key: Some((
-                            crate::group::encode_group_id(group).to_vec(),
-                            format!("camera:{}:{}", signal.from_uid, signal.to_uid).into_bytes(),
-                        )),
-                        persist_state: true,
-                        retain_state_history: false,
-                        expires_at: signal.ts_ms.max(0) as u64 / 1000 + 60,
-                        state_tombstone: false,
-                    },
-                    publication: None,
-                    object_id: None,
-                    is_pli: false,
-                });
-            }
-            if !ctx.protocol_worker.submit_group_messages(messages) {
-                log::error!("Failed to queue camera offer group-protocol batch");
-            }
+            queue_camera_signal(sig_type, to, payload);
         }));
 
         if result.is_err() {
