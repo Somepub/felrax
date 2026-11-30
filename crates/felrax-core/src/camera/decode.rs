@@ -329,8 +329,11 @@ pub fn decode_loop_ffmpeg(
     let uid = sender_uid.to_string();
     let hwaccel = ffmpeg_info.hwaccel;
     let hardware_accelerated = hwaccel != "none";
-    let explicit_hwdownload =
-        hardware_accelerated && !matches!(hwaccel, "d3d11va" | "d3d12va" | "dxva2");
+    let cuvid_decoder = ffmpeg_info.decoder.ends_with("_cuvid");
+    let vp8_cuvid_decoder = cuvid_decoder && codec.is_vp8();
+    let explicit_hwdownload = hardware_accelerated
+        && !matches!(hwaccel, "d3d11va" | "d3d12va" | "dxva2")
+        && !cuvid_decoder;
 
     if hardware_accelerated {
         log::info!(
@@ -338,6 +341,8 @@ pub fn decode_loop_ffmpeg(
             ffmpeg_info.decoder,
             if explicit_hwdownload {
                 "explicit hardware download"
+            } else if vp8_cuvid_decoder {
+                "CUVID NV12 to RGBA (VP8 BT.601)"
             } else {
                 "FFmpeg-managed system-memory frames"
             },
@@ -388,19 +393,22 @@ pub fn decode_loop_ffmpeg(
     cmd.args(["-c:v", ffmpeg_info.decoder])
         .format(input_format)
         .input("pipe:0");
-    if explicit_hwdownload {
-        cmd.args([
-            "-vf",
-            "hwdownload,format=nv12,format=rgba",
-            "-f",
-            "rawvideo",
-            "-pix_fmt",
-            "rgba",
-            "pipe:1",
-        ]);
+    let frame_filter = if explicit_hwdownload {
+        Some("hwdownload,format=nv12,format=rgba")
+    } else if vp8_cuvid_decoder {
+        // The affected Windows path tags CUVID's NV12 VP8 output as GBR with
+        // reserved primaries/transfer. VP8 uses BT.601; set all color metadata
+        // before RGB scaling so newer swscale builds can convert the frame.
+        Some(
+            "setparams=colorspace=smpte170m:color_primaries=smpte170m:color_trc=smpte170m",
+        )
     } else {
-        cmd.args(["-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"]);
+        None
+    };
+    if let Some(frame_filter) = frame_filter {
+        cmd.args(["-vf", frame_filter]);
     }
+    cmd.args(["-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"]);
     let mut ffmpeg: FfmpegChild = match cmd.spawn() {
         Ok(c) => c,
         Err(e) => {
