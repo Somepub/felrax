@@ -10,6 +10,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.Network
 import android.os.Build
 import android.os.Binder
 import android.os.Handler
@@ -79,6 +81,9 @@ class FelraxRuntimeService : Service() {
     private val notificationActive = AtomicBoolean(false)
     private val notificationPermissionMissing = AtomicBoolean(false)
     private var notificationThread: Thread? = null
+    private val networkMonitorLock = Any()
+    @Volatile private var defaultNetwork: Network? = null
+    private var defaultNetworkCallback: ConnectivityManager.NetworkCallback? = null
 
     private val runtimeBinder = object : IFelraxRuntime.Stub() {
         override fun protocolVersion(): Int = 1
@@ -168,6 +173,7 @@ class FelraxRuntimeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        monitorDefaultNetwork()
         ensureNotificationChannel()
         restoreRuntimeConfiguration()
         logPreviousProcessExit()
@@ -242,6 +248,7 @@ class FelraxRuntimeService : Service() {
 
     override fun onDestroy() {
         serviceDestroyed.set(true)
+        stopMonitoringDefaultNetwork()
         LocationProvider.setForegroundActive(false)
         lifecycleHandler.removeCallbacks(backgroundFallback)
         lifecycleHandler.removeCallbacks(runtimeStartRetry)
@@ -258,6 +265,53 @@ class FelraxRuntimeService : Service() {
         releaseRuntimeWakeLock()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         super.onDestroy()
+    }
+
+    private fun monitorDefaultNetwork() {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        if (manager == null) {
+            Log.w(TAG, "ConnectivityManager unavailable; Iroh network handovers will not be signalled")
+            return
+        }
+
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                val changed = synchronized(networkMonitorLock) {
+                    if (defaultNetwork == network) {
+                        false
+                    } else {
+                        defaultNetwork = network
+                        true
+                    }
+                }
+                if (changed) {
+                    Log.i(TAG, "Default network changed; notifying Iroh endpoints")
+                    runCatching { FelraxNative.notifyNetworkChanged() }
+                        .onFailure { Log.e(TAG, "Unable to notify Iroh about network change", it) }
+                }
+            }
+
+            override fun onLost(network: Network) {
+                synchronized(networkMonitorLock) {
+                    if (defaultNetwork == network) defaultNetwork = null
+                }
+            }
+        }
+
+        try {
+            manager.registerDefaultNetworkCallback(callback)
+            defaultNetworkCallback = callback
+        } catch (error: RuntimeException) {
+            Log.e(TAG, "Unable to monitor default network changes", error)
+        }
+    }
+
+    private fun stopMonitoringDefaultNetwork() {
+        val callback = defaultNetworkCallback ?: return
+        defaultNetworkCallback = null
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        runCatching { manager?.unregisterNetworkCallback(callback) }
+            .onFailure { Log.w(TAG, "Unable to stop default network monitor", it) }
     }
 
     private fun callerHasHostSignature(): Boolean =

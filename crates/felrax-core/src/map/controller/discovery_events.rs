@@ -437,6 +437,9 @@ impl MapController {
                         );
                     }
                 }
+                if event_type == felrax_discovery::GroupEventType::GroupJoined {
+                    self.publish_camera_offer_to_member(group_id, &sender_device_id);
+                }
                 Ok(ControllerResult {
                     map_changed: false,
                     ui_changed: true,

@@ -50,9 +50,8 @@ pub use chat::{ChatInput, ChatReceiver};
 pub use feature::FeatureReceiver;
 use galileo::Map;
 pub use gps::GpsReceiver;
-use helpers::{
-    command_log_summary, command_object_id, command_publish_policy, prepare_local_restore,
-};
+pub(crate) use helpers::command_publish_policy;
+use helpers::{command_log_summary, command_object_id, prepare_local_restore};
 pub use input::{FeatureInput, InputEvent, InputReceiver, InteractionInput, MaintenanceInput};
 pub use network::GroupApplicationReceiver;
 pub(crate) use persistence::RestoredMapObject;
@@ -133,6 +132,7 @@ pub struct MapController {
     next_pli_group_send_at: Option<web_time::Instant>,
     camera_stream_groups: Vec<GroupId>,
     active_camera_stream: Option<(String, StreamTransport, VideoCodec)>,
+    camera_offer_payload: Option<Arc<parking_lot::Mutex<Option<String>>>>,
     last_camera_stream_announce_at: Option<web_time::Instant>,
     local_map_store: LocalMapStore,
     chat_history: ChatHistoryStore,
@@ -230,6 +230,7 @@ impl MapController {
             next_pli_group_send_at: None,
             camera_stream_groups: Vec::new(),
             active_camera_stream: None,
+            camera_offer_payload: None,
             last_camera_stream_announce_at: None,
             local_map_store,
             chat_history,

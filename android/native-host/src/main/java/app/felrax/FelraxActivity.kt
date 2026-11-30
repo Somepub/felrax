@@ -73,7 +73,6 @@ open class FelraxActivity : NativeActivity() {
     private var embeddedRuntime: FelraxRuntimeHandle? = null
 
     private var notificationPermissionRequested = false
-    private var backgroundLocationPromptShown = false
     @Volatile private var qrScanResult: String? = null
     @Volatile private var encfxImportResult: String? = null
     @Volatile private var encfxExportResult: String? = null
@@ -720,20 +719,24 @@ open class FelraxActivity : NativeActivity() {
     }
 
     private fun requestBackgroundLocationAccess() {
-        if (
-            Build.VERSION.SDK_INT < Build.VERSION_CODES.Q ||
-            ContextCompat.checkSelfPermission(
-                this,
-                Manifest.permission.ACCESS_BACKGROUND_LOCATION,
-            ) == PackageManager.PERMISSION_GRANTED
-        ) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
 
-        if (backgroundLocationPromptShown) return
-        backgroundLocationPromptShown = true
+        val preferences = getSharedPreferences("felrax_location_permission", MODE_PRIVATE)
+        val backgroundPermissionGranted = ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (backgroundPermissionGranted) {
+            preferences.edit().putBoolean("background_prompt_shown", false).apply()
+            return
+        }
+
+        if (preferences.getBoolean("background_prompt_shown", false)) return
+        preferences.edit().putBoolean("background_prompt_shown", true).apply()
 
         AlertDialog.Builder(this)
             .setTitle("Allow background location")
-            .setMessage("Choose ‘Allow all the time’ in Location permission so sharing can resume after Android restarts Felrax. The manufacturer’s ‘Allow background activity’ setting does not grant this Android permission.")
+            .setMessage("Android's Location permission for Felrax is not set to ‘Allow all the time’. This permission is separate from OnePlus's ‘Allow background activity’ battery setting. Enable ‘Allow all the time’ if location sharing should resume after Android restarts Felrax.")
             .setPositiveButton("Open app settings") { _, _ ->
                 runCatching {
                     startActivity(

@@ -3,7 +3,7 @@
 //! Media is carried directly over UDP, outside the encrypted group envelope.
 //! Packet discontinuities invalidate queued dependent frames until a new IDR.
 
-use super::{StreamReceiver, VideoCodec};
+use super::{StreamReceiver, StreamTransportState, VideoCodec, viewer::set_transport_state};
 use crossbeam_channel::{Receiver, Sender};
 use libsrtp::{MasterKey, ProtectionProfile, RecvSession, SendSession, StreamConfig};
 use socket2::{Domain, Protocol, Socket, Type};
@@ -121,29 +121,38 @@ impl StreamReceiver for RtpStream {
         nal_tx: Sender<Vec<u8>>,
         nal_rx: Receiver<Vec<u8>>,
         keep_running: Arc<AtomicBool>,
+        state: Arc<std::sync::Mutex<StreamTransportState>>,
     ) {
+        set_transport_state(&state, StreamTransportState::Starting);
         let config = match srtp_config(self.credentials.key(), self.credentials.salt()) {
             Ok(config) => config,
             Err(error) => {
                 log::error!("unable to initialize SRTP receiver: {error}");
+                set_transport_state(&state, StreamTransportState::Failed(error.to_string()));
                 return;
             }
         };
         let mut srtp = RecvSession::new();
         if let Err(error) = srtp.add_stream(Some(self.credentials.ssrc()), &config) {
             log::error!("unable to configure SRTP receiver: {error}");
+            set_transport_state(&state, StreamTransportState::Failed(error.to_string()));
             return;
         }
         if let Err(error) =
             srtp.set_roc(self.credentials.ssrc(), self.credentials.rollover_counter())
         {
             log::error!("unable to initialize SRTP packet index: {error}");
+            set_transport_state(&state, StreamTransportState::Failed(error.to_string()));
             return;
         }
         let group: Ipv4Addr = match self.multicast_group.parse::<Ipv4Addr>() {
             Ok(group) if group.is_multicast() => group,
             Ok(_) => {
                 log::error!("RTP address is not multicast: {}", self.multicast_group);
+                set_transport_state(
+                    &state,
+                    StreamTransportState::Failed("RTP address is not multicast".to_owned()),
+                );
                 return;
             }
             Err(error) => {
@@ -151,6 +160,7 @@ impl StreamReceiver for RtpStream {
                     "invalid RTP multicast address {:?}: {error}",
                     self.multicast_group
                 );
+                set_transport_state(&state, StreamTransportState::Failed(error.to_string()));
                 return;
             }
         };
@@ -160,6 +170,7 @@ impl StreamReceiver for RtpStream {
             Ok(socket) => socket,
             Err(error) => {
                 log::error!("unable to create RTP socket: {error}");
+                set_transport_state(&state, StreamTransportState::Failed(error.to_string()));
                 return;
             }
         };
@@ -169,10 +180,12 @@ impl StreamReceiver for RtpStream {
         if let Err(error) = socket.bind(&SocketAddr::new(Ipv4Addr::UNSPECIFIED.into(), port).into())
         {
             log::error!("unable to bind RTP socket on {group}:{port}: {error}");
+            set_transport_state(&state, StreamTransportState::Failed(error.to_string()));
             return;
         }
         if let Err(error) = socket.join_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED) {
             log::error!("unable to join RTP multicast {group}: {error}");
+            set_transport_state(&state, StreamTransportState::Failed(error.to_string()));
             return;
         }
         if let Err(error) = socket.set_read_timeout(Some(Duration::from_millis(200))) {
@@ -196,6 +209,7 @@ impl StreamReceiver for RtpStream {
         let mut last_log = web_time::Instant::now();
 
         log::info!("RTP receiver started group={group} port={port}");
+        set_transport_state(&state, StreamTransportState::WaitingForKeyframe);
         while keep_running.load(Ordering::Acquire) {
             let length = match sock.recv(&mut packet_buffer) {
                 Ok(length) => length,
@@ -210,6 +224,10 @@ impl StreamReceiver for RtpStream {
                 Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
                 Err(error) => {
                     log::warn!("RTP receive failed group={group} port={port}: {error}");
+                    set_transport_state(
+                        &state,
+                        StreamTransportState::Reconnecting(error.to_string()),
+                    );
                     break;
                 }
             };
@@ -222,6 +240,7 @@ impl StreamReceiver for RtpStream {
             if packet.payload_type != 96 {
                 continue;
             }
+            set_transport_state(&state, StreamTransportState::Receiving);
 
             if current_ssrc.is_some_and(|ssrc| ssrc != packet.ssrc) {
                 fragment_buffer.clear();
@@ -405,6 +424,9 @@ impl StreamReceiver for RtpStream {
                 );
                 last_log = web_time::Instant::now();
             }
+        }
+        if !keep_running.load(Ordering::Acquire) {
+            set_transport_state(&state, StreamTransportState::Stopped);
         }
 
         let _ = sock.leave_multicast_v4(&group, &Ipv4Addr::UNSPECIFIED);

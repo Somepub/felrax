@@ -1,6 +1,7 @@
 //! Platform camera transports and the shared viewer lifecycle.
 
 use crate::ui::components::{ActionButtonSpec, ButtonSpec, ComponentSelection};
+use crate::ui::platform::images::prepare_rgba_image;
 #[cfg(target_os = "android")]
 use felrax_core::camera::android::configure_camera;
 #[cfg(target_os = "android")]
@@ -14,7 +15,8 @@ use felrax_core::camera::desktop::{
 use felrax_core::camera::{VideoCodec, get_max_fps};
 #[cfg(target_os = "android")]
 use felrax_core::camera::{
-    start_preview as camera_start_preview, stop_preview as camera_stop_preview,
+    android_preview_refresh_generation, start_preview as camera_start_preview,
+    stop_preview as camera_stop_preview,
 };
 
 use felrax_core::felrax_message::ImageFeature;
@@ -31,14 +33,14 @@ use crate::ui::{
     state::UiStateHandle,
 };
 use eframe::egui::{
-    Color32, ColorImage, Context, Id, RichText, TextureHandle, TextureOptions, Ui, vec2,
+    Checkbox, Color32, ColorImage, Context, Id, RichText, TextureHandle, TextureOptions, Ui, vec2,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use felrax_core::map::CameraInput;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::StreamTransport,
-    group::{Group, GroupId},
+    group::{Group, GroupId, GroupProtocol},
     map::{MapStateHandle, MarkerStateHandle},
     profile::ProfileStoreHandle,
 };
@@ -49,6 +51,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 #[cfg(target_os = "android")]
 use std::sync::atomic::{AtomicBool, Ordering};
+use web_time::Instant;
 
 pub type CameraFeedPanel = CameraPanel;
 
@@ -191,10 +194,12 @@ pub struct CameraPanel {
     streaming: bool,
     preview_open: bool,
     preview_frames: Option<crossbeam_channel::Receiver<RgbaFrame>>,
+    preview_retry_after: Option<Instant>,
+    preview_retry_attempts: u8,
     #[cfg(target_os = "android")]
     preview_stop: Option<Arc<AtomicBool>>,
     #[cfg(target_os = "android")]
-    preview_resume_generation: u64,
+    preview_refresh_generation: u64,
     preview_texture: Option<TextureHandle>,
     #[cfg(not(target_os = "android"))]
     desktop_preview_active: bool,
@@ -247,10 +252,12 @@ impl CameraPanel {
             streaming: false,
             preview_open: true,
             preview_frames: None,
+            preview_retry_after: None,
+            preview_retry_attempts: 0,
             #[cfg(target_os = "android")]
             preview_stop: None,
             #[cfg(target_os = "android")]
-            preview_resume_generation: felrax_core::camera::android_preview_resume_generation(),
+            preview_refresh_generation: android_preview_refresh_generation(),
             preview_texture: None,
             #[cfg(not(target_os = "android"))]
             desktop_preview_active: false,
@@ -272,15 +279,49 @@ impl CameraPanel {
 
     pub fn poll_preview(&mut self, ctx: &Context) -> bool {
         let mut changed = false;
+        let preview_should_run = self.streaming && self.preview_open && !self.image_capture_active;
+        if !preview_should_run {
+            self.preview_retry_after = None;
+            self.preview_retry_attempts = 0;
+        }
+
+        #[cfg(target_os = "android")]
+        if !preview_should_run && self.preview_frames.is_some() {
+            self.stop_preview_decoder();
+            changed = true;
+        }
+        #[cfg(not(target_os = "android"))]
+        if !preview_should_run && self.desktop_preview_active {
+            self.stop_preview_decoder();
+            changed = true;
+        }
+        #[cfg(target_os = "android")]
+        if preview_should_run
+            && self.preview_frames.is_none()
+            && self
+                .preview_retry_after
+                .is_none_or(|retry_at| retry_at <= Instant::now())
+        {
+            self.start_preview_decoder();
+            self.preview_retry_after = None;
+            changed = true;
+        }
+        #[cfg(not(target_os = "android"))]
+        if preview_should_run && !self.desktop_preview_active {
+            self.start_preview_decoder();
+            changed = true;
+        }
 
         #[cfg(target_os = "android")]
         {
-            let generation = felrax_core::camera::android_preview_resume_generation();
-            if generation != self.preview_resume_generation {
-                self.preview_resume_generation = generation;
-                if self.streaming && self.preview_open {
-                    log::info!("Restarting Android camera preview decoder after app resume");
+            let generation = android_preview_refresh_generation();
+            if generation != self.preview_refresh_generation {
+                self.preview_refresh_generation = generation;
+                if preview_should_run {
+                    log::info!("Restarting Android camera preview decoder after platform change");
                     self.stop_preview_decoder();
+                    self.preview_retry_after = None;
+                    self.preview_retry_attempts = 0;
                     self.start_preview_decoder();
                     changed = true;
                 }
@@ -298,17 +339,42 @@ impl CameraPanel {
             changed = true;
         }
 
+        let mut preview_disconnected = false;
         if let Some(ref frames) = self.preview_frames {
             let mut last = None;
-
-            while let Ok(frame) = frames.try_recv() {
-                last = Some(frame);
+            loop {
+                match frames.try_recv() {
+                    Ok(frame) => last = Some(frame),
+                    Err(crossbeam_channel::TryRecvError::Empty) => break,
+                    Err(crossbeam_channel::TryRecvError::Disconnected) => {
+                        preview_disconnected = true;
+                        break;
+                    }
+                }
             }
 
             if let Some(frame) = last {
                 self.set_preview_texture(ctx, frame);
+                self.preview_retry_after = None;
+                self.preview_retry_attempts = 0;
                 changed = true;
             }
+        }
+        if preview_disconnected {
+            self.preview_retry_attempts = self.preview_retry_attempts.saturating_add(1);
+            let delay = 1_u64
+                .checked_shl(u32::from(
+                    self.preview_retry_attempts.saturating_sub(1).min(4),
+                ))
+                .unwrap_or(16)
+                .min(15);
+            self.preview_retry_after = Some(Instant::now() + std::time::Duration::from_secs(delay));
+            log::warn!(
+                "Camera preview decoder stopped; retrying in {}s while preview is visible",
+                delay
+            );
+            self.stop_preview_decoder();
+            changed = true;
         }
 
         let capture_result = self
@@ -347,29 +413,29 @@ impl CameraPanel {
     }
 
     pub fn should_schedule_video_repaint(&self) -> bool {
-        if !self.menu_state.read().show_camera_feed {
-            return false;
-        }
-
         if self.image_capture_active {
             return true;
         }
 
-        match self.tab {
+        (match self.tab {
             CameraTab::Stream => {
-                self.preview_frames.is_some() || cfg!(target_os = "android") && self.streaming || {
-                    #[cfg(not(target_os = "android"))]
-                    {
-                        self.desktop_preview_active && self.streaming
+                self.preview_frames.is_some()
+                    || cfg!(target_os = "android") && self.streaming && self.preview_open
+                    || {
+                        #[cfg(not(target_os = "android"))]
+                        {
+                            self.desktop_preview_active && self.streaming
+                        }
+                        #[cfg(target_os = "android")]
+                        {
+                            false
+                        }
                     }
-                    #[cfg(target_os = "android")]
-                    {
-                        false
-                    }
-                }
             }
-            CameraTab::Watch => self.receive.has_active_viewers(),
-        }
+            CameraTab::Watch => {
+                self.menu_state.read().show_camera_feed && self.receive.has_active_viewers()
+            }
+        }) || self.streaming && self.preview_open
     }
 
     pub fn poll_network_events(&mut self) -> Option<bool> {
@@ -500,6 +566,12 @@ impl CameraPanel {
         };
 
         self.tab = tab.get();
+        let watching = self.menu_state.read().show_camera_feed
+            && (self.tab == CameraTab::Watch || self.receive.fullscreen_uid.is_some());
+        if self.receive.set_watching(watching) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(33));
+        }
 
         if toggle_stream {
             if self.streaming {
@@ -514,6 +586,7 @@ impl CameraPanel {
                 self.cancel_image_capture();
             }
             self.menu_state.write().show_camera_feed = false;
+            self.receive.set_watching(false);
         }
     }
 
@@ -649,7 +722,7 @@ impl CameraPanel {
         let worker = std::thread::Builder::new()
             .name("felrax-camera-image-encode".to_owned())
             .spawn(move || {
-                let result = crate::ui::platform::images::prepare_rgba_image(
+                let result = prepare_rgba_image(
                     "Camera photo".to_owned(),
                     frame.width as u32,
                     frame.height as u32,
@@ -911,6 +984,58 @@ impl CameraPanel {
         }
     }
 
+    fn preview_section(&mut self, ui: &mut Ui, theme: UiTheme) {
+        ui.add_space(S10);
+
+        if ComponentRows::toggle_card(
+            ui,
+            theme,
+            "Camera preview",
+            "Show the outgoing camera feed",
+            &mut self.preview_open,
+            54.0,
+            false,
+        ) {
+            if self.preview_open {
+                self.start_preview_decoder();
+            } else {
+                self.stop_preview_decoder();
+            }
+        }
+
+        if !self.preview_open {
+            return;
+        }
+
+        ui.add_space(S6);
+
+        if let Some(ref texture) = self.preview_texture {
+            let size = texture.size_vec2();
+            let aspect = if size.y > 0.0 { size.x / size.y } else { 1.6 };
+            let preview_w = ui.available_width();
+
+            ui.image(eframe::egui::load::SizedTexture {
+                id: texture.id(),
+                size: vec2(preview_w, preview_w / aspect),
+            });
+        } else if self.preview_frames.is_some() || {
+            #[cfg(not(target_os = "android"))]
+            {
+                self.desktop_preview_active
+            }
+            #[cfg(target_os = "android")]
+            {
+                false
+            }
+        } {
+            ui.label(
+                RichText::new("Waiting for frames...")
+                    .size(11.0)
+                    .color(theme.text_muted),
+            );
+        }
+    }
+
     fn group_selection(&mut self, ui: &mut Ui, theme: UiTheme) {
         ComponentLayout::section_title(ui, theme, "Send to channels");
         ui.add_space(S4);
@@ -927,7 +1052,7 @@ impl CameraPanel {
             .filter(|group| {
                 camera_group_available(group)
                     && (self.route_mode != RouteMode::RtpLan
-                        || group.protocol == felrax_core::group::GroupProtocol::StaticGroupKey)
+                        || group.protocol == GroupProtocol::StaticGroupKey)
             })
             .map(|group| group.id)
             .collect::<HashSet<_>>();
@@ -946,15 +1071,12 @@ impl CameraPanel {
 
         for group in groups {
             let rtp_group_ok = self.route_mode != RouteMode::RtpLan
-                || group.protocol == felrax_core::group::GroupProtocol::StaticGroupKey;
+                || group.protocol == GroupProtocol::StaticGroupKey;
             let available = camera_group_available(&group) && rtp_group_ok;
             let selected = self.selected_groups.contains(&group.id);
             let enabled = available && !self.streaming;
             let mut checked = selected;
-            let response = ui.add_enabled(
-                enabled,
-                eframe::egui::Checkbox::new(&mut checked, &group.name),
-            );
+            let response = ui.add_enabled(enabled, Checkbox::new(&mut checked, &group.name));
 
             if enabled && checked != selected {
                 if checked {
@@ -1031,58 +1153,6 @@ impl CameraPanel {
         }
     }
 
-    fn preview_section(&mut self, ui: &mut Ui, theme: UiTheme) {
-        ui.add_space(S10);
-
-        if ComponentRows::toggle_card(
-            ui,
-            theme,
-            "Camera preview",
-            "Show the outgoing camera feed",
-            &mut self.preview_open,
-            54.0,
-            false,
-        ) {
-            if self.preview_open {
-                self.start_preview_decoder();
-            } else {
-                self.stop_preview_decoder();
-            }
-        }
-
-        if !self.preview_open {
-            return;
-        }
-
-        ui.add_space(S6);
-
-        if let Some(ref texture) = self.preview_texture {
-            let size = texture.size_vec2();
-            let aspect = if size.y > 0.0 { size.x / size.y } else { 1.6 };
-            let preview_w = ui.available_width();
-
-            ui.image(eframe::egui::load::SizedTexture {
-                id: texture.id(),
-                size: vec2(preview_w, preview_w / aspect),
-            });
-        } else if self.preview_frames.is_some() || {
-            #[cfg(not(target_os = "android"))]
-            {
-                self.desktop_preview_active
-            }
-            #[cfg(target_os = "android")]
-            {
-                false
-            }
-        } {
-            ui.label(
-                RichText::new("Waiting for frames...")
-                    .size(11.0)
-                    .color(theme.text_muted),
-            );
-        }
-    }
-
     fn start_streaming(&mut self) {
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1101,6 +1171,8 @@ impl CameraPanel {
             self.streaming = true;
 
             if self.preview_open {
+                self.preview_retry_after = None;
+                self.preview_retry_attempts = 0;
                 self.start_preview_decoder();
             }
 

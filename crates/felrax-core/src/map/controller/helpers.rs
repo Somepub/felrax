@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn command_publish_policy(
+pub(crate) fn command_publish_policy(
     content: &ApplicationContent,
     group_id: GroupId,
     own_uid: &str,

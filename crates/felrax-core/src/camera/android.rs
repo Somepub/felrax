@@ -1,11 +1,18 @@
 //! Android handling for Felrax core camera.
 
+#[cfg(target_os = "android")]
+use super::iroh::camera_endpoint;
+
+#[cfg(target_os = "android")]
+use crate::platform::ipc::android::publish_camera_offer;
 use crate::platform::try_get_platform_context;
 use crate::{
     camera::{VideoCodec, push_preview_nal},
     group::{GroupId, MemberStatus},
     platform::jni::{find_app_class, with_activity, with_env, with_unowned_env},
 };
+#[cfg(target_os = "android")]
+use base64::Engine as _;
 #[cfg(target_os = "android")]
 use libsrtp::SendSession;
 use std::sync::OnceLock;
@@ -51,6 +58,7 @@ struct AndroidCameraState {
     generation: u64,
     settings: IrohSettings,
     sender: Option<SenderState>,
+    last_offer_payload: Option<String>,
     max_fps: i32,
     decoder_class: Option<Arc<Global<JClass<'static>>>>,
 }
@@ -80,6 +88,7 @@ fn camera_state() -> &'static Mutex<AndroidCameraState> {
                 video_codec: VideoCodec::default_codec() as i32,
             },
             sender: None,
+            last_offer_payload: None,
             max_fps: 30,
             decoder_class: None,
         })
@@ -108,7 +117,31 @@ pub fn video_codec() -> i32 {
 }
 
 #[cfg(target_os = "android")]
+pub(crate) fn current_camera_offer_payload() -> Option<String> {
+    let state = camera_state().lock().ok()?;
+    if let Some(sender) = state.sender.as_ref() {
+        serde_json::to_vec(&sender.endpoint.addr())
+            .ok()
+            .map(|address| base64::engine::general_purpose::STANDARD.encode(address))
+    } else {
+        state
+            .last_offer_payload
+            .as_ref()
+            .filter(|payload| payload.starts_with("SRTP1:"))
+            .cloned()
+    }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn set_camera_offer_payload(payload: Option<String>) {
+    if let Ok(mut state) = camera_state().lock() {
+        state.last_offer_payload = payload;
+    }
+}
+
+#[cfg(target_os = "android")]
 struct SenderState {
+    endpoint: iroh::Endpoint,
     viewers: Vec<ViewerQueue>,
     next_viewer_id: u64,
     sps: Option<Vec<u8>>,
@@ -116,6 +149,39 @@ struct SenderState {
     sent_count: u64,
     codec: VideoCodec,
     shutdown: Arc<AtomicBool>,
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn notify_network_change() {
+    let endpoint = camera_state()
+        .lock()
+        .ok()
+        .and_then(|state| state.sender.as_ref().map(|sender| sender.endpoint.clone()));
+    let Some(endpoint) = endpoint else {
+        return;
+    };
+    let Some(runtime) = IROH_RT.as_ref() else {
+        return;
+    };
+
+    runtime.handle().spawn(async move {
+        let address = super::iroh::notify_endpoint_network_change(&endpoint).await;
+        let is_current_sender = camera_state().lock().is_ok_and(|state| {
+            state.sender.as_ref().is_some_and(|sender| {
+                sender.endpoint.id() == endpoint.id() && !sender.shutdown.load(Ordering::Acquire)
+            })
+        });
+        if !is_current_sender {
+            return;
+        }
+        let Ok(address) = serde_json::to_vec(&address) else {
+            log::warn!("Unable to serialize refreshed Android Iroh camera address");
+            return;
+        };
+        let payload = base64::engine::general_purpose::STANDARD.encode(address);
+        log::info!("Android Iroh camera network changed; publishing refreshed offer");
+        publish_camera_offer(payload);
+    });
 }
 
 #[cfg(target_os = "android")]
@@ -134,42 +200,16 @@ pub extern "system" fn Java_app_felrax_CameraSender_startNode(
     mut env: EnvUnowned<'_>,
     _class: JClass,
 ) -> jbyteArray {
-    let result =
-        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let Some(context) = try_get_platform_context() else {
-                return Err("Felrax platform context is unavailable".to_owned());
-            };
-            let (mut identity_secret, identity_public) = {
-                let profile = context.profile.read();
-                (
-                    profile.identity.signing_secret,
-                    profile.identity.signing_public_key(),
-                )
-            };
-            let Some(rt) = IROH_RT.as_ref() else {
-                return Err("unable to initialize camera async runtime".to_owned());
-            };
-            let addr_json = rt.block_on(async {
-            let secret_key = iroh::SecretKey::from_bytes(&identity_secret);
-            identity_secret.fill(0);
-            if secret_key.public().as_bytes() != &identity_public {
-                return Err("Felrax and Iroh identity keys do not match".to_owned());
-            }
-            let ep = tokio::time::timeout(web_time::Duration::from_secs(15), async {
-                iroh::endpoint::Endpoint::builder(iroh::endpoint::presets::N0)
-                    .secret_key(secret_key)
-                    .clear_address_lookup()
-                    .alpns(vec![b"felrax-video".to_vec()])
-                    .bind()
-                    .await
-            })
-            .await
-            .map_err(|_| "bind timed out (15s)".to_string())?
-            .map_err(|e| format!("bind: {e}"))?;
-            if ep.id().as_bytes() != &identity_public {
-                return Err("Iroh endpoint identity does not match the Felrax identity".to_owned());
-            }
-
+    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let Some(context) = try_get_platform_context() else {
+            return Err("Felrax platform context is unavailable".to_owned());
+        };
+        let identity = context.profile.read().identity.clone();
+        let ep = camera_endpoint(&identity).map_err(|error| error.to_string())?;
+        let Some(rt) = IROH_RT.as_ref() else {
+            return Err("unable to initialize camera async runtime".to_owned());
+        };
+        let addr_json = rt.block_on(async {
             let addr = tokio::time::timeout(web_time::Duration::from_secs(8), async {
                 let mut watcher = ep.watch_addr();
                 loop {
@@ -211,6 +251,7 @@ pub extern "system" fn Java_app_felrax_CameraSender_startNode(
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 let codec = VideoCodec::from_wire(guard.settings.video_codec);
                 guard.sender = Some(SenderState {
+                    endpoint: ep.clone(),
                     viewers: Vec::new(),
                     next_viewer_id: 0,
                     sps: None,
@@ -219,12 +260,25 @@ pub extern "system" fn Java_app_felrax_CameraSender_startNode(
                     codec,
                     shutdown: shutdown.clone(),
                 });
+                guard.last_offer_payload = None;
             }
 
             let shut = shutdown.clone();
             let current_gen = session_gen;
             tokio::spawn(async move {
                 log::info!("iroh sender: accept loop started (gen={current_gen})");
+                let mut address_updates = ep.watch_addr();
+                let mut published_address = address_updates.get();
+                log::info!(
+                    "iroh sender: publishing endpoint address relay_count={} direct_count={}",
+                    published_address.relay_urls().count(),
+                    published_address.ip_addrs().count()
+                );
+                if let Ok(address) = serde_json::to_vec(&published_address) {
+                    publish_camera_offer(
+                        base64::engine::general_purpose::STANDARD.encode(address),
+                    );
+                }
                 let mut authorization_refresh =
                     tokio::time::interval(web_time::Duration::from_secs(1));
                 loop {
@@ -235,13 +289,35 @@ pub extern "system" fn Java_app_felrax_CameraSender_startNode(
                             .unwrap_or(true)
                     {
                         log::info!("iroh sender: shutting down accept loop (gen={current_gen})");
-                        ep.close().await;
                         break;
                     }
                     let incoming = match tokio::select! {
                         _ = wait_for_shutdown(&shut) => break,
                         _ = authorization_refresh.tick() => {
                             close_unauthorized_viewers();
+                            continue;
+                        },
+                        updated = address_updates.updated() => {
+                            match updated {
+                                Ok(address) if address != published_address => {
+                                    published_address = address.clone();
+                                    log::info!(
+                                        "iroh sender: endpoint address changed relay_count={} direct_count={}",
+                                        address.relay_urls().count(),
+                                        address.ip_addrs().count()
+                                    );
+                                    if let Ok(address) = serde_json::to_vec(&address) {
+                                        publish_camera_offer(
+                                            base64::engine::general_purpose::STANDARD.encode(address),
+                                        );
+                                    }
+                                }
+                                Ok(_) => {}
+                                Err(error) => {
+                                    log::warn!("iroh sender: endpoint address watcher stopped: {error}");
+                                    break;
+                                }
+                            }
                             continue;
                         },
                         incoming = ep.accept() => incoming,
@@ -373,8 +449,8 @@ pub extern "system" fn Java_app_felrax_CameraSender_startNode(
 
             Ok::<_, String>(addr_json)
         })?;
-            Ok::<_, String>(addr_json)
-        }));
+        Ok::<_, String>(addr_json)
+    }));
     match result {
         Ok(Ok(bytes)) => with_unowned_env(&mut env, |env| {
             env.byte_array_from_slice(&bytes)
@@ -389,6 +465,26 @@ pub extern "system" fn Java_app_felrax_CameraSender_startNode(
             std::ptr::null_mut()
         }
     }
+}
+
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_felrax_CameraSender_currentNodeAddress(
+    mut env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+) -> jbyteArray {
+    let address = camera_state()
+        .lock()
+        .ok()
+        .and_then(|state| state.sender.as_ref().map(|sender| sender.endpoint.addr()))
+        .and_then(|address| serde_json::to_vec(&address).ok());
+    let Some(address) = address else {
+        return std::ptr::null_mut();
+    };
+    with_unowned_env(&mut env, |env| {
+        env.byte_array_from_slice(&address)
+            .map(|array| array.into_raw())
+    })
 }
 
 #[cfg(target_os = "android")]
@@ -452,8 +548,14 @@ pub extern "system" fn Java_app_felrax_CameraSender_stopNode(
         guard.generation = guard.generation.saturating_add(1);
         if let Some(ref s) = guard.sender {
             s.shutdown.store(true, Ordering::SeqCst);
+            for viewer in &s.viewers {
+                viewer
+                    .connection
+                    .close(0u32.into(), b"camera stream stopped");
+            }
         }
         guard.sender = None;
+        guard.last_offer_payload = None;
     }
     log::info!("iroh sender: stopNode done");
 }
@@ -685,6 +787,11 @@ fn request_keyframe() {
 }
 
 #[cfg(target_os = "android")]
+pub(crate) fn request_preview_keyframe() {
+    request_keyframe();
+}
+
+#[cfg(target_os = "android")]
 async fn wait_for_shutdown(shutdown: &AtomicBool) {
     while !shutdown.load(Ordering::Acquire) {
         tokio::time::sleep(web_time::Duration::from_millis(100)).await;
@@ -802,6 +909,7 @@ pub fn configure_camera(
     s.settings.front_camera = front;
     s.settings.iframe_interval = iframe;
     s.settings.video_codec = video_codec;
+    s.last_offer_payload = None;
 }
 
 #[cfg(target_os = "android")]
