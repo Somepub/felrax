@@ -204,7 +204,14 @@ async fn run_manager(
             }
         }
 
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        if let Some(store) = checkpoint_store.as_ref().filter(|store| !store.is_ready()) {
+            tokio::select! {
+                _ = store.wait_until_ready() => {},
+                _ = tokio::time::sleep(Duration::from_millis(500)) => {},
+            }
+        } else {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
     }
     for (_, server) in active {
         stop_server(server, &network);

@@ -46,11 +46,41 @@ const DISPATCH_BUDGET: usize = 16;
 #[cfg(not(target_arch = "wasm32"))]
 const LOCAL_RESTORE_BUDGET: usize = 8;
 
+#[cfg(not(target_arch = "wasm32"))]
+const STARTUP_LOCAL_RESTORE_BUDGET: usize = 64;
+
+#[cfg(target_arch = "wasm32")]
+const STARTUP_LOCAL_RESTORE_BUDGET: usize = 16;
+
 #[cfg(target_arch = "wasm32")]
 const LOCAL_RESTORE_BUDGET: usize = 8;
 
 #[cfg(not(target_arch = "wasm32"))]
 const LOCAL_RESTORE_WORK_BUDGET: Duration = Duration::from_millis(2);
+
+#[cfg(not(target_arch = "wasm32"))]
+const STARTUP_LOCAL_RESTORE_WORK_BUDGET: Duration = Duration::from_millis(8);
+
+#[cfg(target_arch = "wasm32")]
+const STARTUP_LOCAL_RESTORE_WORK_BUDGET: Duration = Duration::from_millis(4);
+
+#[cfg(not(target_arch = "wasm32"))]
+const STARTUP_NETWORK_DRAIN_BUDGET: usize = 128;
+
+#[cfg(target_arch = "wasm32")]
+const STARTUP_NETWORK_DRAIN_BUDGET: usize = 8;
+
+#[cfg(not(target_arch = "wasm32"))]
+const STARTUP_GROUP_RESULT_DRAIN_BUDGET: usize = 128;
+
+#[cfg(target_arch = "wasm32")]
+const STARTUP_GROUP_RESULT_DRAIN_BUDGET: usize = 8;
+
+#[cfg(not(target_arch = "wasm32"))]
+const STARTUP_DISPATCH_BUDGET: usize = 64;
+
+#[cfg(target_arch = "wasm32")]
+const STARTUP_DISPATCH_BUDGET: usize = 16;
 
 #[cfg(target_arch = "wasm32")]
 const LOCAL_RESTORE_WORK_BUDGET: Duration = Duration::from_millis(2);
@@ -95,12 +125,23 @@ pub(crate) fn process_runtime_once(
             .and_modify(|cached| *cached = (*cached).max(timestamp))
             .or_insert(timestamp);
     }
+    let cache_restore_pending = platform.dispatcher.has_local_restore();
+    let network_drain_budget = if cache_restore_pending {
+        STARTUP_NETWORK_DRAIN_BUDGET
+    } else {
+        NETWORK_DRAIN_BUDGET
+    };
+    let group_result_drain_budget = if cache_restore_pending {
+        STARTUP_GROUP_RESULT_DRAIN_BUDGET
+    } else {
+        GROUP_RESULT_DRAIN_BUDGET
+    };
     let network_remaining = if platform.dispatcher.has_interactive_queued()
         || platform.dispatcher.queued_len() >= DISPATCHER_QUEUE_PAUSE_AT
     {
         platform.context.network.has_inbound() || !platform.deferred_groups.is_empty()
     } else {
-        drain_network_into_dispatcher(platform)
+        drain_network_into_dispatcher(platform, network_drain_budget)
     };
     let mut route_samples = Vec::new();
     let mut group_results_remaining = if platform.dispatcher.has_interactive_queued()
@@ -110,7 +151,8 @@ pub(crate) fn process_runtime_once(
             || !platform.history_transients.is_empty()
             || !platform.pending_transients.is_empty()
     } else {
-        let drained = drain_group_results_into_dispatcher(platform, false);
+        let drained =
+            drain_group_results_into_dispatcher(platform, false, group_result_drain_budget);
         route_samples.extend(drained.route_samples);
         drained.remaining
     };
@@ -134,7 +176,11 @@ pub(crate) fn process_runtime_once(
         false
     };
     if barrier_ready {
-        let drained = drain_group_results_into_dispatcher(platform, replay_barrier_requested);
+        let drained = drain_group_results_into_dispatcher(
+            platform,
+            replay_barrier_requested,
+            group_result_drain_budget,
+        );
         group_results_remaining |= drained.remaining;
         route_samples.extend(drained.route_samples);
     }
@@ -223,8 +269,16 @@ pub(crate) fn process_runtime_once(
             }
             result.merge(platform.dispatcher.restore_local_page(
                 &mut map_guard,
-                LOCAL_RESTORE_BUDGET,
-                LOCAL_RESTORE_WORK_BUDGET,
+                if cache_restore_pending {
+                    STARTUP_LOCAL_RESTORE_BUDGET
+                } else {
+                    LOCAL_RESTORE_BUDGET
+                },
+                if cache_restore_pending {
+                    STARTUP_LOCAL_RESTORE_WORK_BUDGET
+                } else {
+                    LOCAL_RESTORE_WORK_BUDGET
+                },
             )?);
             let monitor = platform.context.network.monitor();
             for item in platform.dispatcher.take_local_restore_events() {
@@ -251,7 +305,11 @@ pub(crate) fn process_runtime_once(
             let dispatch_started = Instant::now();
             result.merge(platform.dispatcher.process_queued(
                 &mut map_guard,
-                DISPATCH_BUDGET,
+                if cache_restore_pending {
+                    STARTUP_DISPATCH_BUDGET
+                } else {
+                    DISPATCH_BUDGET
+                },
                 MAP_LOCK_WORK_BUDGET,
             )?);
             dispatch_work = dispatch_started.elapsed();
@@ -420,7 +478,7 @@ fn refresh_plugin_observers_if_idle(
     }
 }
 
-fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
+fn drain_network_into_dispatcher(platform: &mut PlatformRuntime, drain_budget: usize) -> bool {
     let dispatcher = platform.dispatcher.handle();
     let profile = platform.dispatcher.profile();
     let Some(profile) = profile.try_read() else {
@@ -433,7 +491,7 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
         .collect::<HashSet<_>>();
     drop(profile);
 
-    for iteration in 0..NETWORK_DRAIN_BUDGET {
+    for iteration in 0..drain_budget {
         if platform.dispatcher.has_interactive_queued()
             || platform.dispatcher.queued_len() >= DISPATCHER_QUEUE_PAUSE_AT
         {
@@ -570,11 +628,12 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
 fn drain_group_results_into_dispatcher(
     platform: &mut PlatformRuntime,
     replay_barrier_ready: bool,
+    drain_budget: usize,
 ) -> GroupResultDrain {
     let dispatcher = platform.dispatcher.handle();
     let history_active = platform.context.network.replay_status().active;
-    let mut results = Vec::with_capacity(GROUP_RESULT_DRAIN_BUDGET);
-    for _ in 0..GROUP_RESULT_DRAIN_BUDGET {
+    let mut results = Vec::with_capacity(drain_budget);
+    for _ in 0..drain_budget {
         if platform.dispatcher.has_interactive_queued() {
             break;
         }

@@ -162,7 +162,9 @@ impl Toasts {
                         .show(ui, |ui| {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(
-                                    RichText::new(palette.icon)
+                                    palette
+                                        .icon
+                                        .rich_text()
                                         .size(FM)
                                         .strong()
                                         .color(palette.accent),
@@ -241,7 +243,7 @@ impl Toasts {
 }
 
 struct ToastPalette {
-    icon: &'static str,
+    icon: UiIcon,
     accent: Color32,
     background: Color32,
     border: Color32,
@@ -249,10 +251,10 @@ struct ToastPalette {
 
 fn toast_palette(kind: ToastKind) -> ToastPalette {
     let (icon, accent) = match kind {
-        ToastKind::Error => ("!", Color32::from_rgb(255, 132, 140)),
-        ToastKind::Warning => ("!", Color32::from_rgb(235, 184, 100)),
-        ToastKind::Info => ("i", Color32::from_rgb(103, 190, 232)),
-        ToastKind::Success => ("✓", Color32::from_rgb(103, 232, 199)),
+        ToastKind::Error => (UiIcon::Alert, Color32::from_rgb(255, 132, 140)),
+        ToastKind::Warning => (UiIcon::Alert, Color32::from_rgb(235, 184, 100)),
+        ToastKind::Info => (UiIcon::Info, Color32::from_rgb(103, 190, 232)),
+        ToastKind::Success => (UiIcon::Check, Color32::from_rgb(103, 232, 199)),
     };
     ToastPalette {
         icon,

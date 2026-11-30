@@ -420,7 +420,7 @@ impl ObjectInfoPanel {
                     close = ui
                         .put(
                             close_rect,
-                            Button::new(RichText::new("×").size(30.0).color(Color32::WHITE))
+                            Button::new(UiIcon::Close.rich_text().size(24.0).color(Color32::WHITE))
                                 .min_size(close_rect.size())
                                 .fill(Color32::from_black_alpha(190))
                                 .stroke(Stroke::new(1.0, Color32::WHITE)),
