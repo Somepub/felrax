@@ -356,11 +356,14 @@ impl MapObjectsPanel {
                     ui.add_space(8.0);
                     let visible_count = visibility.visible_count();
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("●").size(9.0).color(if visible_count > 0 {
+                        let indicator_color = if visible_count > 0 {
                             theme.primary
                         } else {
                             theme.text_muted
-                        }));
+                        };
+                        let (indicator, _) = ui.allocate_exact_size(vec2(9.0, 9.0), Sense::hover());
+                        ui.painter()
+                            .circle_filled(indicator.center(), 3.0, indicator_color);
                         ui.label(
                             RichText::new(format!("{visible_count} of 3 layers shown"))
                                 .size(11.0)

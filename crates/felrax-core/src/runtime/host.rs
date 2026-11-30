@@ -103,8 +103,8 @@ impl RuntimeHost {
         let (command_tx, command_rx) = crossbeam_channel::unbounded::<RuntimeCommand>();
         let (wake_tx, wake_rx) = crossbeam_channel::bounded::<()>(1);
 
+        platform.dispatcher.set_runtime_waker(wake_tx.clone());
         let dispatcher_handle = platform.dispatcher.handle();
-        dispatcher_handle.set_runtime_waker(wake_tx.clone());
         platform
             .protocol_worker
             .handle()

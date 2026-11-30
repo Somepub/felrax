@@ -87,12 +87,24 @@ pub struct LocalMapCheckpointStore {
     metrics: Arc<CacheMetrics>,
     wake: crossbeam_channel::Sender<()>,
     ready: Arc<AtomicBool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ready_events: tokio::sync::watch::Receiver<bool>,
     persistent: bool,
 }
 
 impl LocalMapCheckpointStore {
     pub fn is_ready(&self) -> bool {
         self.ready.load(Ordering::Acquire)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) async fn wait_until_ready(&self) {
+        let mut ready_events = self.ready_events.clone();
+        while !self.is_ready() {
+            if ready_events.changed().await.is_err() {
+                return;
+            }
+        }
     }
 
     pub fn load(&self, server_id: &str) -> Option<Vec<u8>> {
@@ -176,6 +188,11 @@ pub struct LocalMapStore {
     restore: crossbeam_channel::Receiver<Vec<MapObjectInfo>>,
     persistent: bool,
     ready: Arc<AtomicBool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ready_sender: tokio::sync::watch::Sender<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ready_events: tokio::sync::watch::Receiver<bool>,
+    runtime_waker: Arc<RwLock<Option<crossbeam_channel::Sender<()>>>>,
     #[cfg(target_arch = "wasm32")]
     dirty_since: parking_lot::Mutex<Option<web_time::Instant>>,
 }
@@ -185,6 +202,9 @@ impl LocalMapStore {
         let state = Arc::new(RwLock::new(CacheState::default()));
         let metrics = Arc::new(CacheMetrics::default());
         let ready = Arc::new(AtomicBool::new(false));
+        #[cfg(not(target_arch = "wasm32"))]
+        let (ready_sender, ready_events) = tokio::sync::watch::channel(false);
+        let runtime_waker = Arc::new(RwLock::new(None));
         let (wake, receiver) = crossbeam_channel::bounded(1);
         let (restore_sender, restore) = crossbeam_channel::bounded(1);
 
@@ -200,10 +220,22 @@ impl LocalMapStore {
                 state.clone(),
                 metrics.clone(),
                 ready.clone(),
+                ready_sender.clone(),
                 receiver,
                 restore_sender,
+                runtime_waker.clone(),
             );
-            return Self::from_parts(state, metrics, wake, restore, persistent, ready);
+            return Self::from_parts(
+                state,
+                metrics,
+                wake,
+                restore,
+                persistent,
+                ready,
+                ready_sender,
+                ready_events,
+                runtime_waker,
+            );
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -211,12 +243,29 @@ impl LocalMapStore {
             let _ = directory;
             drop(receiver);
             if persistent {
-                spawn_web_loader(state.clone(), ready.clone(), restore_sender);
+                spawn_web_loader(
+                    state.clone(),
+                    ready.clone(),
+                    restore_sender,
+                    runtime_waker.clone(),
+                );
             } else {
                 drop(restore_sender);
                 ready.store(true, Ordering::Release);
             }
-            Self::from_parts(state, metrics, wake, restore, persistent, ready)
+            Self::from_parts(
+                state,
+                metrics,
+                wake,
+                restore,
+                persistent,
+                ready,
+                #[cfg(not(target_arch = "wasm32"))]
+                ready_sender,
+                #[cfg(not(target_arch = "wasm32"))]
+                ready_events,
+                runtime_waker,
+            )
         }
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -224,7 +273,18 @@ impl LocalMapStore {
             drop(receiver);
             drop(restore_sender);
             ready.store(true, Ordering::Release);
-            Self::from_parts(state, metrics, wake, restore, persistent, ready)
+            ready_sender.send_replace(true);
+            Self::from_parts(
+                state,
+                metrics,
+                wake,
+                restore,
+                persistent,
+                ready,
+                ready_sender,
+                ready_events,
+                runtime_waker,
+            )
         }
     }
 
@@ -235,6 +295,9 @@ impl LocalMapStore {
         restore: crossbeam_channel::Receiver<Vec<MapObjectInfo>>,
         persistent: bool,
         ready: Arc<AtomicBool>,
+        #[cfg(not(target_arch = "wasm32"))] ready_sender: tokio::sync::watch::Sender<bool>,
+        #[cfg(not(target_arch = "wasm32"))] ready_events: tokio::sync::watch::Receiver<bool>,
+        runtime_waker: Arc<RwLock<Option<crossbeam_channel::Sender<()>>>>,
     ) -> Self {
         Self {
             state,
@@ -243,6 +306,11 @@ impl LocalMapStore {
             restore,
             persistent,
             ready,
+            #[cfg(not(target_arch = "wasm32"))]
+            ready_sender,
+            #[cfg(not(target_arch = "wasm32"))]
+            ready_events,
+            runtime_waker,
             #[cfg(target_arch = "wasm32")]
             dirty_since: parking_lot::Mutex::new(None),
         }
@@ -336,12 +404,29 @@ impl LocalMapStore {
             metrics: self.metrics.clone(),
             wake: self.wake.clone(),
             ready: self.ready.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            ready_events: self.ready_events.clone(),
             persistent: self.persistent,
+        }
+    }
+
+    pub(crate) fn set_runtime_waker(&self, wake_tx: crossbeam_channel::Sender<()>) {
+        *self.runtime_waker.write() = Some(wake_tx.clone());
+        #[cfg(not(target_arch = "wasm32"))]
+        let is_ready = *self.ready_sender.borrow();
+        #[cfg(target_arch = "wasm32")]
+        let is_ready = self.ready.load(Ordering::Acquire);
+        if is_ready {
+            let _ = wake_tx.try_send(());
         }
     }
 
     pub fn take_restored_objects(&self) -> Option<Vec<MapObjectInfo>> {
         self.restore.try_recv().ok()
+    }
+
+    pub fn has_restored_objects_pending(&self) -> bool {
+        !self.restore.is_empty()
     }
 
     pub fn upsert(&self, info: MapObjectInfo) {
@@ -413,6 +498,7 @@ fn spawn_web_loader(
     state: Arc<RwLock<CacheState>>,
     ready: Arc<AtomicBool>,
     restore: crossbeam_channel::Sender<Vec<MapObjectInfo>>,
+    runtime_waker: Arc<RwLock<Option<crossbeam_channel::Sender<()>>>>,
 ) {
     wasm_bindgen_futures::spawn_local(async move {
         let started = web_time::Instant::now();
@@ -440,14 +526,16 @@ fn spawn_web_loader(
                 }
             }
         }
-        ready.store(true, Ordering::Release);
-
         log::info!(
             "local map cache ready from IndexedDB objects={} elapsed_ms={}",
             restored.len(),
             started.elapsed().as_millis()
         );
         let _ = restore.try_send(restored);
+        ready.store(true, Ordering::Release);
+        if let Some(wake_tx) = runtime_waker.read().as_ref() {
+            let _ = wake_tx.try_send(());
+        }
     });
 }
 
@@ -457,10 +545,15 @@ fn spawn_loader_and_writer(
     state: Arc<RwLock<CacheState>>,
     metrics: Arc<CacheMetrics>,
     ready: Arc<AtomicBool>,
+    ready_sender: tokio::sync::watch::Sender<bool>,
     receiver: crossbeam_channel::Receiver<()>,
     restore: crossbeam_channel::Sender<Vec<MapObjectInfo>>,
+    runtime_waker: Arc<RwLock<Option<crossbeam_channel::Sender<()>>>>,
 ) {
-    let _ = std::thread::Builder::new()
+    let ready_on_failure = ready.clone();
+    let ready_sender_on_failure = ready_sender.clone();
+    let runtime_waker_on_failure = runtime_waker.clone();
+    if let Err(error) = std::thread::Builder::new()
         .name("felrax-map-cache".to_owned())
         .spawn(move || {
             let started = web_time::Instant::now();
@@ -489,15 +582,6 @@ fn spawn_loader_and_writer(
                     state.replace_file = true;
                 }
             }
-            ready.store(true, Ordering::Release);
-
-            if !loaded.replace_file && should_compact(&path, &state) {
-                let current = current_cache(&state.read());
-                if let Err(error) = compact(&path, current) {
-                    log::warn!("Unable to compact local map cache after loading: {error}");
-                }
-            }
-
             log::debug!(
                 "Local map cache ready objects={} elapsed_ms={} path={}",
                 restored.len(),
@@ -505,6 +589,11 @@ fn spawn_loader_and_writer(
                 path.display()
             );
             let _ = restore.send(restored);
+            ready.store(true, Ordering::Release);
+            ready_sender.send_replace(true);
+            if let Some(wake_tx) = runtime_waker.read().as_ref() {
+                let _ = wake_tx.try_send(());
+            }
 
             if loaded.replace_file
                 && let Err(error) = flush_changes(&path, &state, &metrics)
@@ -519,26 +608,15 @@ fn spawn_loader_and_writer(
                 }
             }
             let _ = flush_changes(&path, &state, &metrics);
-        });
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn should_compact(path: &Path, state: &RwLock<CacheState>) -> bool {
-    let length = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
-    let current = current_cache(&state.read());
-    let estimated_current = current
-        .entries
-        .iter()
-        .map(LocalMapObject::encoded_len)
-        .sum::<usize>()
-        .saturating_add(
-            current
-                .replay_checkpoints
-                .iter()
-                .map(LocalReplayCheckpoint::encoded_len)
-                .sum::<usize>(),
-        ) as u64;
-    length > COMPACT_MIN_BYTES.max(estimated_current.saturating_mul(3))
+        })
+    {
+        log::error!("Unable to start local map cache worker: {error}");
+        ready_on_failure.store(true, Ordering::Release);
+        ready_sender_on_failure.send_replace(true);
+        if let Some(wake_tx) = runtime_waker_on_failure.read().as_ref() {
+            let _ = wake_tx.try_send(());
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]

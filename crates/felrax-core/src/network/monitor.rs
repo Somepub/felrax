@@ -494,6 +494,10 @@ impl NetworkMonitor {
             "Restored {objects} map object(s) from local cache\nDuration: {duration_ms} ms"
         );
         state.events[slot] = Arc::new(event);
+        log::info!(
+            "Local map cache applied objects={} elapsed_ms={duration_ms}",
+            objects
+        );
     }
 
     pub fn annotate_application(

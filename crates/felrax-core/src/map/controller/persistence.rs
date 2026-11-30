@@ -41,11 +41,15 @@ impl MapController {
     }
 
     pub fn has_local_restore(&self) -> bool {
-        !self.local_restore.is_empty()
+        !self.local_restore.is_empty() || self.local_map_store.has_restored_objects_pending()
     }
 
     pub fn flush_local_store(&self) {
         self.local_map_store.poll_flush();
+    }
+
+    pub(crate) fn set_local_map_runtime_waker(&self, wake_tx: crossbeam_channel::Sender<()>) {
+        self.local_map_store.set_runtime_waker(wake_tx);
     }
 
     pub fn poll_local_restore(&mut self) -> bool {

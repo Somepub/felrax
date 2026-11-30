@@ -9,8 +9,8 @@ use crate::ui::{
     widgets::{Confirmation, ConfirmationResult},
 };
 use eframe::egui::{
-    Align, Area, Color32, CornerRadius, Frame, Id, Layout, Margin, Order, ProgressBar, RichText,
-    ScrollArea, Sense, Spinner, Stroke, Ui, pos2, vec2,
+    Align, Color32, CornerRadius, Frame, Id, Layout, Margin, ProgressBar, RichText, ScrollArea,
+    Sense, Spinner, Stroke, Ui, pos2, vec2,
 };
 use felrax_core::{
     map::{
@@ -352,14 +352,6 @@ impl TrackHistoryPanel {
             painter.circle_filled(position, radius, with_alpha(color, 230));
         }
         paint_segment_endpoints(&painter, &simplified_points);
-        paint_map_time_legend(
-            ui,
-            map_rect,
-            self.time_filter,
-            color_start,
-            color_end,
-            cursor,
-        );
         map_changed
     }
 
@@ -1035,7 +1027,7 @@ fn show_time_legend(ui: &mut Ui, theme: UiTheme, start: u64, end: u64, cursor: O
                 .color(theme.text_muted),
             );
         });
-        show_time_band_row(ui, theme, start, end, cursor, true);
+        show_time_band_row(ui, theme, start, end, cursor);
     });
 }
 
@@ -1053,64 +1045,17 @@ fn show_point_quality_legend(ui: &mut Ui, theme: UiTheme) {
             ("possible outlier", Color32::from_rgb(244, 105, 105)),
             ("segment boundary", Color32::from_rgb(225, 225, 230)),
         ] {
-            ui.label(RichText::new(format!("● {label}")).size(FS).color(color));
+            ui.horizontal(|ui| {
+                let (indicator, _) = ui.allocate_exact_size(vec2(9.0, 9.0), Sense::hover());
+                ui.painter().circle_filled(indicator.center(), 3.0, color);
+                ui.label(RichText::new(label).size(FS).color(color));
+            });
         }
     });
 }
 
-fn paint_map_time_legend(
-    ui: &mut Ui,
-    map_rect: eframe::egui::Rect,
-    filter: RouteTimeFilter,
-    start: u64,
-    end: u64,
-    cursor: Option<u64>,
-) {
-    let theme = UiTheme::tactical_dark();
-    let width = 196.0;
-    let height = 67.0;
-    let x = (map_rect.right() - width - 12.0).max(map_rect.left() + 8.0);
-    let y = (map_rect.top() + 70.0).min(map_rect.bottom() - height - 8.0);
-    Area::new(Id::unique("route_map_time_legend"))
-        .order(Order::Foreground)
-        .fixed_pos(pos2(x, y))
-        .interactable(false)
-        .show(ui.ctx(), |ui| {
-            Frame::new()
-                .fill(theme.info_overlay_bg)
-                .stroke(Stroke::new(1.0, theme.toolbar_border))
-                .corner_radius(CornerRadius::same(8))
-                .inner_margin(Margin::symmetric(9, 7))
-                .show(ui, |ui| {
-                    ui.set_min_width(width - 18.0);
-                    ui.set_max_width(width - 18.0);
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new("Route time")
-                                .size(FS)
-                                .strong()
-                                .color(theme.text),
-                        );
-                        ui.label(
-                            RichText::new(filter.label())
-                                .size(FS)
-                                .color(theme.text_muted),
-                        );
-                    });
-                    show_time_band_row(ui, theme, start, end, cursor, false);
-                });
-        });
-}
-
-fn show_time_band_row(
-    ui: &mut Ui,
-    theme: UiTheme,
-    start: u64,
-    end: u64,
-    cursor: Option<u64>,
-    compact: bool,
-) {
-    let height = if compact { 16.0 } else { 15.0 };
+fn show_time_band_row(ui: &mut Ui, theme: UiTheme, start: u64, end: u64, cursor: Option<u64>) {
+    let height = 16.0;
     ui.horizontal(|ui| {
         ui.label(RichText::new("Older").size(FS).color(theme.text_muted));
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -1131,7 +1076,7 @@ fn show_time_band_row(
         let color_start = start + (end.saturating_sub(start) * index as u64 / 5);
         painter.rect_filled(
             eframe::egui::Rect::from_min_max(pos2(left, rect.top()), pos2(right, rect.bottom())),
-            if compact { 2.0 } else { 3.0 },
+            2.0,
             with_alpha(
                 time_band_color(color_start, start, end, RouteTimeFilter::All),
                 220,

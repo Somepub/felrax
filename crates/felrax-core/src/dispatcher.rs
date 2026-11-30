@@ -277,6 +277,11 @@ impl Dispatcher {
         self.handle.clone()
     }
 
+    pub fn set_runtime_waker(&self, wake_tx: Sender<()>) {
+        self.handle.set_runtime_waker(wake_tx.clone());
+        self.controller.set_local_map_runtime_waker(wake_tx);
+    }
+
     pub fn controller(&self) -> &MapController {
         &self.controller
     }
