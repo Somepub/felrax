@@ -73,16 +73,16 @@ pub use streams::{CameraStreamManager, ReceivedCameraFrame, StreamInfo, StreamVi
 pub use viewer::{StreamTransportState, StreamViewer};
 
 #[cfg(target_os = "android")]
-static ANDROID_PREVIEW_RESUME_GENERATION: AtomicU64 = AtomicU64::new(0);
+static ANDROID_PREVIEW_REFRESH_GENERATION: AtomicU64 = AtomicU64::new(0);
 
 #[cfg(target_os = "android")]
-pub fn notify_android_app_resumed() {
-    ANDROID_PREVIEW_RESUME_GENERATION.fetch_add(1, Ordering::AcqRel);
+pub fn notify_android_preview_refresh() {
+    ANDROID_PREVIEW_REFRESH_GENERATION.fetch_add(1, Ordering::AcqRel);
 }
 
 #[cfg(target_os = "android")]
-pub fn android_preview_resume_generation() -> u64 {
-    ANDROID_PREVIEW_RESUME_GENERATION.load(Ordering::Acquire)
+pub fn android_preview_refresh_generation() -> u64 {
+    ANDROID_PREVIEW_REFRESH_GENERATION.load(Ordering::Acquire)
 }
 
 #[derive(Clone)]

@@ -2,6 +2,7 @@
 
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender, TrySendError};
+use iroh::Watcher as _;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -15,10 +16,13 @@ use crate::profile::{Identity, uid_for_public_key};
 const ALPN: &[u8] = b"felrax-video";
 const MAX_NAL_SIZE: usize = 1024 * 1024;
 const MAX_BUFFER_SIZE: usize = MAX_NAL_SIZE + 65_536;
+#[cfg(target_os = "android")]
+const NETWORK_CHANGE_SETTLE_TIMEOUT: Duration = Duration::from_secs(3);
 
 struct SharedEndpoint {
     runtime: tokio::runtime::Runtime,
     endpoint: iroh::Endpoint,
+    network_changes: tokio::sync::watch::Sender<u64>,
 }
 
 static ENDPOINTS: OnceLock<Mutex<HashMap<String, Arc<SharedEndpoint>>>> = OnceLock::new();
@@ -32,11 +36,50 @@ pub(crate) fn notify_network_change() {
         .unwrap_or_default();
 
     for shared in shared_endpoints {
-        let endpoint = shared.endpoint.clone();
-        shared.runtime.handle().spawn(async move {
-            endpoint.network_change().await;
+        let runtime = shared.runtime.handle().clone();
+        runtime.spawn(async move {
+            notify_endpoint_network_change(&shared.endpoint).await;
+            shared.network_changes.send_modify(|generation| {
+                *generation = generation.wrapping_add(1);
+            });
         });
     }
+}
+
+#[cfg(target_os = "android")]
+pub(crate) async fn notify_endpoint_network_change(
+    endpoint: &iroh::Endpoint,
+) -> iroh::EndpointAddr {
+    let mut addresses = endpoint.watch_addr();
+    let previous = addresses.get();
+    endpoint.network_change().await;
+
+    let updated = tokio::time::timeout(NETWORK_CHANGE_SETTLE_TIMEOUT, async {
+        loop {
+            match addresses.updated().await {
+                Ok(address) if address != previous => return Some(address),
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        }
+    })
+    .await
+    .ok()
+    .flatten();
+
+    let address_updated = updated.is_some();
+    let address = updated.unwrap_or_else(|| endpoint.addr());
+    log::info!(
+        "Iroh network change settled address_updated={} relay_count={} direct_count={}",
+        address_updated,
+        address.relay_urls().count(),
+        address.ip_addrs().count()
+    );
+    address
+}
+
+pub(crate) fn camera_endpoint(identity: &Identity) -> Result<iroh::Endpoint> {
+    Ok(shared_endpoint(identity, &identity.uid)?.endpoint.clone())
 }
 
 fn shared_endpoint(identity: &Identity, sender_uid: &str) -> Result<Arc<SharedEndpoint>> {
@@ -77,7 +120,33 @@ fn shared_endpoint(identity: &Identity, sender_uid: &str) -> Result<Arc<SharedEn
         );
     }
 
-    let shared = Arc::new(SharedEndpoint { runtime, endpoint });
+    let relay_endpoint = endpoint.clone();
+    runtime.spawn(async move {
+        let mut watcher = relay_endpoint.home_relay_status();
+        let mut statuses = watcher.get();
+        loop {
+            for relay in &statuses {
+                log::info!(
+                    "Camera Iroh relay status endpoint={} relay={} connected={} error={:?}",
+                    relay_endpoint.id().fmt_short(),
+                    relay.url(),
+                    relay.is_connected(),
+                    relay.last_error()
+                );
+            }
+            match watcher.updated().await {
+                Ok(updated) => statuses = updated,
+                Err(_) => break,
+            }
+        }
+    });
+
+    let (network_changes, _) = tokio::sync::watch::channel(0);
+    let shared = Arc::new(SharedEndpoint {
+        runtime,
+        endpoint,
+        network_changes,
+    });
     endpoints.insert(identity.uid.clone(), shared.clone());
     Ok(shared)
 }
@@ -151,6 +220,7 @@ impl StreamReceiver for IrohStream {
             }
         };
         let endpoint = shared.endpoint.clone();
+        let mut network_changes = shared.network_changes.subscribe();
         shared.runtime.block_on(async move {
 
             log::info!(
@@ -163,6 +233,13 @@ impl StreamReceiver for IrohStream {
             while keep_running.load(Ordering::Acquire) {
                 let connection = tokio::select! {
                     _ = wait_until_stopped(&keep_running) => break,
+                    changed = network_changes.changed() => {
+                        if changed.is_ok() {
+                            log::info!("[{sender_uid}] Android network changed during Iroh connect; retrying immediately");
+                            set_transport_state(&state, StreamTransportState::Reconnecting("network changed".to_owned()));
+                        }
+                        continue;
+                    }
                     result = tokio::time::timeout(
                         Duration::from_secs(30),
                         endpoint.connect(addr.clone(), ALPN),
@@ -189,16 +266,26 @@ impl StreamReceiver for IrohStream {
                 );
                 set_transport_state(&state, StreamTransportState::Connected);
 
-                let result = receive_stream(
-                    &connection,
-                    &nal_tx,
-                    &nal_rx,
-                    &keep_running,
-                    &sender_uid,
-                    codec,
-                    &state,
-                )
-                .await;
+                let result = tokio::select! {
+                    _ = wait_until_stopped(&keep_running) => break,
+                    changed = network_changes.changed() => {
+                        if changed.is_ok() {
+                            log::info!("[{sender_uid}] Android network changed during Iroh stream; reconnecting immediately");
+                            set_transport_state(&state, StreamTransportState::Reconnecting("network changed".to_owned()));
+                            continue;
+                        }
+                        Err(anyhow::anyhow!("Iroh network change watcher stopped"))
+                    }
+                    result = receive_stream(
+                        &connection,
+                        &nal_tx,
+                        &nal_rx,
+                        &keep_running,
+                        &sender_uid,
+                        codec,
+                        &state,
+                    ) => result,
+                };
                 if let Err(error) = result
                     && keep_running.load(Ordering::Acquire)
                 {

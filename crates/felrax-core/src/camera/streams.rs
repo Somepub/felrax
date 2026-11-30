@@ -98,17 +98,14 @@ impl ViewerSession {
         }
 
         match self.viewer.transport_state() {
-            StreamTransportState::Reconnecting(_) | StreamTransportState::Stopped => true,
             StreamTransportState::Failed(error) => !is_permanent_stream_failure(&error),
-            StreamTransportState::Starting | StreamTransportState::Connecting => {
-                self.started_at.elapsed() > Duration::from_secs(45)
-            }
-            StreamTransportState::Connected
+            StreamTransportState::Starting
+            | StreamTransportState::Connecting
+            | StreamTransportState::Connected
             | StreamTransportState::WaitingForKeyframe
-            | StreamTransportState::Receiving => self.last_frame_time.map_or_else(
-                || self.started_at.elapsed() > Duration::from_secs(45),
-                |last_frame| last_frame.elapsed() > Duration::from_secs(20),
-            ),
+            | StreamTransportState::Receiving
+            | StreamTransportState::Reconnecting(_)
+            | StreamTransportState::Stopped => true,
         }
     }
 }

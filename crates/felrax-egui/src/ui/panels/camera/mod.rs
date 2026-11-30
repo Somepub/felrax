@@ -15,7 +15,7 @@ use felrax_core::camera::desktop::{
 use felrax_core::camera::{VideoCodec, get_max_fps};
 #[cfg(target_os = "android")]
 use felrax_core::camera::{
-    android_preview_resume_generation, start_preview as camera_start_preview,
+    android_preview_refresh_generation, start_preview as camera_start_preview,
     stop_preview as camera_stop_preview,
 };
 
@@ -199,7 +199,7 @@ pub struct CameraPanel {
     #[cfg(target_os = "android")]
     preview_stop: Option<Arc<AtomicBool>>,
     #[cfg(target_os = "android")]
-    preview_resume_generation: u64,
+    preview_refresh_generation: u64,
     preview_texture: Option<TextureHandle>,
     #[cfg(not(target_os = "android"))]
     desktop_preview_active: bool,
@@ -257,7 +257,7 @@ impl CameraPanel {
             #[cfg(target_os = "android")]
             preview_stop: None,
             #[cfg(target_os = "android")]
-            preview_resume_generation: android_preview_resume_generation(),
+            preview_refresh_generation: android_preview_refresh_generation(),
             preview_texture: None,
             #[cfg(not(target_os = "android"))]
             desktop_preview_active: false,
@@ -314,11 +314,11 @@ impl CameraPanel {
 
         #[cfg(target_os = "android")]
         {
-            let generation = android_preview_resume_generation();
-            if generation != self.preview_resume_generation {
-                self.preview_resume_generation = generation;
+            let generation = android_preview_refresh_generation();
+            if generation != self.preview_refresh_generation {
+                self.preview_refresh_generation = generation;
                 if preview_should_run {
-                    log::info!("Restarting Android camera preview decoder after app resume");
+                    log::info!("Restarting Android camera preview decoder after platform change");
                     self.stop_preview_decoder();
                     self.preview_retry_after = None;
                     self.preview_retry_attempts = 0;
