@@ -110,31 +110,41 @@ pub(crate) fn process_runtime_once(
             || !platform.history_transients.is_empty()
             || !platform.pending_transients.is_empty()
     } else {
-        let drained = drain_group_results_into_dispatcher(platform);
+        let drained = drain_group_results_into_dispatcher(platform, false);
         route_samples.extend(drained.route_samples);
         drained.remaining
     };
     // A fetch-complete cursor must not outrun decoded/application work. Wait for
     // a worker barrier and dispatcher drain before staging the local checkpoint.
-    let checkpoint_ready = if platform.context.network.has_pending_server_checkpoints()
+    let checkpoint_barrier_requested = platform.context.network.has_pending_server_checkpoints()
         && !platform.context.network.has_inbound()
         && platform.deferred_groups.is_empty()
         && !platform.context.network.replay_status().active
         && !platform.dispatcher.has_interactive_queued()
-        && platform.dispatcher.queued_len() < DISPATCHER_QUEUE_PAUSE_AT
-    {
-        let ready = platform.protocol_worker.poll_barrier();
-        let drained = drain_group_results_into_dispatcher(platform);
-        group_results_remaining |= drained.remaining;
-        route_samples.extend(drained.route_samples);
-        ready
+        && platform.dispatcher.queued_len() < DISPATCHER_QUEUE_PAUSE_AT;
+    let replay_barrier_requested = !platform.context.network.replay_status().active
+        && !platform.history_transients.is_empty()
+        && !platform.context.network.has_inbound()
+        && platform.deferred_groups.is_empty()
+        && !platform.dispatcher.has_interactive_queued()
+        && platform.dispatcher.queued_len() < DISPATCHER_QUEUE_PAUSE_AT;
+    let barrier_ready = if checkpoint_barrier_requested || replay_barrier_requested {
+        platform.protocol_worker.poll_barrier()
     } else {
         false
     };
+    if barrier_ready {
+        let drained = drain_group_results_into_dispatcher(platform, replay_barrier_requested);
+        group_results_remaining |= drained.remaining;
+        route_samples.extend(drained.route_samples);
+    }
+    let checkpoint_ready = checkpoint_barrier_requested && barrier_ready;
     platform.dispatcher.flush_local_store();
     let replay_idle = !platform.context.network.has_inbound()
         && platform.deferred_groups.is_empty()
         && !platform.protocol_worker.has_results()
+        && platform.history_transients.is_empty()
+        && platform.pending_transients.is_empty()
         && !platform.dispatcher.has_queued();
     if replay_idle && checkpoint_ready {
         let checkpoints = platform.context.network.take_pending_server_checkpoints();
@@ -557,7 +567,10 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime) -> bool {
     platform.context.network.has_inbound() || !platform.deferred_groups.is_empty()
 }
 
-fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> GroupResultDrain {
+fn drain_group_results_into_dispatcher(
+    platform: &mut PlatformRuntime,
+    replay_barrier_ready: bool,
+) -> GroupResultDrain {
     let dispatcher = platform.dispatcher.handle();
     let history_active = platform.context.network.replay_status().active;
     let mut results = Vec::with_capacity(GROUP_RESULT_DRAIN_BUDGET);
@@ -573,10 +586,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> GroupR
     let backlog = platform.protocol_worker.has_results();
 
     let mut latest_transient = HashMap::new();
-    let mut history_pli_latest: HashMap<(u8, GroupId, String), GroupMessageWorkerResult> =
-        HashMap::new();
     let mut coalesced = 0;
-    let mut snapshot_pli_prioritized = 0;
     let mut route_samples = Vec::new();
     for index in 0..results.len() {
         let Some(GroupMessageWorkerResult::Application(application)) = results[index].as_ref()
@@ -614,7 +624,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> GroupR
                 _ => false,
             });
         if expired_pli {
-            if application.source.is_history() {
+            if application.source.is_replay() {
                 platform.context.network.note_server_history_filtered(
                     &application.envelope.transport_uid,
                     "expired-pli",
@@ -625,7 +635,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> GroupR
                 .network
                 .monitor()
                 .mark_discarded(&application.envelope.transport_uid, "expired-pli");
-            if application.source.is_history() {
+            if application.source.is_replay() {
                 results[index] = None;
                 coalesced += 1;
                 continue;
@@ -660,7 +670,7 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> GroupR
             .as_ref()
             .map(transient_timestamp)
             .unwrap_or_default();
-        if application.source.is_history()
+        if application.source.is_replay()
             && key.0 == 0
             && platform
                 .cache_transient_watermarks
@@ -673,47 +683,15 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> GroupR
             coalesced += 1;
             continue;
         }
-        if application.source.is_snapshot() && key.0 == 0 {
+        if history_active
+            || application.source.is_replay()
+            || !platform.history_transients.is_empty()
+        {
             if let Some(result) = results[index].take() {
-                let (was_coalesced, dropped) =
-                    retain_latest_transient(&mut history_pli_latest, key, result);
-                if !was_coalesced {
-                    snapshot_pli_prioritized += 1;
-                }
-                if let Some(dropped) = dropped {
-                    mark_superseded_history(platform, &dropped);
-                }
-                if was_coalesced {
-                    coalesced += 1;
-                }
-            }
-            continue;
-        }
-        if history_active && !application.source.is_snapshot() {
-            if let Some(result) = results[index].take() {
-                let dispatch_pli_early = key.0 == 0
-                    && platform
-                        .history_transients
-                        .get(&key)
-                        .is_none_or(|current| transient_rank(&result) >= transient_rank(current));
                 let (was_coalesced, dropped) =
                     retain_latest_transient(&mut platform.history_transients, key.clone(), result);
                 if let Some(dropped) = dropped {
                     mark_superseded_history(platform, &dropped);
-                }
-                if dispatch_pli_early
-                    && let Some(GroupMessageWorkerResult::Application(application)) =
-                        platform.history_transients.get(&key)
-                {
-                    let result = GroupMessageWorkerResult::Application(application.clone());
-                    let (was_coalesced, dropped) =
-                        retain_latest_transient(&mut history_pli_latest, key, result);
-                    if let Some(dropped) = dropped {
-                        mark_superseded_history(platform, &dropped);
-                    }
-                    if was_coalesced {
-                        coalesced += 1;
-                    }
                 }
                 if was_coalesced {
                     coalesced += 1;
@@ -759,36 +737,40 @@ fn drain_group_results_into_dispatcher(platform: &mut PlatformRuntime) -> GroupR
     if coalesced > 0 {
         log::debug!("Runtime coalesced {coalesced} superseded decoded transient updates");
     }
-    if snapshot_pli_prioritized > 0 {
-        log::debug!(
-            "Runtime prioritized {snapshot_pli_prioritized} current-state PLI updates ahead of snapshot map objects"
-        );
-    }
-
-    for result in history_pli_latest.into_values() {
-        if let GroupMessageWorkerResult::Application(application) = result
-            && !dispatcher.dispatch(DispatcherEvent::GroupApplication(application))
-        {
-            log::error!("Runtime failed to queue early history PLI update");
-        }
-    }
-
     if !history_active && !backlog {
         for key in latest_transient.keys() {
             platform.pending_transients.remove(key);
         }
-        let deferred_budget = GROUP_RESULT_DRAIN_BUDGET.saturating_sub(results.len());
-        let mut deferred = platform
-            .history_transients
-            .drain()
-            .chain(platform.pending_transients.drain())
-            .collect::<Vec<_>>();
-        deferred.sort_by_key(|(_, result)| transient_timestamp(result));
-        for (index, (key, result)) in deferred.into_iter().enumerate() {
-            if index < deferred_budget {
-                results.push(Some(result));
-            } else {
-                platform.pending_transients.insert(key, result);
+        let can_flush_replay = replay_flush_ready(
+            platform.context.network.replay_status().active,
+            replay_barrier_ready,
+            platform.context.network.has_inbound(),
+            !platform.deferred_groups.is_empty(),
+            platform.protocol_worker.has_results(),
+        );
+        if platform.history_transients.is_empty() || can_flush_replay {
+            let deferred_budget = GROUP_RESULT_DRAIN_BUDGET.saturating_sub(results.len());
+            let mut deferred = platform
+                .pending_transients
+                .drain()
+                .collect::<HashMap<_, _>>();
+            if can_flush_replay {
+                let history_transients = platform.history_transients.drain().collect::<Vec<_>>();
+                for (key, result) in history_transients {
+                    let (_, dropped) = retain_latest_transient(&mut deferred, key, result);
+                    if let Some(dropped) = dropped {
+                        mark_superseded_history(platform, &dropped);
+                    }
+                }
+            }
+            let mut deferred = deferred.into_iter().collect::<Vec<_>>();
+            deferred.sort_by_key(|(key, result)| (transient_rank(result), key.clone()));
+            for (index, (key, result)) in deferred.into_iter().enumerate() {
+                if index < deferred_budget {
+                    results.push(Some(result));
+                } else {
+                    platform.pending_transients.insert(key, result);
+                }
             }
         }
     }
@@ -916,6 +898,20 @@ fn transient_rank(result: &GroupMessageWorkerResult) -> (u64, u64, u64) {
     )
 }
 
+fn replay_flush_ready(
+    replay_active: bool,
+    barrier_ready: bool,
+    inbound_pending: bool,
+    deferred_groups_pending: bool,
+    worker_results_pending: bool,
+) -> bool {
+    barrier_ready
+        && !replay_active
+        && !inbound_pending
+        && !deferred_groups_pending
+        && !worker_results_pending
+}
+
 fn retain_latest_transient(
     transients: &mut HashMap<(u8, GroupId, String), GroupMessageWorkerResult>,
     key: (u8, GroupId, String),
@@ -943,7 +939,7 @@ fn mark_superseded_history(platform: &PlatformRuntime, result: &GroupMessageWork
     let GroupMessageWorkerResult::Application(application) = result else {
         return;
     };
-    if !application.source.is_history() {
+    if !application.source.is_replay() {
         return;
     }
     let reason = match application
@@ -957,10 +953,12 @@ fn mark_superseded_history(platform: &PlatformRuntime, result: &GroupMessageWork
         Some(Cmd::UpdateStream(_)) => "superseded-stream",
         _ => "superseded-transient",
     };
-    platform
-        .context
-        .network
-        .note_server_history_filtered(&application.envelope.transport_uid, reason);
+    if application.source.is_history() {
+        platform
+            .context
+            .network
+            .note_server_history_filtered(&application.envelope.transport_uid, reason);
+    }
     platform
         .context
         .network
@@ -1006,7 +1004,9 @@ fn update_snapshot(shared: &RuntimeShared, update: RuntimeSnapshotUpdate) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::felrax_message::envelope::Body;
+    use crate::felrax_message::{
+        ApplicationContent, Command, PliUpdate, UpdatePli, command::Cmd, envelope::Body,
+    };
 
     #[test]
     fn unknown_group_is_filtered() {
@@ -1017,5 +1017,70 @@ mod tests {
         };
 
         assert!(!should_accept_group_envelope(&group, &HashSet::new()));
+    }
+
+    #[test]
+    fn replay_pli_batches_retain_only_the_latest_position_per_group_and_sender() {
+        let mut transients = HashMap::new();
+        let key = (0, 7, "device-a".to_owned());
+        let result = |group_id: GroupId, sender: &str, timestamp: u64, sequence: u64| {
+            GroupMessageWorkerResult::Application(Box::new(DecodedGroupApplication {
+                envelope: Envelope::default(),
+                group_id,
+                group_name: "test".to_owned(),
+                content: ApplicationContent {
+                    sent_at: timestamp,
+                    command: Some(Command {
+                        cmd: Some(Cmd::UpdatePli(UpdatePli {
+                            location: Some(PliUpdate {
+                                ts: timestamp,
+                                ..Default::default()
+                            }),
+                        })),
+                    }),
+                },
+                sequence,
+                sender_device_id: sender.to_owned(),
+                sender_public_key: [0; 32],
+                self_sender: false,
+                member_activity_changed: false,
+                transport_size: 0,
+                source: NetworkIngressSource::History,
+            }))
+        };
+
+        retain_latest_transient(&mut transients, key.clone(), result(7, "device-a", 100, 1));
+        retain_latest_transient(&mut transients, key.clone(), result(7, "device-a", 300, 3));
+        retain_latest_transient(&mut transients, key.clone(), result(7, "device-a", 200, 2));
+        retain_latest_transient(
+            &mut transients,
+            (0, 8, "device-a".to_owned()),
+            result(8, "device-a", 250, 4),
+        );
+
+        assert_eq!(transients.len(), 2);
+        assert_eq!(transient_timestamp(transients.get(&key).unwrap()), 300);
+        assert_eq!(
+            transient_timestamp(transients.get(&(0, 8, "device-a".to_owned())).unwrap()),
+            250
+        );
+    }
+
+    #[test]
+    fn replay_pli_flush_waits_for_inbound_worker_and_barrier_completion() {
+        assert!(replay_flush_ready(false, true, false, false, false));
+        assert!(!replay_flush_ready(true, true, false, false, false));
+        assert!(!replay_flush_ready(false, false, false, false, false));
+        assert!(!replay_flush_ready(false, true, true, false, false));
+        assert!(!replay_flush_ready(false, true, false, true, false));
+        assert!(!replay_flush_ready(false, true, false, false, true));
+    }
+
+    #[test]
+    fn replay_sources_include_cached_snapshot_and_history_data() {
+        assert!(NetworkIngressSource::History.is_replay());
+        assert!(NetworkIngressSource::Snapshot.is_replay());
+        assert!(NetworkIngressSource::Cache.is_replay());
+        assert!(!NetworkIngressSource::Stream.is_replay());
     }
 }
