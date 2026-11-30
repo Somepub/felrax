@@ -296,7 +296,6 @@ impl FelraxUi {
         let camera_feed = CameraFeedPanel::new(
             dispatcher.clone(),
             platform.profile_store.clone(),
-            platform.voice.clone(),
             menu_state.clone(),
             map_state_handle.clone(),
             marker_meta.clone(),

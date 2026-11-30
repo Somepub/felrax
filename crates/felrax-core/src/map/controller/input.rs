@@ -29,7 +29,7 @@ use crate::{
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 use crate::{
     envelope::EnvelopeBuilder,
-    felrax_message::{CameraMediaKind, CameraSignal, CameraSignalType, StreamAnnounce},
+    felrax_message::{CameraSignal, CameraSignalType, StreamAnnounce},
     network::protocol_worker::{GroupMessageWorkerHandle, OutboundGroupMessage},
     profile::{ProfileHandle, ProfileStoreHandle},
 };
@@ -659,7 +659,6 @@ fn desktop_camera_offer_publisher(
             payload,
             ts_ms: now_ms,
             video_codec: codec as i32,
-            media_kind: CameraMediaKind::Video as i32,
         };
         let messages = destinations
             .into_iter()

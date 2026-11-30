@@ -203,32 +203,6 @@ class FelraxRuntimeService : Service() {
         }
         if (exitRequested.get()) return START_NOT_STICKY
 
-        if (intent?.action == ACTION_VOICE_STARTED) {
-            if (checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) !=
-                PackageManager.PERMISSION_GRANTED
-            ) {
-                Log.e(TAG, "Cannot enable voice foreground mode without microphone permission")
-                return START_NOT_STICKY
-            }
-            return try {
-                startForegroundCompat(buildNotification(microphone = true), microphone = true)
-                startNotificationPump()
-                START_STICKY
-            } catch (error: Throwable) {
-                Log.e(TAG, "Unable to enable microphone foreground mode", error)
-                START_NOT_STICKY
-            }
-        }
-        if (intent?.action == ACTION_VOICE_STOPPED) {
-            return try {
-                startForegroundCompat(buildNotification())
-                START_STICKY
-            } catch (error: Throwable) {
-                Log.e(TAG, "Unable to disable microphone foreground mode", error)
-                START_NOT_STICKY
-            }
-        }
-
         return try {
             startForegroundCompat(buildNotification())
             startNotificationPump()
@@ -560,25 +534,19 @@ class FelraxRuntimeService : Service() {
         Log.i(TAG, "Closed Felrax app tasks count=${tasks.size}")
     }
 
-    private fun startForegroundCompat(notification: Notification, microphone: Boolean = false) {
+    private fun startForegroundCompat(notification: Notification) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            val serviceTypes = if (microphone && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION or
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
-            } else {
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-            }
             startForeground(
                 NOTIFICATION_ID,
                 notification,
-                serviceTypes,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION,
             )
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
     }
 
-    private fun buildNotification(microphone: Boolean = false): Notification {
+    private fun buildNotification(): Notification {
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
             ?: Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_LAUNCHER)
@@ -601,7 +569,7 @@ class FelraxRuntimeService : Service() {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(applicationInfo.icon.takeIf { it != 0 } ?: R.drawable.felrax_icon)
             .setContentTitle("Felrax")
-            .setContentText(if (microphone) "Voice active — microphone in use" else "Runtime active")
+            .setContentText("Runtime active")
             .setContentIntent(contentIntent)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOnlyAlertOnce(true)
@@ -767,8 +735,6 @@ class FelraxRuntimeService : Service() {
 
     companion object {
         const val ACTION_EXIT = "ee.felrax.runtime.action.EXIT"
-        const val ACTION_VOICE_STARTED = "ee.felrax.runtime.action.VOICE_STARTED"
-        const val ACTION_VOICE_STOPPED = "ee.felrax.runtime.action.VOICE_STOPPED"
         const val EXTRA_SERVER_URL = "felrax.serverUrl"
         const val EXTRA_GROUP_PROTOCOL = "felrax.groupProtocol"
         const val EXTRA_KILL_PROCESS = "felrax.killProcessOnExit"

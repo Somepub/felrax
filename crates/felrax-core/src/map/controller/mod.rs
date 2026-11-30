@@ -16,8 +16,6 @@ mod network;
 mod outbound;
 mod persistence;
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::voice::VoiceServiceHandle;
 use crate::{
     camera::VideoCodec,
     diagnostics::{feature_kind, short_binary_id, short_id},
@@ -135,8 +133,6 @@ pub struct MapController {
     camera_stream_groups: Vec<GroupId>,
     active_camera_stream: Option<(String, StreamTransport, VideoCodec)>,
     camera_offer_payload: Option<Arc<parking_lot::Mutex<Option<String>>>>,
-    #[cfg(not(target_arch = "wasm32"))]
-    voice: Option<VoiceServiceHandle>,
     last_camera_stream_announce_at: Option<web_time::Instant>,
     local_map_store: LocalMapStore,
     chat_history: ChatHistoryStore,
@@ -155,11 +151,6 @@ pub struct MapController {
 }
 
 impl MapController {
-    #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn attach_voice_service(&mut self, voice: VoiceServiceHandle) {
-        self.voice = Some(voice);
-    }
-
     pub fn new(
         profile_store: ProfileStoreHandle,
         protocol_worker: GroupMessageWorkerHandle,
@@ -240,8 +231,6 @@ impl MapController {
             camera_stream_groups: Vec::new(),
             active_camera_stream: None,
             camera_offer_payload: None,
-            #[cfg(not(target_arch = "wasm32"))]
-            voice: None,
             last_camera_stream_announce_at: None,
             local_map_store,
             chat_history,

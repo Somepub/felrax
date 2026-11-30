@@ -27,14 +27,13 @@ use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{
         ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentInputs,
-        ComponentLayout, ComponentPanelControls, InputWidth, PanelControlItem, PanelShell,
-        SectionHeader, Segment, UiIcon, UiTheme,
+        ComponentLayout, ComponentPanelControls, ComponentRows, InputWidth, PanelControlItem,
+        PanelShell, SectionHeader, Segment, UiIcon, UiTheme,
     },
     state::UiStateHandle,
 };
 use eframe::egui::{
-    Align, Area, Button, Checkbox, Color32, ColorImage, Context, Frame, Id, Layout, Order,
-    RichText, Slider, TextureHandle, TextureOptions, Ui, load::SizedTexture, pos2, vec2,
+    Checkbox, Color32, ColorImage, Context, Id, RichText, TextureHandle, TextureOptions, Ui, vec2,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use felrax_core::map::CameraInput;
@@ -43,8 +42,7 @@ use felrax_core::{
     felrax_message::StreamTransport,
     group::{Group, GroupId, GroupProtocol},
     map::{MapStateHandle, MarkerStateHandle},
-    profile::{ProfileStoreHandle, VoiceMode},
-    voice::{self, VoiceServiceHandle},
+    profile::ProfileStoreHandle,
 };
 use receive::{RgbaFrame, StreamPanel};
 use std::cell::Cell;
@@ -60,39 +58,15 @@ pub type CameraFeedPanel = CameraPanel;
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum CameraTab {
     Stream,
-    Voice,
     Watch,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-enum StreamVoiceMode {
-    #[default]
-    Off,
-    On,
-    PushToTalk,
-}
-
-impl StreamVoiceMode {
-    fn voice_mode(self) -> Option<VoiceMode> {
-        match self {
-            Self::Off => None,
-            Self::On => Some(VoiceMode::AlwaysOn),
-            Self::PushToTalk => Some(VoiceMode::PushToTalk),
-        }
-    }
-}
-
 impl CameraTab {
-    const CONTROLS: [PanelControlItem<Self>; 3] = [
+    const CONTROLS: [PanelControlItem<Self>; 2] = [
         PanelControlItem {
             value: Self::Stream,
             icon: UiIcon::Camera,
             label: "Stream",
-        },
-        PanelControlItem {
-            value: Self::Voice,
-            icon: UiIcon::Radio,
-            label: "Voice",
         },
         PanelControlItem {
             value: Self::Watch,
@@ -104,7 +78,6 @@ impl CameraTab {
     fn subtitle(self) -> &'static str {
         match self {
             Self::Stream => "Broadcast your camera",
-            Self::Voice => "Talk with your channels",
             Self::Watch => "Watch incoming streams",
         }
     }
@@ -199,7 +172,6 @@ pub struct CameraPanel {
     pub receive: StreamPanel,
     dispatcher: DispatcherHandle,
     profile_store: ProfileStoreHandle,
-    voice: VoiceServiceHandle,
     menu_state: UiStateHandle,
     map_state: MapStateHandle,
     marker_meta: MarkerStateHandle,
@@ -218,12 +190,6 @@ pub struct CameraPanel {
     codec: VideoCodec,
     active_codec: VideoCodec,
     selected_groups: HashSet<GroupId>,
-    voice_groups: HashSet<GroupId>,
-    voice_permission_message: Option<String>,
-    stream_voice_mode: StreamVoiceMode,
-    stream_voice_owned: bool,
-    stream_voice_previous_mode: Option<VoiceMode>,
-    stream_voice_message: Option<String>,
 
     streaming: bool,
     preview_open: bool,
@@ -256,7 +222,6 @@ impl CameraPanel {
     pub fn new(
         dispatcher: DispatcherHandle,
         profile_store: ProfileStoreHandle,
-        voice: VoiceServiceHandle,
         menu_state: UiStateHandle,
         map_state: MapStateHandle,
         marker_meta: MarkerStateHandle,
@@ -265,7 +230,6 @@ impl CameraPanel {
             receive: StreamPanel::new(),
             dispatcher,
             profile_store,
-            voice,
             menu_state,
             map_state,
             marker_meta,
@@ -284,12 +248,6 @@ impl CameraPanel {
             codec: VideoCodec::default_codec(),
             active_codec: VideoCodec::default_codec(),
             selected_groups: HashSet::new(),
-            voice_groups: HashSet::new(),
-            voice_permission_message: None,
-            stream_voice_mode: StreamVoiceMode::Off,
-            stream_voice_owned: false,
-            stream_voice_previous_mode: None,
-            stream_voice_message: None,
 
             streaming: false,
             preview_open: true,
@@ -474,16 +432,10 @@ impl CameraPanel {
                         }
                     }
             }
-            CameraTab::Voice => false,
             CameraTab::Watch => {
                 self.menu_state.read().show_camera_feed && self.receive.has_active_viewers()
             }
         }) || self.streaming && self.preview_open
-    }
-
-    pub fn should_schedule_voice_repaint(&self) -> bool {
-        let snapshot = self.voice.snapshot();
-        snapshot.active || snapshot.starting
     }
 
     pub fn poll_network_events(&mut self) -> Option<bool> {
@@ -516,7 +468,6 @@ impl CameraPanel {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
-        self.show_voice_widget(ui);
         if !self.menu_state.read().show_camera_feed {
             if self.image_capture_active {
                 self.finish_image_capture(false);
@@ -553,7 +504,6 @@ impl CameraPanel {
 
         let tab = Cell::new(current_tab);
         let mut toggle_stream = false;
-        let mut toggle_voice = false;
         let response = if self.image_capture_active {
             shell.show_with_header_actions(
                 ui,
@@ -597,37 +547,6 @@ impl CameraPanel {
                     toggle_stream = stream_button(ui, theme, label, color, can_start);
                 },
             )
-        } else if current_tab == CameraTab::Voice {
-            let voice_active = self.voice.snapshot().active;
-            let can_start_voice = voice_active || !self.voice_groups.is_empty();
-            shell.show_with_header_actions_and_footer(
-                ui,
-                |ui, theme| {
-                    let mut selected = tab.get();
-                    ComponentPanelControls::selection(
-                        ui,
-                        theme,
-                        "camera_panel_tab",
-                        &mut selected,
-                        &CameraTab::CONTROLS,
-                    );
-                    tab.set(selected);
-                },
-                |ui, theme| self.show_body(ui, theme, current_tab),
-                |ui, theme| {
-                    let label = if voice_active {
-                        "Stop Voice"
-                    } else {
-                        "Start Voice"
-                    };
-                    let color = if voice_active {
-                        Color32::from_rgb(200, 60, 60)
-                    } else {
-                        Color32::from_rgb(60, 160, 60)
-                    };
-                    toggle_voice = stream_button(ui, theme, label, color, can_start_voice);
-                },
-            )
         } else {
             shell.show_with_header_actions(
                 ui,
@@ -659,14 +578,6 @@ impl CameraPanel {
                 self.stop_streaming();
             } else {
                 self.start_streaming();
-            }
-        }
-
-        if toggle_voice {
-            if self.voice.snapshot().active {
-                self.voice.stop();
-            } else {
-                self.start_voice();
             }
         }
 
@@ -891,7 +802,6 @@ impl CameraPanel {
     fn show_body(&mut self, ui: &mut Ui, theme: UiTheme, tab: CameraTab) {
         match tab {
             CameraTab::Stream => self.stream_body(ui, theme),
-            CameraTab::Voice => self.voice_body(ui, theme),
             CameraTab::Watch => {
                 let own_uid = self.profile_store.profile().read().identity.uid.clone();
                 self.receive.show(ui, &own_uid);
@@ -1060,9 +970,6 @@ impl CameraPanel {
             ui.add_space(S4);
 
             self.camera_source_controls(ui, theme);
-
-            ui.add_space(S14);
-            self.stream_voice_control(ui, theme);
         });
 
         #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
@@ -1070,403 +977,62 @@ impl CameraPanel {
             ui.add_space(S6);
             ui.label(RichText::new(error).size(11.0).color(Color32::LIGHT_RED));
         }
+
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.streaming {
+            self.preview_section(ui, theme);
+        }
     }
 
-    fn voice_body(&mut self, ui: &mut Ui, theme: UiTheme) {
-        ComponentLayout::card(ui, theme, |ui| {
-            ComponentLayout::section_header(
-                ui,
-                theme,
-                SectionHeader {
-                    icon: UiIcon::Radio,
-                    title: "VOICE",
-                },
-            );
-            ui.add_space(S10);
-            ComponentLayout::section_title(ui, theme, "Microphone mode");
-            let current_mode = self.voice.snapshot().mode;
-            let mut selected_mode = current_mode;
-            ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(
-                    &mut selected_mode,
-                    VoiceMode::PushToTalk,
-                    VoiceMode::PushToTalk.label(),
-                );
-                ui.selectable_value(
-                    &mut selected_mode,
-                    VoiceMode::AlwaysOn,
-                    VoiceMode::AlwaysOn.label(),
-                );
+    fn preview_section(&mut self, ui: &mut Ui, theme: UiTheme) {
+        ui.add_space(S10);
+
+        if ComponentRows::toggle_card(
+            ui,
+            theme,
+            "Camera preview",
+            "Show the outgoing camera feed",
+            &mut self.preview_open,
+            54.0,
+            false,
+        ) {
+            if self.preview_open {
+                self.start_preview_decoder();
+            } else {
+                self.stop_preview_decoder();
+            }
+        }
+
+        if !self.preview_open {
+            return;
+        }
+
+        ui.add_space(S6);
+
+        if let Some(ref texture) = self.preview_texture {
+            let size = texture.size_vec2();
+            let aspect = if size.y > 0.0 { size.x / size.y } else { 1.6 };
+            let preview_w = ui.available_width();
+
+            ui.image(eframe::egui::load::SizedTexture {
+                id: texture.id(),
+                size: vec2(preview_w, preview_w / aspect),
             });
-            if selected_mode != current_mode {
-                self.voice.set_mode(selected_mode);
-                let profile = self.profile_store.profile();
-                profile.write().settings.voice_mode = selected_mode;
-                self.profile_store.save();
+        } else if self.preview_frames.is_some() || {
+            #[cfg(not(target_os = "android"))]
+            {
+                self.desktop_preview_active
             }
-
-            ui.add_space(S10);
-            ComponentLayout::section_title(ui, theme, "Voice channels");
-            ui.add_space(S4);
-            self.voice_group_selection(ui, theme);
-
-            let snapshot = self.voice.snapshot();
-            ui.add_space(S10);
-            ui.label(RichText::new(&snapshot.status).color(theme.text_muted));
-            if let Some(error) = snapshot.error.as_deref() {
-                ui.label(RichText::new(error).small().color(Color32::LIGHT_RED));
+            #[cfg(target_os = "android")]
+            {
+                false
             }
-            if let Some(message) = self.voice_permission_message.as_deref() {
-                ui.label(RichText::new(message).small().color(theme.text_muted));
-            }
-            if !snapshot.speakers.is_empty() {
-                ui.label(
-                    RichText::new(format!("Connected: {}", snapshot.speakers.join(", ")))
-                        .small()
-                        .color(theme.text),
-                );
-            }
-        });
-    }
-
-    fn stream_voice_control(&mut self, ui: &mut Ui, theme: UiTheme) {
-        ComponentLayout::section_title(ui, theme, "Voice");
-        ui.add_space(S4);
-        let mut selected = self.stream_voice_mode;
-        ui.add_enabled_ui(!self.streaming, |ui| {
-            ui.horizontal_wrapped(|ui| {
-                ui.selectable_value(&mut selected, StreamVoiceMode::Off, "Off");
-                ui.selectable_value(&mut selected, StreamVoiceMode::On, "On");
-                ui.selectable_value(&mut selected, StreamVoiceMode::PushToTalk, "PTT");
-            });
-        });
-        if selected != self.stream_voice_mode {
-            self.stream_voice_mode = selected;
-            self.stream_voice_message = None;
-        }
-
-        ui.label(
-            RichText::new(match self.stream_voice_mode {
-                StreamVoiceMode::Off => "Off by default for each video stream.",
-                StreamVoiceMode::On => "Microphone stays on while the stream is active.",
-                StreamVoiceMode::PushToTalk => "Hold the voice widget button to transmit.",
-            })
-            .small()
-            .color(theme.text_muted),
-        );
-        if self.stream_voice_mode != StreamVoiceMode::Off {
+        } {
             ui.label(
-                RichText::new(
-                    "Listeners join automatically; receive-only listening does not open their microphones.",
-                )
-                .small()
-                .color(theme.text_muted),
-            );
-        }
-
-        if let Some(message) = self.stream_voice_message.as_deref() {
-            ui.label(RichText::new(message).small().color(Color32::LIGHT_RED));
-        }
-    }
-
-    fn voice_group_selection(&mut self, ui: &mut Ui, theme: UiTheme) {
-        let mut groups = {
-            let profile = self.profile_store.profile();
-            let profile = profile.read();
-            profile.groups.entries.values().cloned().collect::<Vec<_>>()
-        };
-        groups.sort_by_key(|group| group.name.to_lowercase());
-        let active_groups = groups
-            .iter()
-            .filter(|group| camera_group_available(group))
-            .map(|group| group.id)
-            .collect::<HashSet<_>>();
-        self.voice_groups.retain(|id| active_groups.contains(id));
-        if groups.is_empty() {
-            ui.label(
-                RichText::new("No secure channels. Create one in Groups first.")
-                    .size(FS)
+                RichText::new("Waiting for frames...")
+                    .size(11.0)
                     .color(theme.text_muted),
             );
-            return;
-        }
-        let active = self.voice.snapshot().active;
-        for group in groups {
-            let available = camera_group_available(&group);
-            let selected = self.voice_groups.contains(&group.id);
-            let mut checked = selected;
-            let response = ui.add_enabled(
-                !active && available,
-                Checkbox::new(&mut checked, &group.name),
-            );
-            if !active && available && checked != selected {
-                if checked {
-                    self.voice_groups.insert(group.id);
-                } else {
-                    self.voice_groups.remove(&group.id);
-                }
-            }
-            if !available {
-                response.on_hover_text("Voice requires an enabled secure channel");
-            }
-        }
-    }
-
-    fn start_voice(&mut self) {
-        self.start_voice_for_groups(self.voice_groups.iter().copied().collect());
-    }
-
-    fn start_voice_for_groups(&mut self, groups: Vec<GroupId>) -> bool {
-        if groups.is_empty() {
-            self.voice_permission_message = Some("Select at least one secure channel.".to_owned());
-            return false;
-        }
-        match voice::microphone_permission_granted() {
-            Ok(true) => {
-                self.voice_permission_message = None;
-                self.voice.start(groups);
-                true
-            }
-            Ok(false) => {
-                self.voice_permission_message =
-                    Some("Allow microphone access, then tap Start Voice again.".to_owned());
-                if let Err(error) = voice::request_microphone_permission() {
-                    self.voice_permission_message = Some(error);
-                }
-                false
-            }
-            Err(error) => {
-                self.voice_permission_message = Some(error);
-                false
-            }
-        }
-    }
-
-    fn start_stream_voice(&mut self) {
-        let Some(mode) = self.stream_voice_mode.voice_mode() else {
-            return;
-        };
-        let snapshot = self.voice.snapshot();
-        if snapshot.active || snapshot.starting {
-            let active_groups = snapshot
-                .active_groups
-                .iter()
-                .copied()
-                .collect::<HashSet<_>>();
-            if active_groups == self.selected_groups {
-                if !snapshot.receive_only {
-                    self.stream_voice_previous_mode = Some(snapshot.mode);
-                    self.voice.set_mode(mode);
-                    self.stream_voice_owned = false;
-                    self.stream_voice_message = None;
-                    return;
-                }
-            } else {
-                self.stream_voice_message = Some(
-                    "Stop voice on the other channels before adding audio to this stream."
-                        .to_owned(),
-                );
-                return;
-            }
-        }
-
-        let previous_mode = snapshot.mode;
-        self.stream_voice_previous_mode = Some(previous_mode);
-        self.voice.set_mode(mode);
-        self.stream_voice_owned =
-            self.start_voice_for_groups(self.selected_groups.iter().copied().collect());
-        if !self.stream_voice_owned {
-            self.voice.set_mode(previous_mode);
-            self.stream_voice_previous_mode = None;
-            self.stream_voice_message = self.voice_permission_message.clone();
-        }
-    }
-
-    fn show_voice_widget(&mut self, ui: &mut Ui) {
-        let snapshot = self.voice.snapshot();
-        if (!snapshot.active && !snapshot.starting && !self.streaming) || self.image_capture_active
-        {
-            return;
-        }
-
-        let screen = ui.ctx().content_rect();
-        let width = (screen.width() - 16.0).max(160.0).min(360.0);
-        let right = (screen.right() - width - 8.0).max(screen.left() + 8.0);
-        let lower_limit = (screen.bottom() - 210.0).max(screen.top() + 8.0);
-        let top = (screen.top() + screen.height() * 0.42)
-            .max(screen.top() + 8.0)
-            .min(lower_limit);
-        let preview = self.preview_texture.as_ref().map(|texture| {
-            let size = texture.size_vec2();
-            (texture.id(), size)
-        });
-        let mut ptt_held = false;
-        let mut muted = snapshot.muted;
-        let mut volume = snapshot.volume;
-        let mut stop_voice = false;
-        let mut stop_stream = false;
-        let mut close_preview = false;
-        let mut open_preview = false;
-        let mut enable_microphone = false;
-        let mut persist_volume = false;
-
-        Area::new(Id::unique("felrax_voice_widget"))
-            .order(Order::Foreground)
-            .default_pos(pos2(right, top))
-            .movable(true)
-            .constrain(true)
-            .show(ui.ctx(), |ui| {
-                ui.set_width(width);
-                Frame::popup(ui.style()).inner_margin(8.0).show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        ui.strong(if snapshot.active || snapshot.starting {
-                            "Felrax voice"
-                        } else {
-                            "Camera stream"
-                        });
-                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                            if self.streaming {
-                                stop_stream = ui.small_button("Stop stream").clicked();
-                            }
-                        });
-                    });
-
-                    if snapshot.active
-                        && !snapshot.receive_only
-                        && snapshot.microphone_available
-                        && snapshot.mode == VoiceMode::PushToTalk
-                    {
-                        let response = ui.add_sized(
-                            [ui.available_width(), 44.0],
-                            Button::new(if snapshot.transmitting {
-                                "TRANSMITTING — RELEASE TO MUTE"
-                            } else {
-                                "HOLD TO TALK"
-                            }),
-                        );
-                        ptt_held = response.is_pointer_button_down_on()
-                            && ui.ctx().input(|input| input.focused);
-                    } else if snapshot.active
-                        && !snapshot.receive_only
-                        && snapshot.microphone_available
-                    {
-                        ui.horizontal(|ui| {
-                            ui.label("Always on");
-                            if ui
-                                .button(if muted { "Unmute mic" } else { "Mute mic" })
-                                .clicked()
-                            {
-                                muted = !muted;
-                            }
-                        });
-                    } else if snapshot.active && snapshot.receive_only {
-                        ui.label("Listening; microphone off");
-                        enable_microphone = ui.button("Enable microphone").clicked();
-                    } else if snapshot.active {
-                        ui.label("Listening; microphone unavailable");
-                    } else if snapshot.starting {
-                        ui.label(&snapshot.status);
-                    }
-
-                    if snapshot.active {
-                        ui.horizontal(|ui| {
-                            ui.label("Volume");
-                            let response =
-                                ui.add(Slider::new(&mut volume, 0..=100).show_value(true));
-                            if response.changed() {
-                                self.voice.set_volume(volume);
-                            }
-                            persist_volume = response.drag_stopped()
-                                || response.changed() && !response.dragged();
-                            stop_voice = ui.small_button("Stop voice").clicked();
-                        });
-                        if !snapshot.speakers.is_empty() {
-                            ui.label(
-                                RichText::new(format!(
-                                    "Connected: {}",
-                                    snapshot.speakers.join(", ")
-                                ))
-                                .small()
-                                .color(ui.visuals().weak_text_color()),
-                            );
-                        }
-                    } else if snapshot.starting {
-                        stop_voice = ui.small_button("Cancel voice").clicked();
-                    }
-
-                    if self.streaming {
-                        ui.separator();
-                        if self.preview_open {
-                            ui.horizontal(|ui| {
-                                ui.label("Camera preview");
-                                if ui
-                                    .small_button("×")
-                                    .on_hover_text("Close preview")
-                                    .clicked()
-                                {
-                                    close_preview = true;
-                                }
-                            });
-                            if let Some((texture, image_size)) = preview {
-                                let available_width = ui.available_width();
-                                let scale = (available_width / image_size.x.max(1.0))
-                                    .min(116.0 / image_size.y.max(1.0))
-                                    .min(1.0);
-                                ui.image(SizedTexture {
-                                    id: texture,
-                                    size: image_size * scale,
-                                });
-                            } else {
-                                ui.label("Waiting for camera frames…");
-                            }
-                        } else if ui.button("Show camera preview").clicked() {
-                            open_preview = true;
-                        }
-                    }
-
-                    if let Some(error) = snapshot.error.as_deref() {
-                        ui.label(RichText::new(error).small().color(Color32::LIGHT_RED));
-                    }
-                });
-            });
-
-        if snapshot.active
-            && !snapshot.receive_only
-            && snapshot.microphone_available
-            && snapshot.mode == VoiceMode::PushToTalk
-        {
-            self.voice.set_ptt_held(ptt_held);
-        }
-        if snapshot.active
-            && !snapshot.receive_only
-            && snapshot.microphone_available
-            && snapshot.mode == VoiceMode::AlwaysOn
-            && muted != snapshot.muted
-        {
-            self.voice.set_muted(muted);
-        }
-        if persist_volume && volume != snapshot.volume {
-            let profile = self.profile_store.profile();
-            profile.write().settings.voice_volume = volume;
-            self.profile_store.save();
-        }
-        if close_preview {
-            self.preview_open = false;
-            self.stop_preview_decoder();
-        }
-        if open_preview {
-            self.preview_open = true;
-            self.preview_retry_after = None;
-            self.preview_retry_attempts = 0;
-        }
-        if enable_microphone {
-            self.start_voice_for_groups(snapshot.active_groups.clone());
-        }
-        if stop_stream {
-            self.stop_streaming();
-        }
-        if stop_voice {
-            self.voice.stop();
         }
     }
 
@@ -1625,25 +1191,12 @@ impl CameraPanel {
                     #[cfg(not(target_os = "android"))]
                     camera_device: self.device,
                 });
-
-            if self.stream_voice_mode != StreamVoiceMode::Off {
-                self.start_stream_voice();
-            }
         }
     }
 
     fn stop_streaming(&mut self) {
         self.streaming = false;
         self.stop_preview_decoder();
-        if self.stream_voice_owned {
-            self.voice.stop();
-        }
-        if let Some(mode) = self.stream_voice_previous_mode.take() {
-            self.voice.set_mode(mode);
-        }
-        self.stream_voice_mode = StreamVoiceMode::Off;
-        self.stream_voice_owned = false;
-        self.stream_voice_message = None;
 
         #[cfg(not(target_arch = "wasm32"))]
         self.dispatcher.dispatch_camera(CameraInput::StopStreaming {

@@ -54,6 +54,14 @@ impl NetworkIngressSource {
         )
     }
 
+    /// Returns whether this envelope was restored from server history, a snapshot, an archive, or cache.
+    pub const fn is_replay(self) -> bool {
+        matches!(
+            self,
+            Self::History | Self::RouteHistory | Self::Snapshot | Self::Archive | Self::Cache
+        )
+    }
+
     pub const fn is_route_history(self) -> bool {
         matches!(self, Self::RouteHistory)
     }
