@@ -329,11 +329,18 @@ pub fn decode_loop_ffmpeg(
     let uid = sender_uid.to_string();
     let hwaccel = ffmpeg_info.hwaccel;
     let hardware_accelerated = hwaccel != "none";
+    let explicit_hwdownload =
+        hardware_accelerated && !matches!(hwaccel, "d3d11va" | "d3d12va" | "dxva2");
 
     if hardware_accelerated {
         log::info!(
-            "[{uid}] starting hardware-accelerated FFmpeg decode with backend={hwaccel} decoder={} path={:?}",
+            "[{uid}] starting hardware-accelerated FFmpeg decode with backend={hwaccel} decoder={} transfer={} path={:?}",
             ffmpeg_info.decoder,
+            if explicit_hwdownload {
+                "explicit hardware download"
+            } else {
+                "FFmpeg-managed system-memory frames"
+            },
             ffmpeg_info.path
         );
     } else {
@@ -364,7 +371,7 @@ pub fn decode_loop_ffmpeg(
             ));
         }
     };
-    if hardware_accelerated && !decoder_owns_hardware_device {
+    if explicit_hwdownload && !decoder_owns_hardware_device {
         if hwaccel == "cuda" {
             cmd.args(["-hwaccel_output_format", "cuda"]);
         } else {
@@ -381,7 +388,7 @@ pub fn decode_loop_ffmpeg(
     cmd.args(["-c:v", ffmpeg_info.decoder])
         .format(input_format)
         .input("pipe:0");
-    if hardware_accelerated {
+    if explicit_hwdownload {
         cmd.args([
             "-vf",
             "hwdownload,format=nv12,format=rgba",
