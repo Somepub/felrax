@@ -9,6 +9,7 @@ use crate::map::{
         symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx},
     },
 };
+use crate::ui_profile::{embedded_host, map_render_target_scale};
 use galileo::{
     Map as GalileoMap,
     layer::{FeatureId, feature_layer::Feature},
@@ -61,9 +62,16 @@ impl SelfMarkerRenderer {
             return false;
         }
 
-        self.size_px.store(
-            MapSymbolSize::GpsMarker.render_pixels(map).to_bits(),
-            Ordering::Relaxed,
+        let render_pixels = MapSymbolSize::GpsMarker.render_pixels(map);
+        self.size_px
+            .store(render_pixels.to_bits(), Ordering::Relaxed);
+        log::debug!(
+            "Self marker sizing points={} dpi={} target_scale={} texture_pixels={} embedded={}",
+            MapSymbolSize::GpsMarker.display_points(),
+            map.view().dpi_scale_factor(),
+            map_render_target_scale(),
+            render_pixels,
+            embedded_host(),
         );
         let symbol = ArrowPointSymbol::new(self.size_px.clone(), self.heading_idx.clone());
 

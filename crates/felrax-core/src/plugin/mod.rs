@@ -39,6 +39,7 @@ use web_time::{Duration, Instant};
 
 const MAX_SESSION_EVENTS: usize = 4_096;
 const SESSION_UNRESPONSIVE_AFTER: Duration = Duration::from_secs(30);
+const MAX_SESSION_ID: u64 = (1 << 53) - 1;
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -680,7 +681,7 @@ impl PluginHost {
         self.disconnect_plugin_sessions(&plugin_id);
         let mut state = self.state.lock();
         let session_id = loop {
-            let candidate = uuid::Uuid::new_v4().as_u128() as u64;
+            let candidate = (uuid::Uuid::new_v4().as_u128() as u64) & MAX_SESSION_ID;
             if candidate != 0 && !state.sessions.contains_key(&candidate) {
                 break candidate;
             }

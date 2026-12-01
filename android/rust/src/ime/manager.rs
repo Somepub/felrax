@@ -30,6 +30,10 @@ pub fn keyboard_inset_bottom_px() -> u32 {
     with_ime(|ime| ime.ctx.view.ime_inset_bottom_px().unwrap_or(0)).unwrap_or(0)
 }
 
+pub fn keyboard_overlap_bottom_px() -> u32 {
+    with_ime(|ime| ime.ctx.view.ime_overlap_bottom_px().unwrap_or(0)).unwrap_or(0)
+}
+
 pub fn keyboard_editing_active() -> bool {
     with_ime(|ime| ime.active_key().is_some()).unwrap_or(false)
 }

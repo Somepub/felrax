@@ -50,6 +50,13 @@ emath      = { version = "=0.37.0", default-features = false }
 epaint     = { version = "=0.37.0", default-features = false }
 egui-wgpu  = { version = "=0.37.0", default-features = false }
 wgpu       = { version = "=30.0.1", default-features = false, features = ["wgsl", "webgl", "vulkan", "gles"] }
+wgpu-core = { version = "=30.0.1", default-features = false }
+wgpu-hal = { version = "=30.0.1", default-features = false }
+wgpu-types = { version = "=30.0.1", default-features = false }
+naga = { version = "=30.0.1", default-features = false }
+naga-types = { version = "=30.0.1", default-features = false }
+wgpu-naga-bridge = { version = "=30.0.1", default-features = false }
+wgpu-core-deps-windows-linux-android = { version = "=30.0.1", default-features = false }
 winit      = { version = "=0.30.13", default-features = false }
 
 egui_phosphor_icons = "0.5.0"

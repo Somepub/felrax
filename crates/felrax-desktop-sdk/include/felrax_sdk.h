@@ -169,7 +169,7 @@ const char* felrax_runtime_last_error(void);
 void felrax_runtime_stop(FelraxRuntime* runtime);
 
 #define FELRAX_NATIVE_UI_ABI_VERSION 1
-#define FELRAX_NATIVE_UI_ABI_FINGERPRINT "felrax-native-ui-v1;assertions=off;egui=0.37.0;egui-wgpu=0.37.0;wgpu=30.0.0;wgpu-core=30.0.1;wgpu-hal=30.0.1;wgpu-types=30.0.1"
+#define FELRAX_NATIVE_UI_ABI_FINGERPRINT "felrax-native-ui-v1;assertions=off;egui=0.37.0;egui-features=bytemuck,default,default_fonts,experimental,persistence,ron,serde;egui-wgpu=0.37.0;egui-wgpu-features=default,winit,capture,x11,wayland;wgpu=30.0.1;wgpu-features=default,dx12,fragile-send-sync-non-atomic-wasm,gles,metal,parking_lot,std,vulkan,web,webgl,webgpu,wgpu-core,wgsl;wgpu-core=30.0.1;wgpu-core-deps-windows-linux-android=30.0.1;wgpu-hal=30.0.1;naga=30.0.1;naga-types=30.0.1;wgpu-naga-bridge=30.0.1;wgpu-types=30.0.1"
 
 uint32_t felrax_native_ui_abi_version(void);
 const char* felrax_native_ui_abi_fingerprint(void);

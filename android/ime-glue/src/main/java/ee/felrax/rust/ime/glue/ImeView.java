@@ -108,7 +108,9 @@ public class ImeView extends View {
     private final ViewTreeObserver.OnGlobalLayoutListener viewportLayoutListener =
         this::updateImeInsetBottom;
     private volatile int imeInsetBottom;
+    private volatile int imeOverlapBottom;
     private volatile boolean imeVisible;
+    private volatile WeakReference<View> imeViewport = new WeakReference<>(null);
     private boolean viewportListenerInstalled;
     private InnerInputConnection activeConnection;
 
@@ -176,12 +178,21 @@ public class ImeView extends View {
         return imeInsetBottom;
     }
 
+    public int getImeOverlapBottom() {
+        return imeOverlapBottom;
+    }
+
+    public void setImeViewport(View viewport) {
+        imeViewport = new WeakReference<>(viewport);
+        post(this::updateImeInsetBottom);
+    }
+
     private void installViewportListener(View decorView) {
         if (viewportListenerInstalled) return;
         viewportListenerInstalled = true;
         decorView.getViewTreeObserver().addOnGlobalLayoutListener(viewportLayoutListener);
         ViewCompat.setOnApplyWindowInsetsListener(this, (view, insets) -> {
-            updateImeInsetBottom(insets, view);
+            updateImeInsetBottom(insets);
             return insets;
         });
         decorView.post(() -> {
@@ -201,29 +212,45 @@ public class ImeView extends View {
     private void updateImeInsetBottom() {
         View decorView = activity.getWindow().getDecorView();
         WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(decorView);
-        updateImeInsetBottom(insets, decorView);
+        updateImeInsetBottom(insets);
     }
 
-    private void updateImeInsetBottom(
-        WindowInsetsCompat insets,
-        View decorView
-    ) {
+    private void updateImeInsetBottom(WindowInsetsCompat insets) {
+        View decorView = activity.getWindow().getDecorView();
         boolean visible = insets != null && insets.isVisible(WindowInsetsCompat.Type.ime());
         int inset = visible
             ? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             : 0;
-        if (imeInsetBottom != inset || imeVisible != visible) {
+        View viewport = imeViewport.get();
+        int overlap = visible ? visibleImeOverlap(viewport != null ? viewport : decorView, inset) : 0;
+        if (imeInsetBottom != inset || imeOverlapBottom != overlap || imeVisible != visible) {
             int previous = imeInsetBottom;
+            int previousOverlap = imeOverlapBottom;
             boolean wasVisible = imeVisible;
             imeInsetBottom = inset;
+            imeOverlapBottom = overlap;
             imeVisible = visible;
             Log.d(
                 TAG,
                 "IME viewport changed inset=" + previous + "->" + inset +
-                    " visible=" + wasVisible + "->" + visible + " decor=" + decorView.getWidth() + "x" + decorView.getHeight()
+                    " overlap=" + previousOverlap + "->" + overlap +
+                    " visible=" + wasVisible + "->" + visible +
+                    " viewport=" + (viewport == null ? "activity" : "map") +
+                    " size=" + (viewport != null ? viewport.getWidth() : decorView.getWidth()) +
+                    "x" + (viewport != null ? viewport.getHeight() : decorView.getHeight())
             );
             nativeViewportChanged();
         }
+    }
+
+    private int visibleImeOverlap(View viewport, int imeInset) {
+        if (imeInset <= 0) return 0;
+        Rect visibleFrame = new Rect();
+        viewport.getWindowVisibleDisplayFrame(visibleFrame);
+        int[] location = new int[2];
+        viewport.getLocationOnScreen(location);
+        int viewportBottom = location[1] + viewport.getHeight();
+        return Math.min(imeInset, Math.max(0, viewportBottom - visibleFrame.bottom));
     }
 
     public void activate(long id) {

@@ -1,7 +1,8 @@
 //! Native UI creation, rendering, and destruction across the desktop SDK boundary.
 
 use crate::{DesktopRuntime, runtime::set_last_error};
-use eframe::{egui, egui_wgpu};
+use eframe::egui_wgpu;
+use egui;
 use felrax_core::{
     map::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
@@ -17,12 +18,15 @@ use std::{
     panic::AssertUnwindSafe,
     ptr,
 };
+use {naga as _, naga_types as _, wgpu_core as _, wgpu_hal as _, wgpu_naga_bridge as _, wgpu_types as _};
+#[cfg(any(target_os = "linux", windows))]
+use wgpu_core_deps_windows_linux_android as _;
 
 const NATIVE_UI_ABI_VERSION: u32 = 1;
 const NATIVE_UI_ABI_FINGERPRINT: &[u8] = if cfg!(debug_assertions) {
-    b"felrax-native-ui-v1;assertions=on;egui=0.37.0;egui-wgpu=0.37.0;wgpu=30.0.0;wgpu-core=30.0.1;wgpu-hal=30.0.1;wgpu-types=30.0.1\0"
+    b"felrax-native-ui-v1;assertions=on;egui=0.37.0;egui-features=bytemuck,default,default_fonts,experimental,persistence,ron,serde;egui-wgpu=0.37.0;egui-wgpu-features=default,winit,capture,x11,wayland;wgpu=30.0.1;wgpu-features=default,dx12,fragile-send-sync-non-atomic-wasm,gles,metal,parking_lot,std,vulkan,web,webgl,webgpu,wgpu-core,wgsl;wgpu-core=30.0.1;wgpu-core-deps-windows-linux-android=30.0.1;wgpu-hal=30.0.1;naga=30.0.1;naga-types=30.0.1;wgpu-naga-bridge=30.0.1;wgpu-types=30.0.1\0"
 } else {
-    b"felrax-native-ui-v1;assertions=off;egui=0.37.0;egui-wgpu=0.37.0;wgpu=30.0.0;wgpu-core=30.0.1;wgpu-hal=30.0.1;wgpu-types=30.0.1\0"
+    b"felrax-native-ui-v1;assertions=off;egui=0.37.0;egui-features=bytemuck,default,default_fonts,experimental,persistence,ron,serde;egui-wgpu=0.37.0;egui-wgpu-features=default,winit,capture,x11,wayland;wgpu=30.0.1;wgpu-features=default,dx12,fragile-send-sync-non-atomic-wasm,gles,metal,parking_lot,std,vulkan,web,webgl,webgpu,wgpu-core,wgsl;wgpu-core=30.0.1;wgpu-core-deps-windows-linux-android=30.0.1;wgpu-hal=30.0.1;naga=30.0.1;naga-types=30.0.1;wgpu-naga-bridge=30.0.1;wgpu-types=30.0.1\0"
 };
 
 /// Native egui view state owned by the host renderer.
@@ -76,6 +80,7 @@ pub unsafe extern "C" fn felrax_native_ui_create(
         let runtime = unsafe { &*runtime };
         let egui_context = unsafe { &*(egui_context.cast::<egui::Context>()) };
         let render_state = unsafe { &*(render_state.cast::<egui_wgpu::RenderState>()) };
+        egui::theme::DefaultStyle::register(egui_context);
         egui_context.add_plugin(egui::text_selection::LabelSelectionState::default());
         egui_context.add_plugin(egui::DragAndDrop::default());
         let runtime_handle = runtime.runtime_handle();

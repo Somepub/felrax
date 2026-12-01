@@ -111,15 +111,31 @@ impl JImeView {
     }
 
     pub fn ime_inset_bottom_px(&self) -> anyhow::Result<u32> {
+        self.ime_bottom_px(false)
+    }
+
+    pub fn ime_overlap_bottom_px(&self) -> anyhow::Result<u32> {
+        self.ime_bottom_px(true)
+    }
+
+    fn ime_bottom_px(&self, overlap: bool) -> anyhow::Result<u32> {
         self.jni.java_vm.attach_current_thread(|env| {
-            let value = env
-                .call_method(
+            let value = if overlap {
+                env.call_method(
+                    self.object.as_obj(),
+                    jni::jni_str!("getImeOverlapBottom"),
+                    jni::jni_sig!("()I"),
+                    &[],
+                )?
+            } else {
+                env.call_method(
                     self.object.as_obj(),
                     jni::jni_str!("getImeInsetBottom"),
                     jni::jni_sig!("()I"),
                     &[],
                 )?
-                .i()?;
+            }
+            .i()?;
             Ok(value.max(0) as u32)
         })
     }

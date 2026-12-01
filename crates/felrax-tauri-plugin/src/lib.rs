@@ -24,14 +24,17 @@ use std::{
 };
 use tauri::{App, AppHandle, Manager, PhysicalPosition, PhysicalSize, Window, WindowEvent, Wry};
 use transport::RuntimeTransport;
+use {naga as _, naga_types as _, wgpu_core as _, wgpu_hal as _, wgpu_naga_bridge as _, wgpu_types as _};
+#[cfg(any(target_os = "linux", windows))]
+use wgpu_core_deps_windows_linux_android as _;
 pub use transport::{IngressSource, Transport, TransportContext, TransportError, TransportResult};
 
 const SDK_ABI_VERSION: u32 = 1;
 const NATIVE_UI_ABI_VERSION: u32 = 1;
 const NATIVE_UI_ABI_FINGERPRINT: &str = if cfg!(debug_assertions) {
-    "felrax-native-ui-v1;assertions=on;egui=0.37.0;egui-wgpu=0.37.0;wgpu=30.0.0;wgpu-core=30.0.1;wgpu-hal=30.0.1;wgpu-types=30.0.1"
+    "felrax-native-ui-v1;assertions=on;egui=0.37.0;egui-features=bytemuck,default,default_fonts,experimental,persistence,ron,serde;egui-wgpu=0.37.0;egui-wgpu-features=default,winit,capture,x11,wayland;wgpu=30.0.1;wgpu-features=default,dx12,fragile-send-sync-non-atomic-wasm,gles,metal,parking_lot,std,vulkan,web,webgl,webgpu,wgpu-core,wgsl;wgpu-core=30.0.1;wgpu-core-deps-windows-linux-android=30.0.1;wgpu-hal=30.0.1;naga=30.0.1;naga-types=30.0.1;wgpu-naga-bridge=30.0.1;wgpu-types=30.0.1"
 } else {
-    "felrax-native-ui-v1;assertions=off;egui=0.37.0;egui-wgpu=0.37.0;wgpu=30.0.0;wgpu-core=30.0.1;wgpu-hal=30.0.1;wgpu-types=30.0.1"
+    "felrax-native-ui-v1;assertions=off;egui=0.37.0;egui-features=bytemuck,default,default_fonts,experimental,persistence,ron,serde;egui-wgpu=0.37.0;egui-wgpu-features=default,winit,capture,x11,wayland;wgpu=30.0.1;wgpu-features=default,dx12,fragile-send-sync-non-atomic-wasm,gles,metal,parking_lot,std,vulkan,web,webgl,webgpu,wgpu-core,wgsl;wgpu-core=30.0.1;wgpu-core-deps-windows-linux-android=30.0.1;wgpu-hal=30.0.1;naga=30.0.1;naga-types=30.0.1;wgpu-naga-bridge=30.0.1;wgpu-types=30.0.1"
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
