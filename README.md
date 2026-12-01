@@ -25,22 +25,25 @@ Teams can share live positions, map objects, and messages. They can use online o
 
 ## Supported
 
+- **Clients:** Android, Windows, Linux, and browser/WASM.
 - **Map objects:** Milsymbol-based military symbols, icons, markers, drawings, and pictures.
 - **Groups:** create and manage groups, membership, invitations, and shared team activity.
 - **Felrax Server:** public or self-hosted server for relaying team messages and position updates, with live delivery and history retrieval. See [server behavior](docs/server-relay.md).
-- **TAK Server:** native clients exchange Cursor-on-Target data and use Marti APIs.
+- **TAK Server:** native apps connect to TAK servers, send and receive Cursor-on-Target (CoT) data, and access Marti APIs.
 - **Maps:** online map sources and offline MBTiles/PMTiles archives.
 - **Video streams:** native apps can stream and view video over Iroh or local-network RTP/SRTP.
 - **Notifications:** chat, group invites and changes, map objects, and video-stream events.
 - **Tracking:** live position reports, member tracks, and route history.
-- **Clients:** Android, Windows, Linux, and browser/WASM.
+- **Plugins:** connect to external networks and devices and handle incoming messages (not yet fully supported).
 
 ## Planned
 
-- Full plugin ecosystem and embed products. Plugin and SDK foundations exist, but missing features and doc.
-- iOS and macOS clients.
 - Full MIL graphics and symbology.
+- iOS and macOS clients.
+- Full plugin ecosystem and embed products. Plugin and SDK foundations exist, but missing features and doc.
+- Full server support with web UI (something similar to TAK server web interface)
 - UX redesign.
+
 
 ## Development
 
