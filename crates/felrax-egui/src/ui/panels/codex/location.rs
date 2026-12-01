@@ -28,7 +28,7 @@ impl CodexPanel {
             &[
                 "Position fix",
                 "Location enabled",
-                "TAK · Send to server",
+                "TAK · Send location",
                 "TAK server",
             ],
         );

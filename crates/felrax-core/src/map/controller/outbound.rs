@@ -1,7 +1,11 @@
 //! Outbound message processing for map controller.
 
 use super::*;
-use crate::{felrax_message, tak};
+use crate::{
+    felrax_message,
+    map::TakDeliveryDestination,
+    tak::{self, TAK_BROADCAST_GROUP},
+};
 
 impl MapController {
     pub(crate) fn send_tak(&self, cot: Option<String>) {
@@ -98,7 +102,7 @@ impl MapController {
     pub(crate) fn send_tak_feature_to_destinations(
         &self,
         feature: &Feature,
-        destinations: &[crate::map::TakDeliveryDestination],
+        destinations: &[TakDeliveryDestination],
     ) -> bool {
         let identity = self.profile.read().identity.clone();
         let Some(cot) = tak::encode_feature_with_sender(
@@ -111,11 +115,16 @@ impl MapController {
         };
         let mut sent = false;
         for destination in destinations {
-            sent |= self.send_tak_to_server_group(
-                cot.clone(),
-                &destination.server_id,
-                &destination.group_name,
-            );
+            if let Some(group_name) = destination.group_name.as_deref() {
+                sent |=
+                    self.send_tak_to_server_group(cot.clone(), &destination.server_id, group_name);
+            } else {
+                sent |= self.send_tak_to_server_group(
+                    cot.clone(),
+                    &destination.server_id,
+                    TAK_BROADCAST_GROUP,
+                );
+            }
         }
         sent
     }
@@ -130,7 +139,9 @@ impl MapController {
                     .settings
                     .tak_servers
                     .iter()
-                    .filter(|server| server.enabled && server.send_to_tak)
+                    .filter(|server| {
+                        server.enabled && server.send_to_tak && server.send_location_to_tak
+                    })
                     .map(|server| server.id.clone())
                     .collect::<Vec<_>>(),
             )

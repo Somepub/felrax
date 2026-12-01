@@ -172,7 +172,6 @@ impl<'a> ModifierCtx<'a> {
 
         let r1 = tf.reinforced_reduced.as_deref().unwrap_or_default();
         let r2 = tf.staff_comments.as_deref().unwrap_or_default();
-        let r3 = tf.additional_information.as_deref().unwrap_or_default();
         let r4 = tf.higher_formation.as_deref().unwrap_or_default();
         let r5 = join_many(&[
             &tf.evaluation_rating,
@@ -186,7 +185,7 @@ impl<'a> ModifierCtx<'a> {
         let rx = geom_bbox.x2() + gap;
 
         self.push_text_column(lx, "end", font_size, &[&l1, &l2, &l3, &l4, l5], oc, ow);
-        self.push_text_column(rx, "start", font_size, &[r1, r2, r3, r4, &r5], oc, ow);
+        self.push_text_column(rx, "start", font_size, &[r1, r2, r4, &r5], oc, ow);
 
         if let Some(ref s) = tf.guarded_unit {
             self.push_text(
@@ -219,7 +218,6 @@ fn has_any_text(tf: &TextFields) -> bool {
     tf.quantity.is_some()
         || tf.reinforced_reduced.is_some()
         || tf.staff_comments.is_some()
-        || tf.additional_information.is_some()
         || tf.evaluation_rating.is_some()
         || tf.combat_effectiveness.is_some()
         || tf.signature_equipment.is_some()

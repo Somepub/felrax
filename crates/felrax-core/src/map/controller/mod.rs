@@ -135,6 +135,7 @@ pub struct MapController {
     camera_offer_payload: Option<Arc<parking_lot::Mutex<Option<String>>>>,
     last_camera_stream_announce_at: Option<web_time::Instant>,
     local_map_store: LocalMapStore,
+    tak_objects_persistent: bool,
     chat_history: ChatHistoryStore,
     last_known_location: LastKnownLocationStore,
     profile_identity_refresh_dirty: bool,
@@ -191,11 +192,12 @@ impl MapController {
         discovery: group::discovery::DiscoveryServiceHandle,
     ) -> Self {
         let profile = profile_store.profile();
-        let (own_uid, notification_settings) = {
+        let (own_uid, notification_settings, tak_objects_persistent) = {
             let profile = profile.read();
             (
                 profile.identity.uid.clone(),
                 profile.settings.notifications.clone(),
+                profile.settings.tak_objects_persistent,
             )
         };
         let local_map_store =
@@ -233,6 +235,7 @@ impl MapController {
             camera_offer_payload: None,
             last_camera_stream_announce_at: None,
             local_map_store,
+            tak_objects_persistent,
             chat_history,
             last_known_location,
             profile_identity_refresh_dirty: false,
@@ -310,7 +313,13 @@ impl MapController {
 
     pub fn refresh_profile_identity(&mut self) -> Option<ControllerResult> {
         if self.profile_identity_refresh_dirty {
-            let (own_uid, own_callsign, notification_settings, member_callsigns) = {
+            let (
+                own_uid,
+                own_callsign,
+                notification_settings,
+                tak_objects_persistent,
+                member_callsigns,
+            ) = {
                 let profile = self.profile.try_read()?;
                 let member_callsigns = profile
                     .groups
@@ -323,11 +332,36 @@ impl MapController {
                     profile.identity.device_id().to_owned(),
                     profile.identity.callsign.clone(),
                     profile.settings.notifications.clone(),
+                    profile.settings.tak_objects_persistent,
                     member_callsigns,
                 )
             };
             self.own_uid.clone_from(&own_uid);
             self.notification_settings = notification_settings;
+            if self.tak_objects_persistent != tak_objects_persistent {
+                self.tak_objects_persistent = tak_objects_persistent;
+                if tak_objects_persistent {
+                    let imported = self
+                        .map_state
+                        .read()
+                        .object_info
+                        .read()
+                        .all()
+                        .filter(|info| info.sender_uid.starts_with("tak:"))
+                        .cloned()
+                        .collect::<Vec<_>>();
+                    for info in imported {
+                        self.persist_info(&info);
+                    }
+                    for info in self
+                        .local_restore
+                        .iter()
+                        .filter(|info| info.sender_uid.starts_with("tak:"))
+                    {
+                        self.persist_info(info);
+                    }
+                }
+            }
             let state = self.map_state.read();
             let objects = state.object_info.read();
             self.profile_identity_updates = objects

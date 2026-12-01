@@ -306,6 +306,20 @@ pub(super) fn show_feature_card(
             Some(Geom::Milsymbol(symbol)) => {
                 value_row(ui, theme, "Geometry", "Military symbol", false);
                 copy_row(ui, theme, "SIDC", &format_sidc(&symbol.sidc), true);
+                if let Some(callsign) = symbol
+                    .text_fields
+                    .get("unique_designation")
+                    .filter(|callsign| !callsign.trim().is_empty())
+                {
+                    value_row(ui, theme, "Callsign", callsign, false);
+                }
+                if let Some(remarks) = symbol
+                    .text_fields
+                    .get("additional_information")
+                    .filter(|remarks| !remarks.trim().is_empty())
+                {
+                    value_row(ui, theme, "REMARKS", remarks, false);
+                }
             }
             Some(Geom::PhosphorIcon(icon)) => {
                 if let Some(model) = VehicleModelIdentity::from_icon_identifier(&icon.name) {

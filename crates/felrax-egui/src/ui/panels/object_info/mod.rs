@@ -24,6 +24,7 @@ use eframe::egui::{
 };
 use felrax_core::felrax_message::ImageFeature;
 use felrax_core::group::GroupId;
+use felrax_core::tak::{TAK_BROADCAST_GROUP, is_tak_broadcast_chatroom};
 use felrax_core::{
     felrax_message::{Rgba, Style, feature::Geom},
     group::UNSET,
@@ -48,6 +49,7 @@ struct ObjectInfoTakServer {
     name: String,
     enabled: bool,
     send_to_tak: bool,
+    send_location_to_tak: bool,
 }
 
 impl ObjectInfoProfileSnapshot {
@@ -159,15 +161,27 @@ impl ObjectInfoPanel {
                 MapObjectPayload::SelfMarker(_) => profile
                     .tak_servers
                     .iter()
-                    .filter(|server| server.enabled && server.send_to_tak)
+                    .filter(|server| {
+                        server.enabled && server.send_to_tak && server.send_location_to_tak
+                    })
                     .flat_map(|server| {
-                        runtime
+                        let groups = runtime
                             .tak_server_group_status(&server.id)
                             .into_iter()
                             .flat_map(|status| status.groups.into_iter())
-                            .filter(|group| group.outbound && group.active_outbound)
+                            .filter(|group| {
+                                group.outbound
+                                    && group.active_outbound
+                                    && !is_tak_broadcast_chatroom(&group.name)
+                                    && !group.name.eq_ignore_ascii_case(TAK_BROADCAST_GROUP)
+                            })
                             .map(|group| format!("{} · {}", server.name, group.name))
-                            .collect::<Vec<_>>()
+                            .collect::<Vec<_>>();
+                        if groups.is_empty() {
+                            vec![format!("{} · Broadcast", server.name)]
+                        } else {
+                            groups
+                        }
                     })
                     .collect::<Vec<_>>(),
                 MapObjectPayload::Feature(_) => {
@@ -181,7 +195,10 @@ impl ObjectInfoPanel {
                                 .find(|server| server.id == destination.server_id)
                                 .map(|server| server.name.as_str())
                                 .unwrap_or(&destination.server_id);
-                            format!("{server_name} · {}", destination.group_name)
+                            format!(
+                                "{server_name} · {}",
+                                destination.group_name.as_deref().unwrap_or("Broadcast")
+                            )
                         })
                         .collect::<Vec<_>>();
                     if destinations.is_empty() {
@@ -323,6 +340,7 @@ impl ObjectInfoPanel {
                     name: server.name.clone(),
                     enabled: server.enabled,
                     send_to_tak: server.send_to_tak,
+                    send_location_to_tak: server.send_location_to_tak,
                 })
                 .collect(),
         };

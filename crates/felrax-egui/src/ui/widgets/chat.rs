@@ -12,7 +12,7 @@ use crate::ui::components::{
 };
 use crate::ui_runtime::UiRuntime;
 use eframe::egui::{
-    Align, Color32, Frame, Id, Layout, Margin, RichText, ScrollArea, Ui, UiBuilder, Vec2, pos2,
+    Align, Color32, Frame, Layout, Margin, RichText, ScrollArea, Ui, UiBuilder, Vec2, pos2,
 };
 use felrax_core::{
     dispatcher::DispatcherHandle,
@@ -165,7 +165,7 @@ impl Chat {
         };
 
         let mut window_spec = FloatingWindowSpec::new(
-            Id::unique(("chat_window", uid.as_str())),
+            ui.make_persistent_id(("chat_window", uid.as_str())),
             header_text,
             window_pos,
         )
@@ -267,7 +267,7 @@ impl Chat {
                     rect: send_rect,
                     theme,
                     label: "",
-                    id: Id::unique("chat_send"),
+                    id: ui.make_persistent_id(("chat_send", uid)),
                     variant: ButtonVariant::Primary,
                     content: ButtonContent::IconOnly(UiIcon::Send),
                     enabled: send_enabled,

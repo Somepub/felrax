@@ -8,7 +8,11 @@ use crate::{
         Rgba, Style, drawing, feature,
     },
     map::{MapObjectInfo, MapObjectPayload},
+    milsymbol::{
+        LEGACY_TAK_MILSYMBOL_FIELD, letter_sidc_to_number, lookup_icon, number_sidc_to_letter,
+    },
 };
+use std::collections::HashMap;
 use thiserror::Error;
 
 #[derive(Debug, Clone)]
@@ -136,12 +140,10 @@ impl TakCotParser {
         let point = Self::point_from_tag(xml, "point");
         let shape = Self::shape_from_xml(xml);
         let contact = Self::start_tag(xml, "contact");
-        let explicit_sidc = Self::start_tag(xml, "__milsym")
-            .or_else(|| Self::start_tag(xml, "milsym"))
-            .and_then(|tag| Self::attribute(tag, "sidc").or_else(|| Self::attribute(tag, "id")))
-            .or_else(|| {
-                Self::start_tag(xml, "__milicon").and_then(|tag| Self::attribute(tag, "id"))
-            });
+        let explicit_sidc = Self::explicit_sidc(xml);
+        let milsymbol_text_fields = Self::milsymbol_text_fields(xml);
+        let usericon_path =
+            Self::start_tag(xml, "usericon").and_then(|tag| Self::attribute(tag, "iconsetpath"));
         let explicit_sender_callsign = Self::start_tag(xml, "__sender")
             .and_then(|tag| Self::attribute(tag, "callsign"))
             .filter(|callsign| !callsign.trim().is_empty());
@@ -167,7 +169,7 @@ impl TakCotParser {
             .and_then(|tag| Self::attribute(tag, "callsign"))
             .or_else(|| Self::attribute(event_tag, "callsign"))
             .filter(|callsign| !callsign.trim().is_empty());
-        let is_pli = shape.is_none() && explicit_sidc.is_none() && Self::is_pli(&event_type, xml);
+        let is_pli = Self::is_pli(&event_type, xml);
         let sender_callsign = creator_callsign
             .as_ref()
             .filter(|callsign| !looks_like_tak_uid(callsign))
@@ -198,14 +200,17 @@ impl TakCotParser {
         } else {
             "feature"
         };
-        log::trace!(
-            "TAK CoT classified uid={} type={} class={} sender_uid={} sender_callsign={}",
-            uid,
-            event_type,
-            classification,
-            sender_uid,
-            sender_callsign.as_deref().unwrap_or_default()
-        );
+        if !is_pli || explicit_sidc.is_some() {
+            log::debug!(
+                "TAK CoT classified uid={} type={} class={} sidc={} sender_uid={} sender_callsign={}",
+                uid,
+                event_type,
+                classification,
+                explicit_sidc.as_deref().unwrap_or_default(),
+                sender_uid,
+                sender_callsign.as_deref().unwrap_or_default()
+            );
+        }
         let object_callsign = event_roster_callsign
             .clone()
             .or_else(|| {
@@ -221,17 +226,26 @@ impl TakCotParser {
         if is_pli {
             let point = point.ok_or(TakCotError::MissingPoint)?;
             let vehicle_model = Self::vehicle_model_from_xml(&event_type, xml);
+            let symbol_sidc = explicit_sidc.filter(|sidc| !sidc.trim().is_empty());
+            let symbol_style = if symbol_sidc.is_some() {
+                PliSymbolKind::Milsymbol as i32
+            } else if vehicle_model.is_some() {
+                PliSymbolKind::VehicleModel as i32
+            } else {
+                PliSymbolKind::Hexagon as i32
+            };
+            let symbol_icon = vehicle_model
+                .map(|model| model.icon_identifier())
+                .or(usericon_path);
             let pli = Pli {
                 uid: object_id,
                 callsign: object_callsign,
                 pos: Some(point),
                 ts: timestamp,
                 course_degrees,
-                symbol_style: vehicle_model
-                    .as_ref()
-                    .map(|_| PliSymbolKind::VehicleModel as i32)
-                    .unwrap_or_default(),
-                symbol_icon: vehicle_model.map(|model| model.icon_identifier()),
+                symbol_style,
+                symbol_sidc,
+                symbol_icon,
                 ..Default::default()
             };
             return Ok(TakCotObject::Upsert(Box::new(MapObjectInfo::pli(
@@ -347,7 +361,7 @@ impl TakCotParser {
                     sidc: explicit_sidc
                         .or_else(|| sidc_for_cot_type(&event_type))
                         .unwrap_or(event_type),
-                    text_fields: std::collections::HashMap::new(),
+                    text_fields: milsymbol_text_fields,
                 })
             }
             _ => feature::Geom::Dot(Dot {}),
@@ -372,14 +386,110 @@ impl TakCotParser {
 
     fn is_pli(event_type: &str, xml: &str) -> bool {
         event_type.eq_ignore_ascii_case("pli")
-            || (event_type.starts_with("a-")
+            || (event_type
+                .get(..2)
+                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("a-"))
                 && Self::start_tag(xml, "uid")
                     .and_then(|tag| Self::attribute(tag, "Droid"))
-                    .is_some()
-                && Self::start_tag(xml, "precisionlocation").is_some()
-                && Self::start_tag(xml, "takv").is_some()
-                && Self::start_tag(xml, "archive").is_none()
-                && Self::start_tag(xml, "usericon").is_none())
+                    .is_some_and(|droid| !droid.trim().is_empty())
+                && Self::start_tag(xml, "precisionlocation").is_some())
+    }
+
+    fn explicit_sidc(xml: &str) -> Option<String> {
+        let candidates = ["__milsym", "milsym", "__milicon"]
+            .into_iter()
+            .filter_map(|name| Self::start_tag(xml, name))
+            .filter_map(|tag| {
+                Self::attribute(tag, "id")
+                    .or_else(|| Self::attribute(tag, "sidc"))
+                    .filter(|sidc| !sidc.trim().is_empty())
+            })
+            .map(|sidc| {
+                if sidc.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+                    tak_sidc(&sidc)
+                } else {
+                    letter_sidc_to_number(&sidc).unwrap_or(sidc)
+                }
+            })
+            .collect::<Vec<_>>();
+        let mut best = None;
+        for (index, sidc) in candidates.iter().enumerate() {
+            let score = (Self::sidc_has_main_icon(sidc), Self::sidc_specificity(sidc));
+            if best.is_none_or(|(_, best_score)| score > best_score) {
+                best = Some((index, score));
+            }
+        }
+        best.map(|(index, _)| candidates[index].clone())
+    }
+
+    fn sidc_has_main_icon(sidc: &str) -> bool {
+        let sidc = sidc.replace('-', "").replace(' ', "");
+        if sidc.len() < 16 || !sidc.bytes().all(|byte| byte.is_ascii_digit()) {
+            return false;
+        }
+        lookup_icon(true, &sidc[4..6], &sidc[10..16]).is_some()
+    }
+
+    fn sidc_specificity(sidc: &str) -> usize {
+        let legacy_sidc = number_sidc_to_letter(sidc).unwrap_or_else(|| sidc.to_owned());
+        legacy_sidc
+            .as_bytes()
+            .get(4..12)
+            .map(|fields| {
+                fields
+                    .iter()
+                    .filter(|byte| byte.is_ascii_alphanumeric())
+                    .count()
+            })
+            .unwrap_or_default()
+    }
+
+    fn milsymbol_text_fields(xml: &str) -> HashMap<String, String> {
+        let mut fields = HashMap::new();
+        let felrax_fields = Self::tag_contents(xml, "__felrax_milsymbol_text");
+        if let Some(contents) = felrax_fields.as_deref() {
+            let mut remaining = contents;
+            while let Some(start) = remaining.find("<field") {
+                let Some(end) = remaining[start..].find('>') else {
+                    break;
+                };
+                let tag_end = start + end + 1;
+                let tag = &remaining[start..tag_end];
+                if let (Some(key), Some(value)) =
+                    (Self::attribute(tag, "key"), Self::attribute(tag, "value"))
+                    && !key.trim().is_empty()
+                {
+                    fields.insert(key, value);
+                }
+                remaining = &remaining[tag_end..];
+            }
+        }
+        if let Some(callsign) = Self::start_tag(xml, "contact")
+            .and_then(|tag| Self::attribute(tag, "callsign"))
+            .filter(|value| !value.trim().is_empty())
+        {
+            fields
+                .entry("unique_designation".to_owned())
+                .or_insert(callsign);
+        }
+        if let Some(remarks) = Self::tag_contents(xml, "remarks")
+            .map(Self::decode_entities)
+            .filter(|value| !value.trim().is_empty())
+        {
+            fields
+                .entry("additional_information".to_owned())
+                .or_insert(remarks);
+        }
+        if let Some(path) = Self::start_tag(xml, "usericon")
+            .and_then(|tag| Self::attribute(tag, "iconsetpath"))
+            .filter(|value| !value.trim().is_empty())
+        {
+            fields.insert("tak_usericon_path".to_owned(), path);
+        }
+        if felrax_fields.is_none() {
+            fields.insert(LEGACY_TAK_MILSYMBOL_FIELD.to_owned(), "true".to_owned());
+        }
+        fields
     }
 
     fn is_milsymbol(event_type: &str) -> bool {
@@ -591,10 +701,6 @@ pub fn encode_pli_with_stale(pli: &Pli, stale_after_secs: u64) -> Option<String>
     let point = pli.pos.as_ref()?;
     let timestamp = cot_timestamp(pli.ts);
     let stale = cot_timestamp(pli.ts.saturating_add(stale_after_secs.max(1)));
-    let vehicle_model = pli
-        .symbol_icon
-        .as_deref()
-        .and_then(VehicleModelIdentity::from_icon_identifier);
     let event_type = "a-f-G-U-C";
     let course_degrees = pli
         .course_degrees
@@ -614,19 +720,9 @@ pub fn encode_pli_with_stale(pli: &Pli, stale_after_secs: u64) -> Option<String>
         .speed_mps
         .filter(|speed| speed.is_finite() && *speed >= 0.0)
         .unwrap_or(0.0);
-    let model_detail = vehicle_model.as_ref().map_or_else(
-        || format!("<track course='{course_degrees}' speed='{speed:.2}'/>"),
-        |model| {
-            format!(
-                "<model type='vehicle' name='{}' category='{}'/><track course='{}' speed='{speed:.2}'/>",
-                xml_escape(&model.name),
-                model.category.cot_value(),
-                course_degrees,
-            )
-        },
-    );
+    let track = format!("<track course='{course_degrees}' speed='{speed:.2}'/>");
     Some(format!(
-        "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='{}' type='{event_type}' time='{timestamp}' start='{timestamp}' stale='{stale}' how='m-g'><point lat='{:.7}' lon='{:.7}' hae='0' ce='{accuracy:.1}' le='9999999.0'/><detail><contact callsign='{}' endpoint='*:-1:stcp'/>{model_detail}<precisionlocation geopointsrc='{geopoint_source}' altsrc='???'/><takv device='Felrax' platform='Felrax' os='Unknown' version='{}'/><uid Droid='{}'/></detail></event>",
+        "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='{}' type='{event_type}' time='{timestamp}' start='{timestamp}' stale='{stale}' how='m-g'><point lat='{:.7}' lon='{:.7}' hae='0' ce='{accuracy:.1}' le='9999999.0'/><detail><contact callsign='{}' endpoint='*:-1:stcp'/>{track}<precisionlocation geopointsrc='{geopoint_source}' altsrc='???'/><takv device='Felrax' platform='Felrax' os='Unknown' version='{}'/><uid Droid='{}'/></detail></event>",
         xml_escape(&pli.uid),
         point.lat,
         point.lon,
@@ -802,7 +898,6 @@ pub fn encode_feature(feature: &Feature, updated_at: u64) -> Option<String> {
             "u-d-p".to_owned()
         }
         feature::Geom::Milsymbol(symbol) => {
-            let sidc = xml_escape(&symbol.sidc);
             let callsign = symbol
                 .text_fields
                 .get("unique_designation")
@@ -810,18 +905,14 @@ pub fn encode_feature(feature: &Feature, updated_at: u64) -> Option<String> {
                 .filter(|value| !value.trim().is_empty())
                 .map(str::to_owned)
                 .unwrap_or_else(|| atak_marker_callsign(&feature.uid));
-            detail.push_str(&format!(
-                "<contact callsign='{}'/><__milsym id='{sidc}'/><__milicon id='{sidc}'/>",
-                xml_escape(&callsign)
-            ));
-            cot_type_for_sidc(&symbol.sidc)
+            let sidc = tak_sidc(&symbol.sidc);
+            push_milsymbol_details(&mut detail, &sidc, &callsign, &symbol.text_fields);
+            cot_type_for_sidc(&sidc)
         }
         feature::Geom::Milgraphic(graphic) => {
             push_drawing_links(&mut detail, &graphic.control_points, false);
-            let sidc = xml_escape(&graphic.sidc);
-            detail.push_str(&format!(
-                "<__milsym sidc='{sidc}'/><__milicon id='{sidc}'/>"
-            ));
+            let sidc = xml_escape(&tak_sidc(&graphic.sidc));
+            detail.push_str(&format!("<__milsym id='{sidc}'/><__milicon id='{sidc}'/>"));
             "u-d-f".to_owned()
         }
         feature::Geom::PhosphorIcon(icon) => {
@@ -940,6 +1031,51 @@ fn push_drawing_style(detail: &mut String, style: Option<&crate::felrax_message:
     detail.push_str("<archive/><labels_on value='false'/>");
 }
 
+fn push_milsymbol_details(
+    detail: &mut String,
+    sidc: &str,
+    callsign: &str,
+    text_fields: &HashMap<String, String>,
+) {
+    let sidc = xml_escape(&tak_sidc(sidc));
+    detail.push_str(&format!(
+        "<contact callsign='{}'/><archive/><__milsym id='{sidc}'/><__milicon id='{sidc}'/>",
+        xml_escape(callsign)
+    ));
+    if let Some(path) = text_fields
+        .get("tak_usericon_path")
+        .filter(|path| !path.trim().is_empty())
+    {
+        detail.push_str(&format!("<usericon iconsetpath='{}'/>", xml_escape(path)));
+    }
+    if let Some(remarks) = text_fields
+        .get("additional_information")
+        .filter(|remarks| !remarks.trim().is_empty())
+    {
+        detail.push_str(&format!("<remarks>{}</remarks>", xml_escape(remarks)));
+    }
+    if text_fields.is_empty() {
+        return;
+    }
+    let mut fields = text_fields
+        .iter()
+        .filter(|(key, _)| key.as_str() != "tak_usericon_path")
+        .collect::<Vec<_>>();
+    fields.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+    if fields.is_empty() {
+        return;
+    }
+    detail.push_str("<__felrax_milsymbol_text>");
+    for (key, value) in fields {
+        detail.push_str(&format!(
+            "<field key='{}' value='{}'/>",
+            xml_escape(key),
+            xml_escape(value)
+        ));
+    }
+    detail.push_str("</__felrax_milsymbol_text>");
+}
+
 fn rgba_to_argb(rgba: &crate::felrax_message::Rgba) -> i32 {
     ((rgba.a.min(255) << 24) | (rgba.r.min(255) << 16) | (rgba.g.min(255) << 8) | rgba.b.min(255))
         as i32
@@ -953,6 +1089,14 @@ fn atak_marker_callsign(uid: &str) -> String {
 }
 
 fn cot_type_for_sidc(sidc: &str) -> String {
+    let sidc = tak_sidc(sidc);
+    if sidc.as_bytes().first().is_some_and(u8::is_ascii_alphabetic) {
+        return cot_type_for_legacy_sidc(&sidc);
+    }
+    if let Some(legacy_sidc) = number_sidc_to_letter(&sidc) {
+        return cot_type_for_legacy_sidc(&legacy_sidc);
+    }
+    let sidc = sidc.as_str();
     let bytes = sidc.as_bytes();
     let is_numeric = bytes.len() >= 2 && bytes[0].is_ascii_digit() && bytes[1].is_ascii_digit();
     let affiliation_code = if is_numeric {
@@ -988,7 +1132,106 @@ fn cot_type_for_sidc(sidc: &str) -> String {
             _ => 'G',
         }
     };
-    format!("a-{affiliation}-{dimension}")
+    let mut cot_type = format!("a-{affiliation}-{dimension}");
+    if !is_numeric && let Some(function_id) = sidc.get(4..10) {
+        for code in function_id
+            .chars()
+            .filter(|code| code.is_ascii_alphanumeric())
+        {
+            cot_type.push('-');
+            cot_type.push(code.to_ascii_uppercase());
+        }
+    }
+    cot_type
+}
+
+fn cot_type_for_legacy_sidc(sidc: &str) -> String {
+    let bytes = sidc.as_bytes();
+    let affiliation = match bytes.get(1).copied().unwrap_or(b'U') {
+        b'F' | b'A' | b'D' | b'M' => 'f',
+        b'H' | b'S' | b'J' | b'K' => 'h',
+        b'N' | b'L' => 'n',
+        _ => 'u',
+    };
+    let dimension = match bytes.get(2).copied().unwrap_or(b'G') {
+        b'A' | b'P' => 'A',
+        b'S' => 'S',
+        b'U' => 'U',
+        _ => 'G',
+    };
+    let mut cot_type = format!("a-{affiliation}-{dimension}");
+    if let Some(function_id) = sidc.get(4..10) {
+        for code in function_id.trim_end_matches('-').chars() {
+            if code.is_ascii_alphanumeric() {
+                cot_type.push('-');
+                cot_type.push(code.to_ascii_uppercase());
+            }
+        }
+    }
+    cot_type
+}
+
+fn tak_sidc(sidc: &str) -> String {
+    let number_sidc = if matches!(sidc.len(), 20 | 30)
+        && sidc.starts_with("14")
+        && sidc.bytes().all(|byte| byte.is_ascii_digit())
+    {
+        format!("11{}", &sidc[2..20])
+    } else {
+        letter_sidc_to_number(sidc).unwrap_or_else(|| sidc.to_owned())
+    };
+    number_sidc_to_letter(&number_sidc).unwrap_or(number_sidc)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MapObjectPayload, TakCotObject, TakCotParser, encode_feature};
+    use crate::felrax_message::feature;
+
+    #[test]
+    fn legacy_armored_symbol_imports_renders_and_exports_as_same_sidc() {
+        let legacy_sidc = "SFGPUCIZ--*****";
+        let cot = format!(
+            "<event version='2.0' uid='tank-1' type='u-d-p' time='2026-12-01T00:00:00Z' start='2026-12-01T00:00:00Z' stale='2026-12-01T01:00:00Z' how='m-g'><point lat='59.4' lon='24.7' hae='0' ce='10' le='10'/><detail><contact callsign='Tank'/><__milsym id='{legacy_sidc}'/><__milicon id='{legacy_sidc}'/></detail></event>"
+        );
+        let TakCotObject::Upsert(info) = TakCotParser::new().parse_event(&cot, 1).unwrap() else {
+            panic!("expected a parsed feature");
+        };
+        let MapObjectPayload::Feature(feature) = info.payload else {
+            panic!("expected a feature payload");
+        };
+        let Some(feature::Geom::Milsymbol(symbol)) = feature.geom.as_ref() else {
+            panic!("expected a military symbol");
+        };
+
+        assert_eq!(&symbol.sidc[10..16], "121102");
+
+        let encoded = encode_feature(&feature, 1).unwrap();
+        assert!(encoded.contains("<__milsym id='SFGPUCIZ-------'/>"));
+        assert!(encoded.contains("<__milicon id='SFGPUCIZ-------'/>"));
+    }
+
+    #[test]
+    fn screenshot_legacy_sidc_imports_and_exports_with_its_catalog_icon() {
+        let legacy_sidc = "SNG*UCI---******";
+        let cot = format!(
+            "<event version='2.0' uid='legacy-1' type='u-d-p' time='2026-12-01T00:00:00Z' start='2026-12-01T00:00:00Z' stale='2026-12-01T01:00:00Z' how='m-g'><point lat='59.4' lon='24.7' hae='0' ce='10' le='10'/><detail><contact callsign='Legacy'/><__milsym id='{legacy_sidc}'/><__milicon id='{legacy_sidc}'/></detail></event>"
+        );
+        let TakCotObject::Upsert(info) = TakCotParser::new().parse_event(&cot, 1).unwrap() else {
+            panic!("expected a parsed feature");
+        };
+        let MapObjectPayload::Feature(feature) = info.payload else {
+            panic!("expected a feature payload");
+        };
+        let Some(feature::Geom::Milsymbol(symbol)) = feature.geom.as_ref() else {
+            panic!("expected a military symbol");
+        };
+
+        assert_eq!(&symbol.sidc[10..16], "121100");
+        let encoded = encode_feature(&feature, 1).unwrap();
+        assert!(encoded.contains("<__milsym id='SNGPUCI--------'/>"));
+        assert!(encoded.contains("<__milicon id='SNGPUCI--------'/>"));
+    }
 }
 
 fn sidc_for_cot_type(event_type: &str) -> Option<String> {
@@ -1011,7 +1254,20 @@ fn sidc_for_cot_type(event_type: &str) -> Option<String> {
         "P" => 'P',
         _ => return None,
     };
-    Some(format!("S{affiliation}{dimension}P------*****"))
+    let mut function_id = ['-'; 6];
+    for (index, segment) in segments.take(6).enumerate() {
+        let mut chars = segment.chars();
+        if let (Some(code), None) = (chars.next(), chars.next())
+            && code.is_ascii_alphanumeric()
+        {
+            function_id[index] = code.to_ascii_uppercase();
+        }
+    }
+    let legacy_sidc = format!(
+        "S{affiliation}{dimension}P{}*****",
+        function_id.iter().copied().collect::<String>()
+    );
+    Some(letter_sidc_to_number(&legacy_sidc).unwrap_or(legacy_sidc))
 }
 
 fn parse_cot_color(value: &str) -> Option<Rgba> {
@@ -1080,6 +1336,7 @@ pub fn encode_chat_to_room(
 }
 
 pub const TAK_BROADCAST_CHATROOM: &str = "All Chat Rooms";
+pub const TAK_BROADCAST_GROUP: &str = "__ANON__";
 const TAK_SERVER_GROUP_CHAT_PREFIX: &str = "takgroup:";
 const TAK_SERVER_CONTACT_CHAT_PREFIX: &str = "takcontact:";
 

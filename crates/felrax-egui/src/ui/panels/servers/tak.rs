@@ -1,11 +1,12 @@
 //! TAK server controls.
 
-use crate::ui::components::{ActionButtonSpec, ButtonSpec};
+use crate::ui::components::{ActionButtonSpec, ButtonSpec, ComponentRows};
 #[cfg(target_os = "android")]
 use felrax_core::platform::invite_io::{open_tak_file, poll_tak_file_selection};
 use felrax_core::tak::import_tak_file;
 use felrax_core::time::now_ts;
 
+use felrax_core::dispatcher::DispatcherEvent;
 use felrax_core::profile::TakServerConnectionState;
 use felrax_core::tak::TakServerImport;
 
@@ -102,6 +103,24 @@ impl PluginsPanel {
         }
 
         let servers = context.profile.read().settings.tak_servers.clone();
+        let mut persist_tak_objects = context.profile.read().settings.tak_objects_persistent;
+        if ComponentRows::toggle_card(
+            ui,
+            theme,
+            "Persist received TAK objects",
+            "Save items received from TAK so they return after restart. Previously cached items stay visible when disabled.",
+            &mut persist_tak_objects,
+            58.0,
+            false,
+        ) {
+            context
+                .profile_store
+                .edit(|profile| profile.settings.tak_objects_persistent = persist_tak_objects);
+            runtime
+                .dispatcher()
+                .dispatch(DispatcherEvent::ProfileChanged);
+        }
+        ui.add_space(S12);
 
         plugin_section_label(ui, theme, "Configured servers");
         if servers.is_empty() {
@@ -129,6 +148,11 @@ impl PluginsPanel {
                     TakServerCardAction::ToggleReceive => {
                         update_tak_server(&context.profile_store, &server.id, |entry| {
                             entry.receive_from_tak = !entry.receive_from_tak;
+                        });
+                    }
+                    TakServerCardAction::ToggleLocation => {
+                        update_tak_server(&context.profile_store, &server.id, |entry| {
+                            entry.send_location_to_tak = !entry.send_location_to_tak;
                         });
                     }
                     TakServerCardAction::Edit => self.begin_server_edit(&server),
@@ -242,13 +266,24 @@ impl PluginsPanel {
                     );
                 });
                 ui.add_space(S8);
-                field_label(ui, theme, "Server groups API port (HTTPS)");
+                field_label(ui, theme, "Marti API HTTPS port (optional)");
                 ComponentInputs::text_input(
                     ui,
                     input_theme,
-                    TextInputSpec::text("tak_server_api_port", "8443"),
+                    TextInputSpec::text("tak_server_api_port", "blank disables Marti API"),
                     &mut self.tak_server_api_port,
                 );
+                ui.label(
+                    RichText::new(
+                        "Leave blank for TCP-only CoT. Marti groups and missions use HTTPS.",
+                    )
+                    .size(F9)
+                    .color(theme.text_muted),
+                );
+                let needs_certificate = matches!(
+                    self.tak_server_protocol,
+                    TakServerProtocol::Ssl | TakServerProtocol::Quic
+                ) || !self.tak_server_api_port.trim().is_empty();
                 ui.add_space(S8);
                 field_label(ui, theme, "TAK callsign (optional)");
                 ComponentInputs::text_input(
@@ -264,10 +299,7 @@ impl PluginsPanel {
                     .size(F9)
                     .color(theme.text_muted),
                 );
-                if matches!(
-                    self.tak_server_protocol,
-                    TakServerProtocol::Ssl | TakServerProtocol::Quic
-                ) {
+                if needs_certificate {
                     ui.add_space(S8);
                     field_label(ui, theme, "TLS certificate name (optional)");
                     ComponentInputs::text_input(
@@ -278,10 +310,7 @@ impl PluginsPanel {
                     );
                 }
                 ui.add_space(S8);
-                if matches!(
-                    self.tak_server_protocol,
-                    TakServerProtocol::Ssl | TakServerProtocol::Quic
-                ) {
+                if needs_certificate {
                     field_label(ui, theme, "Package password");
                     ComponentInputs::password_input(
                         ui,
@@ -293,18 +322,17 @@ impl PluginsPanel {
                     );
                     ui.add_space(S8);
                 }
-                if matches!(
-                    self.tak_server_protocol,
-                    TakServerProtocol::Ssl | TakServerProtocol::Quic
-                ) && full_width_button(
-                    ui,
-                    theme,
-                    "Import TAK ZIP package or certificate",
-                    Id::unique("tak_server_import_package"),
-                    ButtonVariant::Secondary,
-                    ButtonContent::IconLeading(UiIcon::Upload),
-                    true,
-                ) {
+                if needs_certificate
+                    && full_width_button(
+                        ui,
+                        theme,
+                        "Import TAK ZIP package or certificate",
+                        Id::unique("tak_server_import_package"),
+                        ButtonVariant::Secondary,
+                        ButtonContent::IconLeading(UiIcon::Upload),
+                        true,
+                    )
+                {
                     #[cfg(target_os = "android")]
                     {
                         match open_tak_file() {
@@ -345,9 +373,10 @@ impl PluginsPanel {
                     .filter(|port| *port > 0);
                 let valid_api_port = self
                     .tak_server_api_port
+                    .trim()
                     .parse::<u16>()
                     .ok()
-                    .filter(|port| *port > 0);
+                    .or_else(|| self.tak_server_api_port.trim().is_empty().then_some(0));
                 let valid = !self.tak_server_name.trim().is_empty()
                     && !self.tak_server_host.trim().is_empty()
                     && valid_port.is_some()
@@ -366,11 +395,12 @@ impl PluginsPanel {
                         name: self.tak_server_name.trim().to_owned(),
                         host: self.tak_server_host.trim().to_owned(),
                         port: valid_port.unwrap_or_default(),
-                        api_port: valid_api_port.unwrap_or(8443),
+                        api_port: valid_api_port.unwrap_or_default(),
                         protocol: self.tak_server_protocol,
                         enabled: true,
                         send_to_tak: true,
                         receive_from_tak: true,
+                        send_location_to_tak: true,
                         tak_broadcast_chat_enabled: true,
                         certificate_package: None,
                         certificate_package_name: self.tak_server_certificate_package_name.clone(),
@@ -409,7 +439,9 @@ impl PluginsPanel {
         self.edit_tak_server_name.clone_from(&server.name);
         self.edit_tak_server_host.clone_from(&server.host);
         self.edit_tak_server_port = server.port.to_string();
-        self.edit_tak_server_api_port = server.api_port.to_string();
+        self.edit_tak_server_api_port = (server.api_port != 0)
+            .then(|| server.api_port.to_string())
+            .unwrap_or_default();
         self.edit_tak_server_protocol = server.protocol;
         self.edit_tak_server_verify_name = server.verify_name.clone().unwrap_or_default();
         self.edit_tak_server_callsign = server.tak_callsign.clone().unwrap_or_default();
@@ -492,13 +524,24 @@ impl PluginsPanel {
                     );
                 });
                 ui.add_space(S8);
-                field_label(ui, theme, "Server groups API port (HTTPS)");
+                field_label(ui, theme, "Marti API HTTPS port (optional)");
                 ComponentInputs::text_input(
                     ui,
                     input_theme,
-                    TextInputSpec::text("tak_edit_server_api_port", "8443"),
+                    TextInputSpec::text("tak_edit_server_api_port", "blank disables Marti API"),
                     &mut self.edit_tak_server_api_port,
                 );
+                ui.label(
+                    RichText::new(
+                        "Leave blank for TCP-only CoT. Marti groups and missions use HTTPS.",
+                    )
+                    .size(F9)
+                    .color(theme.text_muted),
+                );
+                let needs_certificate = matches!(
+                    self.edit_tak_server_protocol,
+                    TakServerProtocol::Ssl | TakServerProtocol::Quic
+                ) || !self.edit_tak_server_api_port.trim().is_empty();
                 ui.add_space(S8);
                 field_label(ui, theme, "TAK callsign (optional)");
                 ComponentInputs::text_input(
@@ -507,10 +550,7 @@ impl PluginsPanel {
                     TextInputSpec::text("tak_edit_server_callsign", "use Felrax callsign"),
                     &mut self.edit_tak_server_callsign,
                 );
-                if matches!(
-                    self.edit_tak_server_protocol,
-                    TakServerProtocol::Ssl | TakServerProtocol::Quic
-                ) {
+                if needs_certificate {
                     ui.add_space(S8);
                     field_label(ui, theme, "TLS certificate name (optional)");
                     ComponentInputs::text_input(
@@ -531,9 +571,10 @@ impl PluginsPanel {
                     .filter(|port| *port > 0);
                 let valid_api_port = self
                     .edit_tak_server_api_port
+                    .trim()
                     .parse::<u16>()
                     .ok()
-                    .filter(|port| *port > 0);
+                    .or_else(|| self.edit_tak_server_api_port.trim().is_empty().then_some(0));
                 let valid = !self.edit_tak_server_name.trim().is_empty()
                     && !self.edit_tak_server_host.trim().is_empty()
                     && valid_port.is_some()
@@ -554,7 +595,7 @@ impl PluginsPanel {
                         let name = self.edit_tak_server_name.trim().to_owned();
                         let host = self.edit_tak_server_host.trim().to_owned();
                         let port = valid_port.unwrap_or_default();
-                        let api_port = valid_api_port.unwrap_or(8443);
+                        let api_port = valid_api_port.unwrap_or_default();
                         let protocol = self.edit_tak_server_protocol;
                         let verify_name = (!self.edit_tak_server_verify_name.trim().is_empty())
                             .then(|| self.edit_tak_server_verify_name.trim().to_owned());
@@ -641,7 +682,7 @@ impl PluginsPanel {
         self.tak_server_host.clear();
         self.tak_server_protocol = TakServerProtocol::Ssl;
         self.tak_server_port = self.tak_server_protocol.default_port().to_string();
-        self.tak_server_api_port = "8443".to_owned();
+        self.tak_server_api_port.clear();
         self.tak_server_verify_name.clear();
         self.tak_server_client_certificate_pem = None;
         self.tak_server_client_private_key_pem = None;
@@ -750,6 +791,7 @@ enum TakServerCardAction {
     ToggleEnabled,
     ToggleSend,
     ToggleReceive,
+    ToggleLocation,
     Edit,
     Remove,
 }
@@ -868,6 +910,16 @@ fn tak_server_card(
                 Id::unique(("tak_server_send", &server.id)),
                 &mut action,
                 TakServerCardAction::ToggleSend,
+            );
+            ui.add_space(S6);
+            server_toggle_row(
+                ui,
+                theme,
+                "Send location",
+                server.send_location_to_tak,
+                Id::unique(("tak_server_location", &server.id)),
+                &mut action,
+                TakServerCardAction::ToggleLocation,
             );
             ui.add_space(S6);
             server_toggle_row(

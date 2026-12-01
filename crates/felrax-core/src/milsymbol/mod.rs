@@ -6,6 +6,7 @@
 // https://codeberg.org/bcow/milsymbol-rs
 mod colors;
 mod geo;
+mod legacy;
 mod meta;
 mod modifiers;
 mod render;
@@ -13,13 +14,19 @@ mod tables;
 mod text;
 
 pub use colors::ColorMode;
+pub(crate) use legacy::{letter_sidc_to_number, number_sidc_to_letter};
 pub use meta::SymbolMetadata;
 pub use tables::*;
 
-use std::fmt::Write as _;
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt::Write as _,
+};
 
 use geo::*;
 use meta::*;
+
+pub(crate) const LEGACY_TAK_MILSYMBOL_FIELD: &str = "__felrax_legacy_tak_milsymbol";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize)]
 pub enum Affiliation {
@@ -317,6 +324,8 @@ pub struct MilSymbolTextState {
     pub installation_composition: String,
     pub guarded_unit: String,
     pub special_designator: String,
+    #[serde(default)]
+    pub extra_fields: BTreeMap<String, String>,
 }
 
 fn non_empty(value: &str) -> Option<String> {
@@ -367,7 +376,11 @@ impl From<&MilSymbolTextState> for TextFields {
 
 impl MilSymbolTextState {
     pub fn to_map(&self) -> std::collections::HashMap<String, String> {
-        let mut fields = std::collections::HashMap::new();
+        let mut fields = self
+            .extra_fields
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect::<HashMap<_, _>>();
 
         macro_rules! insert {
             ($($name:ident),* $(,)?) => {
@@ -414,7 +427,7 @@ impl MilSymbolTextState {
         fields
     }
 
-    pub fn from_map(fields: &std::collections::HashMap<String, String>) -> Self {
+    pub fn from_map(fields: &HashMap<String, String>) -> Self {
         let mut state = Self::default();
 
         macro_rules! assign {
@@ -458,6 +471,12 @@ impl MilSymbolTextState {
             guarded_unit,
             special_designator,
         );
+
+        state.extra_fields = fields
+            .iter()
+            .filter(|(key, _)| state.value_mut(key).is_none())
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
 
         state
     }
@@ -623,7 +642,8 @@ impl MilSymbol {
     }
 
     pub fn with_options(sidc: &str, opts: MilSymbolOptions) -> Self {
-        let mut clean = sidc.replace('*', "-").replace(' ', "");
+        let source = sidc.replace(' ', "");
+        let mut clean = source.replace('*', "-");
 
         let bytes = clean.as_bytes();
         let is_num = bytes.len() >= 2 && bytes[0].is_ascii_digit() && bytes[1].is_ascii_digit();
@@ -631,7 +651,12 @@ impl MilSymbol {
             clean = clean.replace('-', "");
         }
 
-        let meta = parse_sidc(&clean, &opts);
+        let metadata_sidc = if is_num {
+            clean.clone()
+        } else {
+            letter_sidc_to_number(&source).unwrap_or_else(|| clean.clone())
+        };
+        let meta = parse_sidc(&metadata_sidc, &opts);
         let mut output_sidc = Self {
             sidc: clean,
             options: opts,

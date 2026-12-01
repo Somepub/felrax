@@ -231,6 +231,15 @@ impl RuntimeHandle {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for RuntimeHandle {
+    fn drop(&mut self) {
+        if Arc::strong_count(&self.worker) == 1 && self.worker.lock().is_some() {
+            self.shutdown();
+        }
+    }
+}
+
 pub(crate) struct RuntimeShared {
     pub(crate) command_rx: crossbeam_channel::Receiver<RuntimeCommand>,
     pub(crate) wake_rx: crossbeam_channel::Receiver<()>,

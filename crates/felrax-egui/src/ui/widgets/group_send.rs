@@ -1,7 +1,7 @@
 //! Group send handling for reusable UI widgets.
 
 use crate::ui::components::{ActionButtonSpec, ButtonSpec};
-use felrax_core::tak::is_tak_broadcast_chatroom;
+use felrax_core::tak::{TAK_BROADCAST_GROUP, is_tak_broadcast_chatroom};
 use felrax_core::text::ellipsize;
 
 use crate::ui::{
@@ -86,7 +86,7 @@ impl GroupSendWidget {
                 .settings
                 .tak_servers
                 .iter()
-                .filter(|server| server.enabled)
+                .filter(|server| server.enabled && server.send_to_tak)
                 .cloned()
                 .collect::<Vec<_>>();
             tak_servers.sort_by_key(|a| a.name.to_lowercase());
@@ -95,25 +95,36 @@ impl GroupSendWidget {
         let tak_destinations = tak_servers
             .iter()
             .flat_map(|server| {
-                runtime
-                    .tak_server_group_status(&server.id)
-                    .into_iter()
-                    .flat_map(|status| status.groups.into_iter())
-                    .filter(|group| {
-                        group.outbound
-                            && group.active_outbound
-                            && !is_tak_broadcast_chatroom(&group.name)
-                    })
-                    .map(|group| {
-                        (
-                            TakDeliveryDestination {
-                                server_id: server.id.clone(),
-                                group_name: group.name,
-                            },
-                            server.name.clone(),
-                        )
-                    })
-                    .collect::<Vec<_>>()
+                let mut destinations = vec![(
+                    TakDeliveryDestination {
+                        server_id: server.id.clone(),
+                        group_name: None,
+                    },
+                    server.name.clone(),
+                )];
+                destinations.extend(
+                    runtime
+                        .tak_server_group_status(&server.id)
+                        .into_iter()
+                        .flat_map(|status| status.groups.into_iter())
+                        .filter(|group| {
+                            group.outbound
+                                && group.active_outbound
+                                && !is_tak_broadcast_chatroom(&group.name)
+                                && !group.name.eq_ignore_ascii_case(TAK_BROADCAST_GROUP)
+                        })
+                        .map(|group| {
+                            (
+                                TakDeliveryDestination {
+                                    server_id: server.id.clone(),
+                                    group_name: Some(group.name),
+                                },
+                                server.name.clone(),
+                            )
+                        })
+                        .collect::<Vec<_>>(),
+                );
+                destinations
             })
             .collect::<Vec<_>>();
         let sent_groups = {
@@ -251,7 +262,7 @@ impl GroupSendWidget {
                                             if !groups.is_empty() {
                                                 ui.add_space(S8);
                                             }
-                                            destination_heading(ui, theme, "TAK server channels");
+                                            destination_heading(ui, theme, "TAK destinations");
                                             for (destination, server_name) in &tak_destinations {
                                                 let active = self.selected_tak_destinations.contains(destination);
                                                 let response = tak_destination_row(
@@ -268,7 +279,7 @@ impl GroupSendWidget {
                                             }
                                             if tak_destinations.is_empty() {
                                                 ui.label(
-                                                    RichText::new("No active outbound channels. Enable OUT on a TAK server card.")
+                                                    RichText::new("No outbound TAK destinations. Enable Send to server on a TAK server card.")
                                                         .size(F9)
                                                         .color(theme.text_muted),
                                                 );
@@ -381,6 +392,14 @@ impl GroupSendWidget {
             menu_state.write().show_groups = true;
         }
         if let Some((groups, tak_destinations)) = send {
+            if !tak_destinations.is_empty() {
+                log::info!(
+                    "TAK send selected object={} destinations={} felrax_groups={}",
+                    uid,
+                    tak_destinations.len(),
+                    groups.len()
+                );
+            }
             if !groups.is_empty() {
                 dispatcher.dispatch_feature(FeatureInput::Share {
                     uid: uid.clone(),
@@ -429,13 +448,16 @@ fn tak_destination_row(
     let id = ui.scope_id().with((
         "group_send_destination",
         &destination.server_id,
-        &destination.group_name,
+        destination.group_name.as_deref().unwrap_or("broadcast"),
     ));
     destination_row(
         ui,
         theme,
         id,
-        &format!("{server_name} · {}", destination.group_name),
+        &format!(
+            "{server_name} · {}",
+            destination.group_name.as_deref().unwrap_or("Broadcast")
+        ),
         active,
         None,
     )

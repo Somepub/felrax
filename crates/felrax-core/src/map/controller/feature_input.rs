@@ -1,7 +1,8 @@
 //! Map feature input handling for map controller.
 
 use super::*;
-use crate::tak;
+use crate::map::TakDeliveryDestination;
+use crate::tak::{self, TAK_BROADCAST_GROUP};
 use crate::text::{self, normalize_feature_text};
 
 impl MapController {
@@ -196,7 +197,7 @@ impl MapController {
     fn send_feature_to_tak_destinations(
         &mut self,
         uid: &str,
-        destinations: Vec<crate::map::TakDeliveryDestination>,
+        destinations: Vec<TakDeliveryDestination>,
     ) -> ControllerResult {
         let feature =
             self.map_state
@@ -209,6 +210,7 @@ impl MapController {
                     _ => None,
                 });
         let Some(feature) = feature else {
+            log::warn!("TAK send ignored because map object is missing object={uid}");
             return ControllerResult::unchanged();
         };
         let enabled_servers = {
@@ -217,16 +219,14 @@ impl MapController {
                 .settings
                 .tak_servers
                 .iter()
-                .filter(|server| server.enabled)
+                .filter(|server| server.enabled && server.send_to_tak)
                 .map(|server| server.id.clone())
                 .collect::<std::collections::HashSet<_>>()
         };
+        let requested_destinations = destinations.len();
         let mut destinations = destinations
             .into_iter()
-            .filter(|destination| {
-                enabled_servers.contains(&destination.server_id)
-                    && !destination.group_name.trim().is_empty()
-            })
+            .filter(|destination| enabled_servers.contains(&destination.server_id))
             .collect::<Vec<_>>();
         destinations.sort_by(|left, right| {
             left.server_id
@@ -234,11 +234,24 @@ impl MapController {
                 .then_with(|| left.group_name.cmp(&right.group_name))
         });
         destinations.dedup();
-        if destinations.is_empty()
-            || !self.send_tak_feature_to_destinations(&feature, &destinations)
-        {
+        if destinations.is_empty() {
+            log::warn!(
+                "TAK send ignored because no selected destinations are enabled object={uid} requested={}",
+                requested_destinations
+            );
             return ControllerResult::unchanged();
         }
+        if !self.send_tak_feature_to_destinations(&feature, &destinations) {
+            log::error!(
+                "TAK send could not be queued object={uid} destinations={}",
+                destinations.len()
+            );
+            return ControllerResult::unchanged();
+        }
+        log::info!(
+            "TAK feature queued object={uid} destinations={}",
+            destinations.len()
+        );
         self.map_state
             .read()
             .object_info
@@ -331,11 +344,20 @@ impl MapController {
                     if let Some(info) = info.as_ref() {
                         if !info.tak_destinations.is_empty() {
                             for destination in &info.tak_destinations {
-                                self.send_tak_to_server_group(
-                                    tak::encode_remove(&uid),
-                                    &destination.server_id,
-                                    &destination.group_name,
-                                );
+                                let cot = tak::encode_remove(&uid);
+                                if let Some(group_name) = destination.group_name.as_deref() {
+                                    self.send_tak_to_server_group(
+                                        cot,
+                                        &destination.server_id,
+                                        group_name,
+                                    );
+                                } else {
+                                    self.send_tak_to_server_group(
+                                        cot,
+                                        &destination.server_id,
+                                        TAK_BROADCAST_GROUP,
+                                    );
+                                }
                             }
                         } else if !info.tak_server_ids.is_empty() {
                             self.send_tak_to_servers(

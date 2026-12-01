@@ -155,14 +155,15 @@ fn api_client(server: &TakServer) -> Result<(Client, String), String> {
     let ca_pem = server
         .ca_certificate_pem
         .as_deref()
-        .or_else(|| imported.as_ref()?.ca_certificate_pem.as_deref())
-        .ok_or_else(|| "TAK Server CA certificate is required for the Marti API".to_owned())?;
-    let roots = Certificate::from_pem_bundle(ca_pem.as_bytes())
-        .map_err(|error| format!("parse TAK Server CA certificates: {error}"))?;
-    if roots.is_empty() {
-        return Err("TAK Server CA bundle contains no certificates".to_owned());
+        .or_else(|| imported.as_ref()?.ca_certificate_pem.as_deref());
+    if let Some(ca_pem) = ca_pem {
+        let roots = Certificate::from_pem_bundle(ca_pem.as_bytes())
+            .map_err(|error| format!("parse TAK Server CA certificates: {error}"))?;
+        if roots.is_empty() {
+            return Err("TAK Server CA bundle contains no certificates".to_owned());
+        }
+        builder = builder.tls_certs_merge(roots);
     }
-    builder = builder.tls_certs_only(roots);
 
     let certificate = server
         .client_certificate_pem
