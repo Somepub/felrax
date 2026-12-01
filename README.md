@@ -21,28 +21,26 @@
 </p>
 
 FELRAX is a field mapping and team coordination app for mobile, desktop, and web.
-Teams can share live positions, map objects, and messages, use online and offline maps, and connect to a Felrax or TAK server.
+Teams can share live positions, map objects, and messages. They can use online or offline maps, connect to Felrax or TAK servers, and add network integrations through plugins.
 
 ## Supported
 
-- **Map objects:** Milsymbol-based military symbols, icons, markers, drawings, and pictures; objects can be shared with groups.
+- **Map objects:** Milsymbol-based military symbols, icons, markers, drawings, and pictures.
 - **Groups:** create and manage groups, membership, invitations, and shared team activity.
 - **Felrax Server:** public or self-hosted server for relaying team messages and position updates, with live delivery and history retrieval. See [server behavior](docs/server-relay.md).
 - **TAK Server:** native clients exchange Cursor-on-Target data and use Marti APIs.
 - **Maps:** online map sources and offline MBTiles/PMTiles archives.
 - **Video streams:** native apps can stream and view video over Iroh or local-network RTP/SRTP.
-- **Notifications:** chat, group invites and changes, map objects, and video-stream events; delivery depends on platform permissions and app state.
+- **Notifications:** chat, group invites and changes, map objects, and video-stream events.
 - **Tracking:** live position reports, member tracks, and route history.
-- **Clients:** Android, Windows, Linux, and browser/WASM. The standalone browser build uses browser APIs; native-only features such as TAK connections, plugins, and video are not available there.
-
-See the [implementation guide](docs/README.md) for technical details and platform-specific limits.
+- **Clients:** Android, Windows, Linux, and browser/WASM.
 
 ## Planned
 
-- Full plugin ecosystem and embed products. Plugin and SDK foundations exist, but the complete product is not ready.
+- Full plugin ecosystem and embed products. Plugin and SDK foundations exist, but missing features and doc.
 - iOS and macOS clients.
-- Full MIL graphics and symbology workflows beyond the current symbol and icon tools.
-- UX redesign
+- Full MIL graphics and symbology.
+- UX redesign.
 
 ## Development
 
@@ -65,7 +63,7 @@ git clone --recurse-submodules https://github.com/Somepub/felrax.git
 cd felrax
 ```
 
-- **Windows:** install [LLVM](https://github.com/llvm/llvm-project/releases) and [protobuf-compiler](https://github.com/protocolbuffers/protobuf/releases); add both to `PATH`.
+- **Windows:** install [LLVM](https://github.com/llvm/llvm-project/releases) and [protobuf-compiler](https://github.com/protocolbuffers/protobuf/releases) - add both to `PATH`.
 - **Debian/Ubuntu:** install the native build dependencies:
 
   ```sh
@@ -76,8 +74,8 @@ cd felrax
 
   GPSD and its client tools are optional: `sudo apt install gpsd gpsd-clients`.
 
-- **Android:** install Android Studio with Android SDK Platform 37 and JDK 21; connect a device or start an emulator.
-- **Web:** install Node.js and Yarn.
+- **Android:** install Android Studio with Android SDK Platform 37 and JDK 21.
+- **Web:** install Node.js and npm/yarn.
 
 ### Install the development CLI
 
@@ -90,9 +88,9 @@ cargo install --path crates/felrax-cli --locked --force
 ### Run Felrax
 
 ```sh
-felrax start          # Native desktop
-felrax start android  # Build, install, and launch Android
-felrax start web      # Build the WASM app and start Vite on port 7090
+felrax start          # Launch native desktop
+felrax start android  # Launch Android
+felrax start web      # Launch Web
 felrax server         # Run the server locally
 ```
 
@@ -161,7 +159,7 @@ felrax test
 ## AI use
 
 I used AI minimally at the beginning of the project, but later I used Codex more heavily. I still review the code and will always aim to maintain good code quality.
-Some parts are fully vibe-coded, including the docs, UI design, and some core parts.
+Some parts are fully vibe-coded, including the docs, tests, UI design, and some core parts.
 
 ## Third-party notices
 
