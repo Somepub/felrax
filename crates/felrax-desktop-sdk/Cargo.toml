@@ -22,12 +22,25 @@ transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
 felrax-core = { workspace = true, default-features = false }
 felrax-egui = { workspace = true, default-features = false }
 
+egui = {
+    workspace = true,
+    features = ["default", "bytemuck", "default_fonts", "persistence", "experimental"],
+}
 galileo = { workspace = true }
 galileo-egui = { workspace = true }
 
 ecolor = { workspace = true }
 eframe = { workspace = true, features = ["wgpu"] }
-egui-wgpu = { workspace = true }
+egui-wgpu = {
+    workspace = true,
+    features = ["default", "winit", "capture", "x11", "wayland"],
+}
+wgpu-core = { workspace = true }
+wgpu-hal = { workspace = true }
+wgpu-types = { workspace = true }
+naga = { workspace = true }
+naga-types = { workspace = true }
+wgpu-naga-bridge = { workspace = true }
 emath = { workspace = true }
 epaint = { workspace = true }
 
@@ -54,8 +67,10 @@ windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",
 ] }
+wgpu-core-deps-windows-linux-android = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { workspace = true, features = ["rwh_06", "x11", "wayland"] }
+wgpu-core-deps-windows-linux-android = { workspace = true }
 
 x11-dl = "2.21.0"

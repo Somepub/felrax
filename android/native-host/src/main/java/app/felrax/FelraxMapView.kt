@@ -14,6 +14,7 @@ import android.view.Surface
 import android.graphics.SurfaceTexture
 import android.view.TextureView
 import android.content.res.Configuration
+import ee.felrax.rust.ime.glue.ImeView
 
 class FelraxMapView @JvmOverloads constructor(
     context: Context,
@@ -25,6 +26,7 @@ class FelraxMapView @JvmOverloads constructor(
     private var mapSurface: Surface? = null
     private var surfaceReadyChecks = 0
     private var frameRateRequested = false
+    private var decoderRegistered = false
     private var attachAttempts = 0
     private var attachRetryDelayMs = INITIAL_ATTACH_RETRY_MS
     private var surfaceRecoveryAttempts = 0
@@ -191,12 +193,14 @@ class FelraxMapView @JvmOverloads constructor(
     private fun attachSurface(width: Int = this.width, height: Int = this.height) {
         if (destroyed) return
         val surface = mapSurface?.takeIf { it.isValid } ?: return
+        registerCameraDecoder()
         if (nativeHandle == 0L) {
             val activity = context.findActivity()
             if (activity == null) {
                 retryRuntime("Activity context is not available")
                 return
             }
+            ImeView.from(activity).setImeViewport(this)
             nativeHandle = nativeCreate(
                 context.filesDir.absolutePath,
                 resources.displayMetrics.density,
@@ -259,6 +263,17 @@ class FelraxMapView @JvmOverloads constructor(
         }
         surfaceRecoveryAttempts = 0
         nativeSurfaceChanged(nativeHandle, width.coerceAtLeast(1), height.coerceAtLeast(1))
+    }
+
+    private fun registerCameraDecoder() {
+        if (decoderRegistered) return
+        try {
+            CameraSender.storeDecoderClass(HardwareDecoder::class.java)
+            decoderRegistered = true
+            Log.i(TAG, "Embedded Android video decoder registered")
+        } catch (error: Throwable) {
+            Log.e(TAG, "Unable to register the embedded Android video decoder", error)
+        }
     }
 
     private fun retryRuntime(reason: String) {

@@ -14,9 +14,15 @@ transport-only = []
 remote-sdk = []
 
 [dependencies]
-egui = { workspace = true, features = ["default", "bytemuck", "default_fonts", "persistence"] }
+egui = { workspace = true, features = ["default", "bytemuck", "default_fonts", "persistence", "experimental"] }
 egui-wgpu = { workspace = true, features = ["default", "winit", "capture", "x11", "wayland"] }
 wgpu = { workspace = true }
+wgpu-core = { workspace = true }
+wgpu-hal = { workspace = true }
+wgpu-types = { workspace = true }
+naga = { workspace = true }
+naga-types = { workspace = true }
+wgpu-naga-bridge = { workspace = true }
 
 anyhow = { workspace = true }
 log = { workspace = true }
@@ -33,3 +39,7 @@ tauri-runtime-wry = "2.12.3"
 gdkwayland-sys = "0.18.2"
 gdkx11 = "0.18.2"
 gtk = "0.18.2"
+wgpu-core-deps-windows-linux-android = { workspace = true }
+
+[target.'cfg(windows)'.dependencies]
+wgpu-core-deps-windows-linux-android = { workspace = true }
