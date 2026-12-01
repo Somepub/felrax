@@ -12,7 +12,7 @@ use eframe::egui::{
 };
 
 #[cfg(target_os = "android")]
-use crate::ui::platform::keyboard::{KeyboardState, keyboard_host};
+use crate::ui::platform::keyboard::{KeyboardState, keyboard_host, keyboard_inset_bottom_px};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputKind {
@@ -376,7 +376,7 @@ impl ComponentInputs {
 
     #[cfg(target_os = "android")]
     fn keep_focused_input_visible(ui: &Ui, response: &eframe::egui::Response) {
-        if !response.has_focus() {
+        if !response.has_focus() || keyboard_inset_bottom_px() == 0 {
             return;
         }
 

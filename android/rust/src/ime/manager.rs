@@ -3,8 +3,8 @@
 use super::connection::AndroidImeConnectionRegistry;
 use super::editable::{AndroidImeEditable, AndroidImeEditableHandler};
 use super::jni_view::JImeView;
-use jni::objects::JObject;
 use jni::Env;
+use jni::objects::JObject;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
@@ -115,10 +115,9 @@ impl ImeManager {
     }
 
     pub fn show_keyboard(&mut self, key: &'static str) -> anyhow::Result<()> {
-        if self.active == Some(key) {
-            self.ctx.view.show_keyboard()
-        } else {
-            self.activate(key)
+        if self.active != Some(key) || self.ctx.view.ime_inset_bottom_px().unwrap_or(0) == 0 {
+            self.activate(key)?;
         }
+        self.ctx.view.show_keyboard()
     }
 }
