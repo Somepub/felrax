@@ -2,6 +2,7 @@
   "name": "@felrax/wasm-sdk-web",
   "version": "0.1.0-rc1",
   "private": false,
+  "license": "SEE LICENSE IN LICENSE",
   "type": "module",
   "exports": {
     ".": "./felrax-plugin.js",
@@ -12,6 +13,7 @@
   },
   "types": "./felrax-plugin.d.ts",
   "files": [
+    "LICENSE",
     "felrax-plugin.js",
     "felrax-plugin.d.ts",
     "felrax-host.js",

@@ -113,8 +113,8 @@ subprojects {
                     url.set("https://github.com/Somepub/felrax")
                     licenses {
                         license {
-                            name.set("Apache License, Version 2.0")
-                            url.set("https://www.apache.org/licenses/LICENSE-2.0.txt")
+                            name.set("Felrax Internal Use License 1.0")
+                            url.set("https://github.com/Somepub/felrax/blob/develop/LICENSE")
                             distribution.set("repo")
                         }
                     }

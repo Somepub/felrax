@@ -48,6 +48,16 @@ impl AboutPanel {
                 });
                 ui.add_space(16.0);
 
+                license_notice(
+                    ui,
+                    theme,
+                    "Felrax",
+                    "Felrax Internal Use License 1.0",
+                    "Personal and noncommercial use and an organization's internal production use are allowed. Commercial embedding, redistribution, or providing Felrax functionality to external customers requires a separate written commercial license. Contact info@felrax.app.",
+                    include_str!("../../../../../LICENSE"),
+                );
+                ui.add_space(16.0);
+
                 ui.collapsing(RichText::new("Third-party notices").color(theme.text), |ui| {
                     license_notice(ui, theme, "Iroh 1.4.1", "MIT",
                         "Peer-to-peer QUIC networking. Felrax uses Iroh's MIT license option.",

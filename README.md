@@ -140,11 +140,15 @@ Production server deployment configuration is maintained separately and is not i
 
 ## License and asset notices
 
-Felrax is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE) and [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for third-party component notices.
+Felrax first-party code and artwork are available under the [Felrax Internal Use License 1.0](LICENSE). It permits personal and noncommercial use and free production use within an organization. Commercial embedding, redistribution, or providing Felrax functionality to external customers requires a separate written commercial license; contact [info@felrax.app](mailto:info@felrax.app).
+
+This is a source-available license, not an OSI-approved open-source license. Bundled third-party components retain their own licenses; see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Contributing
 
 Bug reports, feature requests, questions, and pull requests are welcome. Use the [bug report form](https://github.com/Somepub/felrax/issues/new?template=bug_report.yml) or [feature request form](https://github.com/Somepub/felrax/issues/new?template=feature_request.yml). Open application pull requests against `develop`.
+
+By submitting a contribution for inclusion, you agree to the contribution grant in Section 9 of [LICENSE](LICENSE). It lets Felrax use the contribution under this and later public licenses, as well as separate commercial licenses. Do not submit material you cannot license on those terms.
 
 Before pushing a change, run the CI-aligned formatting, Clippy, and test checks:
 

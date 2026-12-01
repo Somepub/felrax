@@ -1,0 +1,106 @@
+Copyright (c) 2026 Mallor Kingsepp
+
+Felrax Internal Use License 1.0
+
+This license applies to Felrax materials owned by Mallor Kingsepp and
+contributions the Licensor has permission to offer under these terms,
+including contributions licensed under Section 9 (the “Software”). It does not
+replace separate licenses for third-party components listed in
+THIRD_PARTY_NOTICES.md.
+
+1. Definitions
+
+“Licensor” means Mallor Kingsepp.
+
+“Organization” means a legal entity and the entities it controls, is controlled
+by, or is under common control with. “Control” means owning more than half of
+the voting interests or otherwise having the power to direct management.
+
+“Internal Use” means use solely to conduct an Organization’s own business or
+operations, by its employees and contractors acting for that Organization.
+Internal Use may include production use and commercial activity by the
+Organization. It does not include providing the Software or its functionality
+to customers or other third parties.
+
+“Noncommercial Use” means personal use or use not primarily intended for or
+directed toward commercial advantage or monetary compensation.
+
+2. License grant
+
+Subject to this license, the Licensor grants you a worldwide, royalty-free,
+non-exclusive license to use, reproduce, modify, and prepare derivative works
+of the Software:
+
+  a. for Noncommercial Use; or
+  b. for an Organization’s Internal Use.
+
+You may provide copies to the Organization’s employees and contractors only as
+needed for Internal Use, provided they are informed of and comply with this
+license. You may share copies for Noncommercial Use without charging for the
+Software, provided recipients receive this license and all applicable notices.
+
+3. Commercial distribution requires a separate license
+
+Unless the Licensor grants you separate written permission, you may not, for
+commercial purposes:
+
+  a. sell, license, sublicense, rent, lease, or otherwise distribute or make
+     the Software available to third parties;
+  b. embed, bundle, or include the Software in a product or service offered to
+     third parties, including an OEM, white-label, or companion application;
+  c. host or operate the Software so that customers or other third parties can
+     access or use its functionality; or
+  d. use the Software to provide a product or service whose users receive or
+     operate Felrax functionality.
+
+These restrictions do not prevent Internal Use or Noncommercial Use allowed by
+Section 2. A separate written commercial agreement may grant additional rights,
+including rights to modify, embed, distribute, rebrand, sublicense to end users,
+and charge for a product containing the Software. Contact info@felrax.app to
+request commercial terms. No commercial rights are granted by implication.
+
+4. Notices and modifications
+
+You must include a copy of this license with copies of the Software and retain
+applicable copyright, license, and attribution notices. If you modify the
+Software, you must clearly identify the modified files or portions. This
+license does not grant rights to the Felrax name or other trademarks.
+
+5. Third-party components
+
+Third-party components remain under their own licenses. Applicable notices and
+license texts are included with distributions that bundle those components and
+listed in THIRD_PARTY_NOTICES.md.
+
+6. Patent license
+
+To the extent the Licensor can license patent claims necessarily infringed by
+the Software alone, the Licensor grants you a worldwide, royalty-free,
+non-exclusive patent license to make, use, and import the Software only as
+permitted by this license. This grant ends if you initiate patent litigation
+claiming that the Software infringes a patent.
+
+7. Termination
+
+If you materially violate this license, your rights end. If the Licensor gives
+you written notice, your rights are reinstated if you cure the violation within
+30 days. A later violation after reinstatement permanently ends your rights.
+
+8. Disclaimer and limitation of liability
+
+The Software is provided “AS IS”, without warranties or conditions of any kind,
+to the extent permitted by law. The Licensor is not liable for any damages
+arising from this license or the Software, except where applicable law does not
+allow that limitation.
+
+9. Contributions
+
+If you intentionally submit a contribution for inclusion in Felrax, and do not
+mark it in writing as “Not a Contribution,” you grant the Licensor a worldwide,
+perpetual, irrevocable, royalty-free, non-exclusive license under your
+copyrights and, to the extent you can license them, patent rights to reproduce,
+modify, distribute, and sublicense that contribution as part of Felrax under
+this license, any later public license selected by the Licensor, and separate
+commercial licenses. The Licensor may choose the license terms for Felrax
+releases that include the contribution. You retain copyright in your
+contribution.

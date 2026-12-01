@@ -3,7 +3,7 @@ name = "felrax-tauri-native-egui-demo"
 authors.workspace = true
 version = "1.0.0"
 edition = "2024"
-license.workspace = true
+license-file.workspace = true
 
 [build-dependencies]
 tauri-build = { version = "2.0.0", features = [] }
