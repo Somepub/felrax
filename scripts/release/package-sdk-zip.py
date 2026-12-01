@@ -215,7 +215,9 @@ Maven group is `ee.felrax`.
 ## Third-party licenses
 
 `THIRD_PARTY_NOTICES.md` and `third_party_licenses/` contain the notices and
-license texts for bundled third-party software. `THIRD_PARTY_LICENSES.html`
+license texts for separately licensed contributions and bundled third-party
+software. The bundle's `LICENSE` covers Felrax first-party source, subject to
+the exceptions listed in `THIRD_PARTY_NOTICES.md`. `THIRD_PARTY_LICENSES.html`
 contains the generated Android dependency license report when available.
 
 ## Integrity
