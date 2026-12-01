@@ -249,6 +249,7 @@ jobs:
           $output = Join-Path $env:GITHUB_WORKSPACE "target/desktop-products"
           $releaseDir = Join-Path $env:GITHUB_WORKSPACE "target/release"
           $noticeDir = Join-Path $releaseDir "third_party_licenses"
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "LICENSE") -Destination $releaseDir -Force
           $iconPath = Join-Path $env:GITHUB_WORKSPACE "desktop/assets/felrax.ico"
           if (-not (Test-Path -LiteralPath $iconPath)) {
             throw "Installer icon not found: $iconPath"

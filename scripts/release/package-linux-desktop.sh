@@ -32,12 +32,15 @@ mkdir -p \
     "${install_root}/usr/bin" \
     "${install_root}/usr/share/applications" \
     "${install_root}/usr/share/icons/hicolor/256x256/apps" \
+    "${install_root}/usr/share/doc/felrax" \
     "${install_root}/usr/share/doc/felrax/third_party_licenses" \
     "${install_root}/DEBIAN"
 
 install -m 0755 "${binary}" "${install_root}/usr/bin/felrax"
 install -m 0644 "${repo_root}/desktop/assets/felrax-logo.png" \
     "${install_root}/usr/share/icons/hicolor/256x256/apps/felrax.png"
+install -m 0644 "${repo_root}/LICENSE" \
+    "${install_root}/usr/share/doc/felrax/LICENSE"
 install -m 0644 "${repo_root}/THIRD_PARTY_NOTICES.md" \
     "${install_root}/usr/share/doc/felrax/THIRD_PARTY_NOTICES.md"
 install -m 0644 "${repo_root}"/third_party_licenses/* \
@@ -113,9 +116,11 @@ Felrax is a field map application for position, groups, markers, and video.
 mkdir -p %{buildroot}/usr/bin
 mkdir -p %{buildroot}/usr/share/applications
 mkdir -p %{buildroot}/usr/share/icons/hicolor/256x256/apps
+mkdir -p %{buildroot}/usr/share/doc/felrax
 install -m 0755 usr/bin/felrax %{buildroot}/usr/bin/felrax
 install -m 0644 usr/share/applications/felrax.desktop %{buildroot}/usr/share/applications/felrax.desktop
 install -m 0644 usr/share/icons/hicolor/256x256/apps/felrax.png %{buildroot}/usr/share/icons/hicolor/256x256/apps/felrax.png
+install -m 0644 usr/share/doc/felrax/LICENSE %{buildroot}/usr/share/doc/felrax/LICENSE
 mkdir -p %{buildroot}/usr/share/doc/felrax/third_party_licenses
 install -m 0644 usr/share/doc/felrax/THIRD_PARTY_NOTICES.md %{buildroot}/usr/share/doc/felrax/THIRD_PARTY_NOTICES.md
 install -m 0644 usr/share/doc/felrax/third_party_licenses/* %{buildroot}/usr/share/doc/felrax/third_party_licenses/
@@ -125,6 +130,7 @@ install -m 0644 usr/share/doc/felrax/third_party_licenses/* %{buildroot}/usr/sha
 /usr/share/applications/felrax.desktop
 /usr/share/icons/hicolor/256x256/apps/felrax.png
 %doc /usr/share/doc/felrax/THIRD_PARTY_NOTICES.md
+%license /usr/share/doc/felrax/LICENSE
 %doc /usr/share/doc/felrax/third_party_licenses/*
 EOF
 
@@ -138,6 +144,7 @@ mkdir -p "${tar_root}"
 cp "${install_root}/usr/bin/felrax" "${tar_root}/felrax"
 cp "${install_root}/usr/share/applications/felrax.desktop" "${tar_root}/felrax.desktop"
 cp "${install_root}/usr/share/icons/hicolor/256x256/apps/felrax.png" "${tar_root}/felrax.png"
+cp "${repo_root}/LICENSE" "${tar_root}/LICENSE"
 cp "${repo_root}/THIRD_PARTY_NOTICES.md" "${tar_root}/THIRD_PARTY_NOTICES.md"
 cp -R "${repo_root}/third_party_licenses" "${tar_root}/third_party_licenses"
 cat > "${tar_root}/README.txt" <<EOF
@@ -145,6 +152,8 @@ Felrax ${version}
 
 Run ./felrax to start the application.
 Install the desktop file and icon manually if your desktop environment does not index them.
+
+See LICENSE and THIRD_PARTY_NOTICES.md for licensing terms and component notices.
 EOF
 tar -C "${work_dir}" -czf "${output}/felrax-${version}-linux-${arch}.tar.gz" \
     "felrax-${version}-linux-${arch}"
