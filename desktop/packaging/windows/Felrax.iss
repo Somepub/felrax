@@ -31,6 +31,7 @@ UninstallDisplayIcon={app}\felrax.ico
 
 [Files]
 Source: "{#SourceDir}\felrax-desktop.exe"; DestDir: "{app}"; DestName: "felrax.exe"; Flags: ignoreversion
+Source: "{#SourceDir}\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\THIRD_PARTY_NOTICES.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#SourceDir}\third_party_licenses\*"; DestDir: "{app}\third_party_licenses"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#IconPath}"; DestDir: "{app}"; Flags: ignoreversion

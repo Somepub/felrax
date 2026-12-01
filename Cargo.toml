@@ -30,7 +30,7 @@ exclude = [
 authors = ["Mallor Kingsepp <info@felrax.app>", "Mallor Kingsepp <somepub@gmail.com>"]
 edition = "2024"
 version = "0.1.0-rc1"
-license = "Apache-2.0"
+license-file = "LICENSE"
 repository = "https://github.com/Somepub/felrax"
 
 [workspace.dependencies]

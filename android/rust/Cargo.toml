@@ -2,7 +2,7 @@
 name = "felrax-android"
 authors.workspace = true
 edition = "2021"
-license.workspace = true
+license-file.workspace = true
 
 [lib]
 crate-type = ["cdylib"]

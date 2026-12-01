@@ -6,6 +6,7 @@ plugins {
 
 val generatedThirdPartyNotices = layout.buildDirectory.dir("generated/assets/third-party-notices")
 val copyThirdPartyNotices = tasks.register<Copy>("copyThirdPartyNotices") {
+    from(rootProject.file("../LICENSE"))
     from(rootProject.file("../THIRD_PARTY_NOTICES.md"))
     from(rootProject.file("../third_party_licenses")) {
         into("third_party_licenses")

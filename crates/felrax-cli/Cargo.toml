@@ -3,7 +3,7 @@ name = "felrax"
 authors.workspace = true
 version.workspace = true
 edition.workspace = true
-license.workspace = true
+license-file.workspace = true
 default-run = "felrax"
 
 [[bin]]
