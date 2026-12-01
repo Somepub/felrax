@@ -109,7 +109,7 @@ pub(crate) fn encode_object(info: &MapObjectInfo) -> Option<LocalMapObject> {
             .map(
                 |destination| crate::felrax_message::TakDeliveryDestination {
                     server_id: destination.server_id.clone(),
-                    group_name: destination.group_name.clone(),
+                    group_name: destination.group_name.clone().unwrap_or_default(),
                 },
             )
             .collect(),
@@ -127,12 +127,11 @@ pub(crate) fn decode_object(object: LocalMapObject) -> Option<MapObjectInfo> {
     let tak_destinations = object
         .tak_destination
         .into_iter()
-        .filter(|destination| {
-            !destination.server_id.trim().is_empty() && !destination.group_name.trim().is_empty()
-        })
+        .filter(|destination| !destination.server_id.trim().is_empty())
         .map(|destination| super::TakDeliveryDestination {
             server_id: destination.server_id,
-            group_name: destination.group_name,
+            group_name: (!destination.group_name.trim().is_empty())
+                .then_some(destination.group_name),
         })
         .collect();
     let payload = match object.payload? {

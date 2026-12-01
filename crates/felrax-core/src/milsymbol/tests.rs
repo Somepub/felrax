@@ -82,6 +82,26 @@ fn information_operations_icon_is_rendered() {
 }
 
 #[test]
+fn legacy_armored_variant_renders_its_catalog_main_icon() {
+    let armored = MilSymbol::new("SFGPUCIZ--*****");
+    let infantry = MilSymbol::new("SFGPUCI---*****");
+
+    assert!(armored.metadata().number_sidc);
+    assert_eq!(armored.metadata().symbol_set, "10");
+    assert_eq!(&armored.metadata().function_id[..6], "121102");
+    assert_ne!(armored.as_svg(), infantry.as_svg());
+}
+
+#[test]
+fn legacy_wildcard_status_resolves_a_catalog_main_icon() {
+    let symbol = MilSymbol::new("SNG*UCI---******");
+
+    assert!(symbol.metadata().number_sidc);
+    assert_eq!(symbol.metadata().symbol_set, "10");
+    assert_eq!(&symbol.metadata().function_id[..6], "121100");
+}
+
+#[test]
 fn custom_milsymbol_text_has_a_contrast_outline_by_default() {
     let options = MilSymbolOptions {
         text_fields: TextFields {

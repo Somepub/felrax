@@ -17,7 +17,7 @@ use crate::{
             rasterize_phosphor_icon, rasterize_vehicle_model_with_outline,
         },
     },
-    milsymbol::{MilSymbol, MilSymbolOptions, TextFields},
+    milsymbol::{LEGACY_TAK_MILSYMBOL_FIELD, MilSymbol, MilSymbolOptions, TextFields},
 };
 use galileo::{Color, Map as GalileoMap, decoded_image::DecodedImage};
 use galileo_types::{
@@ -345,9 +345,14 @@ impl ShapeFeatureBuilder {
 
                 let size_px = MapSymbolSize::FeatureMilSymbol.render_pixels(map) as f64;
 
+                let mut text_fields = TextFields::from_map(&ms.text_fields);
+                if ms.text_fields.contains_key(LEGACY_TAK_MILSYMBOL_FIELD) {
+                    text_fields.unique_designation = None;
+                }
+
                 let opts = MilSymbolOptions {
                     size: size_px,
-                    text_fields: TextFields::from_map(&ms.text_fields),
+                    text_fields,
                     ..Default::default()
                 };
 

@@ -164,7 +164,6 @@ impl DispatcherHandle {
             let was_accepted = match object {
                 TakCotObject::Upsert(mut info) => {
                     if !server_id.is_empty()
-                        && matches!(&info.payload, map::MapObjectPayload::Pli(_))
                         && !info.tak_server_ids.iter().any(|id| id == server_id)
                     {
                         info.tak_server_ids.push(server_id.to_owned());

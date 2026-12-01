@@ -16,7 +16,7 @@ pub enum MapObjectPayload {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct TakDeliveryDestination {
     pub server_id: String,
-    pub group_name: String,
+    pub group_name: Option<String>,
 }
 
 #[derive(Debug, Clone)]

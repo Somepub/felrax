@@ -157,7 +157,7 @@ impl ComponentInputs {
     ) -> bool {
         let mut changed = false;
         let width = spec.width.resolve(ui);
-        let id = Id::unique("component_text_input").with(spec.ime_key);
+        let id = ui.make_persistent_id(("component_text_input", spec.ime_key));
 
         ui.scope(|ui| {
             Self::apply_input_style(ui, theme);

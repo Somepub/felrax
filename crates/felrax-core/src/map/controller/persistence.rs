@@ -79,6 +79,20 @@ impl MapController {
         let Some(objects) = self.local_map_store.take_restored_objects() else {
             return changed;
         };
+        let feature_count = objects
+            .iter()
+            .filter(|info| matches!(&info.payload, MapObjectPayload::Feature(_)))
+            .count();
+        let tak_count = objects
+            .iter()
+            .filter(|info| info.sender_uid.starts_with("tak:"))
+            .count();
+        log::info!(
+            "Local map cache restore queued objects={} features={} tak_objects={}",
+            objects.len(),
+            feature_count,
+            tak_count
+        );
         self.local_restore =
             prepare_local_restore(objects, &self.local_map_store, own_uid.as_str());
         self.local_restore_total = self.local_restore.len();
@@ -145,7 +159,14 @@ impl MapController {
             };
             let object_id = info.object_id.clone();
             let object_started = web_time::Instant::now();
-            self.restore_local_object(map, info)?;
+            if let Err(error) = self.restore_local_object(map, info) {
+                log::error!(
+                    "Unable to restore cached map object kind={} object={}: {error}",
+                    kind,
+                    crate::diagnostics::short_id(&object_id)
+                );
+                continue;
+            }
             let object_work = object_started.elapsed();
             if object_work >= web_time::Duration::from_millis(50) {
                 log::warn!(
@@ -269,23 +290,9 @@ impl MapController {
         info: MapObjectInfo,
     ) -> Result<ControllerResult, MapError> {
         if let MapObjectPayload::Pli(pli) = &info.payload {
-            let own_callsigns = {
-                let profile = self.profile.read();
-                std::iter::once(profile.identity.callsign.clone())
-                    .chain(
-                        profile
-                            .settings
-                            .tak_servers
-                            .iter()
-                            .filter_map(|server| server.tak_callsign.clone()),
-                    )
-                    .collect::<Vec<_>>()
-            };
-            if own_callsigns.iter().any(|callsign| {
-                !callsign.trim().is_empty()
-                    && callsign.trim().eq_ignore_ascii_case(pli.callsign.trim())
-            }) {
-                log::trace!("Ignoring TAK PLI echo for local callsign={}", pli.callsign);
+            let own_uid = self.profile.read().identity.uid.clone();
+            if pli.uid == format!("tak:{own_uid}") {
+                log::trace!("Ignoring TAK PLI echo for local uid={own_uid}");
                 return Ok(ControllerResult::unchanged());
             }
         }
@@ -379,7 +386,9 @@ impl MapController {
                 }
             }
         };
+        self.discard_pending_local(&uid);
         self.selection.object_info.write().upsert(info);
+        self.persist_object(&uid);
         Ok(ControllerResult {
             map_changed: render.map_changed,
             ui_changed: true,
@@ -411,7 +420,9 @@ impl MapController {
                 )?
             }
         };
+        self.discard_pending_local(&uid);
         self.selection.object_info.write().remove(&uid);
+        self.remove_persisted_object(&uid);
         Ok(ControllerResult {
             map_changed: render.map_changed,
             ui_changed: true,
@@ -420,11 +431,19 @@ impl MapController {
 
     pub(super) fn persist_object(&self, uid: &str) {
         if let Some(info) = self.selection.object_info.read().get(uid).cloned() {
-            if info.owner_plugin_id.is_some() && !info.plugin_persistent {
-                self.local_map_store.remove(uid);
-            } else {
-                self.local_map_store.upsert(info);
-            }
+            self.persist_info(&info);
+        }
+    }
+
+    pub(super) fn persist_info(&self, info: &MapObjectInfo) {
+        if matches!(&info.payload, MapObjectPayload::SelfMarker(_))
+            || (info.owner_plugin_id.is_some() && !info.plugin_persistent)
+        {
+            self.local_map_store.remove(&info.object_id);
+        } else if !self.tak_objects_persistent && info.sender_uid.starts_with("tak:") {
+            return;
+        } else {
+            self.local_map_store.upsert(info.clone());
         }
     }
 

@@ -1,10 +1,10 @@
 //! Transport integration for TAK integration.
 
-use super::TakOutboundMessage;
 use super::groups::{
     download_mission_file, query_mission_contents, query_mission_cot, query_server_contacts,
     query_server_group_contacts, query_server_groups, query_server_missions, set_server_groups,
 };
+use super::{TAK_BROADCAST_GROUP, TakOutboundMessage};
 use crate::{
     dispatcher::DispatcherHandle,
     profile::{
@@ -317,58 +317,83 @@ fn run_manager(
                 }
             }
 
-            let restart_group_watcher = group_watchers
-                .get(&server.id)
-                .is_none_or(|(current, _, _, _, _)| current != server);
-            if restart_group_watcher {
+            if server.api_port == 0 {
                 if let Some((_, watcher_stop, _, _, watcher)) = group_watchers.remove(&server.id) {
                     watcher_stop.store(true, Ordering::SeqCst);
                     let _ = watcher.join();
                 }
-                status.write().entry(server.id.clone()).or_default().groups =
-                    TakServerGroupStatus::default();
-                let watcher_stop = Arc::new(AtomicBool::new(false));
-                let groups_changed = Arc::new(AtomicBool::new(false));
-                let watcher_server = server.clone();
-                let watcher_stop_clone = watcher_stop.clone();
-                let watcher_changed_clone = groups_changed.clone();
-                let watcher_status = status.clone();
-                let watcher_dispatcher = dispatcher.clone();
-                let watcher_data_dir = data_dir.clone();
-                let (api_tx, api_rx) = crossbeam_channel::unbounded();
-                let id = server.id.clone();
-                match thread::Builder::new()
-                    .name(format!("felrax-tak-groups-{id}"))
-                    .spawn(move || {
-                        run_group_watcher(
-                            watcher_server,
-                            watcher_stop_clone,
-                            watcher_changed_clone,
-                            watcher_status,
-                            watcher_dispatcher,
-                            api_rx,
-                            watcher_data_dir,
-                        )
-                    }) {
-                    Ok(watcher) => {
-                        group_watchers.insert(
-                            server.id.clone(),
-                            (
-                                server.clone(),
-                                watcher_stop,
-                                groups_changed,
-                                api_tx,
-                                watcher,
-                            ),
-                        );
+                let mut statuses = status.write();
+                let current = statuses.entry(server.id.clone()).or_default();
+                current.groups = TakServerGroupStatus {
+                    checked: true,
+                    groups: Vec::new(),
+                    error: None,
+                };
+                current.contacts_checked = true;
+                current.contacts.clear();
+                current.contacts_error = None;
+                current.missions_checked = true;
+                current.missions.clear();
+                current.missions_error = None;
+                current.mission_contents.clear();
+            } else {
+                let restart_group_watcher = group_watchers
+                    .get(&server.id)
+                    .is_none_or(|(current, _, _, _, _)| current != server);
+                if restart_group_watcher {
+                    if let Some((_, watcher_stop, _, _, watcher)) =
+                        group_watchers.remove(&server.id)
+                    {
+                        watcher_stop.store(true, Ordering::SeqCst);
+                        let _ = watcher.join();
                     }
-                    Err(error) => {
-                        status.write().entry(server.id.clone()).or_default().groups =
-                            TakServerGroupStatus {
-                                checked: true,
-                                groups: Vec::new(),
-                                error: Some(format!("unable to start server API worker: {error}")),
-                            };
+                    status.write().entry(server.id.clone()).or_default().groups =
+                        TakServerGroupStatus::default();
+                    let watcher_stop = Arc::new(AtomicBool::new(false));
+                    let groups_changed = Arc::new(AtomicBool::new(false));
+                    let watcher_server = server.clone();
+                    let watcher_stop_clone = watcher_stop.clone();
+                    let watcher_changed_clone = groups_changed.clone();
+                    let watcher_status = status.clone();
+                    let watcher_dispatcher = dispatcher.clone();
+                    let watcher_data_dir = data_dir.clone();
+                    let (api_tx, api_rx) = crossbeam_channel::unbounded();
+                    let id = server.id.clone();
+                    match thread::Builder::new()
+                        .name(format!("felrax-tak-groups-{id}"))
+                        .spawn(move || {
+                            run_group_watcher(
+                                watcher_server,
+                                watcher_stop_clone,
+                                watcher_changed_clone,
+                                watcher_status,
+                                watcher_dispatcher,
+                                api_rx,
+                                watcher_data_dir,
+                            )
+                        }) {
+                        Ok(watcher) => {
+                            group_watchers.insert(
+                                server.id.clone(),
+                                (
+                                    server.clone(),
+                                    watcher_stop,
+                                    groups_changed,
+                                    api_tx,
+                                    watcher,
+                                ),
+                            );
+                        }
+                        Err(error) => {
+                            status.write().entry(server.id.clone()).or_default().groups =
+                                TakServerGroupStatus {
+                                    checked: true,
+                                    groups: Vec::new(),
+                                    error: Some(format!(
+                                        "unable to start Marti API worker: {error}"
+                                    )),
+                                };
+                        }
                     }
                 }
             }
@@ -386,24 +411,31 @@ fn run_manager(
                     set_api_command_error(&status, &command, "TAK Server API worker stopped");
                 }
             } else {
-                set_api_command_error(&status, &command, "TAK Server is disabled");
+                let message = match configured.iter().find(|server| server.id == *server_id) {
+                    Some(server) if !server.enabled => "TAK Server is disabled",
+                    Some(server) if server.api_port == 0 => {
+                        "Marti API is disabled; set its HTTPS port to use groups and missions"
+                    }
+                    Some(_) => "Marti API worker is unavailable",
+                    None => "TAK Server is disabled",
+                };
+                set_api_command_error(&status, &command, message);
             }
         }
 
         while let Ok(message) = outbound_rx.try_recv() {
             for server in configured.iter().filter(|server| {
                 server.enabled
+                    && server.send_to_tak
                     && message
                         .server_ids
                         .as_ref()
-                        .map_or(server.send_to_tak, |ids| {
-                            ids.iter().any(|id| id == &server.id)
-                        })
+                        .is_none_or(|ids| ids.iter().any(|id| id == &server.id))
             }) {
-                let (group_names, groups_checked) = {
+                let group_names = {
                     let statuses = status.read();
                     let group_status = statuses.get(&server.id).map(|entry| &entry.groups);
-                    let names = if message.all_active_groups {
+                    if message.all_active_groups {
                         group_status
                             .into_iter()
                             .flat_map(|groups| groups.groups.iter())
@@ -422,14 +454,10 @@ fn run_manager(
                             .collect::<Vec<_>>()
                     } else {
                         vec![message.group_name.clone()]
-                    };
-                    (names, group_status.is_some_and(|groups| groups.checked))
+                    }
                 };
-                if message.all_active_groups && group_names.is_empty() && groups_checked {
-                    continue;
-                }
                 let group_names = if group_names.is_empty() {
-                    vec![message.group_name.clone()]
+                    vec![Some(TAK_BROADCAST_GROUP.to_owned())]
                 } else {
                     group_names
                 };
@@ -1177,14 +1205,33 @@ fn note_connection_up(status: &Arc<RwLock<HashMap<String, TakServerStatus>>>, se
 }
 
 fn connect_tcp(server: &TakServer) -> Result<TcpStream, String> {
-    let address = resolve_address(server)?;
-    let stream = TcpStream::connect_timeout(&address, CONNECT_TIMEOUT)
-        .map_err(|error| format!("TCP connect to {address} failed: {error}"))?;
-    configure_stream(&stream)?;
+    let addresses = resolve_addresses(server)?;
+    let mut failures = Vec::with_capacity(addresses.len());
+    let mut connected = None;
+    for address in addresses {
+        match TcpStream::connect_timeout(&address, CONNECT_TIMEOUT) {
+            Ok(stream) => match configure_stream(&stream) {
+                Ok(()) => {
+                    connected = Some((stream, address));
+                    break;
+                }
+                Err(error) => failures.push(format!("{address}: {error}")),
+            },
+            Err(error) => failures.push(format!("{address}: {error}")),
+        }
+    }
+    let Some((stream, address)) = connected else {
+        return Err(format!(
+            "TCP connect to {} failed for all resolved addresses: {}",
+            server.address(),
+            failures.join("; ")
+        ));
+    };
     log::info!(
-        "TAK server connected id={} address={} protocol=TCP",
+        "TAK server connected id={} address={} resolved={} protocol=TCP",
         server.id,
-        server.address()
+        server.address(),
+        address
     );
     Ok(stream)
 }
@@ -1453,11 +1500,21 @@ impl From<TlsStream> for TakStream {
     }
 }
 
-fn resolve_address(server: &TakServer) -> Result<SocketAddr, String> {
-    server
+fn resolve_addresses(server: &TakServer) -> Result<Vec<SocketAddr>, String> {
+    let addresses = server
         .address()
         .to_socket_addrs()
         .map_err(|error| format!("resolve {} failed: {error}", server.address()))?
+        .collect::<Vec<_>>();
+    if addresses.is_empty() {
+        return Err(format!("no address resolved for {}", server.address()));
+    }
+    Ok(addresses)
+}
+
+fn resolve_address(server: &TakServer) -> Result<SocketAddr, String> {
+    resolve_addresses(server)?
+        .into_iter()
         .next()
         .ok_or_else(|| format!("no address resolved for {}", server.address()))
 }

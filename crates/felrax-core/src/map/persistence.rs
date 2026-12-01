@@ -192,6 +192,10 @@ pub struct LocalMapStore {
     ready_sender: tokio::sync::watch::Sender<bool>,
     #[cfg(not(target_arch = "wasm32"))]
     ready_events: tokio::sync::watch::Receiver<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    shutdown: Arc<AtomicBool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    worker: Option<std::thread::JoinHandle<()>>,
     runtime_waker: Arc<RwLock<Option<crossbeam_channel::Sender<()>>>>,
     #[cfg(target_arch = "wasm32")]
     dirty_since: parking_lot::Mutex<Option<web_time::Instant>>,
@@ -204,6 +208,8 @@ impl LocalMapStore {
         let ready = Arc::new(AtomicBool::new(false));
         #[cfg(not(target_arch = "wasm32"))]
         let (ready_sender, ready_events) = tokio::sync::watch::channel(false);
+        #[cfg(not(target_arch = "wasm32"))]
+        let shutdown = Arc::new(AtomicBool::new(false));
         let runtime_waker = Arc::new(RwLock::new(None));
         let (wake, receiver) = crossbeam_channel::bounded(1);
         let (restore_sender, restore) = crossbeam_channel::bounded(1);
@@ -215,7 +221,7 @@ impl LocalMapStore {
                 "Local map cache loading in background path={}",
                 path.display()
             );
-            spawn_loader_and_writer(
+            let worker = spawn_loader_and_writer(
                 path,
                 state.clone(),
                 metrics.clone(),
@@ -224,6 +230,7 @@ impl LocalMapStore {
                 receiver,
                 restore_sender,
                 runtime_waker.clone(),
+                shutdown.clone(),
             );
             return Self::from_parts(
                 state,
@@ -234,6 +241,8 @@ impl LocalMapStore {
                 ready,
                 ready_sender,
                 ready_events,
+                shutdown,
+                worker,
                 runtime_waker,
             );
         }
@@ -264,6 +273,10 @@ impl LocalMapStore {
                 ready_sender,
                 #[cfg(not(target_arch = "wasm32"))]
                 ready_events,
+                #[cfg(not(target_arch = "wasm32"))]
+                shutdown,
+                #[cfg(not(target_arch = "wasm32"))]
+                None,
                 runtime_waker,
             )
         }
@@ -283,6 +296,8 @@ impl LocalMapStore {
                 ready,
                 ready_sender,
                 ready_events,
+                shutdown,
+                None,
                 runtime_waker,
             )
         }
@@ -297,6 +312,8 @@ impl LocalMapStore {
         ready: Arc<AtomicBool>,
         #[cfg(not(target_arch = "wasm32"))] ready_sender: tokio::sync::watch::Sender<bool>,
         #[cfg(not(target_arch = "wasm32"))] ready_events: tokio::sync::watch::Receiver<bool>,
+        #[cfg(not(target_arch = "wasm32"))] shutdown: Arc<AtomicBool>,
+        #[cfg(not(target_arch = "wasm32"))] worker: Option<std::thread::JoinHandle<()>>,
         runtime_waker: Arc<RwLock<Option<crossbeam_channel::Sender<()>>>>,
     ) -> Self {
         Self {
@@ -310,6 +327,10 @@ impl LocalMapStore {
             ready_sender,
             #[cfg(not(target_arch = "wasm32"))]
             ready_events,
+            #[cfg(not(target_arch = "wasm32"))]
+            shutdown,
+            #[cfg(not(target_arch = "wasm32"))]
+            worker,
             runtime_waker,
             #[cfg(target_arch = "wasm32")]
             dirty_since: parking_lot::Mutex::new(None),
@@ -485,6 +506,20 @@ impl LocalMapStore {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+impl Drop for LocalMapStore {
+    fn drop(&mut self) {
+        let Some(worker) = self.worker.take() else {
+            return;
+        };
+        self.shutdown.store(true, Ordering::Release);
+        let _ = self.wake.try_send(());
+        if worker.join().is_err() {
+            log::error!("Local map cache worker panicked during shutdown");
+        }
+    }
+}
+
 fn pending_count(state: &CacheState) -> usize {
     state.dirty.len()
         + state.removed.len()
@@ -549,11 +584,12 @@ fn spawn_loader_and_writer(
     receiver: crossbeam_channel::Receiver<()>,
     restore: crossbeam_channel::Sender<Vec<MapObjectInfo>>,
     runtime_waker: Arc<RwLock<Option<crossbeam_channel::Sender<()>>>>,
-) {
+    shutdown: Arc<AtomicBool>,
+) -> Option<std::thread::JoinHandle<()>> {
     let ready_on_failure = ready.clone();
     let ready_sender_on_failure = ready_sender.clone();
     let runtime_waker_on_failure = runtime_waker.clone();
-    if let Err(error) = std::thread::Builder::new()
+    match std::thread::Builder::new()
         .name("felrax-map-cache".to_owned())
         .spawn(move || {
             let started = web_time::Instant::now();
@@ -606,15 +642,23 @@ fn spawn_loader_and_writer(
                 if let Err(error) = flush_changes(&path, &state, &metrics) {
                     log::warn!("Unable to persist local map objects: {error}");
                 }
+                if shutdown.load(Ordering::Acquire) {
+                    break;
+                }
             }
-            let _ = flush_changes(&path, &state, &metrics);
-        })
-    {
-        log::error!("Unable to start local map cache worker: {error}");
-        ready_on_failure.store(true, Ordering::Release);
-        ready_sender_on_failure.send_replace(true);
-        if let Some(wake_tx) = runtime_waker_on_failure.read().as_ref() {
-            let _ = wake_tx.try_send(());
+            if let Err(error) = flush_changes(&path, &state, &metrics) {
+                log::error!("Unable to flush local map cache during shutdown: {error}");
+            }
+        }) {
+        Ok(worker) => Some(worker),
+        Err(error) => {
+            log::error!("Unable to start local map cache worker: {error}");
+            ready_on_failure.store(true, Ordering::Release);
+            ready_sender_on_failure.send_replace(true);
+            if let Some(wake_tx) = runtime_waker_on_failure.read().as_ref() {
+                let _ = wake_tx.try_send(());
+            }
+            None
         }
     }
 }

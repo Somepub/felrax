@@ -53,6 +53,8 @@ pub struct TakServer {
     #[serde(default = "default_true")]
     pub receive_from_tak: bool,
     #[serde(default = "default_true")]
+    pub send_location_to_tak: bool,
+    #[serde(default = "default_true")]
     pub tak_broadcast_chat_enabled: bool,
     #[serde(default)]
     pub certificate_package: Option<Vec<u8>>,
@@ -83,6 +85,7 @@ impl std::fmt::Debug for TakServer {
             .field("enabled", &self.enabled)
             .field("send_to_tak", &self.send_to_tak)
             .field("receive_from_tak", &self.receive_from_tak)
+            .field("send_location_to_tak", &self.send_location_to_tak)
             .field(
                 "tak_broadcast_chat_enabled",
                 &self.tak_broadcast_chat_enabled,
@@ -108,7 +111,7 @@ impl std::fmt::Debug for TakServer {
 }
 
 fn default_tak_api_port() -> u16 {
-    8443
+    0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -768,6 +771,9 @@ pub struct Settings {
     )]
     pub server_replay_cache_enabled: bool,
 
+    #[serde(default = "default_true")]
+    pub tak_objects_persistent: bool,
+
     #[cfg(target_os = "android")]
     #[serde(default)]
     pub screen_orientation: ScreenOrientation,
@@ -812,6 +818,7 @@ impl Default for Settings {
             felrax_servers: vec![FelraxServer::public_default()],
             tile_cache_limit: TileCacheLimit::default(),
             server_replay_cache_enabled: true,
+            tak_objects_persistent: true,
             #[cfg(target_os = "android")]
             screen_orientation: ScreenOrientation::Auto,
         }

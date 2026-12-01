@@ -61,7 +61,7 @@ impl CodexPanel {
         bullet(
             ui,
             theme,
-            "Choose Felrax groups and TAK servers separately each time you send a map object. The server card's Send to server switch controls automatic PLI and chat forwarding.",
+            "Choose Felrax groups, TAK server broadcasts, or a specific TAK server group each time you send a map object. Send location controls PLI forwarding for each TAK server.",
         );
         bullet(
             ui,
