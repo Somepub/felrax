@@ -25,8 +25,10 @@ FELRAX is a field mapping and team coordination app for mobile, desktop, and web
 Teams can share live positions, map objects, and messages. They can use online or offline maps, connect to Felrax or TAK servers, and add network integrations through plugins.
 
 <p align="center">
-  <img src="docs/images/felrax-desktop.jpg" alt="Felrax running on desktop" width="72%">
-  <img src="docs/images/felrax-mobile.jpg" alt="Felrax running on Android" width="20%">
+  <img src="docs/images/felrax-desktop.png" alt="Felrax running on desktop" width="100%">
+</p>
+<p align="center">
+  <img src="docs/images/felrax-android.jpg" alt="Felrax running on Android" width="40%">
 </p>
 
 ## Supported
