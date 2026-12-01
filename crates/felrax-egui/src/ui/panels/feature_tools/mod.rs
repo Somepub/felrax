@@ -644,7 +644,9 @@ impl FeatureToolsPanel {
 
                                 #[cfg(target_os = "android")]
                                 {
-                                    if let Some(focused_id) = ui.memory(|memory| memory.focused())
+                                    if ui_module::platform::keyboard::keyboard_inset_bottom_px() > 0
+                                        && let Some(focused_id) =
+                                            ui.memory(|memory| memory.focused())
                                         && let Some(focused) = ui.ctx().read_response(focused_id)
                                         && (focused.rect.top() < ui.clip_rect().top() + 12.0
                                             || focused.rect.bottom()
