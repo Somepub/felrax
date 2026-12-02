@@ -152,6 +152,7 @@ pub struct MapController {
     tak_forwarder: Option<crossbeam_channel::Sender<TakOutboundMessage>>,
     connected_tak_servers: BTreeSet<String>,
     last_tak_pli_broadcast_at: BTreeMap<String, u64>,
+    removed_object_timestamps: BTreeMap<String, u64>,
 }
 
 impl MapController {
@@ -252,6 +253,7 @@ impl MapController {
             tak_forwarder: None,
             connected_tak_servers: BTreeSet::new(),
             last_tak_pli_broadcast_at: BTreeMap::new(),
+            removed_object_timestamps: BTreeMap::new(),
         }
     }
 

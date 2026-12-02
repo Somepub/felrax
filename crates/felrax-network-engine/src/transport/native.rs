@@ -21,8 +21,9 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::{Channel, Endpoint};
 use tonic::{Request, metadata::MetadataValue};
 
-const FETCH_PAGE_SIZE: u32 = 1_000;
-const FETCH_MAX_BYTES: u32 = 256 * 1024;
+const FETCH_PAGE_SIZE: u32 = 5_000;
+const FETCH_MAX_BYTES: u32 = 2 * 1024 * 1024;
+const SNAPSHOT_DELIVERY_BATCH: usize = 1_000;
 const PRESENCE_GROUPS_PER_PACKET: usize = 16;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -30,6 +31,7 @@ pub enum HistoryFilter {
     #[default]
     ExcludeRetainedState,
     RetainedStateOnly,
+    ExcludeState,
     All,
 }
 
@@ -544,12 +546,6 @@ where
     F: FnMut(Vec<Envelope>, bool, bool) -> bool + Send,
     P: FnMut(usize, u64) + Send,
 {
-    if cached.is_some() {
-        return sync_history_streaming_with_config(config, cached, on_progress, |batch, cache| {
-            on_batch(batch, cache, false)
-        })
-        .await;
-    }
     let started = std::time::Instant::now();
     let channel = configured_endpoint(config.endpoint.clone())?
         .connect()
@@ -558,42 +554,59 @@ where
     let mut client = FelraxBusClient::new(channel);
     let first =
         fetch_page_with_mode(&mut client, config, 0, 0, true, true, HistoryFilter::All).await?;
-    if !first.current_state_only || (first.items.is_empty() && first.message_count > 0) {
-        if first.current_state_only {
-            log::warn!(
-                "Server returned an empty current-state snapshot despite retained history; fetching full history store={} messages={}",
-                first.store_id,
-                first.message_count
-            );
-        }
-        return sync_history_streaming_with_config(config, None, on_progress, |batch, cache| {
+    if !first.current_state_only {
+        log::warn!(
+            "Server has no current-state snapshot; using cursor-ordered history replay store={}",
+            first.store_id
+        );
+        return sync_history_streaming_with_config(config, cached, on_progress, |batch, cache| {
             on_batch(batch, cache, false)
         })
         .await;
     }
     let store_id = first.store_id.clone();
     let snapshot_watermark = first.high_watermark;
-    let server_total = first.message_count;
+    let cache_cursor = cached
+        .as_ref()
+        .filter(|cache| cache.store_id == store_id && cache.cursor <= snapshot_watermark)
+        .map(|cache| cache.cursor);
+    let cached_replay = cache_cursor
+        .and_then(|_| cached.as_ref())
+        .map(|cache| compact_discovery(cache.snapshot.clone()))
+        .unwrap_or_default();
+    let cached_delivered = cached_replay.len() as u64;
+    if !cached_replay.is_empty() && !on_batch(cached_replay.clone(), true, false) {
+        anyhow::bail!("history delivery rejected cached replay");
+    }
+    let mut replay_seen = HashSet::new();
+    for envelope in &cached_replay {
+        remember_replay(&mut replay_seen, envelope);
+    }
+    let mut discovery = DiscoverySnapshot::from(cached_replay);
+    let mut scanned = 0usize;
+    let mut replay_delivered = 0u64;
+
+    let mut state_delivered = 0usize;
     let mut snapshot_before = snapshot_watermark.saturating_add(1);
     let mut page = first;
-    let mut scanned = 0usize;
-    let mut delivered = 0u64;
-    let mut discovery = DiscoverySnapshot::default();
     loop {
-        super::validate_fetch_page(&page, &store_id, snapshot_watermark, 0)?;
+        super::validate_snapshot_page(&page, &store_id, snapshot_watermark, snapshot_before)?;
         anyhow::ensure!(page.current_state_only, "map snapshot changed during fetch");
         scanned += page.items.len();
-        on_progress(scanned, server_total);
-        let mut batch = Vec::new();
-        for envelope in history_replay(&page) {
-            if is_discovery(&envelope) {
-                discovery.push(envelope.clone());
-            }
-            batch.push(envelope);
+        on_progress(scanned, scanned as u64);
+        let mut state = history_replay(&page).collect::<Vec<_>>();
+        state.reverse();
+        state.retain(|envelope| remember_replay(&mut replay_seen, envelope));
+        for envelope in state.iter().filter(|envelope| is_discovery(envelope)) {
+            discovery.push(envelope.clone());
         }
-        delivered += batch.len() as u64;
-        if !batch.is_empty() && !on_batch(batch, false, true) {
-            anyhow::bail!("map snapshot delivery rejected");
+        state_delivered += state.len();
+        for batch in state.chunks(SNAPSHOT_DELIVERY_BATCH) {
+            replay_delivered += batch.len() as u64;
+            anyhow::ensure!(
+                on_batch(batch.to_vec(), false, true),
+                "map snapshot delivery rejected"
+            );
         }
         let next_before = page
             .items
@@ -620,22 +633,101 @@ where
         .await?;
     }
     let state_scanned = scanned;
-    let snapshot_ms = started.elapsed().as_millis();
+    let snapshot_fetch_ms = started.elapsed().as_millis();
+    log::info!(
+        "Current map state delivered state_items={} delivered={} cursor={} cached_cursor={:?} fetch_ms={} total_ms={}",
+        state_scanned,
+        state_delivered,
+        snapshot_watermark,
+        cache_cursor,
+        snapshot_fetch_ms,
+        started.elapsed().as_millis()
+    );
+
+    let history_started = std::time::Instant::now();
+    let mut history_items = 0usize;
+    let mut after = cache_cursor.unwrap_or(0);
+    let mut total = state_scanned as u64;
+    if after < snapshot_watermark {
+        let mut history = fetch_page_with_filter(
+            &mut client,
+            config,
+            after,
+            snapshot_watermark.saturating_add(1),
+            false,
+            HistoryFilter::ExcludeState,
+        )
+        .await?;
+        let history_total = history.message_count;
+        loop {
+            super::validate_fetch_page(&history, &store_id, snapshot_watermark, after)?;
+            scanned += history.items.len();
+            history_items += history.items.len();
+            total = (state_scanned as u64)
+                .saturating_add(history_total)
+                .max(scanned as u64);
+            on_progress(scanned, total);
+            let mut batch = Vec::new();
+            for envelope in history_replay(&history) {
+                if is_discovery(&envelope) {
+                    discovery.push(envelope.clone());
+                }
+                if remember_replay(&mut replay_seen, &envelope) {
+                    batch.push(envelope);
+                }
+            }
+            replay_delivered += batch.len() as u64;
+            if !batch.is_empty() && !on_batch(batch, false, false) {
+                anyhow::bail!("map history catch-up delivery rejected");
+            }
+            let next_after = history
+                .items
+                .last()
+                .map(|item| item.cursor)
+                .unwrap_or(after);
+            if !history.has_more {
+                break;
+            }
+            anyhow::ensure!(
+                next_after > after,
+                "map history catch-up made no cursor progress"
+            );
+            after = next_after;
+            history = fetch_page_with_filter(
+                &mut client,
+                config,
+                after,
+                snapshot_watermark.saturating_add(1),
+                false,
+                HistoryFilter::ExcludeState,
+            )
+            .await?;
+        }
+    }
+    let history_ms = history_started.elapsed().as_millis();
+
     let mut after = snapshot_watermark;
-    let mut delta = fetch_page(&mut client, config, after, 0, false).await?;
+    let mut delta =
+        fetch_page_with_filter(&mut client, config, after, 0, false, HistoryFilter::All).await?;
     let delta_watermark = delta.high_watermark;
+    let server_total = delta.message_count;
+    let mut delta_items = 0usize;
     loop {
         super::validate_fetch_page(&delta, &store_id, delta_watermark, after)?;
         scanned += delta.items.len();
-        on_progress(scanned, server_total);
+        delta_items += delta.items.len();
+        total = total.max(scanned as u64);
+        on_progress(scanned, total);
         let mut batch = Vec::new();
         for envelope in history_replay(&delta) {
             if is_discovery(&envelope) {
                 discovery.push(envelope.clone());
             }
-            batch.push(envelope);
+            if remember_replay(&mut replay_seen, &envelope) {
+                batch.push(envelope);
+            }
         }
-        delivered += batch.len() as u64;
+        replay_delivered += batch.len() as u64;
         if !batch.is_empty() && !on_batch(batch, false, false) {
             anyhow::bail!("map catch-up delivery rejected");
         }
@@ -645,26 +737,29 @@ where
         }
         anyhow::ensure!(next_after > after, "map catch-up made no cursor progress");
         after = next_after;
-        delta = fetch_page(
+        delta = fetch_page_with_filter(
             &mut client,
             config,
             after,
             delta_watermark.saturating_add(1),
             false,
+            HistoryFilter::All,
         )
         .await?;
     }
     log::info!(
-        "Map snapshot ready state_items={} catch_up_items={} snapshot_ms={} total_ms={} cursor={}",
+        "History sync complete state_items={} history_items={} history_ms={} delta_items={} delivered={} total_ms={} cursor={}",
         state_scanned,
-        scanned.saturating_sub(state_scanned),
-        snapshot_ms,
+        history_items,
+        history_ms,
+        delta_items,
+        replay_delivered,
         started.elapsed().as_millis(),
         delta_watermark
     );
     Ok(HistoryBatchSync {
-        cached_delivered: 0,
-        replay_delivered: delivered,
+        cached_delivered,
+        replay_delivered,
         cache: ReplayCache {
             store_id,
             cursor: delta_watermark,
@@ -672,7 +767,7 @@ where
             discovery_schema_version: REPLAY_CACHE_SCHEMA_VERSION,
         },
         scanned,
-        total: server_total,
+        total,
         server_total,
     })
 }
@@ -894,8 +989,13 @@ async fn fetch_page_with_mode(
             newest_first,
             max_bytes: FETCH_MAX_BYTES,
             current_state_only,
-            exclude_retained_state_history: matches!(filter, HistoryFilter::ExcludeRetainedState),
+            exclude_retained_state_history: matches!(
+                filter,
+                HistoryFilter::ExcludeRetainedState | HistoryFilter::ExcludeState
+            ),
             retained_state_only: matches!(filter, HistoryFilter::RetainedStateOnly),
+            exclude_state: matches!(filter, HistoryFilter::ExcludeState),
+            sender_scoped_state: current_state_only,
         },
         config,
     )?;

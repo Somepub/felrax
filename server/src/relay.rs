@@ -115,14 +115,11 @@ impl Relay {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |value| value.as_secs());
-        // Network clients do not supply trusted state-slot metadata. Keep this
-        // false even when the payload sets state_metadata_signed: that flag is
-        // not, by itself, authority to supersede stored state.
         let inserted = self
             .store
             .lock()
             .await
-            .add_with_state_trust(&envelope, now, false)
+            .add(&envelope, now)
             .map_err(|error| error.to_string())?;
         if !inserted {
             return Ok(false);

@@ -281,6 +281,8 @@ impl GroupApplicationReceiver for MapController {
                     if self.object_is_newer(&uid, timestamp) {
                         continue;
                     }
+                    self.removed_object_timestamps
+                        .insert(uid.clone(), timestamp);
                     self.discard_pending_local(&uid);
                     let exists = self.selection.object_info.read().get(&uid).is_some();
                     if !exists {
@@ -794,11 +796,15 @@ fn body_kind(env: &Envelope) -> &'static str {
 
 impl MapController {
     fn object_is_newer(&self, uid: &str, incoming_timestamp: u64) -> bool {
-        self.selection
-            .object_info
-            .read()
+        self.removed_object_timestamps
             .get(uid)
-            .is_some_and(|info| info.updated_at > incoming_timestamp)
+            .is_some_and(|timestamp| *timestamp >= incoming_timestamp)
+            || self
+                .selection
+                .object_info
+                .read()
+                .get(uid)
+                .is_some_and(|info| info.updated_at > incoming_timestamp)
     }
 }
 

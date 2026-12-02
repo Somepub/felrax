@@ -24,6 +24,7 @@ mod processor;
 
 const JOB_CAPACITY: usize = 8_192;
 const RESULT_CAPACITY: usize = JOB_CAPACITY * 2;
+const LIVE_JOB_BURST: usize = 16;
 
 #[derive(Debug, Clone)]
 pub struct DecodedGroupApplication {
@@ -127,6 +128,7 @@ impl GroupWorkerMetrics {
 #[derive(Clone)]
 pub struct GroupMessageWorkerHandle {
     tx: Sender<GroupWorkerJob>,
+    live_tx: Sender<GroupWorkerJob>,
     runtime_waker: RuntimeWaker,
     metrics: Arc<GroupWorkerMetrics>,
     accepting: Arc<AtomicBool>,
@@ -170,7 +172,15 @@ impl GroupMessageWorkerHandle {
             log::warn!("Rejecting group-message {kind} job while worker is stopping");
             return false;
         }
-        match self.tx.try_send(job) {
+        let live = matches!(
+            &job,
+            GroupWorkerJob::Inbound {
+                source: NetworkIngressSource::Stream,
+                ..
+            }
+        );
+        let sender = if live { &self.live_tx } else { &self.tx };
+        match sender.try_send(job) {
             Ok(()) => {
                 self.metrics.queued.fetch_add(1, Ordering::Relaxed);
                 true
@@ -205,6 +215,10 @@ pub struct GroupMessageWorker {
     #[cfg(target_arch = "wasm32")]
     jobs: Receiver<GroupWorkerJob>,
     #[cfg(target_arch = "wasm32")]
+    live_jobs: Receiver<GroupWorkerJob>,
+    #[cfg(target_arch = "wasm32")]
+    live_job_streak: usize,
+    #[cfg(target_arch = "wasm32")]
     result_tx: Sender<GroupMessageWorkerResult>,
     #[cfg(target_arch = "wasm32")]
     processor: GroupMessageProcessor,
@@ -225,12 +239,14 @@ impl GroupMessageWorker {
         discovery: group::discovery::DiscoveryServiceHandle,
     ) -> Result<Self, String> {
         let (tx, jobs) = crossbeam_channel::bounded(JOB_CAPACITY);
+        let (live_tx, live_jobs) = crossbeam_channel::bounded(JOB_CAPACITY);
         let (result_tx, results) = crossbeam_channel::bounded(RESULT_CAPACITY);
         let runtime_waker = RuntimeWaker::default();
         let metrics = Arc::new(GroupWorkerMetrics::default());
         let accepting = Arc::new(AtomicBool::new(true));
         let handle = GroupMessageWorkerHandle {
             tx,
+            live_tx,
             runtime_waker: runtime_waker.clone(),
             metrics: metrics.clone(),
             accepting: accepting.clone(),
@@ -249,6 +265,7 @@ impl GroupMessageWorker {
                             discovery,
                         ),
                         jobs,
+                        live_jobs,
                         result_tx,
                         runtime_waker,
                         metrics,
@@ -271,6 +288,8 @@ impl GroupMessageWorker {
                 results,
                 pending_barrier: None,
                 jobs,
+                live_jobs,
+                live_job_streak: 0,
                 result_tx,
                 processor: GroupMessageProcessor::new_with_discovery(
                     profile_store,
@@ -300,7 +319,8 @@ impl GroupMessageWorker {
     pub fn pump(&mut self) {
         let started = Instant::now();
         for _ in 0..8 {
-            let Ok(job) = self.jobs.try_recv() else {
+            let Some(job) = take_next_job(&self.live_jobs, &self.jobs, &mut self.live_job_streak)
+            else {
                 break;
             };
             self.process_inline(job);
@@ -353,7 +373,8 @@ impl GroupMessageWorker {
     #[cfg(target_arch = "wasm32")]
     fn wait_for_control(&mut self, rx: Receiver<()>) {
         while rx.try_recv().is_err() {
-            let Ok(job) = self.jobs.try_recv() else {
+            let Some(job) = take_next_job(&self.live_jobs, &self.jobs, &mut self.live_job_streak)
+            else {
                 break;
             };
             self.process_inline(job);
@@ -427,34 +448,97 @@ impl Drop for GroupMessageWorker {
     }
 }
 
+fn take_next_job(
+    live_jobs: &Receiver<GroupWorkerJob>,
+    jobs: &Receiver<GroupWorkerJob>,
+    live_job_streak: &mut usize,
+) -> Option<GroupWorkerJob> {
+    if *live_job_streak < LIVE_JOB_BURST
+        && let Ok(job) = live_jobs.try_recv()
+    {
+        *live_job_streak = live_job_streak.saturating_add(1);
+        return Some(job);
+    }
+    if let Ok(job) = jobs.try_recv() {
+        *live_job_streak = 0;
+        return Some(job);
+    }
+    match live_jobs.try_recv() {
+        Ok(job) => {
+            *live_job_streak = live_job_streak.saturating_add(1);
+            Some(job)
+        }
+        Err(_) => None,
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn run_worker(
     mut processor: GroupMessageProcessor,
     jobs: Receiver<GroupWorkerJob>,
+    live_jobs: Receiver<GroupWorkerJob>,
     results: Sender<GroupMessageWorkerResult>,
     runtime_waker: RuntimeWaker,
     metrics: Arc<GroupWorkerMetrics>,
 ) {
     let mut pending = None;
+    let mut live_job_streak = 0;
     loop {
         let was_pending = pending.is_some();
         let job = match pending.take() {
             Some(job) => job,
-            None => match if processor.persistence.is_dirty() {
-                jobs.recv_timeout(std::time::Duration::from_millis(250))
-            } else {
-                jobs.recv()
-                    .map_err(|_| crossbeam_channel::RecvTimeoutError::Disconnected)
-            } {
-                Ok(job) => job,
-                Err(crossbeam_channel::RecvTimeoutError::Timeout) => {
-                    processor.persistence.flush(&processor.profile_store, false);
-                    continue;
+            None => match take_next_job(&live_jobs, &jobs, &mut live_job_streak) {
+                Some(job) => job,
+                None if processor.persistence.is_dirty() => {
+                    crossbeam_channel::select! {
+                        recv(live_jobs) -> result => match result {
+                            Ok(job) => {
+                                live_job_streak = live_job_streak.saturating_add(1);
+                                job
+                            }
+                            Err(_) => {
+                                processor.persistence.flush(&processor.profile_store, true);
+                                break;
+                            }
+                        },
+                        recv(jobs) -> result => match result {
+                            Ok(job) => {
+                                live_job_streak = 0;
+                                job
+                            }
+                            Err(_) => {
+                                processor.persistence.flush(&processor.profile_store, true);
+                                break;
+                            }
+                        },
+                        default(std::time::Duration::from_millis(250)) => {
+                            processor.persistence.flush(&processor.profile_store, false);
+                            continue;
+                        }
+                    }
                 }
-                Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
-                    processor.persistence.flush(&processor.profile_store, true);
-                    break;
-                }
+                None => crossbeam_channel::select! {
+                    recv(live_jobs) -> result => match result {
+                        Ok(job) => {
+                            live_job_streak = live_job_streak.saturating_add(1);
+                            job
+                        }
+                        Err(_) => {
+                            processor.persistence.flush(&processor.profile_store, true);
+                            break;
+                        }
+                    },
+                    recv(jobs) -> result => match result {
+                        Ok(job) => {
+                            live_job_streak = 0;
+                            job
+                        }
+                        Err(_) => {
+                            processor.persistence.flush(&processor.profile_store, true);
+                            break;
+                        }
+                    },
+                },
             },
         };
         if !was_pending
