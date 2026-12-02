@@ -5,13 +5,16 @@ use felrax_core::platform::invite_io::{
     open_local_tile_file, open_xyz_tile_directory, poll_local_tile_selection,
 };
 #[cfg(target_arch = "wasm32")]
-use felrax_core::platform::web_store::{save_checked, save_tile_archive};
+use felrax_core::platform::web_store::{
+    delete_record, delete_tile_archive, save_checked, save_tile_archive,
+};
 
-use crate::map::LocalTileFormat;
 #[cfg(target_arch = "wasm32")]
 use crate::map::{
     BrowserTileArchiveDescriptor, MAX_BROWSER_MBTILES_BYTES, MAX_BROWSER_PMTILES_BYTES,
+    validate_browser_pmtiles_header, validate_browser_tile_archive,
 };
+use crate::map::{LocalTileFormat, LocalTileSource};
 #[cfg(target_arch = "wasm32")]
 use std::{cell::RefCell, future::Future, pin::Pin};
 
@@ -78,13 +81,13 @@ pub fn select_source(format: LocalTileFormat) -> Result<Option<String>, String> 
     }
 }
 
-pub fn remove_source(_source: &crate::map::LocalTileSource) {
+pub fn remove_source(_source: &LocalTileSource) {
     #[cfg(target_arch = "wasm32")]
     if let Ok(Some(archive)) = BrowserTileArchiveDescriptor::parse(&_source.path) {
         if archive.chunked {
-            felrax_core::platform::web_store::delete_tile_archive(&archive.id);
+            delete_tile_archive(&archive.id);
         } else {
-            felrax_core::platform::web_store::delete_record(&archive.record_key());
+            delete_record(&archive.record_key());
         }
     }
 }
@@ -106,7 +109,7 @@ async fn save_browser_mbtiles(
     let Some(file) = selected.await? else {
         return Ok("cancelled".to_owned());
     };
-    crate::map::validate_browser_tile_archive(LocalTileFormat::Mbtiles, &file.bytes)?;
+    validate_browser_tile_archive(LocalTileFormat::Mbtiles, &file.bytes)?;
     let id = uuid::Uuid::new_v4().to_string();
     let size = file.bytes.len();
     let archive = BrowserTileArchiveDescriptor::mbtiles(id, file.name, size as u64);
@@ -122,7 +125,7 @@ async fn save_browser_pmtiles(
         return Ok("cancelled".to_owned());
     };
     let header_bytes = super::browser_file::read_file_range(&file.file, 0, 127).await?;
-    let header = crate::map::validate_browser_pmtiles_header(&header_bytes, file.size_bytes)?;
+    let header = validate_browser_pmtiles_header(&header_bytes, file.size_bytes)?;
     let id = uuid::Uuid::new_v4().to_string();
     save_tile_archive(&id, file.file.as_ref()).await?;
     Ok(BrowserTileArchiveDescriptor::pmtiles(id, file.name, file.size_bytes, &header).to_path())

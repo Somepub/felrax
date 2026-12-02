@@ -243,7 +243,10 @@ fn session_ids_survive_json_number_parsing_in_java_and_javascript() {
     for _ in 0..64 {
         let (_, _, session_id, directory, _dispatcher, _protocol_worker) =
             test_host(&[capability::GROUPS_READ]);
-        assert!(session_id <= (1 << 53) - 1, "session id {session_id} exceeds 2^53 - 1");
+        assert!(
+            session_id < (1 << 53),
+            "session id {session_id} exceeds 2^53 - 1"
+        );
         let _ = std::fs::remove_dir_all(directory);
     }
 }

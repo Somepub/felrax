@@ -11,7 +11,10 @@ use crate::{
 };
 use felrax_network_engine::{
     proto::message::{Envelope as TransportEnvelope, ReplayCache, envelope},
-    transport::{TransportConfig, replay_cache_is_current},
+    transport::{
+        REPLAY_CACHE_SCHEMA_VERSION, TransportConfig, replay_cache_is_current,
+        sync_history_streaming_with_config, sync_retained_state_history_streaming_with_config,
+    },
 };
 use felrax_network_plugin::{DeliverySource, HistorySyncStats, NetworkRuntime, RuntimeSink};
 use parking_lot::Mutex;
@@ -266,7 +269,7 @@ async fn start_server(
                                 "Ignoring stale map-bound replay checkpoint id={} schema={} expected_current={}",
                                 server.id,
                                 cache.discovery_schema_version,
-                                felrax_network_engine::transport::REPLAY_CACHE_SCHEMA_VERSION
+                                REPLAY_CACHE_SCHEMA_VERSION
                             );
                             None
                         }
@@ -342,26 +345,23 @@ async fn start_server(
         }
         let mut retry_delay = Duration::from_secs(1);
         loop {
-            let result =
-                felrax_network_engine::transport::sync_history_streaming_with_config(
-                    &archive_config,
-                    archive_initial_cache.clone(),
-                    |_scanned, _total| {},
-                    |batch, _cached| {
-                        for envelope in batch {
-                            if matches!(envelope.body.as_ref(), Some(
-                            felrax_network_engine::proto::message::envelope::Body::Discovery(_)
-                        )) {
-                                continue;
-                            }
-                            if !archive_sink.deliver(envelope, DeliverySource::Archive) {
-                                return false;
-                            }
+            let result = sync_history_streaming_with_config(
+                &archive_config,
+                archive_initial_cache.clone(),
+                |_scanned, _total| {},
+                |batch, _cached| {
+                    for envelope in batch {
+                        if matches!(envelope.body.as_ref(), Some(envelope::Body::Discovery(_))) {
+                            continue;
                         }
-                        true
-                    },
-                )
-                .await;
+                        if !archive_sink.deliver(envelope, DeliverySource::Archive) {
+                            return false;
+                        }
+                    }
+                    true
+                },
+            )
+            .await;
             match result {
                 Ok(sync) => {
                     archive_network.stage_server_checkpoint(
@@ -418,7 +418,7 @@ async fn start_server(
             let progress_server_id = route_server_id.clone();
             let mut last_progress_at = std::time::Instant::now();
             let mut last_progress_scanned = 0usize;
-            let result = felrax_network_engine::transport::sync_retained_state_history_streaming_with_config(
+            let result = sync_retained_state_history_streaming_with_config(
                 &route_config,
                 route_initial_cache.clone(),
                 move |scanned, total| {
@@ -439,12 +439,7 @@ async fn start_server(
                 },
                 |batch, _cached| {
                     for envelope in batch {
-                        if matches!(
-                            envelope.body.as_ref(),
-                            Some(
-                                felrax_network_engine::proto::message::envelope::Body::Discovery(_)
-                            )
-                        ) {
+                        if matches!(envelope.body.as_ref(), Some(envelope::Body::Discovery(_))) {
                             continue;
                         }
                         if !route_sink.deliver(envelope, DeliverySource::RouteHistory) {

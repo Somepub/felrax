@@ -1,7 +1,9 @@
 //! Shared IPC host behavior for IPC transport.
 
 use super::frame::{read_frame, write_frame};
-use crate::plugin::{PluginCommand, PluginHost, PluginRequestEnvelope, PluginResponseEnvelope};
+use crate::plugin::{
+    PluginCommand, PluginError, PluginHost, PluginRequestEnvelope, PluginResponseEnvelope,
+};
 use crossbeam_channel::{Sender, bounded};
 use std::io::{self, Read, Write};
 use std::sync::{
@@ -103,7 +105,7 @@ fn host_read_loop<R: Read>(
                         session_id: request.session_id,
                         ok: false,
                         result: None,
-                        error: Some(crate::plugin::PluginError {
+                        error: Some(PluginError {
                             code: "sessionUnauthorized".to_owned(),
                             message: "plugin session belongs to another IPC connection".to_owned(),
                         }),

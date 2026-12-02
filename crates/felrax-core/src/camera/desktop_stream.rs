@@ -1,4 +1,8 @@
-use super::iroh::camera_endpoint;
+use super::{
+    av1::{SequenceHeader, TemporalUnit, TemporalUnitBuffer},
+    iroh::camera_endpoint,
+    vp8::Vp8Frame,
+};
 use crate::{
     camera::{
         RgbaFrame, VideoCodec,
@@ -433,7 +437,7 @@ fn dispatch_iroh_unit(state: &Arc<Mutex<IrohSenderState>>, unit: Vec<u8>) {
         return;
     };
     if state.codec.is_av1() {
-        if let Some(sequence_header) = super::av1::SequenceHeader::find(&unit) {
+        if let Some(sequence_header) = SequenceHeader::find(&unit) {
             state.av1_config = Some(sequence_header.as_temporal_unit());
         }
         let config = state.av1_config.clone();
@@ -457,7 +461,7 @@ fn dispatch_iroh_unit(state: &Arc<Mutex<IrohSenderState>>, unit: Vec<u8>) {
         return;
     }
     if state.codec.is_vp8() {
-        let keyframe = super::vp8::Vp8Frame::new(&unit).is_keyframe();
+        let keyframe = Vp8Frame::new(&unit).is_keyframe();
         state.viewers.retain_mut(|viewer| {
             if viewer.waiting_for_keyframe {
                 if !keyframe {
@@ -1187,7 +1191,7 @@ fn read_annex_b(mut stdout: impl Read, nal_tx: Sender<Vec<u8>>, stop: Arc<Atomic
 }
 
 fn read_av1_obus(mut stdout: impl Read, unit_tx: Sender<Vec<u8>>, stop: Arc<AtomicBool>) {
-    let mut buffer = super::av1::TemporalUnitBuffer::default();
+    let mut buffer = TemporalUnitBuffer::default();
     let mut chunk = [0u8; 32 * 1024];
     let mut sequence_header = None;
     while !stop.load(Ordering::Acquire) {
@@ -1203,10 +1207,10 @@ fn read_av1_obus(mut stdout: impl Read, unit_tx: Sender<Vec<u8>>, stop: Arc<Atom
         buffer.push(&chunk[..read]);
         while let Some(unit) = buffer.take(false) {
             if !unit.is_empty() {
-                if let Some(header) = super::av1::SequenceHeader::find(&unit) {
+                if let Some(header) = SequenceHeader::find(&unit) {
                     sequence_header = Some(header);
                 }
-                let unit = super::av1::TemporalUnit::normalize(&unit, sequence_header.as_ref());
+                let unit = TemporalUnit::normalize(&unit, sequence_header.as_ref());
                 let _ = unit_tx.try_send(unit);
             }
         }
@@ -1218,10 +1222,10 @@ fn read_av1_obus(mut stdout: impl Read, unit_tx: Sender<Vec<u8>>, stop: Arc<Atom
     if let Some(unit) = buffer.take(true)
         && !unit.is_empty()
     {
-        if let Some(header) = super::av1::SequenceHeader::find(&unit) {
+        if let Some(header) = SequenceHeader::find(&unit) {
             sequence_header = Some(header);
         }
-        let unit = super::av1::TemporalUnit::normalize(&unit, sequence_header.as_ref());
+        let unit = TemporalUnit::normalize(&unit, sequence_header.as_ref());
         let _ = unit_tx.try_send(unit);
     }
 }

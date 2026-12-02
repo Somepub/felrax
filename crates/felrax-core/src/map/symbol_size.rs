@@ -237,6 +237,7 @@ impl MapSymbolSize {
 #[cfg(test)]
 mod tests {
     use super::{MAP_SYMBOL_PLATFORM_SCALE, MapSymbolSize};
+    use crate::felrax_message::PhosphorIcon;
     use crate::ui_profile::map_render_target_scale;
 
     #[test]
@@ -264,15 +265,14 @@ mod tests {
     fn phosphor_icon_size_round_trips_in_feature_data() {
         use prost::Message;
 
-        let icon = crate::felrax_message::PhosphorIcon {
+        let icon = PhosphorIcon {
             name: "map-pin".to_owned(),
             label: String::new(),
             label_rgba: None,
             label_size: 0,
             size_points: 64,
         };
-        let decoded =
-            crate::felrax_message::PhosphorIcon::decode(icon.encode_to_vec().as_slice()).unwrap();
+        let decoded = PhosphorIcon::decode(icon.encode_to_vec().as_slice()).unwrap();
 
         assert_eq!(decoded.size_points, 64);
     }
@@ -281,7 +281,7 @@ mod tests {
     fn older_phosphor_icon_data_uses_default_size() {
         use prost::Message;
 
-        let icon = crate::felrax_message::PhosphorIcon::decode(&[][..]).unwrap();
+        let icon = PhosphorIcon::decode(&[][..]).unwrap();
 
         assert_eq!(
             MapSymbolSize::phosphor_icon_points(icon.size_points),

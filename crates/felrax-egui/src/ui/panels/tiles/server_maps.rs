@@ -1,7 +1,9 @@
 //! Server maps handling for map tile application panels.
 
 use super::*;
+use crate::map::source_import::source_error;
 use crate::ui::components::{ActionButtonSpec, ButtonSize};
+use crate::ui::platform::margin::safe_rect;
 use felrax_core::profile::{OnlineMapSource, RemoteTileLayer, RemoteTileRequest};
 
 #[derive(Clone)]
@@ -139,7 +141,7 @@ where
                 } else if clicked {
                     selected = Some(tile);
                 }
-                if let Some(error) = crate::map::source_import::source_error(source.id) {
+                if let Some(error) = source_error(source.id) {
                     ui.colored_label(theme.danger, error);
                 }
                 ui.add_space(S8);
@@ -152,7 +154,7 @@ where
         if let Some(mut draft) = ui.ctx().data(|data| data.get_temp::<Draft>(draft_id)) {
             let mut close = false;
             let ctx = ui.ctx().clone();
-            let available = crate::ui::platform::margin::safe_rect(ctx.content_rect());
+            let available = safe_rect(ctx.content_rect());
             let response = eframe::egui::Modal::new(draft_id).show(&ctx, |ui| {
                 ui.set_width((available.width() - 48.0).clamp(1.0, 440.0));
                 eframe::egui::ScrollArea::vertical()

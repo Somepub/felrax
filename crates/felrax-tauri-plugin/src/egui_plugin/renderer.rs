@@ -1,5 +1,7 @@
 //! Map rendering for Tauri window integration.
 
+#[cfg(target_os = "linux")]
+use crate::gtk_view;
 use anyhow::Error;
 use egui::mutex::RwLock;
 use egui_wgpu::wgpu;
@@ -572,7 +574,7 @@ impl Gpu {
         let started_at = Instant::now();
         let surface_started_at = Instant::now();
         let instance = wgpu::Instance::default();
-        let (raw_display_handle, raw_window_handle) = crate::gtk_view::raw_handles(&area)?;
+        let (raw_display_handle, raw_window_handle) = gtk_view::raw_handles(&area)?;
         let surface = unsafe {
             instance.create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
                 raw_display_handle: Some(raw_display_handle),

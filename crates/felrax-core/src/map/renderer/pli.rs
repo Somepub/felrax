@@ -8,7 +8,7 @@ use crate::map::{
     renderer::{
         distance_to_screen_polygon,
         layers::{LayerRegistry, PliLayer},
-        symbols::pli_point::{PliArrowSymbol, course_arrow_shape},
+        symbols::pli_point::{PliArrowSymbol, PliArrowSymbolSizes, course_arrow_shape},
     },
 };
 use crate::milsymbol::{MilSymbol, MilSymbolOptions};
@@ -92,7 +92,7 @@ impl PliRenderer {
         let chat_size_px = MapSymbolSize::PliChatBadge.render_pixels(map);
         let label_size_px = MapSymbolSize::PliLabel.render_pixels(map);
         let label_outline_px = MapSymbolSize::PliLabelOutline.render_pixels(map);
-        PliArrowSymbol::new(super::symbols::pli_point::PliArrowSymbolSizes {
+        PliArrowSymbol::new(PliArrowSymbolSizes {
             hexagon: size_px,
             dot: dot_size_px,
             milsymbol: milsymbol_size_px,

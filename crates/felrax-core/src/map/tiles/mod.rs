@@ -32,6 +32,7 @@ use galileo::platform::PlatformService;
 use galileo::render::text::{FontStyle, FontWeight, HorizontalAlignment, VerticalAlignment};
 use galileo::tile_schema::TileIndex;
 use galileo::tile_schema::TileSchemaBuilder;
+use galileo_types::cartesian::Rect;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 #[cfg(target_arch = "wasm32")]
@@ -1620,7 +1621,7 @@ struct DirectoryLoader {
     is_vector: bool,
     min_zoom: u32,
     max_zoom: u32,
-    tile_bounds: Option<galileo::galileo_types::cartesian::Rect>,
+    tile_bounds: Option<Rect>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1776,7 +1777,7 @@ impl DirectoryLoader {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn parse_xyz_bounds(bounds: &str) -> Option<galileo::galileo_types::cartesian::Rect> {
+fn parse_xyz_bounds(bounds: &str) -> Option<Rect> {
     const R: f64 = 6_378_137.0;
     const MAX_LATITUDE: f64 = 85.051_128_78;
 
@@ -1808,8 +1809,7 @@ fn parse_xyz_bounds(bounds: &str) -> Option<galileo::galileo_types::cartesian::R
     };
     let (x_min, y_min) = project(*min_lon, *min_lat);
     let (x_max, y_max) = project(*max_lon, *max_lat);
-    (x_min < x_max && y_min < y_max)
-        .then(|| galileo::galileo_types::cartesian::Rect::new(x_min, y_min, x_max, y_max))
+    (x_min < x_max && y_min < y_max).then(|| Rect::new(x_min, y_min, x_max, y_max))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1824,10 +1824,10 @@ struct XyzTileCoverage {
 
 #[cfg(not(target_arch = "wasm32"))]
 impl XyzTileCoverage {
-    fn projected_bounds(self) -> galileo::galileo_types::cartesian::Rect {
+    fn projected_bounds(self) -> Rect {
         const WORLD: f64 = 20_037_508.342_789_244;
         let tile_span = (WORLD * 2.0) / (1_u64 << self.zoom) as f64;
-        galileo::galileo_types::cartesian::Rect::new(
+        Rect::new(
             -WORLD + f64::from(self.min_x) * tile_span,
             WORLD - (f64::from(self.max_y) + 1.0) * tile_span,
             -WORLD + (f64::from(self.max_x) + 1.0) * tile_span,

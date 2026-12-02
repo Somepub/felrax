@@ -2,9 +2,11 @@
 
 use felrax_core::platform::try_get_platform_context;
 
-use felrax_core::map::MaintenanceInput;
+use felrax_core::map::{MaintenanceInput, MapCameraStartup};
 
 use super::app::{AddMapFlow, FelraxUi};
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+use crate::desktop_notifications::start_desktop_notifications;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::panels::PowerProfilerPanel;
 use crate::ui_runtime::UiRuntime;
@@ -216,14 +218,14 @@ impl FelraxUi {
         );
         #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
         if !embedded_layout {
-            crate::desktop_notifications::start_desktop_notifications(&platform.notifications);
+            start_desktop_notifications(&platform.notifications);
         }
         let saved_camera = profile_store
             .profile()
             .read()
             .map_camera
             .filter(|camera| camera.is_valid());
-        let camera_startup = felrax_core::map::MapCameraStartup::new(saved_camera, Instant::now());
+        let camera_startup = MapCameraStartup::new(saved_camera, Instant::now());
 
         let (drawing, marker_meta, graphic_meta, current_gps, location_status) = {
             let state = map_state_handle.read();

@@ -1,9 +1,12 @@
 //! Outbound message processing for map controller.
 
 use super::*;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::camera::rtp::multicast_group_for;
 use crate::{
+    camera::{STREAM_ANNOUNCE_INTERVAL, VideoCodec},
     felrax_message,
-    map::TakDeliveryDestination,
+    map::{PliSymbolAppearance, TakDeliveryDestination},
     tak::{self, TAK_BROADCAST_GROUP},
 };
 
@@ -201,7 +204,7 @@ impl MapController {
                 as i32,
             symbol_sidc: Some(profile.settings.pli_symbol.milsymbol_builder.to_sidc()),
             symbol_icon: Some(
-                crate::map::PliSymbolAppearance::from(&profile.settings.pli_symbol).phosphor_icon,
+                PliSymbolAppearance::from(&profile.settings.pli_symbol).phosphor_icon,
             ),
         };
         tak::encode_pli_with_stale(&pli, stale_after_secs)
@@ -275,7 +278,7 @@ impl MapController {
         };
         if self
             .last_camera_stream_announce_at
-            .is_some_and(|last| last.elapsed() < crate::camera::STREAM_ANNOUNCE_INTERVAL)
+            .is_some_and(|last| last.elapsed() < STREAM_ANNOUNCE_INTERVAL)
         {
             return;
         }
@@ -550,7 +553,7 @@ impl MapController {
         &self,
         uid: &str,
         transport: StreamTransport,
-        codec: crate::camera::VideoCodec,
+        codec: VideoCodec,
         is_active: bool,
         lease_renewal: bool,
         groups: &[GroupId],
@@ -564,7 +567,7 @@ impl MapController {
                 multicast_group: if transport == StreamTransport::RtpUdp {
                     #[cfg(not(target_arch = "wasm32"))]
                     {
-                        crate::camera::rtp::multicast_group_for(uid)
+                        multicast_group_for(uid)
                     }
                     #[cfg(target_arch = "wasm32")]
                     {

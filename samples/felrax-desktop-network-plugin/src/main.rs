@@ -8,7 +8,10 @@ pub mod felrax_sdk {
 use anyhow::{Context, Result, anyhow};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use crossbeam_channel::bounded;
-use felrax_network_engine::proto::message::{Envelope, envelope};
+use felrax_network_engine::{
+    proto::message::{Envelope, envelope},
+    transport,
+};
 use felrax_network_plugin::{DeliverySource, NetworkRuntime, RuntimeSink};
 use felrax_sdk::{
     FelraxResult_FELRAX_NO_MSG as FELRAX_NO_MSG, FelraxResult_FELRAX_OK as FELRAX_OK,
@@ -393,10 +396,10 @@ async fn main() -> Result<()> {
 
     let endpoint = std::env::var("FELRAX_SERVER_ENDPOINT")
         .unwrap_or_else(|_| "http://127.0.0.1:50051".to_owned());
-    let config = felrax_network_engine::transport::TransportConfig::new(endpoint);
+    let config = transport::TransportConfig::new(endpoint);
     let network = NetworkRuntime::start_with_config(
         config,
-        felrax_network_engine::transport::default_replay_cache_store(),
+        transport::default_replay_cache_store(),
         Arc::new(DesktopSink(sdk_ingress)),
     )
     .await

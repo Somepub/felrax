@@ -1,6 +1,6 @@
 //! Object info handling for the map model.
 
-use crate::felrax_message::{Feature, Pli, drawing, feature::Geom};
+use crate::felrax_message::{Feature, Pli, Point, drawing, feature::Geom};
 use crate::group::GroupId;
 use crate::map::{image_world_corners, lat_lon_to_web_mercator, web_mercator_to_lat_lon};
 use ahash::{HashMap, HashSet};
@@ -274,9 +274,7 @@ impl MapObjectInfo {
     }
 }
 
-fn projected_bounds_for_points(
-    points: &[crate::felrax_message::Point],
-) -> Option<(Point2, Point2)> {
+fn projected_bounds_for_points(points: &[Point]) -> Option<(Point2, Point2)> {
     let mut points = points
         .iter()
         .map(|point| lat_lon_to_web_mercator(point.lat, point.lon));

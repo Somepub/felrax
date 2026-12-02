@@ -1179,7 +1179,7 @@ mod tests {
     use super::*;
     use crate::{
         envelope::EnvelopeBuilder,
-        felrax_discovery::GroupPresence,
+        felrax_discovery::{GroupInvite, GroupPresence},
         felrax_message::{
             Command, DiscoveryPayload, Picture, SendPicture, StaticGroupPayload, UpdatePli,
             Version, command::Cmd, envelope::Body,
@@ -1307,16 +1307,14 @@ mod tests {
         let group_id = 77;
         let packet = DiscoveryPacket {
             version: 1,
-            body: Some(discovery_packet::Body::Invite(
-                crate::felrax_discovery::GroupInvite {
-                    group_id: encode_group_id(group_id),
-                    group_name: "Alpha".to_owned(),
-                    roster_sync: true,
-                    full_roster: true,
-                    roster_revision: 9,
-                    ..Default::default()
-                },
-            )),
+            body: Some(discovery_packet::Body::Invite(GroupInvite {
+                group_id: encode_group_id(group_id),
+                group_name: "Alpha".to_owned(),
+                roster_sync: true,
+                full_roster: true,
+                roster_revision: 9,
+                ..Default::default()
+            })),
         };
         let envelope = Envelope {
             version: Version::Version1.into(),

@@ -1,11 +1,20 @@
 //! Application UI composition for the Felrax UI.
 
+#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+use crate::desktop_notifications::is_window_available;
+#[cfg(all(
+    feature = "desktop-tray",
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
+))]
+use crate::desktop_tray::{ensure_tray, hide_on_close};
 use crate::map;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::panels::PowerProfilerPanel;
+use crate::ui::panels::show_first_launch_prompt;
 use crate::ui_runtime::UiRuntime;
 use crate::{
-    shutdown_requested,
+    request_memory_trim, shutdown_requested,
     ui::{
         get_main_frame,
         panels::{
@@ -24,8 +33,8 @@ use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::Point,
     map::{
-        FeatureInput, MaintenanceInput, MapClickContext, MapObjectPayload, MapSelectionUiHandles,
-        MarkerStateHandle,
+        FeatureInput, MaintenanceInput, MapCameraStartup, MapClickContext, MapObjectPayload,
+        MapSelectionUiHandles, MarkerStateHandle,
     },
     platform::gps::{GpsLocation, GpsOrigin, GpsStateHandle, apply_profile_settings},
     plugin::PluginCommand,
@@ -66,7 +75,7 @@ pub struct FelraxUi {
     pub(super) add_map_flow: AddMapFlow,
     pub(super) profile_store: ProfileStoreHandle,
     pub(super) last_saved_camera: Option<MapCamera>,
-    pub(super) camera_startup: felrax_core::map::MapCameraStartup,
+    pub(super) camera_startup: MapCameraStartup,
     pub(super) pending_startup_camera: Option<MapCamera>,
     pub(super) last_camera_save_at: Instant,
     #[cfg(not(target_arch = "wasm32"))]
@@ -122,7 +131,7 @@ impl FelraxUi {
     /// Release map and tile caches in response to platform memory pressure.
     pub fn trim_map_memory(&mut self, aggressive: bool) {
         if !self.map_state.try_trim_memory(aggressive) {
-            crate::request_memory_trim(aggressive);
+            request_memory_trim(aggressive);
         }
     }
 
@@ -133,7 +142,7 @@ impl FelraxUi {
             not(target_os = "android"),
             not(target_arch = "wasm32")
         ))]
-        crate::desktop_tray::ensure_tray();
+        ensure_tray();
 
         if shutdown_requested() {
             ui.ctx()
@@ -145,14 +154,14 @@ impl FelraxUi {
             not(target_os = "android"),
             not(target_arch = "wasm32")
         ))]
-        if crate::desktop_tray::hide_on_close(ui.ctx()) {
+        if hide_on_close(ui.ctx()) {
             return;
         }
         #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
         self.runtime
             .context()
             .notifications
-            .set_app_foreground(crate::desktop_notifications::is_window_available());
+            .set_app_foreground(is_window_available());
         #[cfg(target_os = "android")]
         self.runtime
             .context()
@@ -309,11 +318,7 @@ impl FelraxUi {
             }
         }
         if self.guide_tour_prompt
-            && crate::ui::panels::show_first_launch_prompt(
-                ui.ctx(),
-                &self.profile_store,
-                &self.menu_state,
-            )
+            && show_first_launch_prompt(ui.ctx(), &self.profile_store, &self.menu_state)
         {
             self.guide_tour_prompt = false;
         }

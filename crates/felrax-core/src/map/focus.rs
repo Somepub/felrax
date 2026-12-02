@@ -4,7 +4,7 @@ use super::{MapObjectInfo, web_mercator_resolution_for_zoom, web_mercator_to_lat
 use crate::ui_profile::compact_ui;
 use galileo::Map;
 use galileo_types::{
-    cartesian::{CartesianPoint2d as _, Point2},
+    cartesian::{CartesianPoint2d as _, Point2, Size},
     geo::{NewGeoPoint as _, impls::GeoPoint2d},
 };
 use web_time::Duration;
@@ -106,7 +106,7 @@ fn translate_to_visible_center(
     target.translate_by_pixels(view_center, visible_center)
 }
 
-fn visible_map_size(size: galileo_types::cartesian::Size, viewport: MapFocusViewport) -> Point2 {
+fn visible_map_size(size: Size, viewport: MapFocusViewport) -> Point2 {
     visible_map_dimensions(size.width(), size.height(), viewport)
 }
 
@@ -139,7 +139,6 @@ mod tests {
     use super::*;
     use crate::felrax_message::{Pli, Point};
     use galileo::MapBuilder;
-    use galileo_types::cartesian::Size;
     use galileo_types::geo::GeoPoint;
 
     fn pli(uid: &str, callsign: &str, lat: f64, lon: f64) -> MapObjectInfo {

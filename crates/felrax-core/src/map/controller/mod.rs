@@ -42,7 +42,10 @@ use crate::{
         protocol_worker::{GroupMessageWorkerHandle, OutboundGroupMessage, OutboundObjectUpdate},
     },
     platform::gps::{GpsLocation, GpsOrigin, LastKnownLocationStore},
-    profile::{Identity, ProfileHandle, ProfileStoreHandle, uid_for_public_key},
+    profile::{
+        Identity, NotificationSettings, ProfileHandle, ProfileStoreHandle, uid_for_public_key,
+    },
+    tak::TakOutboundMessage,
     time::now_ts,
 };
 pub use camera::{CameraInput, CameraReceiver};
@@ -120,7 +123,7 @@ pub struct MapController {
     pub renderer: RendererHandle,
     pub profile: ProfileHandle,
     own_uid: String,
-    notification_settings: crate::profile::NotificationSettings,
+    notification_settings: NotificationSettings,
     profile_store: ProfileStoreHandle,
     protocol_worker: GroupMessageWorkerHandle,
     discovery: group::discovery::DiscoveryServiceHandle,
@@ -146,7 +149,7 @@ pub struct MapController {
     local_restore_watermarks: Vec<(GroupId, String, u64)>,
     pending_feature_removals: BTreeMap<GroupId, BTreeSet<String>>,
     feature_forwarder: Option<crossbeam_channel::Sender<FeatureInput>>,
-    tak_forwarder: Option<crossbeam_channel::Sender<crate::tak::TakOutboundMessage>>,
+    tak_forwarder: Option<crossbeam_channel::Sender<TakOutboundMessage>>,
     connected_tak_servers: BTreeSet<String>,
     last_tak_pli_broadcast_at: BTreeMap<String, u64>,
 }
@@ -273,10 +276,7 @@ impl MapController {
         self.feature_forwarder = Some(forwarder);
     }
 
-    pub fn set_tak_forwarder(
-        &mut self,
-        forwarder: crossbeam_channel::Sender<crate::tak::TakOutboundMessage>,
-    ) {
+    pub fn set_tak_forwarder(&mut self, forwarder: crossbeam_channel::Sender<TakOutboundMessage>) {
         self.tak_forwarder = Some(forwarder);
     }
 

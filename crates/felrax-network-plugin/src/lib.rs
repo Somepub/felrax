@@ -5,6 +5,8 @@
 //! replay cursor is persisted only after the host accepts the completed sync;
 //! rejected delivery leaves the prior cursor available for retry.
 
+use felrax_network_engine::proto::message::{Envelope, ReplayCache};
+
 #[cfg(not(target_arch = "wasm32"))]
 fn spawn_task(future: impl std::future::Future<Output = ()> + Send + 'static) {
     tokio::spawn(future);
@@ -31,28 +33,15 @@ async fn wait_history_retry() {
 /// Receives network events and forwards them to the host runtime.
 pub trait RuntimeSink: Send + Sync + 'static {
     /// Deliver one decoded envelope. Return `true` when the host accepted it.
-    fn deliver(
-        &self,
-        envelope: felrax_network_engine::proto::message::Envelope,
-        source: DeliverySource,
-    ) -> bool;
+    fn deliver(&self, envelope: Envelope, source: DeliverySource) -> bool;
     /// Report that a new transport stream generation is connected.
     fn stream_connected(&self, generation: u64);
     /// Report that the specified transport stream generation disconnected.
     fn stream_disconnected(&self, generation: u64);
     /// Report completion of retained history synchronization.
-    fn history_sync_complete(
-        &self,
-        _stats: HistorySyncStats,
-        _cache: felrax_network_engine::proto::message::ReplayCache,
-    ) {
-    }
+    fn history_sync_complete(&self, _stats: HistorySyncStats, _cache: ReplayCache) {}
     /// Deliver a group of envelopes; returns `true` only if every envelope was accepted.
-    fn deliver_batch(
-        &self,
-        envelopes: Vec<felrax_network_engine::proto::message::Envelope>,
-        source: DeliverySource,
-    ) -> bool {
+    fn deliver_batch(&self, envelopes: Vec<Envelope>, source: DeliverySource) -> bool {
         let mut accepted = true;
         for envelope in envelopes {
             accepted &= self.deliver(envelope, source);
@@ -65,28 +54,15 @@ pub trait RuntimeSink: Send + Sync + 'static {
 /// Receives network events and forwards them to the browser host runtime.
 pub trait RuntimeSink: 'static {
     /// Deliver one decoded envelope. Return `true` when the host accepted it.
-    fn deliver(
-        &self,
-        envelope: felrax_network_engine::proto::message::Envelope,
-        source: DeliverySource,
-    ) -> bool;
+    fn deliver(&self, envelope: Envelope, source: DeliverySource) -> bool;
     /// Report that a new transport stream generation is connected.
     fn stream_connected(&self, generation: u64);
     /// Report that the specified transport stream generation disconnected.
     fn stream_disconnected(&self, generation: u64);
     /// Report completion of retained history synchronization.
-    fn history_sync_complete(
-        &self,
-        _stats: HistorySyncStats,
-        _cache: felrax_network_engine::proto::message::ReplayCache,
-    ) {
-    }
+    fn history_sync_complete(&self, _stats: HistorySyncStats, _cache: ReplayCache) {}
     /// Deliver a group of envelopes; returns `true` only if every envelope was accepted.
-    fn deliver_batch(
-        &self,
-        envelopes: Vec<felrax_network_engine::proto::message::Envelope>,
-        source: DeliverySource,
-    ) -> bool {
+    fn deliver_batch(&self, envelopes: Vec<Envelope>, source: DeliverySource) -> bool {
         let mut accepted = true;
         for envelope in envelopes {
             accepted &= self.deliver(envelope, source);
@@ -153,7 +129,7 @@ impl DeliverySource {
 mod native_runtime {
     use super::{DeliverySource, HistorySyncStats, RuntimeSink, spawn_task, wait_history_retry};
     use felrax_network_engine::{
-        proto::message::{Envelope, ReplayStatus, Version, envelope},
+        proto::message::{Envelope, ReplayCache, ReplayStatus, Version, envelope},
         transport::{self, ReplayCacheStore, TransportClient, TransportConfig},
     };
     use std::{collections::VecDeque, sync::Arc};
@@ -199,7 +175,7 @@ mod native_runtime {
         history_retry_pending: bool,
         pending_live: VecDeque<Envelope>,
         live_overflowed: bool,
-        replay_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
+        replay_cache: Option<ReplayCache>,
     }
 
     impl NetworkRuntime {
@@ -230,7 +206,7 @@ mod native_runtime {
         pub async fn start_with_config_and_cache(
             config: TransportConfig,
             replay_cache_store: Option<ReplayCacheStore>,
-            initial_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
+            initial_cache: Option<ReplayCache>,
             sink: Arc<dyn RuntimeSink>,
         ) -> anyhow::Result<Self> {
             let (commands, mut receiver) = mpsc::unbounded_channel();
@@ -686,7 +662,7 @@ pub use native_runtime::NetworkRuntime;
 mod wasm_runtime {
     use super::{DeliverySource, HistorySyncStats, RuntimeSink, spawn_task, wait_history_retry};
     use felrax_network_engine::{
-        proto::message::{Envelope, ReplayStatus, Version, envelope},
+        proto::message::{Envelope, ReplayCache, ReplayStatus, Version, envelope},
         transport::{self, ReplayCacheStore, TransportClient},
     };
     use prost::Message as _;
@@ -734,7 +710,7 @@ mod wasm_runtime {
         history_retry_pending: bool,
         pending_live: VecDeque<Envelope>,
         live_overflowed: bool,
-        replay_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
+        replay_cache: Option<ReplayCache>,
     }
 
     impl NetworkRuntime {
@@ -751,7 +727,7 @@ mod wasm_runtime {
         pub async fn start_with_cache(
             transport: JsValue,
             replay_cache_store: Option<ReplayCacheStore>,
-            initial_cache: Option<felrax_network_engine::proto::message::ReplayCache>,
+            initial_cache: Option<ReplayCache>,
             sink: Arc<dyn RuntimeSink>,
         ) -> anyhow::Result<Self> {
             let (commands, mut receiver) = mpsc::unbounded_channel();

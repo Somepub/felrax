@@ -1189,12 +1189,13 @@ impl MapController {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::profile::Identity;
 
     #[test]
     fn incomplete_full_roster_does_not_delete_an_existing_member() {
-        let owner = crate::profile::Identity::generate();
-        let retained = crate::profile::Identity::generate();
-        let newcomer = crate::profile::Identity::generate();
+        let owner = Identity::generate();
+        let retained = Identity::generate();
+        let newcomer = Identity::generate();
         let mut group = group::Group::new("kelw", &owner);
         group.add_or_update_member(group::GroupMember::from_identity(
             &retained,
@@ -1213,8 +1214,8 @@ mod tests {
 
     #[test]
     fn stale_roster_cannot_resurrect_a_revoked_member() {
-        let owner = crate::profile::Identity::generate();
-        let member = crate::profile::Identity::generate();
+        let owner = Identity::generate();
+        let member = Identity::generate();
         let mut group = group::Group::new("kelw", &owner);
         let mut revoked = group::GroupMember::from_identity(&member, group::MemberRole::Member);
         revoked.status = group::MemberStatus::Revoked;
@@ -1234,9 +1235,9 @@ mod tests {
 
     #[test]
     fn only_owner_roster_updates_can_change_existing_member_roles() {
-        let owner = crate::profile::Identity::generate();
-        let admin = crate::profile::Identity::generate();
-        let member = crate::profile::Identity::generate();
+        let owner = Identity::generate();
+        let admin = Identity::generate();
+        let member = Identity::generate();
         let mut group = group::Group::new("kelw", &owner);
         group.add_or_update_member(group::GroupMember::from_identity(
             &admin,
@@ -1264,8 +1265,8 @@ mod tests {
 
     #[test]
     fn a_new_invite_can_restore_a_previously_revoked_member() {
-        let owner = crate::profile::Identity::generate();
-        let member = crate::profile::Identity::generate();
+        let owner = Identity::generate();
+        let member = Identity::generate();
         let mut group = group::Group::new("kelw", &owner);
         let mut revoked = group::GroupMember::from_identity(&member, group::MemberRole::Member);
         revoked.joined_at = 10;

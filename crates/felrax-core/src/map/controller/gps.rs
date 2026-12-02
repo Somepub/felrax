@@ -4,7 +4,7 @@ use crate::felrax_message;
 use crate::{
     felrax_message::{Pli, Point},
     map::{
-        MapError, MapObjectInfo, RoutePointSource,
+        MapError, MapObjectInfo, PliSymbolAppearance, RoutePointSource,
         controller::{ControllerResult, MapController},
         pli::PliLocationUpdate,
         renderer::{RenderEvent, RenderReceiver},
@@ -150,8 +150,7 @@ impl GpsReceiver for MapController {
                     as i32,
                 symbol_sidc: Some(profile.settings.pli_symbol.milsymbol_builder.to_sidc()),
                 symbol_icon: Some(
-                    crate::map::PliSymbolAppearance::from(&profile.settings.pli_symbol)
-                        .phosphor_icon,
+                    PliSymbolAppearance::from(&profile.settings.pli_symbol).phosphor_icon,
                 ),
             };
             let groups = profile

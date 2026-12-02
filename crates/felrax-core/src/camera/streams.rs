@@ -7,6 +7,7 @@ use crate::felrax_message::{CameraSignal, CameraSignalType, StreamAnnounce, Stre
 use crate::group::GroupId;
 use crate::map::{CameraUiEvent, MapStateHandle};
 use crate::profile::Identity;
+use crate::time::now_ts;
 use std::collections::{HashMap, HashSet};
 use web_time::{Duration, Instant};
 
@@ -32,7 +33,7 @@ fn is_permanent_stream_failure(error: &str) -> bool {
 }
 
 fn lease_last_seen(sent_at: u64) -> Instant {
-    let now = crate::time::now_ts().seconds.max(0) as u64;
+    let now = now_ts().seconds.max(0) as u64;
     let age = now
         .saturating_sub(sent_at)
         .min(STREAM_ANNOUNCE_STALE_AFTER.as_secs());
@@ -541,7 +542,7 @@ impl CameraStreamManager {
                     }
                     use base64::Engine as _;
                     let sent_at = signal.ts_ms.max(0) as u64 / 1_000;
-                    let now = crate::time::now_ts().seconds.max(0) as u64;
+                    let now = now_ts().seconds.max(0) as u64;
                     if !stream_announcement_is_fresh(sent_at, now)
                         || self
                             .announcement_times
@@ -596,7 +597,7 @@ impl CameraStreamManager {
 
     pub fn tick_removals(&mut self) -> bool {
         let previous_count = self.streams.len();
-        let now_seconds = crate::time::now_ts().seconds.max(0) as u64;
+        let now_seconds = now_ts().seconds.max(0) as u64;
         self.announcement_times
             .retain(|_, sent_at| stream_announcement_is_fresh(*sent_at, now_seconds));
         let now = Instant::now();
@@ -654,7 +655,7 @@ impl CameraStreamManager {
         callsign: &str,
         sent_at: u64,
     ) {
-        let now = crate::time::now_ts().seconds.max(0) as u64;
+        let now = now_ts().seconds.max(0) as u64;
         if !stream_announcement_is_fresh(sent_at, now) {
             return;
         }
@@ -948,7 +949,7 @@ mod tests {
     fn old_and_unknown_stops_do_not_schedule_removal() {
         let mut manager = CameraStreamManager::default();
         let group = GroupId::from_be_bytes([1; 16]);
-        let now = crate::time::now_ts().seconds.max(0) as u64;
+        let now = now_ts().seconds.max(0) as u64;
         for _ in 0..1_000 {
             manager.upsert_stream(group, &announcement(false), "sender", now);
             manager.upsert_stream(group, &announcement(true), "sender", now.saturating_sub(91));
@@ -968,7 +969,7 @@ mod tests {
     fn older_stop_does_not_remove_newer_live_stream() {
         let mut manager = CameraStreamManager::default();
         let group = GroupId::from_be_bytes([2; 16]);
-        let now = crate::time::now_ts().seconds.max(0) as u64;
+        let now = now_ts().seconds.max(0) as u64;
         manager.upsert_stream(group, &announcement(true), "sender", now);
         manager.upsert_stream(group, &announcement(false), "sender", now.saturating_sub(1));
         assert_eq!(manager.stream_count(), 1);
@@ -981,7 +982,7 @@ mod tests {
     fn expired_stream_is_removed_once() {
         let mut manager = CameraStreamManager::default();
         let group = GroupId::from_be_bytes([3; 16]);
-        let now = crate::time::now_ts().seconds.max(0) as u64;
+        let now = now_ts().seconds.max(0) as u64;
         manager.upsert_stream(group, &announcement(true), "sender", now);
         manager
             .stream_groups
@@ -1000,7 +1001,7 @@ mod tests {
     fn delayed_start_does_not_resurrect_a_stopped_stream() {
         let mut manager = CameraStreamManager::default();
         let group = GroupId::from_be_bytes([4; 16]);
-        let now = crate::time::now_ts().seconds.max(0) as u64;
+        let now = now_ts().seconds.max(0) as u64;
         manager.upsert_stream(group, &announcement(true), "sender", now.saturating_sub(2));
         manager.upsert_stream(group, &announcement(false), "sender", now);
         manager

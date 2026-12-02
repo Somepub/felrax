@@ -5,6 +5,8 @@ mod native;
 #[cfg(not(target_arch = "wasm32"))]
 pub use native::*;
 
+use crate::proto::message::{FetchPage, ReplayCache};
+
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 #[cfg(target_arch = "wasm32")]
@@ -14,12 +16,12 @@ pub use wasm::*;
 pub const REPLAY_CACHE_SCHEMA_VERSION: u32 = 1;
 
 /// Return whether a persisted replay checkpoint uses the current schema.
-pub fn replay_cache_is_current(cache: &crate::proto::message::ReplayCache) -> bool {
+pub fn replay_cache_is_current(cache: &ReplayCache) -> bool {
     cache.discovery_schema_version == REPLAY_CACHE_SCHEMA_VERSION
 }
 
 pub(crate) fn validate_fetch_page(
-    page: &crate::proto::message::FetchPage,
+    page: &FetchPage,
     store_id: &str,
     minimum_high_watermark: u64,
     after_cursor: u64,

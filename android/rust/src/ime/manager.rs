@@ -3,8 +3,8 @@
 use super::connection::AndroidImeConnectionRegistry;
 use super::editable::{AndroidImeEditable, AndroidImeEditableHandler};
 use super::jni_view::JImeView;
-use jni::Env;
 use jni::objects::JObject;
+use jni::Env;
 use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};

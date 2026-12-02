@@ -7,10 +7,11 @@ use super::{
 };
 use crate::{
     diagnostics::short_binary_id,
-    felrax_message::{ApplicationContent, Envelope, compact_feature, envelope::Body},
+    felrax_message::{ApplicationContent, Envelope, command::Cmd, compact_feature, envelope::Body},
     group::{
         GroupId, MemberStatus, discovery, display_group_id, presence::PRESENCE_LIVE_WINDOW_SECS,
     },
+    map::decode_image_feature,
     network::monitor::NetworkIngressSource,
     profile::wire_device_id_from_public_key,
     time::now_ts,
@@ -212,8 +213,8 @@ fn precache_image_feature(content: &ApplicationContent) {
         .as_ref()
         .and_then(|command| command.cmd.as_ref())
     {
-        Some(crate::felrax_message::command::Cmd::AddFeature(add)) => add.feature.as_ref(),
-        Some(crate::felrax_message::command::Cmd::UpdateFeature(update)) => update.feature.as_ref(),
+        Some(Cmd::AddFeature(add)) => add.feature.as_ref(),
+        Some(Cmd::UpdateFeature(update)) => update.feature.as_ref(),
         _ => None,
     };
     let Some(compact_feature::Geom::Image(image)) =
@@ -222,6 +223,6 @@ fn precache_image_feature(content: &ApplicationContent) {
         return;
     };
     if image.show_on_map {
-        let _ = crate::map::decode_image_feature(image);
+        let _ = decode_image_feature(image);
     }
 }

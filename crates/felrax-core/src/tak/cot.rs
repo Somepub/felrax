@@ -4,13 +4,14 @@ use crate::map::VehicleModelIdentity;
 use crate::time;
 use crate::{
     felrax_message::{
-        Circle, Dot, Drawing, Feature, MilGraphic, MilSymbol, Pli, PliSymbolKind, Point, Rectangle,
-        Rgba, Style, drawing, feature,
+        Circle, Dot, Drawing, Feature, MilGraphic, MilSymbol, PhosphorIcon, Pli, PliSymbolKind,
+        Point, Rectangle, Rgba, Style, drawing, feature,
     },
     map::{MapObjectInfo, MapObjectPayload},
     milsymbol::{
         LEGACY_TAK_MILSYMBOL_FIELD, letter_sidc_to_number, lookup_icon, number_sidc_to_letter,
     },
+    profile::TakServerContact,
 };
 use std::collections::HashMap;
 use thiserror::Error;
@@ -65,7 +66,7 @@ impl TakCotParser {
         &self,
         xml: &str,
         received_at: u64,
-        contacts: &[crate::profile::TakServerContact],
+        contacts: &[TakServerContact],
     ) -> Result<Vec<TakCotObject>, TakCotError> {
         let mut events = Vec::new();
         let mut offset = 0;
@@ -92,7 +93,7 @@ impl TakCotParser {
         &self,
         xml: &str,
         received_at: u64,
-        contacts: &[crate::profile::TakServerContact],
+        contacts: &[TakServerContact],
     ) -> Result<TakCotObject, TakCotError> {
         let event_tag = Self::start_tag(xml, "event").ok_or(TakCotError::InvalidXml)?;
         let uid = Self::attribute(event_tag, "uid").ok_or(TakCotError::MissingUid)?;
@@ -264,17 +265,15 @@ impl TakCotParser {
                 uid: object_id,
                 style: None,
                 pos: Some(point),
-                geom: Some(feature::Geom::PhosphorIcon(
-                    crate::felrax_message::PhosphorIcon {
-                        name: model.icon_identifier(),
-                        label: if object_callsign == uid {
-                            model.map_label().to_owned()
-                        } else {
-                            object_callsign
-                        },
-                        ..Default::default()
+                geom: Some(feature::Geom::PhosphorIcon(PhosphorIcon {
+                    name: model.icon_identifier(),
+                    label: if object_callsign == uid {
+                        model.map_label().to_owned()
+                    } else {
+                        object_callsign
                     },
-                )),
+                    ..Default::default()
+                })),
             };
             let mut info = MapObjectInfo::feature(
                 feature,
@@ -423,7 +422,7 @@ impl TakCotParser {
     }
 
     fn sidc_has_main_icon(sidc: &str) -> bool {
-        let sidc = sidc.replace('-', "").replace(' ', "");
+        let sidc = sidc.replace(['-', ' '], "");
         if sidc.len() < 16 || !sidc.bytes().all(|byte| byte.is_ascii_digit()) {
             return false;
         }
@@ -447,7 +446,7 @@ impl TakCotParser {
     fn milsymbol_text_fields(xml: &str) -> HashMap<String, String> {
         let mut fields = HashMap::new();
         let felrax_fields = Self::tag_contents(xml, "__felrax_milsymbol_text");
-        if let Some(contents) = felrax_fields.as_deref() {
+        if let Some(contents) = felrax_fields {
             let mut remaining = contents;
             while let Some(start) = remaining.find("<field") {
                 let Some(end) = remaining[start..].find('>') else {
@@ -551,7 +550,7 @@ impl TakCotParser {
         xml: &str,
         event_uid: &str,
         timestamp: u64,
-        contacts: &[crate::profile::TakServerContact],
+        contacts: &[TakServerContact],
     ) -> Result<TakCotObject, TakCotError> {
         let chat_tag = Self::start_tag(xml, "__chat").ok_or(TakCotError::InvalidXml)?;
         let remarks_tag = Self::start_tag(xml, "remarks");
@@ -1009,7 +1008,7 @@ fn rectangle_points(position: Point, width_m: f64, height_m: f64) -> Option<Vec<
     ])
 }
 
-fn push_drawing_style(detail: &mut String, style: Option<&crate::felrax_message::Style>) {
+fn push_drawing_style(detail: &mut String, style: Option<&Style>) {
     let stroke_width = style
         .map(|style| style.stroke)
         .filter(|stroke| stroke.is_finite() && *stroke > 0.0)
@@ -1061,7 +1060,7 @@ fn push_milsymbol_details(
         .iter()
         .filter(|(key, _)| key.as_str() != "tak_usericon_path")
         .collect::<Vec<_>>();
-    fields.sort_unstable_by(|(left, _), (right, _)| left.cmp(right));
+    fields.sort_unstable_by_key(|(left, _)| *left);
     if fields.is_empty() {
         return;
     }
@@ -1076,7 +1075,7 @@ fn push_milsymbol_details(
     detail.push_str("</__felrax_milsymbol_text>");
 }
 
-fn rgba_to_argb(rgba: &crate::felrax_message::Rgba) -> i32 {
+fn rgba_to_argb(rgba: &Rgba) -> i32 {
     ((rgba.a.min(255) << 24) | (rgba.r.min(255) << 16) | (rgba.g.min(255) << 8) | rgba.b.min(255))
         as i32
 }

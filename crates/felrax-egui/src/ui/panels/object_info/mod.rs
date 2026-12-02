@@ -4,6 +4,7 @@ mod content;
 mod details;
 
 use crate::ui::components::ActionButtonSpec;
+use crate::ui::platform::images::{FeatureImagePreview, feature_image_preview};
 use content::*;
 use details::*;
 
@@ -29,6 +30,7 @@ use felrax_core::{
     felrax_message::{Rgba, Style, feature::Geom},
     group::UNSET,
     map::{MapObjectInfo, MapObjectInfoStore, MapObjectPayload},
+    profile::CoordinateFormat,
     time::{format_device_last_report, format_timestamp_local},
 };
 use std::sync::Arc;
@@ -39,7 +41,7 @@ struct ObjectInfoProfileSnapshot {
     group_members: Vec<(GroupId, Vec<(String, String)>)>,
     own_uid: String,
     own_callsign: String,
-    coordinate_format: felrax_core::profile::CoordinateFormat,
+    coordinate_format: CoordinateFormat,
     tak_servers: Vec<ObjectInfoTakServer>,
 }
 
@@ -240,8 +242,7 @@ impl ObjectInfoPanel {
         if image.is_none() {
             self.fullscreen_image_uid = None;
         }
-        let image_preview =
-            image.map(|image| crate::ui::platform::images::feature_image_preview(ui, image));
+        let image_preview = image.map(|image| feature_image_preview(ui, image));
         let mut open_fullscreen = false;
 
         let response = PanelShell::new("object_info_panel")
@@ -283,14 +284,14 @@ impl ObjectInfoPanel {
         }
         if self.fullscreen_image_uid.as_deref() == Some(uid.as_str()) {
             match image_preview.as_ref() {
-                Some(crate::ui::platform::images::FeatureImagePreview::Ready(texture)) => {
+                Some(FeatureImagePreview::Ready(texture)) => {
                     self.show_fullscreen_image(ui, texture);
                 }
-                Some(crate::ui::platform::images::FeatureImagePreview::Loading) => {
+                Some(FeatureImagePreview::Loading) => {
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_millis(33));
                 }
-                Some(crate::ui::platform::images::FeatureImagePreview::Failed) | None => {
+                Some(FeatureImagePreview::Failed) | None => {
                     self.fullscreen_image_uid = None;
                 }
             }
@@ -459,7 +460,7 @@ impl ObjectInfoPanel {
 fn show_image_card(
     ui: &mut Ui,
     image: &ImageFeature,
-    preview: &crate::ui::platform::images::FeatureImagePreview,
+    preview: &FeatureImagePreview,
     theme: UiTheme,
 ) -> bool {
     let mut open_fullscreen = false;
@@ -485,28 +486,25 @@ fn show_image_card(
                         variant: ButtonVariant::Secondary,
                         content: ButtonContent::IconLeading(UiIcon::Image),
                         size: ButtonSize::Compact,
-                        enabled: matches!(
-                            preview,
-                            crate::ui::platform::images::FeatureImagePreview::Ready(_)
-                        ),
+                        enabled: matches!(preview, FeatureImagePreview::Ready(_)),
                     },
                 );
             });
         });
         match preview {
-            crate::ui::platform::images::FeatureImagePreview::Ready(texture) => {
+            FeatureImagePreview::Ready(texture) => {
                 ui.add_space(8.0);
                 let width = ui.available_width();
                 ComponentMedia::texture(ui, texture, TextureFit::contain(vec2(width, 280.0)));
             }
-            crate::ui::platform::images::FeatureImagePreview::Loading => {
+            FeatureImagePreview::Loading => {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     ui.add(eframe::egui::Spinner::new());
                     ui.label(RichText::new("Loading image…").color(theme.text_muted));
                 });
             }
-            crate::ui::platform::images::FeatureImagePreview::Failed => {
+            FeatureImagePreview::Failed => {
                 ui.label(RichText::new("Image preview is unavailable.").color(theme.danger));
             }
         }

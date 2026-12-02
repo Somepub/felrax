@@ -9,6 +9,7 @@ use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
 
 use crate::ui::app::FelraxUi;
 use crate::ui::components::{ComponentMedia, paint_contrast_outlined_galley};
+use crate::ui::platform::images::{FeatureImagePreview, feature_image_preview};
 use eframe::egui::{
     Color32, Id, Mesh, Shape, TextureHandle, TextureOptions, Ui, Vec2, epaint::Vertex, pos2, vec2,
 };
@@ -26,7 +27,7 @@ use felrax_core::{
 use crate::ui::components::{ComponentIcons, UiIcon, UiTheme, tokens::*};
 
 use eframe::egui::{Align2, FontId, Rect};
-use galileo_types::cartesian::CartesianPoint2d as _;
+use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 
 use felrax_core::map::MarkerMode;
 
@@ -226,39 +227,36 @@ impl FelraxUi {
                     .image
                     .as_ref()
                     .filter(|image| image.show_on_map)
-                    .and_then(|image| {
-                        match crate::ui::platform::images::feature_image_preview(ui, image) {
-                            crate::ui::platform::images::FeatureImagePreview::Ready(texture) => {
-                                let view = self.map_state.last_rendered_view()?;
-                                let local_pointer = galileo_types::cartesian::Point2::new(
-                                    (pointer.x - self.map_rect.min.x) as f64,
-                                    (pointer.y - self.map_rect.min.y) as f64,
-                                );
-                                let center = view.screen_to_map(local_pointer)?;
-                                let (lat, lon) = web_mercator_to_lat_lon(center);
-                                let corners = image_world_corners(
-                                    lat,
-                                    lon,
-                                    image.display_width_m,
-                                    image.width,
-                                    image.height,
-                                );
-                                let screen_corners = corners
-                                    .iter()
-                                    .map(|corner| {
-                                        view.map_to_screen(*corner).map(|screen| {
-                                            pos2(
-                                                self.map_rect.min.x + screen.x() as f32,
-                                                self.map_rect.min.y + screen.y() as f32,
-                                            )
-                                        })
+                    .and_then(|image| match feature_image_preview(ui, image) {
+                        FeatureImagePreview::Ready(texture) => {
+                            let view = self.map_state.last_rendered_view()?;
+                            let local_pointer = Point2::new(
+                                (pointer.x - self.map_rect.min.x) as f64,
+                                (pointer.y - self.map_rect.min.y) as f64,
+                            );
+                            let center = view.screen_to_map(local_pointer)?;
+                            let (lat, lon) = web_mercator_to_lat_lon(center);
+                            let corners = image_world_corners(
+                                lat,
+                                lon,
+                                image.display_width_m,
+                                image.width,
+                                image.height,
+                            );
+                            let screen_corners = corners
+                                .iter()
+                                .map(|corner| {
+                                    view.map_to_screen(*corner).map(|screen| {
+                                        pos2(
+                                            self.map_rect.min.x + screen.x() as f32,
+                                            self.map_rect.min.y + screen.y() as f32,
+                                        )
                                     })
-                                    .collect::<Option<Vec<_>>>()?;
-                                Some((texture, screen_corners))
-                            }
-                            crate::ui::platform::images::FeatureImagePreview::Loading
-                            | crate::ui::platform::images::FeatureImagePreview::Failed => None,
+                                })
+                                .collect::<Option<Vec<_>>>()?;
+                            Some((texture, screen_corners))
                         }
+                        FeatureImagePreview::Loading | FeatureImagePreview::Failed => None,
                     });
                 if let Some((texture, corners)) = image_preview {
                     let tint = Color32::from_rgba_unmultiplied(255, 255, 255, 175);

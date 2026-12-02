@@ -2,6 +2,9 @@ use super::{
     BrowserTileArchiveDescriptor, MAX_TILE_PAYLOAD_BYTES, line_rule, openfreemap_style,
     polygon_rule,
 };
+#[cfg(target_arch = "wasm32")]
+use crate::platform::web_store::read_tile_archive_range;
+use crate::profile::{LocalTileFormat, LocalTileSource};
 use bytes::Bytes;
 use futures::io::{AsyncRead, AsyncSeek, SeekFrom};
 use galileo::{
@@ -47,12 +50,12 @@ struct ArchiveDescriptor {
 }
 
 impl ArchiveDescriptor {
-    fn from_source(source: &crate::profile::LocalTileSource) -> Result<Self, GalileoError> {
+    fn from_source(source: &LocalTileSource) -> Result<Self, GalileoError> {
         let archive = BrowserTileArchiveDescriptor::parse(&source.path)
             .map_err(config_error)?
             .filter(|archive| archive.chunked)
             .ok_or_else(|| config_error("Browser PMTiles archive is not stored in chunks."))?;
-        if source.format != crate::profile::LocalTileFormat::Pmtiles {
+        if source.format != LocalTileFormat::Pmtiles {
             return Err(config_error(
                 "Browser archive metadata does not describe PMTiles.",
             ));
@@ -138,7 +141,7 @@ impl BrowserPmtilesArchive {
 }
 
 pub(super) fn build_layer(
-    source: &crate::profile::LocalTileSource,
+    source: &LocalTileSource,
     messenger: impl Messenger + 'static,
 ) -> Result<BrowserPmtilesLayer, GalileoError> {
     let descriptor = ArchiveDescriptor::from_source(source)?;
@@ -336,9 +339,7 @@ impl AsyncRead for BrowserArchiveReader {
         });
         drop(state_guard);
         wasm_bindgen_futures::spawn_local(async move {
-            let result =
-                crate::platform::web_store::read_tile_archive_range(&id, size, offset, length)
-                    .await;
+            let result = read_tile_archive_range(&id, size, offset, length).await;
             if let Ok(mut state) = state.lock() {
                 let pending = state.pending.take();
                 let waker = pending.as_ref().map(|pending| pending.waker.clone());

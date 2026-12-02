@@ -23,6 +23,7 @@ use felrax_core::{
     map::{MarkerLabelSize, MarkerMode, MarkerStateHandle, rasterize_symbol_rgba_contained},
     milsymbol::{MilSymbol, MilSymbolOptions, MilSymbolTextState},
 };
+use galileo_types::cartesian::Point2;
 use preview::*;
 use serde::{Deserialize, Serialize};
 
@@ -181,7 +182,7 @@ pub enum FavoritesWidgetResult {
     Selected(AddMapAction),
     MapDrop {
         action: AddMapAction,
-        screen_position: galileo_types::cartesian::Point2,
+        screen_position: Point2,
     },
     Cancelled,
 }
@@ -311,7 +312,7 @@ impl FavoritesWidget {
         });
     }
 
-    fn accept_map_drop(ui: &mut Ui) -> Option<(AddMapAction, galileo_types::cartesian::Point2)> {
+    fn accept_map_drop(ui: &mut Ui) -> Option<(AddMapAction, Point2)> {
         let map_rect = ui.max_rect();
         let response = ui.interact(
             map_rect,
@@ -332,7 +333,7 @@ impl FavoritesWidget {
 
         let pointer_pos = ui.input(|input| input.pointer.interact_pos())?;
 
-        let screen_point = galileo_types::cartesian::Point2::new(
+        let screen_point = Point2::new(
             (pointer_pos.x - map_rect.left()) as f64,
             (pointer_pos.y - map_rect.top()) as f64,
         );

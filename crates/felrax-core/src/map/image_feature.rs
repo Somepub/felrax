@@ -1,4 +1,5 @@
 use crate::felrax_message::ImageFeature;
+use crate::map::MAX_IMAGE_FEATURE_BYTES;
 use image::{ImageEncoder, ImageReader, Limits};
 use std::io::Cursor;
 
@@ -80,7 +81,7 @@ fn prepare_decoded_image(
         let (width, height) = resized.dimensions();
         for quality in [55, 40, 25, 10] {
             let image_data = encode_avif(&resized, quality)?;
-            if image_data.len() <= crate::map::MAX_IMAGE_FEATURE_BYTES {
+            if image_data.len() <= MAX_IMAGE_FEATURE_BYTES {
                 return Ok(ImageFeature {
                     title: title.chars().take(64).collect(),
                     image_data,

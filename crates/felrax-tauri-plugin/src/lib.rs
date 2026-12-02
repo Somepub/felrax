@@ -4,6 +4,8 @@ mod egui_plugin;
 mod ffi;
 #[cfg(target_os = "linux")]
 mod gtk_view;
+#[cfg(target_os = "linux")]
+use gtk_view::EmbeddedMapView;
 mod transport;
 
 use crate::egui_plugin::{
@@ -24,10 +26,13 @@ use std::{
 };
 use tauri::{App, AppHandle, Manager, PhysicalPosition, PhysicalSize, Window, WindowEvent, Wry};
 use transport::RuntimeTransport;
-use {naga as _, naga_types as _, wgpu_core as _, wgpu_hal as _, wgpu_naga_bridge as _, wgpu_types as _};
+pub use transport::{IngressSource, Transport, TransportContext, TransportError, TransportResult};
 #[cfg(any(target_os = "linux", windows))]
 use wgpu_core_deps_windows_linux_android as _;
-pub use transport::{IngressSource, Transport, TransportContext, TransportError, TransportResult};
+use {
+    naga as _, naga_types as _, wgpu_core as _, wgpu_hal as _, wgpu_naga_bridge as _,
+    wgpu_types as _,
+};
 
 const SDK_ABI_VERSION: u32 = 1;
 const NATIVE_UI_ABI_VERSION: u32 = 1;
@@ -465,17 +470,13 @@ impl FelraxSurface {
             let host = app
                 .get_window(label)
                 .ok_or_else(|| anyhow!("No host window found with label {label}"))?;
-            Some(crate::gtk_view::EmbeddedMapView::install(
-                &host,
-                label,
-                overlay_inset,
-            )?)
+            Some(EmbeddedMapView::install(&host, label, overlay_inset)?)
         } else {
             None
         };
         #[cfg(target_os = "linux")]
         if embedded_in_host {
-            crate::gtk_view::EmbeddedMapView::set_visible(label, visible);
+            EmbeddedMapView::set_visible(label, visible);
         }
         #[cfg(target_os = "linux")]
         let overlay_window = if embedded_in_host {
@@ -659,7 +660,7 @@ impl FelraxSurface {
         if let Some(label) = self.embedded_view_label.as_ref() {
             let label_for_task = label.clone();
             if let Err(error) = self.app.run_on_main_thread(move || {
-                crate::gtk_view::EmbeddedMapView::set_visible(&label_for_task, visible);
+                EmbeddedMapView::set_visible(&label_for_task, visible);
             }) {
                 log::error!("Unable to schedule Felrax embedded view visibility: {error}");
             }

@@ -1,5 +1,6 @@
 //! Radio handling for GPS providers.
 
+use super::nmea::{NmeaState, parse_nmea};
 use super::{LocationFixState, LocationProviderKind, LocationStatus};
 use crate::dispatcher::{DispatcherEvent, DispatcherHandle};
 use std::{
@@ -78,7 +79,7 @@ pub(crate) fn run_radio(dispatcher: DispatcherHandle, port: u16, stop_rx: mpsc::
     )));
 
     let mut buffer = [0_u8; 8192];
-    let mut nmea = super::nmea::NmeaState::default();
+    let mut nmea = NmeaState::default();
     let mut last_fix = Instant::now();
     let mut unavailable = false;
     let mut received_datagrams = 0_u64;
@@ -127,7 +128,7 @@ pub(crate) fn run_radio(dispatcher: DispatcherHandle, port: u16, stop_rx: mpsc::
                     if last_sentence_type.ends_with("GGA") || last_sentence_type.ends_with("RMC") {
                         supported_sentences += 1;
                     }
-                    if let Some(location) = super::nmea::parse_nmea(sentence, &mut nmea) {
+                    if let Some(location) = parse_nmea(sentence, &mut nmea) {
                         parsed_fixes += 1;
                         if parsed_fixes == 1 {
                             log::info!(

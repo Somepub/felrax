@@ -1,5 +1,6 @@
 //! Notifications panel for Felrax core.
 
+use crate::time::now_ts;
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -113,7 +114,7 @@ impl NotificationCenter {
     }
 
     pub fn publish(&self, event: NotificationEvent) {
-        let now = crate::time::now_ts().seconds.max(0) as u64;
+        let now = now_ts().seconds.max(0) as u64;
         let age = now.saturating_sub(event.created_at);
         if event.created_at == 0 || age > MAX_NOTIFICATION_AGE_SECS {
             log::debug!(

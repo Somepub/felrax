@@ -12,10 +12,12 @@ use crate::camera::desktop::{
 use crate::camera::desktop_stream::{
     DesktopStreamConfig, OfferPublisher, StreamStartedPublisher, ViewerAuthorizer,
 };
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use crate::camera::rtp::multicast_group_for;
 use crate::{
     envelope,
     felrax_message::{Feature, StreamTransport},
-    group::{GroupId, display_group_id},
+    group::{GroupId, GroupProtocol, display_group_id},
     map::{
         MapClickContext, MapError, MapObjectInfo, TakDeliveryDestination,
         chat::ChatMessage,
@@ -24,12 +26,17 @@ use crate::{
     },
     network::bus::PublishObserver,
     plugin::PluginCommand,
+    tak::{
+        TAK_BROADCAST_CHATROOM, is_tak_broadcast_chatroom, normalize_tak_chatroom,
+        parse_tak_server_contact_chat_id, tak_server_contact_chat_id, tak_server_group_chat_id,
+    },
     time::now_ts,
 };
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 use crate::{
     envelope::EnvelopeBuilder,
     felrax_message::{CameraSignal, CameraSignalType, StreamAnnounce},
+    group::MemberStatus,
     network::protocol_worker::{GroupMessageWorkerHandle, OutboundGroupMessage},
     profile::{ProfileHandle, ProfileStoreHandle},
 };
@@ -158,7 +165,7 @@ impl MapController {
         match event {
             ChatInput::Open { uid } => {
                 self.map_state.read().chat.write().active_uid = Some(uid.clone());
-                let marker_uid = crate::tak::parse_tak_server_contact_chat_id(&uid)
+                let marker_uid = parse_tak_server_contact_chat_id(&uid)
                     .map(|(_, contact_uid)| format!("tak:{contact_uid}"))
                     .unwrap_or_else(|| uid.clone());
 
@@ -297,29 +304,21 @@ impl MapController {
                     .as_deref()
                     .into_iter()
                     .chain(group_uid.as_deref())
-                    .any(crate::tak::is_tak_broadcast_chatroom)
+                    .any(is_tak_broadcast_chatroom)
                     || (recipient_uid.is_none()
-                        && chatroom
-                            .as_deref()
-                            .is_some_and(crate::tak::is_tak_broadcast_chatroom));
+                        && chatroom.as_deref().is_some_and(is_tak_broadcast_chatroom));
                 let conversation_id = if !server_id.is_empty() {
                     if broadcast_room {
-                        crate::tak::tak_server_group_chat_id(
-                            &server_id,
-                            crate::tak::TAK_BROADCAST_CHATROOM,
-                        )
+                        tak_server_group_chat_id(&server_id, TAK_BROADCAST_CHATROOM)
                     } else if let Some(group_uid) = group_uid {
-                        crate::tak::tak_server_group_chat_id(
-                            &server_id,
-                            &crate::tak::normalize_tak_chatroom(&group_uid),
-                        )
+                        tak_server_group_chat_id(&server_id, &normalize_tak_chatroom(&group_uid))
                     } else {
-                        crate::tak::tak_server_contact_chat_id(&server_id, &sender_uid)
+                        tak_server_contact_chat_id(&server_id, &sender_uid)
                     }
                 } else if recipient_is_local {
                     sender_uid.clone()
                 } else if broadcast_room {
-                    format!("takgroup:{}", crate::tak::TAK_BROADCAST_CHATROOM)
+                    format!("takgroup:{TAK_BROADCAST_CHATROOM}")
                 } else if let Some(group_uid) = group_uid {
                     let local_group_id = profile
                         .groups
@@ -328,10 +327,7 @@ impl MapController {
                         .find(|group| group.name.eq_ignore_ascii_case(&group_uid))
                         .map(|group| display_group_id(group.id));
                     local_group_id.unwrap_or_else(|| {
-                        format!(
-                            "takgroup:{}",
-                            crate::tak::normalize_tak_chatroom(&group_uid)
-                        )
+                        format!("takgroup:{}", normalize_tak_chatroom(&group_uid))
                     })
                 } else {
                     sender_uid.clone()
@@ -367,7 +363,7 @@ impl MapController {
             ChatInput::MarkRead { uid } => {
                 self.map_state.read().chat.write().mark_read(&uid);
                 self.persist_chat_history_immediately(&uid);
-                let marker_uid = crate::tak::parse_tak_server_contact_chat_id(&uid)
+                let marker_uid = parse_tak_server_contact_chat_id(&uid)
                     .map(|(_, contact_uid)| format!("tak:{contact_uid}"))
                     .unwrap_or_else(|| uid.clone());
 
@@ -432,7 +428,7 @@ impl MapController {
                         .filter(|group_id| {
                             profile.groups.send_group(*group_id).is_some_and(|group| {
                                 transport != StreamTransport::RtpUdp
-                                    || group.protocol == crate::group::GroupProtocol::StaticGroupKey
+                                    || group.protocol == GroupProtocol::StaticGroupKey
                             })
                         })
                         .collect::<Vec<_>>();
@@ -727,7 +723,7 @@ fn desktop_camera_announce_publisher(
             transport: transport as i32,
             stream_url: String::new(),
             multicast_group: if transport == StreamTransport::RtpUdp {
-                crate::camera::rtp::multicast_group_for(&uid)
+                multicast_group_for(&uid)
             } else {
                 String::new()
             },
@@ -788,7 +784,7 @@ fn desktop_camera_viewer_authorizer(
                 group
                     .members
                     .values()
-                    .filter(|member| member.status == crate::group::MemberStatus::Active)
+                    .filter(|member| member.status == MemberStatus::Active)
                     .map(|member| member.signing_public_key)
                     .collect::<Vec<_>>()
             })

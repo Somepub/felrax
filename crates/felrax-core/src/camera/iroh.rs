@@ -9,6 +9,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use web_time::Duration;
 
+use super::vp8::Vp8Frame;
 use super::{StreamReceiver, StreamTransportState, viewer::set_transport_state};
 use crate::camera::VideoCodec;
 use crate::profile::{Identity, uid_for_public_key};
@@ -381,7 +382,7 @@ async fn receive_stream(
 
             if codec.is_vp8() {
                 if waiting_for_keyframe {
-                    if !super::vp8::Vp8Frame::new(&nal).is_keyframe() {
+                    if !Vp8Frame::new(&nal).is_keyframe() {
                         continue;
                     }
                     clear_nal_queue(nal_rx);

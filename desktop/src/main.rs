@@ -7,7 +7,10 @@ use eframe::{
     egui_wgpu::WgpuSetup,
     wgpu::{Backends, PowerPreference},
 };
+#[cfg(feature = "stress-visual")]
+use felrax_core::stress::start_visual_workload;
 use felrax_core::{
+    group::GroupProtocol,
     map::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
         create_selection_handler,
@@ -153,10 +156,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let eframe_state_path = profile_dir.join("desktop-egui-state-v2.ron");
     log::info!("Using Felrax data directory {}", profile_dir.display());
 
-    let platform = init_platform(
-        profile_dir,
-        felrax_core::group::GroupProtocol::StaticGroupKey,
-    )?;
+    let platform = init_platform(profile_dir, GroupProtocol::StaticGroupKey)?;
 
     let map = create_map(cache_path.clone())?;
 
@@ -164,7 +164,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         .map_err(|error| format!("Failed to start Felrax runtime: {error}"))?;
 
     #[cfg(feature = "stress-visual")]
-    felrax_core::stress::start_visual_workload(&runtime, true);
+    start_visual_workload(&runtime, true);
 
     let menu_state = UiStateHandle::default();
 
