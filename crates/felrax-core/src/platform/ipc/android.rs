@@ -372,6 +372,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitNotification(
             "kind": event.kind,
             "title": event.title,
             "body": event.body,
+            "createdAt": event.created_at,
         })
         .to_string();
         Ok(env
