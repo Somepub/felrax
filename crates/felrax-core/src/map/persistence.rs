@@ -46,6 +46,8 @@ const WEB_FLUSH_DELAY: Duration = Duration::from_millis(750);
 
 #[cfg(not(target_arch = "wasm32"))]
 const COMPACT_MIN_BYTES: u64 = 64 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
+const COMPACT_MAX_RECORDS: u64 = 64;
 
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_RECORD_BYTES: usize = 256 * 1024 * 1024;
@@ -67,6 +69,8 @@ struct CacheState {
 pub(crate) struct LoadedCache {
     pub(crate) entries: HashMap<String, MapObjectInfo>,
     pub(crate) replay_checkpoints: HashMap<String, Vec<u8>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) records: u64,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -630,7 +634,14 @@ fn spawn_loader_and_writer(parts: CacheWorkerParts) -> Option<std::thread::JoinH
         .name("felrax-map-cache".to_owned())
         .spawn(move || {
             let started = web_time::Instant::now();
-            let loaded = load_records(&path);
+            let mut loaded = load_records(&path);
+            let journal_records = loaded.cache.records;
+            metrics
+                .journal_records
+                .store(journal_records, Ordering::Relaxed);
+            if journal_records > COMPACT_MAX_RECORDS {
+                loaded.replace_file = true;
+            }
             let mut restored = Vec::with_capacity(loaded.cache.entries.len());
             {
                 let mut state = state.write();
@@ -656,8 +667,9 @@ fn spawn_loader_and_writer(parts: CacheWorkerParts) -> Option<std::thread::JoinH
                 }
             }
             log::debug!(
-                "Local map cache ready objects={} elapsed_ms={} path={}",
+                "Local map cache ready objects={} records={} elapsed_ms={} path={}",
                 restored.len(),
+                journal_records,
                 started.elapsed().as_millis(),
                 path.display()
             );
@@ -777,6 +789,7 @@ fn flush_changes(
             state.write().replace_file = true;
             return Err(error);
         }
+        metrics.journal_records.store(1, Ordering::Relaxed);
         metrics.pending.store(0, Ordering::Relaxed);
         metrics
             .last_flush_ms
@@ -821,8 +834,12 @@ fn flush_changes(
                 .map(LocalReplayCheckpoint::encoded_len)
                 .sum::<usize>(),
         ) as u64;
-    if length > COMPACT_MIN_BYTES.max(estimated_current.saturating_mul(3)) {
+    let journal_records = metrics.journal_records.fetch_add(1, Ordering::Relaxed) + 1;
+    if journal_records > COMPACT_MAX_RECORDS
+        || length > COMPACT_MIN_BYTES.max(estimated_current.saturating_mul(3))
+    {
         compact(path, current)?;
+        metrics.journal_records.store(1, Ordering::Relaxed);
     }
     metrics
         .pending
@@ -974,6 +991,7 @@ fn load_records(path: &Path) -> CacheLoad {
                 );
                 return Some((loaded, false, false));
             }
+            loaded.records += 1;
             for uid in batch.removed_ids {
                 loaded.entries.remove(&uid);
             }
@@ -1120,5 +1138,39 @@ mod tests {
         assert!(valid_integrity(&batch));
         batch.removed_ids[0] = "tampered".to_owned();
         assert!(!valid_integrity(&batch));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn a_long_journal_is_counted_and_compacts_to_one_record() {
+        let directory =
+            std::env::temp_dir().join(format!("felrax-journal-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("map-objects.encfx");
+        for index in 0..=COMPACT_MAX_RECORDS {
+            let batch = with_integrity(LocalMapBatch {
+                version: CACHE_VERSION,
+                upserts: Vec::new(),
+                removed_ids: vec![format!("removed-{index}")],
+                checksum: Vec::new(),
+                record_count: 0,
+                replay_checkpoints: Vec::new(),
+                removed_replay_checkpoint_ids: Vec::new(),
+            });
+            append_record(&path, &batch).unwrap();
+        }
+        let loaded = load_records(&path);
+        assert_eq!(loaded.cache.records, COMPACT_MAX_RECORDS + 1);
+
+        compact(
+            &path,
+            PersistedCache {
+                entries: Vec::new(),
+                replay_checkpoints: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert_eq!(load_records(&path).cache.records, 1);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }
