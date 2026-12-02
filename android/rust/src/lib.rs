@@ -8,7 +8,10 @@ mod embedded_view;
 
 use android_activity::AndroidApp;
 use egui_wgpu::WgpuSetup;
+#[cfg(feature = "stress-visual")]
+use felrax_core::stress::start_visual_workload;
 use felrax_core::{
+    camera::notify_android_preview_refresh,
     group::GroupProtocol,
     map::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
@@ -17,6 +20,7 @@ use felrax_core::{
     platform::{
         init_platform, jni as platform_jni,
         plugins::{android as android_plugins, PluginManager},
+        try_get_platform_context,
     },
     runtime::{HostRuntimeSettings, RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
@@ -143,7 +147,7 @@ pub extern "system" fn Java_app_felrax_FelraxActivity_nativeSetRenderingActive(
         state.rendering_active = active;
     }
     if active {
-        felrax_core::camera::notify_android_preview_refresh();
+        notify_android_preview_refresh();
     }
 }
 
@@ -154,7 +158,7 @@ pub extern "system" fn Java_app_felrax_FelraxActivity_nativeSetAppForeground(
     foreground: jboolean,
 ) {
     APP_FOREGROUND.store(foreground, Ordering::Release);
-    if let Some(context) = felrax_core::platform::try_get_platform_context() {
+    if let Some(context) = try_get_platform_context() {
         context.notifications.set_app_foreground(foreground);
     }
 }
@@ -280,7 +284,7 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
 
     let runtime = ensure_android_runtime(
         &data_dir,
-        HostRuntimeSettings::new(felrax_core::group::GroupProtocol::StaticGroupKey),
+        HostRuntimeSettings::new(GroupProtocol::StaticGroupKey),
     )?;
     runtime
         .context()
@@ -459,7 +463,7 @@ fn ensure_android_runtime(
     let runtime = RuntimeHost::start(RuntimeOptions::android(), platform, map)
         .map_err(|error| format!("Failed to start Android runtime: {error:?}"))?;
     #[cfg(feature = "stress-visual")]
-    felrax_core::stress::start_visual_workload(&runtime, false);
+    start_visual_workload(&runtime, false);
     let mut state = android_state()
         .lock()
         .map_err(|_| "Android runtime state lock poisoned".to_owned())?;
@@ -522,7 +526,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_startRuntime(
             context,
             data_dir,
             activate_embedded_transport,
-            felrax_core::group::GroupProtocol::StaticGroupKey.code(),
+            GroupProtocol::StaticGroupKey.code(),
         ))
     })
     .resolve::<ThrowRuntimeExAndDefault>()

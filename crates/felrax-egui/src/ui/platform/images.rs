@@ -217,6 +217,7 @@ pub fn prepare_rgba_image(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use felrax_core::map::MAX_IMAGE_FEATURE_BYTES;
     use image::ImageEncoder;
     use std::io::Cursor;
 
@@ -237,7 +238,7 @@ mod tests {
         let preview = decode_feature_image(&feature).unwrap();
 
         assert_eq!(feature.title, "sample.png");
-        assert!(feature.image_data.len() <= felrax_core::map::MAX_IMAGE_FEATURE_BYTES);
+        assert!(feature.image_data.len() <= MAX_IMAGE_FEATURE_BYTES);
         assert!(feature.image_data.get(4..8) == Some(b"ftyp"));
         assert_eq!([feature.width, feature.height], [32, 18]);
         assert_eq!(preview.size, [32, 18]);
@@ -259,7 +260,7 @@ mod tests {
             prepare_image_feature("large.png".to_owned(), source_bytes.into_inner()).unwrap();
 
         assert_eq!([feature.width, feature.height], [1024, 512]);
-        assert!(feature.image_data.len() <= felrax_core::map::MAX_IMAGE_FEATURE_BYTES);
+        assert!(feature.image_data.len() <= MAX_IMAGE_FEATURE_BYTES);
         assert!(feature.image_data.get(4..8) == Some(b"ftyp"));
     }
 
@@ -270,7 +271,7 @@ mod tests {
 
         assert_eq!(feature.title, "Camera photo");
         assert_eq!([feature.width, feature.height], [32, 18]);
-        assert!(feature.image_data.len() <= felrax_core::map::MAX_IMAGE_FEATURE_BYTES);
+        assert!(feature.image_data.len() <= MAX_IMAGE_FEATURE_BYTES);
         assert!(feature.image_data.get(4..8) == Some(b"ftyp"));
         assert_eq!(decode_feature_image(&feature).unwrap().size, [32, 18]);
     }

@@ -163,7 +163,7 @@ impl MapController {
                 log::error!(
                     "Unable to restore cached map object kind={} object={}: {error}",
                     kind,
-                    crate::diagnostics::short_id(&object_id)
+                    short_id(&object_id)
                 );
                 continue;
             }
@@ -172,7 +172,7 @@ impl MapController {
                 log::warn!(
                     "Slow local map restore kind={} object={} work_ms={}",
                     kind,
-                    crate::diagnostics::short_id(&object_id),
+                    short_id(&object_id),
                     object_work.as_millis()
                 );
             }
@@ -440,9 +440,7 @@ impl MapController {
             || (info.owner_plugin_id.is_some() && !info.plugin_persistent)
         {
             self.local_map_store.remove(&info.object_id);
-        } else if !self.tak_objects_persistent && info.sender_uid.starts_with("tak:") {
-            return;
-        } else {
+        } else if self.tak_objects_persistent || !info.sender_uid.starts_with("tak:") {
             self.local_map_store.upsert(info.clone());
         }
     }

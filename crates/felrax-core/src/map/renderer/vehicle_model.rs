@@ -324,6 +324,7 @@ fn hex_digit(value: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::{VehicleModelCategory, VehicleModelIdentity, vehicle_model_svg};
+    use crate::map::rasterize_symbol_rgba;
 
     #[test]
     fn complete_vehicle_catalog_has_embedded_raster_art() {
@@ -336,7 +337,7 @@ mod tests {
                     svg.contains("data:image/webp;base64,"),
                     "{category:?} {name} did not resolve its embedded artwork"
                 );
-                let raster = crate::map::rasterize_symbol_rgba(&svg, 48, 48, 1.0)
+                let raster = rasterize_symbol_rgba(&svg, 48, 48, 1.0)
                     .unwrap_or_else(|| panic!("{category:?} {name} did not rasterize"));
                 assert!(
                     raster

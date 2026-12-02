@@ -21,7 +21,7 @@ use crate::{
 };
 use galileo::{Color, Map as GalileoMap, decoded_image::DecodedImage};
 use galileo_types::{
-    cartesian::{CartesianPoint2d as _, Point2, Size},
+    cartesian::{CartesianPoint2d as _, Point2, Size, Vector2},
     geometry::Geom,
     impls::{ClosedContour, Contour, Polygon},
 };
@@ -215,7 +215,7 @@ impl ShapeFeatureBuilder {
                         },
                         |image| ShapeStyle::ScreenImage {
                             image,
-                            anchor: galileo_types::cartesian::Vector2::new(0.5, 0.5),
+                            anchor: Vector2::new(0.5, 0.5),
                             size_px: Size::new(size_px, size_px),
                         },
                     );

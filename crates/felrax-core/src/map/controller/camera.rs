@@ -14,6 +14,7 @@ use crate::{
         state::CameraUiEvent,
     },
     network::protocol_worker::OutboundGroupMessage,
+    time::now_ts,
 };
 use galileo::Map;
 
@@ -143,7 +144,7 @@ impl MapController {
         callsign: String,
         sent_at: u64,
     ) -> Result<ControllerResult, MapError> {
-        if !stream_announcement_is_fresh(sent_at, crate::time::now_ts().seconds.max(0) as u64) {
+        if !stream_announcement_is_fresh(sent_at, now_ts().seconds.max(0) as u64) {
             return Ok(ControllerResult::unchanged());
         }
         self.camera_ui_events.push(CameraUiEvent::Stream {

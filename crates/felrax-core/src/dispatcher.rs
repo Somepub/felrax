@@ -1,12 +1,13 @@
 //! Event dispatch between runtime components for Felrax core.
 
 use crate::{
-    felrax_message::Envelope,
+    felrax_message::{Envelope, command::Cmd},
     group::GroupId,
     map::{
         CameraInput, ChatInput, ControllerResult, FeatureInput, GpsReceiver,
         GroupApplicationReceiver, InputEvent, InputReceiver, InteractionInput, MaintenanceInput,
-        MapController, MapError, MapStateHandle, RendererHandle, lat_lon_to_web_mercator,
+        MapClickContext, MapController, MapError, MapStateHandle, RendererHandle,
+        lat_lon_to_web_mercator,
     },
     network::{
         monitor::NetworkIngressSource,
@@ -14,7 +15,7 @@ use crate::{
     },
     platform::gps::{GpsLocation, LocationStatus},
     plugin::PluginCommand,
-    profile::ProfileHandle,
+    profile::{ProfileHandle, TakServerContact},
     tak::{TakCotObject, TakCotParser, TakOutboundMessage},
 };
 use crate::{group, map};
@@ -96,9 +97,7 @@ impl DispatcherHandle {
                     .command
                     .as_ref()
                     .and_then(|command| command.cmd.as_ref())
-                    .is_some_and(|command| {
-                        matches!(command, crate::felrax_message::command::Cmd::UpdatePli(_))
-                    }) =>
+                    .is_some_and(|command| matches!(command, Cmd::UpdatePli(_))) =>
             {
                 &self.pli_tx
             }
@@ -144,7 +143,7 @@ impl DispatcherHandle {
         &self,
         xml: &str,
         received_at: u64,
-        contacts: &[crate::profile::TakServerContact],
+        contacts: &[TakServerContact],
     ) -> Result<usize, String> {
         self.dispatch_tak_cot_from_server("", xml, received_at, contacts)
     }
@@ -154,7 +153,7 @@ impl DispatcherHandle {
         server_id: &str,
         xml: &str,
         received_at: u64,
-        contacts: &[crate::profile::TakServerContact],
+        contacts: &[TakServerContact],
     ) -> Result<usize, String> {
         let objects = TakCotParser::new()
             .parse_events_with_contacts(xml, received_at, contacts)
@@ -459,26 +458,16 @@ impl Dispatcher {
                     .as_ref()
                     .and_then(|command| command.cmd.as_ref())
                 {
-                    Some(crate::felrax_message::command::Cmd::AddFeature(_)) => "group/add-feature",
-                    Some(crate::felrax_message::command::Cmd::UpdateFeature(_)) => {
-                        "group/update-feature"
-                    }
-                    Some(crate::felrax_message::command::Cmd::UpdateStream(_)) => "camera/stream",
-                    Some(crate::felrax_message::command::Cmd::UpdatePli(_)) => "pli",
-                    Some(crate::felrax_message::command::Cmd::RemoveFeatures(_)) => {
-                        "group/remove-features"
-                    }
-                    Some(crate::felrax_message::command::Cmd::MoveFeature(_)) => {
-                        "group/move-feature"
-                    }
-                    Some(crate::felrax_message::command::Cmd::SendChatMessage(_)) => "chat",
-                    Some(crate::felrax_message::command::Cmd::SendPicture(_)) => "picture",
-                    Some(crate::felrax_message::command::Cmd::PublishCameraSignal(_)) => {
-                        "camera/signal"
-                    }
-                    Some(crate::felrax_message::command::Cmd::SetGroupMemberRole(_)) => {
-                        "group/member-role"
-                    }
+                    Some(Cmd::AddFeature(_)) => "group/add-feature",
+                    Some(Cmd::UpdateFeature(_)) => "group/update-feature",
+                    Some(Cmd::UpdateStream(_)) => "camera/stream",
+                    Some(Cmd::UpdatePli(_)) => "pli",
+                    Some(Cmd::RemoveFeatures(_)) => "group/remove-features",
+                    Some(Cmd::MoveFeature(_)) => "group/move-feature",
+                    Some(Cmd::SendChatMessage(_)) => "chat",
+                    Some(Cmd::SendPicture(_)) => "picture",
+                    Some(Cmd::PublishCameraSignal(_)) => "camera/signal",
+                    Some(Cmd::SetGroupMemberRole(_)) => "group/member-role",
                     None => "group/empty-command",
                 },
                 DispatcherEvent::Input(InputEvent::Maintenance(
@@ -683,7 +672,7 @@ impl Dispatcher {
         drop(renderer);
         if uids.is_empty() {
             log::debug!("Deferred map selection hit-test found no objects");
-            let context = empty_click_context.map(|context| crate::map::MapClickContext {
+            let context = empty_click_context.map(|context| MapClickContext {
                 screen_position: hit_position,
                 ..context
             });

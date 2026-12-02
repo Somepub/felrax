@@ -2,7 +2,9 @@
 
 use felrax_core::ui_profile::compact_ui;
 
-use super::app::FelraxUi;
+use super::app::{AddMapFlow, FelraxUi};
+use crate::map::{BaseTile, map_tiles_loading};
+use crate::ui::platform::margin::safe_insets;
 use crate::ui::{
     format::short_object_id,
     state::Panel,
@@ -62,7 +64,7 @@ struct MapWidgetsCache {
     gps: Option<Option<GpsLocation>>,
     gps_cached: Option<bool>,
     location_status: Option<LocationStatus>,
-    map_credits_for: Option<crate::map::BaseTile>,
+    map_credits_for: Option<BaseTile>,
     map_credits: Vec<MapCredit>,
 }
 
@@ -323,7 +325,7 @@ impl FelraxUi {
                 ui.ctx().request_repaint();
             }
             self.add_map_context = None;
-            self.add_map_flow = super::app::AddMapFlow::Radial;
+            self.add_map_flow = AddMapFlow::Radial;
         }
         record_startup_stage!("info_widget", stage_started);
 
@@ -378,7 +380,7 @@ impl FelraxUi {
                     runtime_snapshot.local_restore_total as u64,
                 )),
             )
-        } else if crate::map::map_tiles_loading() {
+        } else if map_tiles_loading() {
             (Some("Loading map…".to_owned()), None)
         } else {
             (None, None)
@@ -418,11 +420,11 @@ impl FelraxUi {
             && !camera_fullscreen
             && !self.object_info.is_fullscreen_image_open()
             && !codex_open;
-        if !favorites_visible && self.add_map_flow == super::app::AddMapFlow::SidebarPicker {
-            self.add_map_flow = super::app::AddMapFlow::Radial;
+        if !favorites_visible && self.add_map_flow == AddMapFlow::SidebarPicker {
+            self.add_map_flow = AddMapFlow::Radial;
         }
         let favorites_selection_mode =
-            favorites_visible && self.add_map_flow == super::app::AddMapFlow::SidebarPicker;
+            favorites_visible && self.add_map_flow == AddMapFlow::SidebarPicker;
         let sidebar_result = if favorites_visible {
             self.favorites
                 .show(ui, &marker_meta, panel_open, favorites_selection_mode)
@@ -453,18 +455,18 @@ impl FelraxUi {
                 }
             }
             Some(FavoritesWidgetResult::Selected(action))
-                if self.add_map_flow == super::app::AddMapFlow::SidebarPicker =>
+                if self.add_map_flow == AddMapFlow::SidebarPicker =>
             {
                 if let Some(context) = self.add_map_context {
                     self.execute_add_map_action(action, context, &dispatcher, &marker_meta);
                 }
                 self.add_map_context = None;
-                self.add_map_flow = super::app::AddMapFlow::Radial;
+                self.add_map_flow = AddMapFlow::Radial;
             }
             Some(FavoritesWidgetResult::Cancelled)
-                if self.add_map_flow == super::app::AddMapFlow::SidebarPicker =>
+                if self.add_map_flow == AddMapFlow::SidebarPicker =>
             {
-                self.add_map_flow = super::app::AddMapFlow::Radial;
+                self.add_map_flow = AddMapFlow::Radial;
             }
             _ => {}
         }
@@ -529,7 +531,7 @@ impl FelraxUi {
         if credits.is_empty() {
             return;
         }
-        let (_, bottom_inset, _, right_inset) = crate::ui::platform::margin::safe_insets();
+        let (_, bottom_inset, _, right_inset) = safe_insets();
         let bounds = Rect::from_min_max(
             pos2(
                 self.map_rect.left() + 6.0,
@@ -574,22 +576,22 @@ impl FelraxUi {
         let mut credits = Vec::new();
 
         match self.base_tile {
-            crate::map::BaseTile::Osm => {
+            BaseTile::Osm => {
                 credits.push(MapCredit::link("© OpenStreetMap contributors", OSM_URL));
             }
-            crate::map::BaseTile::OpenFreeMap => {
+            BaseTile::OpenFreeMap => {
                 credits.push(MapCredit::link("© OpenMapTiles", OPENMAPTILES_URL));
                 credits.push(MapCredit::link("Data from OpenStreetMap", OSM_URL));
             }
-            crate::map::BaseTile::NasaGibsTrueColor => {
+            BaseTile::NasaGibsTrueColor => {
                 credits.push(MapCredit::link("NASA GIBS", NASA_GIBS_URL));
             }
-            crate::map::BaseTile::NasaGibsHybrid => {
+            BaseTile::NasaGibsHybrid => {
                 credits.push(MapCredit::link("NASA GIBS", NASA_GIBS_URL));
                 credits.push(MapCredit::link("© OpenMapTiles", OPENMAPTILES_URL));
                 credits.push(MapCredit::link("Data from OpenStreetMap", OSM_URL));
             }
-            crate::map::BaseTile::Custom(id) | crate::map::BaseTile::CustomOverlay(id) => {
+            BaseTile::Custom(id) | BaseTile::CustomOverlay(id) => {
                 let profile_store = self.profile_store.profile();
                 let Some(profile) = profile_store.try_read() else {
                     ui.ctx().request_repaint();

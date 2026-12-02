@@ -1,6 +1,6 @@
 //! Android network plugin sample.
 
-use felrax_network_engine::proto::message::Envelope;
+use felrax_network_engine::{proto::message::Envelope, transport};
 use felrax_network_plugin::{DeliverySource, NetworkRuntime, RuntimeSink};
 use jni::{
     EnvUnowned, JavaVM,
@@ -127,11 +127,8 @@ pub extern "system" fn Java_ee_felrax_networkplugin_NativeNetworkEngine_nativeSt
                         return;
                     };
                     runtime.block_on(async move {
-                        let store = felrax_network_engine::transport::ReplayCacheStore::at(
-                            PathBuf::from(cache_path),
-                        );
-                        let config =
-                            felrax_network_engine::transport::TransportConfig::new(address);
+                        let store = transport::ReplayCacheStore::at(PathBuf::from(cache_path));
+                        let config = transport::TransportConfig::new(address);
                         let plugin = NetworkRuntime::start_with_config(
                             config,
                             Some(store),

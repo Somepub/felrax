@@ -5,6 +5,7 @@ use crate::{
         RgbaFrame,
         desktop_stream::{DesktopStreamConfig, DesktopVideoStream, validate_iroh_identity},
     },
+    felrax_message::StreamTransport,
     platform,
 };
 use nokhwa::pixel_format::RgbFormat;
@@ -125,7 +126,7 @@ impl DesktopCameraService {
         self: &Arc<Self>,
         config: DesktopStreamConfig,
     ) -> Result<(), String> {
-        if config.transport == crate::felrax_message::StreamTransport::Iroh
+        if config.transport == StreamTransport::Iroh
             && let Err(error) = validate_iroh_identity(&config.identity)
         {
             self.set_error(Some(error.clone()));

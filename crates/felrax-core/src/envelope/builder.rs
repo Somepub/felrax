@@ -415,6 +415,7 @@ pub(crate) fn coordinate_e7(value: f64) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::felrax_message::ImageFeature;
 
     #[test]
     fn application_envelope_keeps_its_group_routing_id() {
@@ -432,7 +433,7 @@ mod tests {
 
     #[test]
     fn image_feature_survives_compact_sync_round_trip() {
-        let image = crate::felrax_message::ImageFeature {
+        let image = ImageFeature {
             title: "field photo".to_owned(),
             image_data: vec![0, 1, 2, 3],
             width: 2,

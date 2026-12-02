@@ -4,12 +4,12 @@ use super::groups::{
     download_mission_file, query_mission_contents, query_mission_cot, query_server_contacts,
     query_server_group_contacts, query_server_groups, query_server_missions, set_server_groups,
 };
-use super::{TAK_BROADCAST_GROUP, TakOutboundMessage};
+use super::{TAK_BROADCAST_GROUP, TakOutboundMessage, import_tak_file};
 use crate::{
-    dispatcher::DispatcherHandle,
+    dispatcher::{DispatcherEvent, DispatcherHandle},
     profile::{
-        ProfileHandle, TakServer, TakServerConnectionState, TakServerGroupStatus,
-        TakServerProtocol, TakServerStatus,
+        ProfileHandle, TakServer, TakServerConnectionState, TakServerGroup, TakServerGroupStatus,
+        TakServerMissionContent, TakServerProtocol, TakServerStatus,
     },
     time::now_ts,
 };
@@ -41,7 +41,7 @@ const TAK_EVENT_SUBSCRIPTION: &[u8] = b"<takserver><subscribe>event</subscribe><
 enum TakServerApiCommand {
     SetGroups {
         server_id: String,
-        groups: Vec<crate::profile::TakServerGroup>,
+        groups: Vec<TakServerGroup>,
     },
     SyncMission {
         server_id: String,
@@ -54,7 +54,7 @@ enum TakServerApiCommand {
     DownloadMissionFile {
         server_id: String,
         mission_name: String,
-        content: crate::profile::TakServerMissionContent,
+        content: TakServerMissionContent,
     },
 }
 
@@ -146,7 +146,7 @@ impl TakServerManager {
         self.status.read().get(server_id).cloned()
     }
 
-    pub fn set_groups(&self, server_id: &str, groups: Vec<crate::profile::TakServerGroup>) -> bool {
+    pub fn set_groups(&self, server_id: &str, groups: Vec<TakServerGroup>) -> bool {
         self.api_tx
             .send(TakServerApiCommand::SetGroups {
                 server_id: server_id.to_owned(),
@@ -177,7 +177,7 @@ impl TakServerManager {
         &self,
         server_id: &str,
         mission_name: String,
-        content: crate::profile::TakServerMissionContent,
+        content: TakServerMissionContent,
     ) -> bool {
         self.api_tx
             .send(TakServerApiCommand::DownloadMissionFile {
@@ -1049,7 +1049,7 @@ fn import_cot_from_zip(bytes: &[u8], dispatcher: &DispatcherHandle, depth: usize
     imported
 }
 
-fn group_fingerprint(groups: &[crate::profile::TakServerGroup]) -> String {
+fn group_fingerprint(groups: &[TakServerGroup]) -> String {
     groups
         .iter()
         .filter(|group| group.active)
@@ -1097,7 +1097,7 @@ fn run_server(
                     send_event_subscription(&mut stream, &server)?;
                     note_connection_up(&status, &server.id);
                     connected.store(true, Ordering::SeqCst);
-                    dispatcher.dispatch(crate::dispatcher::DispatcherEvent::TakConnected {
+                    dispatcher.dispatch(DispatcherEvent::TakConnected {
                         server_id: server.id.clone(),
                     });
                     read_cot_stream(
@@ -1119,7 +1119,7 @@ fn run_server(
                     send_event_subscription(&mut stream, &server)?;
                     note_connection_up(&status, &server.id);
                     connected.store(true, Ordering::SeqCst);
-                    dispatcher.dispatch(crate::dispatcher::DispatcherEvent::TakConnected {
+                    dispatcher.dispatch(DispatcherEvent::TakConnected {
                         server_id: server.id.clone(),
                     });
                     read_cot_stream(
@@ -1147,7 +1147,7 @@ fn run_server(
             ),
         };
         if connected.swap(false, Ordering::SeqCst) {
-            dispatcher.dispatch(crate::dispatcher::DispatcherEvent::TakDisconnected {
+            dispatcher.dispatch(DispatcherEvent::TakDisconnected {
                 server_id: server.id.clone(),
             });
         }
@@ -1549,7 +1549,7 @@ fn tls_config(server: &TakServer) -> Result<rustls::ClientConfig, String> {
         .certificate_package
         .as_deref()
         .and_then(|package| {
-            crate::tak::import_tak_file(
+            import_tak_file(
                 package,
                 server
                     .certificate_package_name
@@ -1692,7 +1692,7 @@ async fn run_quic_async(
         .map_err(|error| format!("QUIC event subscription flush failed: {error}"))?;
     note_connection_up(status, &server.id);
     connected.store(true, Ordering::SeqCst);
-    dispatcher.dispatch(crate::dispatcher::DispatcherEvent::TakConnected {
+    dispatcher.dispatch(DispatcherEvent::TakConnected {
         server_id: server.id.clone(),
     });
     log::debug!(

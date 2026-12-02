@@ -10,7 +10,7 @@ use eframe::egui::{
 };
 use felrax_core::{
     dispatcher::DispatcherHandle,
-    group::{Group, display_group_id},
+    group::{Group, GroupId, display_group_id},
     map::{ChatInput, ChatMessage, MapStateHandle},
     time::format_msg_time,
 };
@@ -21,7 +21,7 @@ pub(super) fn show_group_chat(
     group: &Group,
     map_state: &MapStateHandle,
     dispatcher: &DispatcherHandle,
-    pending_read: &mut Option<felrax_core::group::GroupId>,
+    pending_read: &mut Option<GroupId>,
     input: &mut String,
 ) -> bool {
     let group_id = group.id;

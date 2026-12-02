@@ -2,6 +2,8 @@
 
 #[cfg(target_os = "android")]
 use super::iroh::camera_endpoint;
+#[cfg(target_os = "android")]
+use super::{av1::SequenceHeader, vp8::Vp8Frame};
 
 #[cfg(target_os = "android")]
 use crate::platform::ipc::android::publish_camera_offer;
@@ -580,7 +582,7 @@ pub extern "system" fn Java_app_felrax_CameraSender_sendNalNative(
             log::info!("iroh sender: queue NAL #{count} ({} bytes)", nal.len());
         }
         if s.codec.is_av1() {
-            if let Some(sequence_header) = super::av1::SequenceHeader::find(&nal) {
+            if let Some(sequence_header) = SequenceHeader::find(&nal) {
                 s.sps = Some(sequence_header.as_temporal_unit());
             }
             let config = s.sps.clone();
@@ -607,7 +609,7 @@ pub extern "system" fn Java_app_felrax_CameraSender_sendNalNative(
                 }
             });
         } else if s.codec.is_vp8() {
-            let keyframe = super::vp8::Vp8Frame::new(&nal).is_keyframe();
+            let keyframe = Vp8Frame::new(&nal).is_keyframe();
             s.viewers.retain_mut(|viewer| {
                 if viewer.waiting_for_keyframe {
                     if !keyframe {

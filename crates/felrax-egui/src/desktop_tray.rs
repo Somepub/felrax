@@ -1,5 +1,6 @@
 //! Desktop tray handling for Felrax UI.
 
+use crate::desktop_notifications::mark_window_hidden;
 use eframe::egui::{Context, ViewportCommand};
 use std::{
     cell::OnceCell,
@@ -55,7 +56,7 @@ pub(crate) fn hide_on_close(ctx: &Context) -> bool {
         return false;
     }
 
-    crate::desktop_notifications::mark_window_hidden();
+    mark_window_hidden();
     if WAYLAND_WINDOW.load(Ordering::Acquire) {
         *CLOSE_STARTED.lock() = Some(Instant::now());
         crate::clear_window_context();

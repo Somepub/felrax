@@ -201,6 +201,37 @@ pub struct LocalMapStore {
     dirty_since: parking_lot::Mutex<Option<web_time::Instant>>,
 }
 
+struct LocalMapStoreParts {
+    state: Arc<RwLock<CacheState>>,
+    metrics: Arc<CacheMetrics>,
+    wake: crossbeam_channel::Sender<()>,
+    restore: crossbeam_channel::Receiver<Vec<MapObjectInfo>>,
+    persistent: bool,
+    ready: Arc<AtomicBool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ready_sender: tokio::sync::watch::Sender<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ready_events: tokio::sync::watch::Receiver<bool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    shutdown: Arc<AtomicBool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    worker: Option<std::thread::JoinHandle<()>>,
+    runtime_waker: Arc<RwLock<Option<crossbeam_channel::Sender<()>>>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+struct CacheWorkerParts {
+    path: PathBuf,
+    state: Arc<RwLock<CacheState>>,
+    metrics: Arc<CacheMetrics>,
+    ready: Arc<AtomicBool>,
+    ready_sender: tokio::sync::watch::Sender<bool>,
+    receiver: crossbeam_channel::Receiver<()>,
+    restore: crossbeam_channel::Sender<Vec<MapObjectInfo>>,
+    runtime_waker: Arc<RwLock<Option<crossbeam_channel::Sender<()>>>>,
+    shutdown: Arc<AtomicBool>,
+}
+
 impl LocalMapStore {
     pub fn open(directory: Option<PathBuf>, persistent: bool) -> Self {
         let state = Arc::new(RwLock::new(CacheState::default()));
@@ -221,18 +252,18 @@ impl LocalMapStore {
                 "Local map cache loading in background path={}",
                 path.display()
             );
-            let worker = spawn_loader_and_writer(
+            let worker = spawn_loader_and_writer(CacheWorkerParts {
                 path,
-                state.clone(),
-                metrics.clone(),
-                ready.clone(),
-                ready_sender.clone(),
+                state: state.clone(),
+                metrics: metrics.clone(),
+                ready: ready.clone(),
+                ready_sender: ready_sender.clone(),
                 receiver,
-                restore_sender,
-                runtime_waker.clone(),
-                shutdown.clone(),
-            );
-            return Self::from_parts(
+                restore: restore_sender,
+                runtime_waker: runtime_waker.clone(),
+                shutdown: shutdown.clone(),
+            });
+            return Self::from_parts(LocalMapStoreParts {
                 state,
                 metrics,
                 wake,
@@ -244,7 +275,7 @@ impl LocalMapStore {
                 shutdown,
                 worker,
                 runtime_waker,
-            );
+            });
         }
 
         #[cfg(target_arch = "wasm32")]
@@ -262,7 +293,7 @@ impl LocalMapStore {
                 drop(restore_sender);
                 ready.store(true, Ordering::Release);
             }
-            Self::from_parts(
+            Self::from_parts(LocalMapStoreParts {
                 state,
                 metrics,
                 wake,
@@ -276,9 +307,9 @@ impl LocalMapStore {
                 #[cfg(not(target_arch = "wasm32"))]
                 shutdown,
                 #[cfg(not(target_arch = "wasm32"))]
-                None,
+                worker: None,
                 runtime_waker,
-            )
+            })
         }
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -287,7 +318,7 @@ impl LocalMapStore {
             drop(restore_sender);
             ready.store(true, Ordering::Release);
             ready_sender.send_replace(true);
-            Self::from_parts(
+            Self::from_parts(LocalMapStoreParts {
                 state,
                 metrics,
                 wake,
@@ -297,25 +328,30 @@ impl LocalMapStore {
                 ready_sender,
                 ready_events,
                 shutdown,
-                None,
+                worker: None,
                 runtime_waker,
-            )
+            })
         }
     }
 
-    fn from_parts(
-        state: Arc<RwLock<CacheState>>,
-        metrics: Arc<CacheMetrics>,
-        wake: crossbeam_channel::Sender<()>,
-        restore: crossbeam_channel::Receiver<Vec<MapObjectInfo>>,
-        persistent: bool,
-        ready: Arc<AtomicBool>,
-        #[cfg(not(target_arch = "wasm32"))] ready_sender: tokio::sync::watch::Sender<bool>,
-        #[cfg(not(target_arch = "wasm32"))] ready_events: tokio::sync::watch::Receiver<bool>,
-        #[cfg(not(target_arch = "wasm32"))] shutdown: Arc<AtomicBool>,
-        #[cfg(not(target_arch = "wasm32"))] worker: Option<std::thread::JoinHandle<()>>,
-        runtime_waker: Arc<RwLock<Option<crossbeam_channel::Sender<()>>>>,
-    ) -> Self {
+    fn from_parts(parts: LocalMapStoreParts) -> Self {
+        let LocalMapStoreParts {
+            state,
+            metrics,
+            wake,
+            restore,
+            persistent,
+            ready,
+            #[cfg(not(target_arch = "wasm32"))]
+            ready_sender,
+            #[cfg(not(target_arch = "wasm32"))]
+            ready_events,
+            #[cfg(not(target_arch = "wasm32"))]
+            shutdown,
+            #[cfg(not(target_arch = "wasm32"))]
+            worker,
+            runtime_waker,
+        } = parts;
         Self {
             state,
             metrics,
@@ -575,17 +611,18 @@ fn spawn_web_loader(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn spawn_loader_and_writer(
-    path: PathBuf,
-    state: Arc<RwLock<CacheState>>,
-    metrics: Arc<CacheMetrics>,
-    ready: Arc<AtomicBool>,
-    ready_sender: tokio::sync::watch::Sender<bool>,
-    receiver: crossbeam_channel::Receiver<()>,
-    restore: crossbeam_channel::Sender<Vec<MapObjectInfo>>,
-    runtime_waker: Arc<RwLock<Option<crossbeam_channel::Sender<()>>>>,
-    shutdown: Arc<AtomicBool>,
-) -> Option<std::thread::JoinHandle<()>> {
+fn spawn_loader_and_writer(parts: CacheWorkerParts) -> Option<std::thread::JoinHandle<()>> {
+    let CacheWorkerParts {
+        path,
+        state,
+        metrics,
+        ready,
+        ready_sender,
+        receiver,
+        restore,
+        runtime_waker,
+        shutdown,
+    } = parts;
     let ready_on_failure = ready.clone();
     let ready_sender_on_failure = ready_sender.clone();
     let runtime_waker_on_failure = runtime_waker.clone();

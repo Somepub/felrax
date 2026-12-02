@@ -1,6 +1,7 @@
 //! Feature preview display for feature tool application panels.
 
 use crate::ui::components::paint_contrast_outlined_galley;
+use crate::ui::panels::map_objects;
 use felrax_core::map::{rasterize_symbol_rgba_with_outline, vehicle_model_svg};
 use felrax_core::text::ellipsize;
 
@@ -425,7 +426,7 @@ pub(super) fn paint_feature_preview(
                 sidc: sidc.clone(),
                 text_fields: text_fields.clone(),
             };
-            if let Some(texture) = super::super::map_objects::milsymbol_texture(ui, &symbol) {
+            if let Some(texture) = map_objects::milsymbol_texture(ui, &symbol) {
                 ComponentMedia::paint_texture_contained(
                     ui,
                     texture.id(),

@@ -20,7 +20,10 @@ use crate::{
     dispatcher::DispatcherHandle,
     map::{MapSelectionUiHandles, MapStateHandle, RendererHandle},
     platform::PlatformContextHandle,
-    profile::ProfileHandle,
+    profile::{
+        ProfileHandle, TakServerGroup, TakServerGroupStatus, TakServerMissionContent,
+        TakServerStatus,
+    },
 };
 use crossbeam_channel::Sender;
 use galileo::SharedMap;
@@ -141,7 +144,7 @@ impl RuntimeHandle {
         self.context.clone()
     }
 
-    pub fn tak_server_status(&self, server_id: &str) -> Option<crate::profile::TakServerStatus> {
+    pub fn tak_server_status(&self, server_id: &str) -> Option<TakServerStatus> {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.tak_servers.status(server_id)
@@ -149,8 +152,8 @@ impl RuntimeHandle {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = server_id;
-            Some(crate::profile::TakServerStatus {
-                groups: crate::profile::TakServerGroupStatus {
+            Some(TakServerStatus {
+                groups: TakServerGroupStatus {
                     checked: true,
                     groups: Vec::new(),
                     error: Some("TAK Server API requires the native runtime".to_owned()),
@@ -164,19 +167,12 @@ impl RuntimeHandle {
         }
     }
 
-    pub fn tak_server_group_status(
-        &self,
-        server_id: &str,
-    ) -> Option<crate::profile::TakServerGroupStatus> {
+    pub fn tak_server_group_status(&self, server_id: &str) -> Option<TakServerGroupStatus> {
         self.tak_server_status(server_id)
             .map(|status| status.groups)
     }
 
-    pub fn set_tak_server_groups(
-        &self,
-        server_id: &str,
-        groups: Vec<crate::profile::TakServerGroup>,
-    ) -> bool {
+    pub fn set_tak_server_groups(&self, server_id: &str, groups: Vec<TakServerGroup>) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.tak_servers.set_groups(server_id, groups)
@@ -216,7 +212,7 @@ impl RuntimeHandle {
         &self,
         server_id: &str,
         mission_name: String,
-        content: crate::profile::TakServerMissionContent,
+        content: TakServerMissionContent,
     ) -> bool {
         #[cfg(not(target_arch = "wasm32"))]
         {

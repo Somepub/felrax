@@ -1,5 +1,6 @@
 use super::presence::presence_signing_bytes;
 use super::*;
+use crate::network::bus::NetworkBus;
 
 const DISCOVERY_A: &str = "00000000-0000-0000-0000-000000000001";
 const DISCOVERY_B: &str = "00000000-0000-0000-0000-000000000002";
@@ -424,8 +425,7 @@ fn group_event_is_compact_signed_and_tamper_evident() {
 
 #[test]
 fn roster_revisions_require_a_full_baseline_and_detect_gaps() {
-    let service =
-        DiscoveryService::new(std::sync::Arc::new(crate::network::bus::NetworkBus::new()));
+    let service = DiscoveryService::new(std::sync::Arc::new(NetworkBus::new()));
     let identity = Identity::generate();
     let sender_key = identity.signing_public_key();
     let mut members = BTreeMap::new();

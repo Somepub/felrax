@@ -1,5 +1,9 @@
 //! Feature tool actions for feature tool application panels.
 
+#[cfg(target_arch = "wasm32")]
+use crate::ui::platform::images::begin_browser_image_selection;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::platform::images::choose_image;
 #[cfg(target_os = "android")]
 use felrax_core::platform::invite_io::capture_image_file;
 
@@ -309,7 +313,7 @@ impl FeatureToolsPanel {
         self.image_picker_from_camera = false;
 
         #[cfg(target_os = "android")]
-        match crate::ui::platform::images::choose_image() {
+        match choose_image() {
             Ok(None) => {
                 self.image_picker_pending = true;
                 self.image_picker_error = None;
@@ -319,10 +323,10 @@ impl FeatureToolsPanel {
         }
 
         #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
-        self.start_image_load(crate::ui::platform::images::choose_image);
+        self.start_image_load(choose_image);
 
         #[cfg(target_arch = "wasm32")]
-        match crate::ui::platform::images::begin_browser_image_selection() {
+        match begin_browser_image_selection() {
             Ok(load) => {
                 let (sender, receiver) = crossbeam_channel::bounded(1);
                 self.image_picker_result = Some(receiver);

@@ -3,6 +3,7 @@
 use crate::profile::{
     TakServer, TakServerContact, TakServerGroup, TakServerMission, TakServerMissionContent,
 };
+use crate::tak::{TakServerImport, import_tak_file};
 use reqwest::{Certificate, Identity, blocking::Client};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, io::Read, net::ToSocketAddrs, time::Duration};
@@ -251,12 +252,12 @@ fn response_error(operation: &str, status: reqwest::StatusCode, body: &[u8]) -> 
     format!("TAK Server {operation} returned {status}: {excerpt}")
 }
 
-fn legacy_import(server: &TakServer) -> Option<crate::tak::TakServerImport> {
+fn legacy_import(server: &TakServer) -> Option<TakServerImport> {
     server
         .certificate_package
         .as_deref()
         .and_then(|package| {
-            crate::tak::import_tak_file(
+            import_tak_file(
                 package,
                 server
                     .certificate_package_name

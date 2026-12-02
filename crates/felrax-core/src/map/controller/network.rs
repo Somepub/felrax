@@ -67,11 +67,7 @@ impl GroupApplicationReceiver for MapController {
         }
         let own_uid = self.own_uid.clone();
         let content_clone = content.clone();
-        let should_notify = !self_sender
-            && matches!(
-                source,
-                crate::network::monitor::NetworkIngressSource::Stream
-            );
+        let should_notify = !self_sender && matches!(source, NetworkIngressSource::Stream);
         let camera_message = matches!(
             content
                 .command

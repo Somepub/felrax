@@ -3,6 +3,7 @@
 //! Media is carried directly over UDP, outside the encrypted group envelope.
 //! Packet discontinuities invalidate queued dependent frames until a new IDR.
 
+use super::vp8::Vp8Frame;
 use super::{StreamReceiver, StreamTransportState, VideoCodec, viewer::set_transport_state};
 use crossbeam_channel::{Receiver, Sender};
 use libsrtp::{MasterKey, ProtectionProfile, RecvSession, SendSession, StreamConfig};
@@ -279,7 +280,7 @@ impl StreamReceiver for RtpStream {
                 fragment_buffer.extend_from_slice(frame_data);
                 if packet.marker && fragment_active {
                     if waiting_for_keyframe {
-                        if !super::vp8::Vp8Frame::new(&fragment_buffer).is_keyframe() {
+                        if !Vp8Frame::new(&fragment_buffer).is_keyframe() {
                             fragment_buffer.clear();
                             fragment_active = false;
                             continue;

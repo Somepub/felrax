@@ -4,7 +4,8 @@ use crate::{
     dispatcher::DispatcherHandle,
     envelope::EnvelopeBuilder,
     felrax_message::{
-        Circle, Drawing as FeatureDrawing, Point, Rectangle, Rgba, Style, drawing, feature::Geom,
+        Circle, Drawing as FeatureDrawing, Feature, Point, Rectangle, Rgba, Style, drawing,
+        feature::Geom,
     },
     map::{
         MapSymbolSize,
@@ -251,7 +252,7 @@ impl DrawingHandler {
         first_point: Point2,
         map_point: Point2,
         style: DrawStyle,
-    ) -> Option<crate::felrax_message::Feature> {
+    ) -> Option<Feature> {
         match mode {
             DrawMode::Rectangle => {
                 let width = (map_point.x() - first_point.x()).abs();
@@ -357,12 +358,7 @@ impl DrawingHandler {
         }
     }
 
-    fn path_feature(
-        &self,
-        kind: drawing::Kind,
-        points: Vec<Point2>,
-        style: DrawStyle,
-    ) -> crate::felrax_message::Feature {
+    fn path_feature(&self, kind: drawing::Kind, points: Vec<Point2>, style: DrawStyle) -> Feature {
         path_feature(kind, points, style)
     }
 
@@ -375,7 +371,7 @@ impl DrawingHandler {
             });
     }
 
-    fn dispatch_draft_preview(&self, feature: Option<crate::felrax_message::Feature>) {
+    fn dispatch_draft_preview(&self, feature: Option<Feature>) {
         self.dispatcher
             .dispatch_interaction(InteractionInput::SetDraftPreview { feature });
     }
@@ -399,10 +395,7 @@ fn push_distinct_point(points: &mut Vec<Point2>, point: Point2) {
     }
 }
 
-fn shape_preview_feature(
-    points: &[Point2],
-    style: DrawStyle,
-) -> Option<crate::felrax_message::Feature> {
+fn shape_preview_feature(points: &[Point2], style: DrawStyle) -> Option<Feature> {
     if points.len() < 2 {
         return None;
     }
@@ -414,11 +407,7 @@ fn shape_preview_feature(
     Some(path_feature(kind, points.to_vec(), style))
 }
 
-fn path_feature(
-    kind: drawing::Kind,
-    points: Vec<Point2>,
-    style: DrawStyle,
-) -> crate::felrax_message::Feature {
+fn path_feature(kind: drawing::Kind, points: Vec<Point2>, style: DrawStyle) -> Feature {
     let geographic_points = points
         .iter()
         .map(|point| {

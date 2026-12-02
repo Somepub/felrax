@@ -1,6 +1,7 @@
 //! Point placement tools for feature tool application panels.
 
 use crate::ui::components::ActionButtonSpec;
+use crate::ui::platform::images::{FeatureImagePreview, feature_image_preview};
 use felrax_core::map::{rasterize_symbol_rgba_with_outline, vehicle_model_svg};
 
 use felrax_core::map::MapSymbolSize;
@@ -387,13 +388,10 @@ impl FeatureToolsPanel {
                     .color(theme.text_muted),
                 );
                 let mut show_on_map = image.show_on_map;
-                let preview_state = crate::ui::platform::images::feature_image_preview(ui, &image);
-                let preview_ready = matches!(
-                    &preview_state,
-                    crate::ui::platform::images::FeatureImagePreview::Ready(_)
-                );
+                let preview_state = feature_image_preview(ui, &image);
+                let preview_ready = matches!(&preview_state, FeatureImagePreview::Ready(_));
                 match preview_state {
-                    crate::ui::platform::images::FeatureImagePreview::Loading => {
+                    FeatureImagePreview::Loading => {
                         ui.add_space(6.0);
                         ui.horizontal(|ui| {
                             ui.add(eframe::egui::Spinner::new());
@@ -403,14 +401,14 @@ impl FeatureToolsPanel {
                             );
                         });
                     }
-                    crate::ui::platform::images::FeatureImagePreview::Failed => {
+                    FeatureImagePreview::Failed => {
                         ui.add_space(6.0);
                         ui.label(
                             eframe::egui::RichText::new("Could not load image preview.")
                                 .color(theme.danger),
                         );
                     }
-                    crate::ui::platform::images::FeatureImagePreview::Ready(_) => {}
+                    FeatureImagePreview::Ready(_) => {}
                 }
                 let toggle = ui.add_enabled_ui(preview_ready, |ui| {
                     ui.checkbox(&mut show_on_map, "Show image on map")

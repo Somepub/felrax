@@ -2,6 +2,7 @@
 
 use felrax_core::coordinates::format_coordinates;
 
+use crate::ui::panels::map_objects;
 use felrax_core::felrax_message::Feature;
 use felrax_core::felrax_message::drawing::Kind;
 use felrax_core::map::VehicleModelIdentity;
@@ -218,7 +219,7 @@ pub(super) fn show_object_info(
         let width = ui.available_width();
         let height = (width * 0.30).clamp(76.0, 112.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        super::super::map_objects::paint_object_preview(ui, theme, rect, info, true);
+        map_objects::paint_object_preview(ui, theme, rect, info, true);
     });
 }
 

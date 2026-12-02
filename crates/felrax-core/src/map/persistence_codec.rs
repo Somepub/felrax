@@ -3,7 +3,7 @@
 #[cfg(target_arch = "wasm32")]
 use crate::map::persistence::LoadedCache;
 use crate::{
-    felrax_message::{LocalMapBatch, LocalMapObject, local_map_object},
+    felrax_message::{LocalMapBatch, LocalMapObject, TakDeliveryDestination, local_map_object},
     group::{decode_group_id, encode_group_id},
     map::{MapObjectInfo, MapObjectPayload},
     text,
@@ -106,12 +106,10 @@ pub(crate) fn encode_object(info: &MapObjectInfo) -> Option<LocalMapObject> {
         tak_destination: info
             .tak_destinations
             .iter()
-            .map(
-                |destination| crate::felrax_message::TakDeliveryDestination {
-                    server_id: destination.server_id.clone(),
-                    group_name: destination.group_name.clone().unwrap_or_default(),
-                },
-            )
+            .map(|destination| TakDeliveryDestination {
+                server_id: destination.server_id.clone(),
+                group_name: destination.group_name.clone().unwrap_or_default(),
+            })
             .collect(),
         payload: Some(payload),
     })

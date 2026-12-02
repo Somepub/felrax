@@ -5,7 +5,10 @@ use felrax_core::{
     map::{MapController, MapObjectPayload},
     network::{bus::NetworkBus, protocol_worker::GroupMessageWorker},
     platform::gps::LastKnownLocationStore,
-    profile::{TakServer, TakServerConnectionState, TakServerProtocol, load_profile_store},
+    profile::{
+        ProfileStoreHandle, TakServer, TakServerConnectionState, TakServerProtocol,
+        load_profile_store,
+    },
     tak::{TakOutboundMessage, TakServerManager},
 };
 use galileo::MapBuilder;
@@ -80,7 +83,7 @@ struct SourceConfig {
 struct FelraxDevice {
     name: String,
     inbound_groups: BTreeSet<String>,
-    profile_store: felrax_core::profile::ProfileStoreHandle,
+    profile_store: ProfileStoreHandle,
     _group_worker: GroupMessageWorker,
     dispatcher: Dispatcher,
     map: galileo::Map,
@@ -349,6 +352,7 @@ fn create_device(
         enabled: true,
         send_to_tak: true,
         receive_from_tak: true,
+        send_location_to_tak: true,
         tak_broadcast_chat_enabled: true,
         certificate_package: None,
         certificate_package_name: None,

@@ -1,6 +1,9 @@
 //! Feature drawing and placement tools.
 
 use crate::ui::components::ButtonSpec;
+use crate::ui::platform::images::{FeatureImagePreview, feature_image_preview};
+#[cfg(target_os = "android")]
+use crate::ui::platform::images::{import_selected_image, poll_image_selection};
 use felrax_core::map::VehicleModelIdentity;
 
 #[cfg(target_os = "android")]
@@ -283,12 +286,12 @@ impl FeatureToolsPanel {
         #[cfg(target_os = "android")]
         if self.image_picker_pending
             && self.image_picker_result.is_none()
-            && let Some(result) = crate::ui::platform::images::poll_image_selection()
+            && let Some(result) = poll_image_selection()
         {
             match result {
-                Ok(Some(path)) => self.start_image_load(move || {
-                    crate::ui::platform::images::import_selected_image(path).map(Some)
-                }),
+                Ok(Some(path)) => {
+                    self.start_image_load(move || import_selected_image(path).map(Some))
+                }
                 Ok(None) => self.complete_image_picker(Ok(None)),
                 Err(error) => self.complete_image_picker(Err(error)),
             }
@@ -695,8 +698,8 @@ impl FeatureToolsPanel {
                             theme,
                         );
                     } else if let Some(image) = image {
-                        match crate::ui::platform::images::feature_image_preview(ui, &image) {
-                            crate::ui::platform::images::FeatureImagePreview::Ready(texture) => {
+                        match feature_image_preview(ui, &image) {
+                            FeatureImagePreview::Ready(texture) => {
                                 ComponentMedia::paint_texture_contained(
                                     ui,
                                     texture.id(),
@@ -705,10 +708,10 @@ impl FeatureToolsPanel {
                                     preview_rect.size() - vec2(12.0, 12.0),
                                 );
                             }
-                            crate::ui::platform::images::FeatureImagePreview::Loading => {
+                            FeatureImagePreview::Loading => {
                                 paint_image_loading(ui, preview_rect, "Loading photo…", theme);
                             }
-                            crate::ui::platform::images::FeatureImagePreview::Failed => {
+                            FeatureImagePreview::Failed => {
                                 ui.painter().text(
                                     preview_rect.center(),
                                     Align2::CENTER_CENTER,

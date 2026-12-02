@@ -4,8 +4,8 @@ use crate::platform;
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     platform::gps::{
-        GpsLocation, GpsSettings, LocationCoordinator, LocationFixState, LocationProviderKind,
-        LocationStatus, ProviderAction, ProviderChannel, ProviderPreference,
+        GpsLocation, GpsOrigin, GpsSettings, LocationCoordinator, LocationFixState,
+        LocationProviderKind, LocationStatus, ProviderAction, ProviderChannel, ProviderPreference,
     },
 };
 use parking_lot::Mutex;
@@ -64,7 +64,7 @@ impl AndroidGpsManager {
             speed,
             heading_deg,
             timestamp,
-            origin: crate::platform::gps::GpsOrigin::Device,
+            origin: GpsOrigin::Device,
             provider: LocationProviderKind::External,
             elapsed_realtime_ns: None,
         };

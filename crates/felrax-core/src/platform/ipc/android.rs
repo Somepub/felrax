@@ -15,6 +15,7 @@ use crate::{
     group::{GroupProtocol, encode_group_id},
     network::{bus::PublishPolicy, protocol_worker::OutboundGroupMessage},
     notifications::{NotificationCenterHandle, NotificationEvent},
+    platform::jni::with_unowned_env,
     platform::try_get_platform_context,
     plugin::capability,
 };
@@ -184,7 +185,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_pluginDisconnected(
     _class: JClass,
     plugin_id: JString,
 ) {
-    crate::platform::jni::with_unowned_env(&mut env, |env| {
+    with_unowned_env(&mut env, |env| {
         let Ok(plugin_id) = plugin_id.try_to_string(env) else {
             return Ok(());
         };
@@ -213,7 +214,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_registerTrustedWebUi(
     _class: JClass,
     plugin_id: JString,
 ) -> jboolean {
-    crate::platform::jni::with_unowned_env(&mut env, |env| {
+    with_unowned_env(&mut env, |env| {
         let Ok(plugin_id) = plugin_id.try_to_string(env) else {
             return Ok(JNI_FALSE);
         };
@@ -234,7 +235,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_registerTrustedTransp
     _class: JClass,
     plugin_id: JString,
 ) -> jboolean {
-    crate::platform::jni::with_unowned_env(&mut env, |env| {
+    with_unowned_env(&mut env, |env| {
         let Ok(plugin_id) = plugin_id.try_to_string(env) else {
             return Ok(JNI_FALSE);
         };
@@ -259,7 +260,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_pluginRequest(
     _bus_handle: i64,
     bytes: JByteArray,
 ) -> jbyteArray {
-    crate::platform::jni::with_unowned_env(&mut env, |env| {
+    with_unowned_env(&mut env, |env| {
         let input = match env.convert_byte_array(bytes) {
             Ok(input) => input,
             Err(_) => return Ok(std::ptr::null_mut()),
@@ -283,7 +284,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitPluginEvent(
     session_id: i64,
     timeout_millis: i64,
 ) -> jbyteArray {
-    crate::platform::jni::with_unowned_env(&mut env, |env| {
+    with_unowned_env(&mut env, |env| {
         let Some(context) = try_get_platform_context() else {
             return Ok(std::ptr::null_mut());
         };
@@ -304,7 +305,7 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitNotification(
     _class: JClass,
     timeout_millis: i64,
 ) -> jbyteArray {
-    crate::platform::jni::with_unowned_env(&mut env, |env| {
+    with_unowned_env(&mut env, |env| {
         let timeout = Duration::from_millis(timeout_millis.clamp(0, 30_000) as u64);
         let deadline = Instant::now() + timeout;
         let context = loop {
@@ -389,7 +390,7 @@ pub extern "system" fn Java_app_felrax_CameraCapture_sendCameraSignal(
     to_uid: JString,
     payload: JString,
 ) {
-    crate::platform::jni::with_unowned_env(&mut env, |env| {
+    with_unowned_env(&mut env, |env| {
         let result = catch_unwind(AssertUnwindSafe(|| {
             let to: String = to_uid.try_to_string(env).unwrap_or_default();
             let payload: String = payload.try_to_string(env).unwrap_or_default();

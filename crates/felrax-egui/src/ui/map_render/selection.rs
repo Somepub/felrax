@@ -18,9 +18,7 @@ use felrax_core::{
     },
     profile::PliSymbolStyle,
 };
-use galileo_types::cartesian::CartesianPoint2d as _;
-#[cfg(feature = "milgraphics")]
-use galileo_types::cartesian::Point2;
+use galileo_types::cartesian::{CartesianPoint2d as _, Point2, Vector2};
 use std::sync::Arc;
 
 const SELECTION_RENDER_SNAPSHOT_ID: &str = "felrax_selection_render_snapshot";
@@ -180,7 +178,7 @@ impl FelraxUi {
                 Stroke::new(MAP_POINT_SELECTION_STROKE_W, accent),
             );
         }
-        let map_point_to_screen = |point: galileo_types::cartesian::Point2| {
+        let map_point_to_screen = |point: Point2| {
             view.map_to_screen(point)
                 .map(|point| self.map_rect.min + vec2(point.x() as f32, point.y() as f32))
         };
@@ -282,11 +280,7 @@ impl FelraxUi {
                             if let (Some(center), Some(edge)) = (
                                 map_point_to_screen(center_map),
                                 map_point_to_screen(
-                                    center_map
-                                        + galileo_types::cartesian::Vector2::new(
-                                            circle.radius_m,
-                                            0.0,
-                                        ),
+                                    center_map + Vector2::new(circle.radius_m, 0.0),
                                 ),
                             ) {
                                 let radius = center.distance(edge).max(0.5);
@@ -312,10 +306,10 @@ impl FelraxUi {
                             let half_w = rectangle.width_m * 0.5;
                             let half_h = rectangle.height_m * 0.5;
                             let corners = [
-                                center + galileo_types::cartesian::Vector2::new(-half_w, -half_h),
-                                center + galileo_types::cartesian::Vector2::new(-half_w, half_h),
-                                center + galileo_types::cartesian::Vector2::new(half_w, half_h),
-                                center + galileo_types::cartesian::Vector2::new(half_w, -half_h),
+                                center + Vector2::new(-half_w, -half_h),
+                                center + Vector2::new(-half_w, half_h),
+                                center + Vector2::new(half_w, half_h),
+                                center + Vector2::new(half_w, -half_h),
                             ];
                             let points = corners
                                 .iter()
@@ -328,9 +322,9 @@ impl FelraxUi {
                         if let Some((min, max)) = info.projected_bounds() {
                             let corners = [
                                 min,
-                                galileo_types::cartesian::Point2::new(min.x(), max.y()),
+                                Point2::new(min.x(), max.y()),
                                 max,
-                                galileo_types::cartesian::Point2::new(max.x(), min.y()),
+                                Point2::new(max.x(), min.y()),
                             ];
                             let points = corners
                                 .iter()
@@ -415,9 +409,9 @@ impl FelraxUi {
                             if let Some((min, max)) = info.projected_bounds() {
                                 let corners = [
                                     min,
-                                    galileo_types::cartesian::Point2::new(min.x(), max.y()),
+                                    Point2::new(min.x(), max.y()),
                                     max,
-                                    galileo_types::cartesian::Point2::new(max.x(), min.y()),
+                                    Point2::new(max.x(), min.y()),
                                 ];
                                 let points = corners
                                     .iter()
@@ -479,7 +473,7 @@ struct SelectionRenderSnapshot {
     selected_uids: Vec<String>,
     selected: Vec<SelectedRenderObject>,
     self_heading_rad: f64,
-    pending_position: Option<galileo_types::cartesian::Point2>,
+    pending_position: Option<Point2>,
     hit_test_pending: bool,
 }
 

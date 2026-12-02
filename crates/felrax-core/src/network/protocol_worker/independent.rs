@@ -7,7 +7,9 @@
 use crate::{
     envelope::EnvelopeBuilder,
     felrax_message::{ApplicationContent, Envelope, TransportPayload, envelope::Body},
-    group::{Group, GroupId, GroupMember, GroupProtocol, STATE_KEY_LEN, SharedGroupKey},
+    group::{
+        Group, GroupId, GroupMember, GroupProtocol, STATE_KEY_LEN, SharedGroupKey, StateMetadata,
+    },
     network::bus::PublishPolicy,
     profile::{Identity, wire_device_id_from_public_key},
 };
@@ -62,7 +64,7 @@ impl IndependentGroupCodec for SharedKeyCodec {
             group_id,
             sequence,
             &content.encode_to_vec(),
-            crate::group::StateMetadata {
+            StateMetadata {
                 state_key,
                 expires_at: policy.expires_at,
                 state_tombstone: policy.state_tombstone,

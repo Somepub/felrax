@@ -1,7 +1,11 @@
 //! Tile HTTP loading for map rendering.
 
 use super::{BaseTile, BoundedTileCache, MAX_TILE_PAYLOAD_BYTES};
-use crate::profile::{OnlineMapSource, RemoteTileRequest, TileCacheLimit};
+use crate::map::vector_tiles::{TileWork, prepare_map_data, worker_permit};
+use crate::{
+    map::source_import::set_source_error,
+    profile::{OnlineMapSource, RemoteTileRequest, TileCacheLimit},
+};
 use bytes::{Bytes, BytesMut};
 use galileo::{
     decoded_image::DecodedImage,
@@ -15,6 +19,7 @@ use galileo::{
     tile_schema::TileIndex,
 };
 use galileo_mvt::MvtTile;
+use galileo_types::cartesian::Size;
 use std::{path::Path, sync::LazyLock, time::Duration};
 use tokio::sync::Semaphore;
 
@@ -159,10 +164,7 @@ impl HttpTileLoader {
                     target.0[3] = ((denominator + 127) / 255) as u8;
                 }
             }
-            DecodedImage::from_raw(
-                output.into_raw(),
-                galileo_types::cartesian::Size::new(size, size),
-            )
+            DecodedImage::from_raw(output.into_raw(), Size::new(size, size))
         })
         .await
         .map_err(|_| GalileoError::ImageDecode)?;
@@ -282,10 +284,10 @@ fn reproject_geographic_tile(image: &image::RgbaImage, z: u32, tile_y: u32) -> i
 #[async_trait::async_trait]
 impl RasterTileLoader for HttpTileLoader {
     async fn load(&self, index: TileIndex) -> Result<DecodedImage, GalileoError> {
-        let _work = super::super::vector_tiles::TileWork::new();
+        let _work = TileWork::new();
         if let Some(source) = &self.custom {
             let result = self.composite(source, index).await;
-            crate::map::source_import::set_source_error(
+            set_source_error(
                 source.id,
                 result.as_ref().err().map(|error| {
                     format!("Map tile failed: {error}. Check the URL and server access.")
@@ -308,18 +310,16 @@ impl RasterTileLoader for HttpTileLoader {
 #[async_trait::async_trait]
 impl VectorTileLoader for HttpTileLoader {
     async fn load(&self, index: TileIndex) -> Result<MvtTile, TileLoadError> {
-        let _work = super::super::vector_tiles::TileWork::new();
+        let _work = TileWork::new();
         let url = self
             .tile
             .tile_url(index.z as u8, index.x as u32, index.y as u32);
         let bytes = self.bytes(&url).await.map_err(|_| TileLoadError::Network)?;
-        let _permit = super::super::vector_tiles::worker_permit()
-            .await
-            .map_err(|_| TileLoadError::Decoding)?;
+        let _permit = worker_permit().await.map_err(|_| TileLoadError::Decoding)?;
         let decoded = tokio::task::spawn_blocking(move || {
             let _permit = _permit;
             let mut tile = MvtTile::decode(bytes, false)?;
-            super::super::vector_tiles::prepare_map_data(&mut tile, index.z);
+            prepare_map_data(&mut tile, index.z);
             Ok::<_, galileo_mvt::error::GalileoMvtError>(tile)
         })
         .await
@@ -335,6 +335,7 @@ impl VectorTileLoader for HttpTileLoader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::map::tiles::openfreemap_style;
     use crate::text::init_fonts;
 
     #[test]
@@ -406,11 +407,9 @@ mod tests {
             let first = RasterTileLoader::load(&loader, TileIndex::new(0, 0, 0))
                 .await
                 .unwrap();
-            let expected = DecodedImage::from_raw(
-                [127, 0, 128, 255].repeat(256 * 256),
-                galileo_types::cartesian::Size::new(256, 256),
-            )
-            .unwrap();
+            let expected =
+                DecodedImage::from_raw([127, 0, 128, 255].repeat(256 * 256), Size::new(256, 256))
+                    .unwrap();
             assert!(first == expected, "Unexpected composite pixel data");
             server.join().unwrap();
             let cached = RasterTileLoader::load(&loader, TileIndex::new(0, 0, 0))
@@ -454,7 +453,7 @@ mod tests {
                 .unwrap();
             let processor = Arc::new(ThreadVtProcessor::new(schema));
             let mut provider = VectorTileProvider::new(Arc::new(loader), processor.clone());
-            let style = provider.add_style(super::super::openfreemap_style(false));
+            let style = provider.add_style(openfreemap_style(false));
             let bundle = processor
                 .process_tile(Arc::new(tile), TileIndex::new(0, 0, 0), style)
                 .await

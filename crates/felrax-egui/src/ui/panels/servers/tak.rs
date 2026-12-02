@@ -1,6 +1,8 @@
 //! TAK server controls.
 
 use crate::ui::components::{ActionButtonSpec, ButtonSpec, ComponentRows};
+#[cfg(target_arch = "wasm32")]
+use crate::ui::platform::browser_file::pick_file;
 #[cfg(target_os = "android")]
 use felrax_core::platform::invite_io::{open_tak_file, poll_tak_file_selection};
 use felrax_core::tak::import_tak_file;
@@ -439,9 +441,11 @@ impl PluginsPanel {
         self.edit_tak_server_name.clone_from(&server.name);
         self.edit_tak_server_host.clone_from(&server.host);
         self.edit_tak_server_port = server.port.to_string();
-        self.edit_tak_server_api_port = (server.api_port != 0)
-            .then(|| server.api_port.to_string())
-            .unwrap_or_default();
+        self.edit_tak_server_api_port = if server.api_port != 0 {
+            server.api_port.to_string()
+        } else {
+            String::new()
+        };
         self.edit_tak_server_protocol = server.protocol;
         self.edit_tak_server_verify_name = server.verify_name.clone().unwrap_or_default();
         self.edit_tak_server_callsign = server.tak_callsign.clone().unwrap_or_default();
@@ -1252,7 +1256,7 @@ fn start_browser_tak_import(
     crossbeam_channel::Receiver<Result<Option<(String, Vec<TakServerImport>)>, String>>,
     String,
 > {
-    let file = crate::ui::platform::browser_file::pick_file(
+    let file = pick_file(
         ".zip,.p12,.pfx,.pem,.crt,.cer,.key,application/zip,application/x-pkcs12,text/plain",
         64 * 1024 * 1024,
     )?;

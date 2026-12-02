@@ -1,5 +1,10 @@
 //! Decode handling for Felrax core camera.
 
+#[cfg(target_os = "android")]
+use super::av1::SequenceHeader;
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use super::vp8::IvfStream;
+use super::vp8::Vp8Frame;
 use crate::camera::{RgbaFrame, VideoCodec};
 use crossbeam_channel::{Receiver, Sender};
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
@@ -167,7 +172,7 @@ fn detect_ffmpeg(codec: VideoCodec) -> Option<FfmpegInfo> {
                     .any(|supported| supported == *candidate);
             available.contains(candidate)
                 && (specific_decoder_available || generic_decoder_available)
-                && hardware_device_is_usable(&path, *candidate)
+                && hardware_device_is_usable(&path, candidate)
         });
         let Some(hwaccel) = hwaccel else {
             if codec.is_vp8()
@@ -399,9 +404,7 @@ pub fn decode_loop_ffmpeg(
         // The affected Windows path tags CUVID's NV12 VP8 output as GBR with
         // reserved primaries/transfer. VP8 uses BT.601; set all color metadata
         // before RGB scaling so newer swscale builds can convert the frame.
-        Some(
-            "setparams=colorspace=smpte170m:color_primaries=smpte170m:color_trc=smpte170m",
-        )
+        Some("setparams=colorspace=smpte170m:color_primaries=smpte170m:color_trc=smpte170m")
     } else {
         None
     };
@@ -434,7 +437,7 @@ pub fn decode_loop_ffmpeg(
     let feeder = std::thread::spawn(move || {
         let mut total_written: u64 = 0;
         let mut nal_count: u64 = 0;
-        let mut vp8_ivf = super::vp8::IvfStream::default();
+        let mut vp8_ivf = IvfStream::default();
         loop {
             if !stop_clone.load(Ordering::Relaxed) || !feeder_active_clone.load(Ordering::Acquire) {
                 break;
@@ -460,7 +463,7 @@ pub fn decode_loop_ffmpeg(
                         continue;
                     }
                     let write_result = if codec.is_vp8() {
-                        match vp8_ivf.write_frame(super::vp8::Vp8Frame::new(unit), &mut stdin) {
+                        match vp8_ivf.write_frame(Vp8Frame::new(unit), &mut stdin) {
                             Ok(true) => Ok(()),
                             Ok(false) => continue,
                             Err(error) => Err(error),
@@ -733,13 +736,12 @@ fn decode_loop_android_hw(
                     received += 1;
 
                     if codec.is_av1() {
-                        if waiting_for_keyframe && super::av1::SequenceHeader::find(data).is_none()
-                        {
+                        if waiting_for_keyframe && SequenceHeader::find(data).is_none() {
                             continue;
                         }
                         waiting_for_keyframe = false;
                     } else if codec.is_vp8() {
-                        if waiting_for_keyframe && !super::vp8::Vp8Frame::new(data).is_keyframe() {
+                        if waiting_for_keyframe && !Vp8Frame::new(data).is_keyframe() {
                             continue;
                         }
                         waiting_for_keyframe = false;
