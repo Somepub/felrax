@@ -742,10 +742,7 @@ fn drain_group_results_into_dispatcher(
             coalesced += 1;
             continue;
         }
-        if history_active
-            || application.source.is_replay()
-            || !platform.history_transients.is_empty()
-        {
+        if application.source.is_replay() && !application.source.is_snapshot() {
             if let Some(result) = results[index].take() {
                 let (was_coalesced, dropped) =
                     retain_latest_transient(&mut platform.history_transients, key.clone(), result);
@@ -758,7 +755,10 @@ fn drain_group_results_into_dispatcher(
             }
             continue;
         }
-        if backlog {
+        if backlog
+            && application.source != NetworkIngressSource::Stream
+            && !application.source.is_snapshot()
+        {
             if let Some(result) = results[index].take() {
                 let (was_coalesced, dropped) =
                     retain_latest_transient(&mut platform.pending_transients, key, result);

@@ -50,6 +50,54 @@ fn coalescing_keeps_the_latest_transient_message_and_all_durable_messages() {
 }
 
 #[test]
+fn live_inbound_jobs_jump_ahead_of_history_and_history_keeps_progressing() {
+    let (live_tx, live_jobs) = crossbeam_channel::bounded(32);
+    let (history_tx, jobs) = crossbeam_channel::bounded(32);
+    for id in 0..20 {
+        assert!(
+            live_tx
+                .send(GroupWorkerJob::Inbound {
+                    envelope: Box::new(Envelope {
+                        transport_uid: vec![id],
+                        ..Envelope::default()
+                    }),
+                    source: NetworkIngressSource::Stream,
+                })
+                .is_ok()
+        );
+    }
+    assert!(
+        history_tx
+            .send(GroupWorkerJob::Inbound {
+                envelope: Box::new(Envelope {
+                    transport_uid: vec![99],
+                    ..Envelope::default()
+                }),
+                source: NetworkIngressSource::History,
+            })
+            .is_ok()
+    );
+
+    let mut live_streak = 0;
+    for _ in 0..LIVE_JOB_BURST {
+        assert!(matches!(
+            take_next_job(&live_jobs, &jobs, &mut live_streak),
+            Some(GroupWorkerJob::Inbound {
+                source: NetworkIngressSource::Stream,
+                ..
+            })
+        ));
+    }
+    assert!(matches!(
+        take_next_job(&live_jobs, &jobs, &mut live_streak),
+        Some(GroupWorkerJob::Inbound {
+            source: NetworkIngressSource::History,
+            ..
+        })
+    ));
+}
+
+#[test]
 fn transient_pli_queue_coalescing_does_not_enable_server_state_replacement() {
     let identity = profile::Identity::generate();
     let group =
@@ -101,10 +149,12 @@ fn barrier_waits_until_prior_jobs_finish() {
 #[cfg(not(target_arch = "wasm32"))]
 fn replay_barrier_is_polled_while_results_are_drained() {
     let (tx, jobs) = crossbeam_channel::bounded(1);
+    let (live_tx, _live_jobs) = crossbeam_channel::bounded(1);
     let (results_tx, results) = crossbeam_channel::bounded(1);
     let mut worker = GroupMessageWorker {
         handle: GroupMessageWorkerHandle {
             tx,
+            live_tx,
             metrics: Arc::new(GroupWorkerMetrics::default()),
             runtime_waker: Arc::new(RwLock::new(None)),
             accepting: Arc::new(AtomicBool::new(true)),

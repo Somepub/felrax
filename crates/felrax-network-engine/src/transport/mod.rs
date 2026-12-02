@@ -50,6 +50,41 @@ pub(crate) fn validate_fetch_page(
     }
     Ok(())
 }
+
+pub(crate) fn validate_snapshot_page(
+    page: &FetchPage,
+    store_id: &str,
+    minimum_high_watermark: u64,
+    before_cursor: u64,
+) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        page.store_id == store_id,
+        "server store changed during current-state fetch"
+    );
+    anyhow::ensure!(
+        page.high_watermark >= minimum_high_watermark,
+        "server history high watermark moved backwards"
+    );
+    if let (Some(first), Some(last)) = (page.items.first(), page.items.last()) {
+        anyhow::ensure!(
+            first.cursor >= last.cursor,
+            "server returned current-state cursors out of order"
+        );
+        anyhow::ensure!(
+            first.cursor < before_cursor,
+            "server returned a current-state cursor at or beyond the requested cursor"
+        );
+        anyhow::ensure!(
+            last.cursor > 0,
+            "server returned a current-state cursor at or before the beginning"
+        );
+        anyhow::ensure!(
+            first.cursor <= minimum_high_watermark,
+            "server returned a current-state cursor beyond the requested watermark"
+        );
+    }
+    Ok(())
+}
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TransportCapabilities {
     pub ordered: bool,

@@ -13,8 +13,9 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use wasm_bindgen::{JsCast, JsValue};
 
-const FETCH_PAGE_SIZE: u32 = 1_000;
-const FETCH_MAX_BYTES: u32 = 256 * 1024;
+const FETCH_PAGE_SIZE: u32 = 5_000;
+const FETCH_MAX_BYTES: u32 = 2 * 1024 * 1024;
+const SNAPSHOT_DELIVERY_BATCH: usize = 1_000;
 const PRESENCE_GROUPS_PER_PACKET: usize = 16;
 
 pub struct HistorySync {
@@ -108,6 +109,39 @@ impl TransportClient {
             false,
             true,
             false,
+            false,
+        )
+        .await
+    }
+
+    async fn fetch_plain_page(&self, after_cursor: u64, before_cursor: u64) -> Result<FetchPage> {
+        call_fetch(
+            &self.fetch_fn,
+            after_cursor,
+            before_cursor,
+            FETCH_PAGE_SIZE,
+            FETCH_MAX_BYTES,
+            false,
+            false,
+            true,
+            false,
+            true,
+        )
+        .await
+    }
+
+    async fn fetch_all_page(&self, after_cursor: u64, before_cursor: u64) -> Result<FetchPage> {
+        call_fetch(
+            &self.fetch_fn,
+            after_cursor,
+            before_cursor,
+            FETCH_PAGE_SIZE,
+            FETCH_MAX_BYTES,
+            false,
+            false,
+            false,
+            false,
+            false,
         )
         .await
     }
@@ -121,6 +155,7 @@ impl TransportClient {
             FETCH_MAX_BYTES,
             true,
             true,
+            false,
             false,
             false,
         )
@@ -400,42 +435,60 @@ where
     F: FnMut(Vec<Envelope>, bool, bool) -> bool,
     P: FnMut(usize, u64),
 {
-    if cached.is_some() {
-        return sync_history_streaming(transport, cached, on_progress, |batch, cache| {
-            on_batch(batch, cache, false)
-        })
-        .await;
-    }
     let first = transport.fetch_state_page(0).await?;
-    if !first.current_state_only || (first.items.is_empty() && first.message_count > 0) {
-        return sync_history_streaming(transport, None, on_progress, |batch, cache| {
+    if !first.current_state_only {
+        log::warn!(
+            "Server has no current-state snapshot; using cursor-ordered history replay store={}",
+            first.store_id
+        );
+        return sync_history_streaming(transport, cached, on_progress, |batch, cache| {
             on_batch(batch, cache, false)
         })
         .await;
     }
     let store_id = first.store_id.clone();
     let snapshot_watermark = first.high_watermark;
-    let server_total = first.message_count;
+    let cache_cursor = cached
+        .as_ref()
+        .filter(|cache| cache.store_id == store_id && cache.cursor <= snapshot_watermark)
+        .map(|cache| cache.cursor);
+    let cached_replay = cache_cursor
+        .and_then(|_| cached.as_ref())
+        .map(|cache| compact_discovery(cache.snapshot.clone()))
+        .unwrap_or_default();
+    let cached_delivered = cached_replay.len() as u64;
+    if !cached_replay.is_empty() && !on_batch(cached_replay.clone(), true, false) {
+        return Err(anyhow!("history delivery rejected cached replay"));
+    }
+    let mut replay_seen = HashSet::new();
+    for envelope in &cached_replay {
+        remember_replay(&mut replay_seen, envelope);
+    }
+    let mut discovery = DiscoverySnapshot::from(cached_replay);
+    let mut scanned = 0usize;
+    let mut replay_delivered = 0u64;
+
+    let mut state_delivered = 0usize;
     let mut before = snapshot_watermark.saturating_add(1);
     let mut page = first;
-    let mut scanned = 0usize;
-    let mut delivered = 0u64;
-    let mut discovery = DiscoverySnapshot::default();
     loop {
-        super::validate_fetch_page(&page, &store_id, snapshot_watermark, 0)?;
+        super::validate_snapshot_page(&page, &store_id, snapshot_watermark, before)?;
         anyhow::ensure!(page.current_state_only, "map snapshot changed during fetch");
         scanned += page.items.len();
-        on_progress(scanned, server_total);
-        let mut batch = Vec::new();
-        for envelope in history_replay(&page) {
-            if is_discovery(&envelope) {
-                discovery.push(envelope.clone());
-            }
-            batch.push(envelope);
+        on_progress(scanned, scanned as u64);
+        let mut state = history_replay(&page).collect::<Vec<_>>();
+        state.reverse();
+        state.retain(|envelope| remember_replay(&mut replay_seen, envelope));
+        for envelope in state.iter().filter(|envelope| is_discovery(envelope)) {
+            discovery.push(envelope.clone());
         }
-        delivered += batch.len() as u64;
-        if !batch.is_empty() && !on_batch(batch, false, true) {
-            return Err(anyhow!("map snapshot delivery rejected"));
+        state_delivered += state.len();
+        for batch in state.chunks(SNAPSHOT_DELIVERY_BATCH) {
+            replay_delivered += batch.len() as u64;
+            anyhow::ensure!(
+                on_batch(batch.to_vec(), false, true),
+                "map snapshot delivery rejected"
+            );
         }
         let next_before = page.items.last().map(|item| item.cursor).unwrap_or(before);
         if !page.has_more {
@@ -445,21 +498,84 @@ where
         before = next_before;
         page = transport.fetch_state_page(before).await?;
     }
+    let state_scanned = scanned;
+    log::info!(
+        "Current map state delivered state_items={} delivered={} cursor={} cached_cursor={:?}",
+        state_scanned,
+        state_delivered,
+        snapshot_watermark,
+        cache_cursor
+    );
+
+    let mut history_items = 0usize;
+    let mut after = cache_cursor.unwrap_or(0);
+    let mut total = state_scanned as u64;
+    if after < snapshot_watermark {
+        let mut history = transport
+            .fetch_plain_page(after, snapshot_watermark.saturating_add(1))
+            .await?;
+        let history_total = history.message_count;
+        loop {
+            super::validate_fetch_page(&history, &store_id, snapshot_watermark, after)?;
+            scanned += history.items.len();
+            history_items += history.items.len();
+            total = (state_scanned as u64)
+                .saturating_add(history_total)
+                .max(scanned as u64);
+            on_progress(scanned, total);
+            let mut batch = Vec::new();
+            for envelope in history_replay(&history) {
+                if is_discovery(&envelope) {
+                    discovery.push(envelope.clone());
+                }
+                if remember_replay(&mut replay_seen, &envelope) {
+                    batch.push(envelope);
+                }
+            }
+            replay_delivered += batch.len() as u64;
+            if !batch.is_empty() && !on_batch(batch, false, false) {
+                return Err(anyhow!("map history catch-up delivery rejected"));
+            }
+            let next_after = history
+                .items
+                .last()
+                .map(|item| item.cursor)
+                .unwrap_or(after);
+            if !history.has_more {
+                break;
+            }
+            anyhow::ensure!(
+                next_after > after,
+                "map history catch-up made no cursor progress"
+            );
+            after = next_after;
+            history = transport
+                .fetch_plain_page(after, snapshot_watermark.saturating_add(1))
+                .await?;
+        }
+    }
+
     let mut after = snapshot_watermark;
-    let mut delta = transport.fetch_page(after, 0, false).await?;
+    let mut delta = transport.fetch_all_page(after, 0).await?;
     let delta_watermark = delta.high_watermark;
+    let server_total = delta.message_count;
+    let mut delta_items = 0usize;
     loop {
         super::validate_fetch_page(&delta, &store_id, delta_watermark, after)?;
         scanned += delta.items.len();
-        on_progress(scanned, server_total);
+        delta_items += delta.items.len();
+        total = total.max(scanned as u64);
+        on_progress(scanned, total);
         let mut batch = Vec::new();
         for envelope in history_replay(&delta) {
             if is_discovery(&envelope) {
                 discovery.push(envelope.clone());
             }
-            batch.push(envelope);
+            if remember_replay(&mut replay_seen, &envelope) {
+                batch.push(envelope);
+            }
         }
-        delivered += batch.len() as u64;
+        replay_delivered += batch.len() as u64;
         if !batch.is_empty() && !on_batch(batch, false, false) {
             return Err(anyhow!("map catch-up delivery rejected"));
         }
@@ -470,12 +586,20 @@ where
         anyhow::ensure!(next_after > after, "map catch-up made no cursor progress");
         after = next_after;
         delta = transport
-            .fetch_page(after, delta_watermark.saturating_add(1), false)
+            .fetch_all_page(after, delta_watermark.saturating_add(1))
             .await?;
     }
+    log::info!(
+        "History sync complete state_items={} history_items={} delta_items={} delivered={} cursor={}",
+        state_scanned,
+        history_items,
+        delta_items,
+        replay_delivered,
+        delta_watermark
+    );
     Ok(HistoryBatchSync {
-        cached_delivered: 0,
-        replay_delivered: delivered,
+        cached_delivered,
+        replay_delivered,
         cache: ReplayCache {
             store_id,
             cursor: delta_watermark,
@@ -483,7 +607,7 @@ where
             discovery_schema_version: REPLAY_CACHE_SCHEMA_VERSION,
         },
         scanned,
-        total: server_total,
+        total,
         server_total,
     })
 }
@@ -503,6 +627,7 @@ pub async fn fetch_history_page(
             true,
             request.exclude_retained_state_history,
             request.retained_state_only,
+            request.exclude_state,
         )
         .await;
     }
@@ -719,6 +844,7 @@ async fn call_fetch(
     current_state_only: bool,
     exclude_retained_state_history: bool,
     retained_state_only: bool,
+    exclude_state: bool,
 ) -> Result<FetchPage> {
     let request = Object::new();
     set(
@@ -748,6 +874,12 @@ async fn call_fetch(
         &request,
         "retainedStateOnly",
         JsValue::from_bool(retained_state_only),
+    )?;
+    set(&request, "excludeState", JsValue::from_bool(exclude_state))?;
+    set(
+        &request,
+        "senderScopedState",
+        JsValue::from_bool(current_state_only),
     )?;
 
     let result = fetch_fn

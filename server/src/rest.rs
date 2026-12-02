@@ -40,6 +40,10 @@ struct FetchQuery {
     exclude_retained_state_history: bool,
     #[serde(default)]
     retained_state_only: bool,
+    #[serde(default)]
+    exclude_state: bool,
+    #[serde(default)]
+    sender_scoped_state: bool,
     #[serde(default = "default_bytes")]
     max_bytes: u32,
     #[serde(default = "default_wait")]
@@ -199,6 +203,8 @@ async fn page(
                 current_state_only: query.current_state_only,
                 exclude_retained_state_history: query.exclude_retained_state_history,
                 retained_state_only: query.retained_state_only,
+                exclude_state: query.exclude_state,
+                sender_scoped_state: query.sender_scoped_state,
                 max_bytes: query.max_bytes,
             },
             Some(access),
