@@ -54,6 +54,9 @@ class FelraxRuntimeHandle internal constructor(
         transports.values.forEach { it.requestRouteHistory() }
     }
 
+    fun waitNotification(timeoutMillis: Long): FelraxNotification? =
+        FelraxNative.waitNotification(timeoutMillis)?.let(FelraxNotification::fromJson)
+
     fun setUiVisible(visible: Boolean) {
         LocationProvider.setForegroundActive(visible)
     }
