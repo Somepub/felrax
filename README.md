@@ -52,6 +52,7 @@ Try the web version at [felrax.app/webapp](https://felrax.app/webapp).
 - Full plugin ecosystem and embed products. Plugin and SDK foundations exist, but missing features and doc.
 - Full server support with web UI (something similar to TAK server web interface)
 - UX redesign.
+- More tests (E2E, emulated).
 
 
 ## Development
