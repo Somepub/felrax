@@ -1,6 +1,10 @@
 //! GRPC service routes for the server.
 
-use crate::{relay::RelayHandle, subscriptions::SubscriptionAccess, validation};
+use crate::{
+    relay::RelayHandle,
+    subscriptions::{ClientFilter, SubscriptionAccess},
+    unix_seconds, validation,
+};
 use felrax_network_engine::proto::message::{
     Ack, Envelope, FetchPage, FetchRequest,
     felrax_bus_server::{FelraxBus, FelraxBusServer},
@@ -35,16 +39,24 @@ pub fn service(
 }
 
 impl Service {
-    fn subscription_access<T>(&self, request: &Request<T>) -> Result<SubscriptionAccess, Status> {
-        let groups = request
-            .metadata()
-            .get("x-felrax-groups")
-            .and_then(|value| value.to_str().ok());
-        let device_key = request
-            .metadata()
-            .get("x-felrax-device-key")
-            .and_then(|value| value.to_str().ok());
-        SubscriptionAccess::from_client_filter(groups, device_key).map_err(Status::invalid_argument)
+    async fn subscription_access<T>(
+        &self,
+        request: &Request<T>,
+    ) -> Result<SubscriptionAccess, Status> {
+        let header = |name: &str| {
+            request
+                .metadata()
+                .get(name)
+                .and_then(|value| value.to_str().ok())
+        };
+        let filter = ClientFilter::parse(
+            header("x-felrax-groups"),
+            header("x-felrax-device-key"),
+            header("x-felrax-device-auth"),
+            unix_seconds(),
+        )
+        .map_err(Status::unauthenticated)?;
+        self.relay.authorize(filter).await.map_err(Status::internal)
     }
 }
 
@@ -56,7 +68,7 @@ impl FelraxBus for Service {
         &self,
         request: Request<Streaming<Envelope>>,
     ) -> Result<Response<Self::StreamStream>, Status> {
-        let access = self.subscription_access(&request)?;
+        let access = self.subscription_access(&request).await?;
         let mut inbound = request.into_inner();
         let (subscriber_id, rx) = self
             .relay
@@ -98,7 +110,7 @@ impl FelraxBus for Service {
     }
 
     async fn send(&self, request: Request<Envelope>) -> Result<Response<Ack>, Status> {
-        let access = self.subscription_access(&request)?;
+        let access = self.subscription_access(&request).await?;
         let envelope = request.into_inner();
         if !access.allows_outbound(&envelope) {
             return Err(Status::permission_denied(
@@ -114,7 +126,7 @@ impl FelraxBus for Service {
     }
 
     async fn fetch(&self, request: Request<FetchRequest>) -> Result<Response<FetchPage>, Status> {
-        let access = self.subscription_access(&request)?;
+        let access = self.subscription_access(&request).await?;
         let request = request.into_inner();
         self.relay
             .fetch_authorized(request, Some(&access))

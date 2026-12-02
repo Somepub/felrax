@@ -19,7 +19,7 @@ use crate::{
     network::bus::{NetworkBus, PublishUpdate},
     notifications::{NotificationCenter, NotificationCenterHandle},
     platform::gps::{GpsLocation, LocationStatus},
-    profile::{LocationMode, ProfileStoreHandle},
+    profile::{DEVICE_AUTH_SECONDS, LocationMode, ProfileStoreHandle},
     time::{self, now_ts},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -902,6 +902,7 @@ impl PluginHost {
                     ));
                 }
                 let invite_id = request.invite_id.clone();
+                let inviter = request.sender_signing_public_key;
                 self.discovery
                     .stage_inbound_invite(request, time::now_ts().seconds.max(0) as u64);
                 if let Some((group_id, accepted)) = self
@@ -914,6 +915,7 @@ impl PluginHost {
                         &invite_id,
                         group_id,
                         accepted,
+                        &inviter,
                         time::now_ts().seconds.max(0) as u64,
                     );
                 }
@@ -973,6 +975,21 @@ impl PluginHost {
                     data_base64: BASE64.encode(ack),
                 }
             }
+            PluginCommand::SendNetworkEnvelopes {
+                data_base64,
+                source,
+            } => {
+                require(&capabilities, capability::NETWORK_TRANSPORT)?;
+                let envelopes = data_base64
+                    .iter()
+                    .map(|data| BASE64.decode(data))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|error| plugin_error("invalidNetworkEnvelope", error.to_string()))?;
+                for data in envelopes {
+                    self.network.receive_bytes(&data, source);
+                }
+                PluginResult::Accepted
+            }
             PluginCommand::ReportReplayStatus {
                 active,
                 scanned,
@@ -987,6 +1004,17 @@ impl PluginHost {
                     server_total,
                 );
                 PluginResult::Accepted
+            }
+            PluginCommand::ServerAccess => {
+                require(&capabilities, capability::NETWORK_TRANSPORT)?;
+                let profile = self.profile_store.profile();
+                let profile = profile.read();
+                let expires_at = now_seconds().saturating_add(DEVICE_AUTH_SECONDS);
+                PluginResult::ServerAccess {
+                    groups: profile.groups.server_claims(),
+                    device_key: hex(&profile.identity.signing_public_key()),
+                    device_auth: hex(&profile.identity.device_auth(expires_at)),
+                }
             }
             PluginCommand::Heartbeat => PluginResult::Heartbeat {
                 server_time: now_seconds(),
@@ -1100,6 +1128,10 @@ fn system_context() -> PluginEventContext {
 
 fn now_seconds() -> u64 {
     now_ts().seconds.max(0) as u64
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 fn parse_group_id(value: &str) -> Result<GroupId, PluginError> {

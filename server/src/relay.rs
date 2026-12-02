@@ -1,12 +1,17 @@
 //! Relay handling in the Felrax server.
 
-use crate::{ServerConfig, store::MessageStore, subscriptions::SubscriptionAccess, validation};
+use crate::{
+    ServerConfig,
+    store::{MessageStore, StoreReader},
+    subscriptions::{ClientFilter, SubscriptionAccess},
+    validation,
+};
 use felrax_network_engine::proto::message::{Envelope, FetchPage, FetchRequest};
 use prost::Message as _;
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     sync::{
-        Arc, Mutex as StdMutex,
+        Arc, Mutex as StdMutex, MutexGuard,
         atomic::{AtomicUsize, Ordering},
     },
     time::{SystemTime, UNIX_EPOCH},
@@ -20,8 +25,13 @@ type Subscriber = (
     Arc<AtomicUsize>,
 );
 
+const READ_CONNECTIONS: usize = 4;
+
 pub struct Relay {
     store: Mutex<MessageStore>,
+    readers: Vec<StdMutex<StoreReader>>,
+    next_reader: AtomicUsize,
+    group_access: StdMutex<HashMap<Vec<u8>, Vec<u8>>>,
     subscribers: Mutex<HashMap<SubscriberId, Subscriber>>,
     next_subscriber: Mutex<u64>,
     stored: Notify,
@@ -40,11 +50,20 @@ pub struct Relay {
 
 impl Relay {
     pub fn open(config: &ServerConfig) -> anyhow::Result<Self> {
+        let store = MessageStore::open_with_limit(&config.database, config.max_database_bytes)?;
+        let mut readers = Vec::new();
+        for _ in 0..READ_CONNECTIONS {
+            match store.open_reader()? {
+                Some(reader) => readers.push(StdMutex::new(reader)),
+                None => break,
+            }
+        }
+        let group_access = store.group_access()?.into_iter().collect();
         Ok(Self {
-            store: Mutex::new(MessageStore::open_with_limit(
-                &config.database,
-                config.max_database_bytes,
-            )?),
+            group_access: StdMutex::new(group_access),
+            store: Mutex::new(store),
+            readers,
+            next_reader: AtomicUsize::new(0),
             subscribers: Mutex::new(HashMap::new()),
             next_subscriber: Mutex::new(1),
             stored: Notify::new(),
@@ -63,6 +82,45 @@ impl Relay {
             total_queued_bytes: Arc::new(AtomicUsize::new(0)),
             max_subscriber_buffer_bytes: config.max_subscriber_buffer_bytes,
             max_total_subscriber_buffer_bytes: config.max_total_subscriber_buffer_bytes,
+        })
+    }
+
+    pub async fn authorize(&self, filter: ClientFilter) -> Result<SubscriptionAccess, String> {
+        let mut groups = HashSet::new();
+        for (group_id, token) in filter.groups {
+            let registered = self
+                .group_access
+                .lock()
+                .map_err(|_| "group access unavailable".to_owned())?
+                .get(&group_id)
+                .cloned();
+            let allowed = match registered {
+                Some(registered) => registered == token,
+                None if token.is_empty() => true,
+                None => {
+                    let registered = self
+                        .store
+                        .lock()
+                        .await
+                        .register_group_access(&group_id, &token)
+                        .map_err(|error| error.to_string())?;
+                    let allowed = registered == token;
+                    self.group_access
+                        .lock()
+                        .map_err(|_| "group access unavailable".to_owned())?
+                        .insert(group_id.clone(), registered);
+                    allowed
+                }
+            };
+            if allowed {
+                groups.insert(group_id);
+            } else {
+                log::warn!("Felrax group claim rejected: access token does not match");
+            }
+        }
+        Ok(SubscriptionAccess {
+            groups,
+            device_signing_public_key: filter.device_signing_public_key,
         })
     }
 
@@ -168,11 +226,27 @@ impl Relay {
     }
 
     pub async fn fetch(&self, request: FetchRequest) -> Result<FetchPage, String> {
+        if let Some(reader) = self.reader() {
+            return reader.fetch(request).map_err(|error| error.to_string());
+        }
         self.store
             .lock()
             .await
             .fetch(request)
             .map_err(|error| error.to_string())
+    }
+
+    fn reader(&self) -> Option<MutexGuard<'_, StoreReader>> {
+        if self.readers.is_empty() {
+            return None;
+        }
+        let start = self.next_reader.fetch_add(1, Ordering::Relaxed);
+        for offset in 0..self.readers.len() {
+            if let Ok(reader) = self.readers[(start + offset) % self.readers.len()].try_lock() {
+                return Some(reader);
+            }
+        }
+        self.readers[start % self.readers.len()].lock().ok()
     }
 
     pub async fn wait_for_message(&self) {
@@ -187,6 +261,11 @@ impl Relay {
         let Some(access) = access else {
             return self.fetch(request).await;
         };
+        if let Some(reader) = self.reader() {
+            return reader
+                .fetch_authorized(request, access)
+                .map_err(|error| error.to_string());
+        }
         self.store
             .lock()
             .await
@@ -256,5 +335,91 @@ fn charge_queue_bytes(
         false
     } else {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn relay() -> Relay {
+        Relay::open(&ServerConfig {
+            grpc_bind: "127.0.0.1:0".parse().unwrap(),
+            http_bind: "127.0.0.1:0".parse().unwrap(),
+            allowed_origins: Vec::new(),
+            database: ":memory:".into(),
+            max_message_bytes: 1024 * 1024,
+            subscriber_capacity: 16,
+            max_subscriber_buffer_bytes: 1024 * 1024,
+            max_total_subscriber_buffer_bytes: 1024 * 1024,
+            max_connections: 16,
+            max_messages_per_second: 100,
+            max_ingress_bytes_per_second: 1024 * 1024,
+            max_messages_per_connection_per_second: 100,
+            max_bytes_per_connection_per_second: 1024 * 1024,
+            max_database_bytes: 0,
+            retention_days: 0,
+            max_history_envelopes: 0,
+            max_history_bytes: 0,
+        })
+        .unwrap()
+    }
+
+    fn claim(group: u8, token: Option<u8>) -> ClientFilter {
+        ClientFilter {
+            groups: vec![(
+                vec![group; 16],
+                token.map(|token| vec![token; 32]).unwrap_or_default(),
+            )],
+            device_signing_public_key: Vec::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_group_is_closed_to_claims_without_its_registered_token() {
+        let relay = relay();
+        assert_eq!(
+            relay
+                .authorize(claim(1, Some(5)))
+                .await
+                .unwrap()
+                .groups
+                .len(),
+            1
+        );
+        assert!(
+            relay
+                .authorize(claim(1, None))
+                .await
+                .unwrap()
+                .groups
+                .is_empty()
+        );
+        assert!(
+            relay
+                .authorize(claim(1, Some(6)))
+                .await
+                .unwrap()
+                .groups
+                .is_empty()
+        );
+        assert_eq!(
+            relay
+                .authorize(claim(1, Some(5)))
+                .await
+                .unwrap()
+                .groups
+                .len(),
+            1
+        );
+    }
+
+    #[tokio::test]
+    async fn a_group_nobody_registered_stays_open() {
+        let relay = relay();
+        assert_eq!(
+            relay.authorize(claim(2, None)).await.unwrap().groups.len(),
+            1
+        );
     }
 }

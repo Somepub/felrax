@@ -1,6 +1,11 @@
 //! HTTP REST routes for the server.
 
-use crate::{ServerConfig, relay::RelayHandle, subscriptions::SubscriptionAccess};
+use crate::{
+    ServerConfig,
+    relay::RelayHandle,
+    subscriptions::{ClientFilter, SubscriptionAccess},
+    unix_seconds,
+};
 use axum::{
     Json, Router,
     body::Bytes,
@@ -44,6 +49,8 @@ struct FetchQuery {
     exclude_state: bool,
     #[serde(default)]
     sender_scoped_state: bool,
+    #[serde(default)]
+    skip_message_count: bool,
     #[serde(default = "default_bytes")]
     max_bytes: u32,
     #[serde(default = "default_wait")]
@@ -85,6 +92,7 @@ pub fn router(relay: RelayHandle, config: ServerConfig) -> Router {
             header::CONTENT_TYPE,
             HeaderName::from_static("x-felrax-groups"),
             HeaderName::from_static("x-felrax-device-key"),
+            HeaderName::from_static("x-felrax-device-auth"),
         ]);
     let cors = if allowed_origins.is_empty() {
         cors
@@ -121,7 +129,7 @@ async fn send(
     let _permit = request_permit(&state)?;
     let envelope =
         Envelope::decode(bytes).map_err(|error| (StatusCode::BAD_REQUEST, error.to_string()))?;
-    let access = subscription_access(&headers)?;
+    let access = subscription_access(&state, &headers).await?;
     if !access.allows_outbound(&envelope) {
         return Err((
             StatusCode::FORBIDDEN,
@@ -149,7 +157,7 @@ async fn fetch(
     Query(query): Query<FetchQuery>,
 ) -> Result<Json<Page>, (StatusCode, String)> {
     let _permit = request_permit(&state)?;
-    let access = subscription_access(&headers)?;
+    let access = subscription_access(&state, &headers).await?;
     page(&state, &query, &access).await.map(Json)
 }
 
@@ -159,7 +167,7 @@ async fn live(
     Query(query): Query<FetchQuery>,
 ) -> Result<Json<Page>, (StatusCode, String)> {
     let _permit = request_permit(&state)?;
-    let access = subscription_access(&headers)?;
+    let access = subscription_access(&state, &headers).await?;
     let first = page(&state, &query, &access).await?;
     if !first.items.is_empty() {
         return Ok(Json(first));
@@ -205,6 +213,7 @@ async fn page(
                 retained_state_only: query.retained_state_only,
                 exclude_state: query.exclude_state,
                 sender_scoped_state: query.sender_scoped_state,
+                skip_message_count: query.skip_message_count,
                 max_bytes: query.max_bytes,
             },
             Some(access),
@@ -214,15 +223,23 @@ async fn page(
     Ok(from_page(page))
 }
 
-fn subscription_access(headers: &HeaderMap) -> Result<SubscriptionAccess, (StatusCode, String)> {
-    let groups = headers
-        .get("x-felrax-groups")
-        .and_then(|value| value.to_str().ok());
-    let device_key = headers
-        .get("x-felrax-device-key")
-        .and_then(|value| value.to_str().ok());
-    SubscriptionAccess::from_client_filter(groups, device_key)
-        .map_err(|error| (StatusCode::BAD_REQUEST, error))
+async fn subscription_access(
+    state: &RestState,
+    headers: &HeaderMap,
+) -> Result<SubscriptionAccess, (StatusCode, String)> {
+    let header = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    let filter = ClientFilter::parse(
+        header("x-felrax-groups"),
+        header("x-felrax-device-key"),
+        header("x-felrax-device-auth"),
+        unix_seconds(),
+    )
+    .map_err(|error| (StatusCode::UNAUTHORIZED, error))?;
+    state
+        .relay
+        .authorize(filter)
+        .await
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))
 }
 
 fn from_page(page: FetchPage) -> Page {

@@ -5,7 +5,7 @@ use crate::{
     envelope::random_message_id,
     felrax_discovery::{
         DeviceAnnouncement, DiscoveryPacket, GroupEvent, GroupInvite, GroupMemberSnapshot,
-        GroupPresence as WireGroupPresence, InviteDecision, StaticGroupKeyPackage,
+        GroupPresence as WireGroupPresence, InviteDecision, SealedDiscovery, StaticGroupKeyPackage,
         discovery_packet,
     },
     felrax_message::{
@@ -13,7 +13,7 @@ use crate::{
         GroupProtocol as WireGroupProtocol, Version, envelope,
     },
     group::{
-        self, GroupId, GroupMember, MemberRole, MemberStatus, SharedGroupKey,
+        self, Group, GroupId, GroupMember, MemberRole, MemberStatus, SharedGroupKey,
         presence::{DEFAULT_PRESENCE_TTL_SECS, PRESENCE_REFRESH_INTERVAL_SECS},
     },
     network::bus::{NetworkBus, PublishDisposition},
@@ -34,6 +34,7 @@ mod invites;
 mod models;
 mod presence;
 mod registry;
+mod sealed;
 mod service;
 pub use invites::*;
 pub(crate) use presence::{

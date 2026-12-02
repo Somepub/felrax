@@ -98,6 +98,7 @@ impl TransportClient {
         after_cursor: u64,
         before_cursor: u64,
         newest_first: bool,
+        skip_message_count: bool,
     ) -> Result<FetchPage> {
         call_fetch(
             &self.fetch_fn,
@@ -110,11 +111,17 @@ impl TransportClient {
             true,
             false,
             false,
+            skip_message_count,
         )
         .await
     }
 
-    async fn fetch_plain_page(&self, after_cursor: u64, before_cursor: u64) -> Result<FetchPage> {
+    async fn fetch_plain_page(
+        &self,
+        after_cursor: u64,
+        before_cursor: u64,
+        skip_message_count: bool,
+    ) -> Result<FetchPage> {
         call_fetch(
             &self.fetch_fn,
             after_cursor,
@@ -126,11 +133,17 @@ impl TransportClient {
             true,
             false,
             true,
+            skip_message_count,
         )
         .await
     }
 
-    async fn fetch_all_page(&self, after_cursor: u64, before_cursor: u64) -> Result<FetchPage> {
+    async fn fetch_all_page(
+        &self,
+        after_cursor: u64,
+        before_cursor: u64,
+        skip_message_count: bool,
+    ) -> Result<FetchPage> {
         call_fetch(
             &self.fetch_fn,
             after_cursor,
@@ -142,6 +155,7 @@ impl TransportClient {
             false,
             false,
             false,
+            skip_message_count,
         )
         .await
     }
@@ -155,6 +169,7 @@ impl TransportClient {
             FETCH_MAX_BYTES,
             true,
             true,
+            false,
             false,
             false,
             false,
@@ -177,7 +192,7 @@ where
         let cached_replay = compact_discovery(cache.snapshot.clone());
         let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay.clone());
         let mut history_discovery = DiscoverySnapshot::default();
-        let first = transport.fetch_page(cache.cursor, 0, false).await?;
+        let first = transport.fetch_page(cache.cursor, 0, false, false).await?;
         if first.store_id == cache.store_id && first.high_watermark >= cache.cursor {
             let store_id = first.store_id.clone();
             let mut replay = Vec::new();
@@ -212,7 +227,7 @@ where
                     break;
                 }
                 page = transport
-                    .fetch_page(after, high_watermark.saturating_add(1), false)
+                    .fetch_page(after, high_watermark.saturating_add(1), false, true)
                     .await?;
             }
             let snapshot = discovery_snapshot.into_vec();
@@ -235,7 +250,7 @@ where
         log::info!("server store changed; rebuilding replay cache");
     }
 
-    let first = transport.fetch_page(0, 0, false).await?;
+    let first = transport.fetch_page(0, 0, false, false).await?;
     let mut after = 0;
     let mut replay = Vec::new();
     let mut scanned = 0;
@@ -270,7 +285,7 @@ where
             break;
         }
         page = transport
-            .fetch_page(after, high_watermark.saturating_add(1), false)
+            .fetch_page(after, high_watermark.saturating_add(1), false, true)
             .await?;
     }
     let snapshot = discovery_snapshot.into_vec();
@@ -304,7 +319,7 @@ where
     if let Some(cache) = cached {
         let cached_replay = compact_discovery(cache.snapshot.clone());
         let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay.clone());
-        let first = transport.fetch_page(cache.cursor, 0, false).await?;
+        let first = transport.fetch_page(cache.cursor, 0, false, false).await?;
         if first.store_id == cache.store_id && first.high_watermark >= cache.cursor {
             let store_id = first.store_id.clone();
             let cached_delivered = cached_replay.len() as u64;
@@ -361,14 +376,14 @@ where
                     });
                 }
                 page = transport
-                    .fetch_page(after, high_watermark.saturating_add(1), false)
+                    .fetch_page(after, high_watermark.saturating_add(1), false, true)
                     .await?;
             }
         }
         log::info!("server store changed; rebuilding replay cache");
     }
 
-    let first = transport.fetch_page(0, 0, false).await?;
+    let first = transport.fetch_page(0, 0, false, false).await?;
     let mut after = 0;
     let mut scanned = 0;
     let store_id = first.store_id.clone();
@@ -420,7 +435,7 @@ where
             });
         }
         page = transport
-            .fetch_page(after, high_watermark.saturating_add(1), false)
+            .fetch_page(after, high_watermark.saturating_add(1), false, true)
             .await?;
     }
 }
@@ -453,7 +468,7 @@ where
         .filter(|cache| cache.store_id == store_id && cache.cursor <= snapshot_watermark)
         .map(|cache| cache.cursor);
     let cached_replay = cache_cursor
-        .and_then(|_| cached.as_ref())
+        .and(cached.as_ref())
         .map(|cache| compact_discovery(cache.snapshot.clone()))
         .unwrap_or_default();
     let cached_delivered = cached_replay.len() as u64;
@@ -512,7 +527,7 @@ where
     let mut total = state_scanned as u64;
     if after < snapshot_watermark {
         let mut history = transport
-            .fetch_plain_page(after, snapshot_watermark.saturating_add(1))
+            .fetch_plain_page(after, snapshot_watermark.saturating_add(1), false)
             .await?;
         let history_total = history.message_count;
         loop {
@@ -550,13 +565,13 @@ where
             );
             after = next_after;
             history = transport
-                .fetch_plain_page(after, snapshot_watermark.saturating_add(1))
+                .fetch_plain_page(after, snapshot_watermark.saturating_add(1), true)
                 .await?;
         }
     }
 
     let mut after = snapshot_watermark;
-    let mut delta = transport.fetch_all_page(after, 0).await?;
+    let mut delta = transport.fetch_all_page(after, 0, false).await?;
     let delta_watermark = delta.high_watermark;
     let server_total = delta.message_count;
     let mut delta_items = 0usize;
@@ -586,7 +601,7 @@ where
         anyhow::ensure!(next_after > after, "map catch-up made no cursor progress");
         after = next_after;
         delta = transport
-            .fetch_all_page(after, delta_watermark.saturating_add(1))
+            .fetch_all_page(after, delta_watermark.saturating_add(1), true)
             .await?;
     }
     log::info!(
@@ -628,6 +643,7 @@ pub async fn fetch_history_page(
             request.exclude_retained_state_history,
             request.retained_state_only,
             request.exclude_state,
+            request.skip_message_count,
         )
         .await;
     }
@@ -636,6 +652,7 @@ pub async fn fetch_history_page(
             request.after_cursor,
             request.before_cursor,
             request.newest_first,
+            request.skip_message_count,
         )
         .await
 }
@@ -794,6 +811,16 @@ fn discovery_snapshot_keys(envelope: &Envelope, now: u64) -> Vec<String> {
                 binary_id(&value.sender_signing_public_key)
             )]
         }
+        Some(discovery_packet::Body::Sealed(value))
+            if value.expires_at >= now && value.packet_id.len() == 16 =>
+        {
+            vec![format!(
+                "sealed:{}{}:{}",
+                binary_id(&value.target_signing_public_key),
+                binary_id(&value.group_id),
+                binary_id(&value.packet_id)
+            )]
+        }
         _ => Vec::new(),
     }
 }
@@ -845,6 +872,7 @@ async fn call_fetch(
     exclude_retained_state_history: bool,
     retained_state_only: bool,
     exclude_state: bool,
+    skip_message_count: bool,
 ) -> Result<FetchPage> {
     let request = Object::new();
     set(
@@ -876,6 +904,11 @@ async fn call_fetch(
         JsValue::from_bool(retained_state_only),
     )?;
     set(&request, "excludeState", JsValue::from_bool(exclude_state))?;
+    set(
+        &request,
+        "skipMessageCount",
+        JsValue::from_bool(skip_message_count),
+    )?;
     set(
         &request,
         "senderScopedState",

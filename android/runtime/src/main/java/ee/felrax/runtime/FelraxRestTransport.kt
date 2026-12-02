@@ -35,6 +35,8 @@ class FelraxRestTransport(
     @Volatile private var receiveThread: Thread? = null
     @Volatile private var routeHistoryThread: Thread? = null
     @Volatile private var activeConnection: HttpURLConnection? = null
+    @Volatile private var serverAccess: FelraxServerAccess? = null
+    @Volatile private var serverAccessAt = 0L
 
     init {
         val scheme = URI(endpoint).scheme
@@ -52,6 +54,20 @@ class FelraxRestTransport(
             start()
         }
         Log.i(TAG, "REST transport starting endpoint=$endpoint")
+    }
+
+    override fun groupsChanged(groups: List<FelraxTransportGroup>) {
+        serverAccess = null
+    }
+
+    private fun currentServerAccess(): FelraxServerAccess {
+        val cached = serverAccess
+        val now = System.currentTimeMillis()
+        if (cached != null && now - serverAccessAt < SERVER_ACCESS_REFRESH_MILLIS) return cached
+        val fresh = session?.serverAccess() ?: FelraxServerAccess()
+        serverAccess = fresh
+        serverAccessAt = now
+        return fresh
     }
 
     override fun requestRouteHistory() {
@@ -286,6 +302,12 @@ class FelraxRestTransport(
             connection.connectTimeout = CONNECT_TIMEOUT_MILLIS
             connection.readTimeout = READ_TIMEOUT_MILLIS
             connection.setRequestProperty("Accept", "application/json")
+            val access = currentServerAccess()
+            connection.setRequestProperty("x-felrax-groups", access.groups.joinToString(","))
+            if (access.deviceKey.isNotEmpty()) {
+                connection.setRequestProperty("x-felrax-device-key", access.deviceKey)
+                connection.setRequestProperty("x-felrax-device-auth", access.deviceAuth)
+            }
             if (body != null) {
                 connection.doOutput = true
                 contentType?.let { connection.setRequestProperty("Content-Type", it) }
@@ -367,6 +389,11 @@ class FelraxRestTransport(
                     hexId(packet.groupEvent.senderSigningPublicKey.toByteArray()) + ":" +
                     "${packet.groupEvent.occurredAt}:" +
                     hexId(packet.groupEvent.signature.toByteArray()),
+            )
+            FelraxDiscovery.DiscoveryPacket.BodyCase.SEALED -> listOf(
+                "sealed:${hexId(packet.sealed.targetSigningPublicKey.toByteArray())}" +
+                    "${hexId(packet.sealed.groupId.toByteArray())}:" +
+                    hexId(packet.sealed.packetId.toByteArray()),
             )
             FelraxDiscovery.DiscoveryPacket.BodyCase.BODY_NOT_SET -> emptyList()
         }
@@ -459,6 +486,7 @@ class FelraxRestTransport(
             FelraxDiscovery.DiscoveryPacket.BodyCase.INVITE_DECISION ->
                 packet.inviteDecision.expiresAt
             FelraxDiscovery.DiscoveryPacket.BodyCase.GROUP_EVENT -> packet.groupEvent.expiresAt
+            FelraxDiscovery.DiscoveryPacket.BodyCase.SEALED -> packet.sealed.expiresAt
             FelraxDiscovery.DiscoveryPacket.BodyCase.BODY_NOT_SET -> return@runCatching false
         }
         expiresAt >= System.currentTimeMillis() / 1_000
@@ -483,6 +511,7 @@ class FelraxRestTransport(
         const val CONNECT_TIMEOUT_MILLIS = 5_000
         const val READ_TIMEOUT_MILLIS = 35_000
         const val OUTBOUND_ID_CAPACITY = 4_096
+        const val SERVER_ACCESS_REFRESH_MILLIS = 60L * 60L * 1_000L
         const val INBOUND_ID_CAPACITY = 16_384
         const val DISCOVERY_CACHE_SCHEMA_VERSION = 2
     }

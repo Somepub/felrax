@@ -8,9 +8,11 @@ use felrax_core::{
     },
     notifications::NotificationEvent,
     platform::try_get_platform_context,
+    profile::DEVICE_AUTH_SECONDS,
 };
 use felrax_network_engine::proto::message::{Envelope, ReplayCache, envelope};
 use felrax_network_plugin::{DeliverySource, HistorySyncStats, NetworkRuntime, RuntimeSink};
+use js_sys::Date;
 use prost::Message as _;
 use std::{cell::Cell, rc::Rc, sync::Arc};
 use wasm_bindgen::prelude::*;
@@ -107,16 +109,11 @@ pub fn get_server_group_filter() -> Result<String, JsValue> {
     let context =
         try_get_platform_context().ok_or_else(|| JsValue::from_str("Felrax is not initialized"))?;
     let profile = context.profile.read();
-    let mut groups = profile
-        .groups
-        .active_receive_groups()
-        .into_iter()
-        .map(|group_id| format!("{group_id:032x}"))
-        .collect::<Vec<_>>();
-    groups.sort();
+    let expires_at = (Date::now() / 1000.0) as u64 + DEVICE_AUTH_SECONDS;
     serde_json::to_string(&serde_json::json!({
-        "groups": groups,
+        "groups": profile.groups.server_claims(),
         "deviceKey": hex_id(&profile.identity.signing_public_key()),
+        "deviceAuth": hex_id(&profile.identity.device_auth(expires_at)),
     }))
     .map_err(|error| js_error("unable to encode server group filter", error))
 }

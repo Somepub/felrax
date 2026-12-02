@@ -6,7 +6,7 @@ use felrax_core::{
     felrax_discovery::{DiscoveryPacket, discovery_packet},
     felrax_message::{Envelope, ReplayCache, envelope::Body},
     network::monitor::NetworkIngressSource,
-    profile::ProfileHandle,
+    profile::{DEVICE_AUTH_SECONDS, ProfileHandle},
 };
 use parking_lot::Mutex;
 use prost::Message as _;
@@ -19,7 +19,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const OUTBOUND_ID_CAPACITY: usize = 4_096;
@@ -160,17 +160,21 @@ impl RestTransport {
             return request.header("x-felrax-groups", "");
         };
         let profile = profile.read();
-        let mut groups = profile
-            .groups
-            .active_receive_groups()
-            .into_iter()
-            .map(|group_id| format!("{group_id:032x}"))
-            .collect::<Vec<_>>();
-        groups.sort();
-        request.header("x-felrax-groups", groups.join(",")).header(
-            "x-felrax-device-key",
-            hex_id(&profile.identity.signing_public_key()),
-        )
+        let expires_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+            .saturating_add(DEVICE_AUTH_SECONDS);
+        request
+            .header("x-felrax-groups", profile.groups.server_claims().join(","))
+            .header(
+                "x-felrax-device-key",
+                hex_id(&profile.identity.signing_public_key()),
+            )
+            .header(
+                "x-felrax-device-auth",
+                hex_id(&profile.identity.device_auth(expires_at)),
+            )
     }
 
     fn receive_loop(self: Arc<Self>, session: DesktopTransportSession, generation: u64) {
@@ -591,11 +595,12 @@ fn is_live_history_envelope(envelope: &Envelope) -> bool {
         Some(discovery_packet::Body::Invite(value)) => value.expires_at,
         Some(discovery_packet::Body::InviteDecision(value)) => value.expires_at,
         Some(discovery_packet::Body::GroupEvent(value)) => value.expires_at,
+        Some(discovery_packet::Body::Sealed(value)) => value.expires_at,
         None => return false,
     };
     expires_at
-        >= std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
+        >= SystemTime::now()
+            .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs()
 }
@@ -656,6 +661,12 @@ fn discovery_snapshot_keys(envelope: &Envelope) -> Vec<String> {
             hex_id(&value.group_id),
             value.event_type,
             hex_id(&value.sender_signing_public_key)
+        )],
+        Some(discovery_packet::Body::Sealed(value)) => vec![format!(
+            "sealed:{}{}:{}",
+            hex_id(&value.target_signing_public_key),
+            hex_id(&value.group_id),
+            hex_id(&value.packet_id)
         )],
         None => Vec::new(),
     }
