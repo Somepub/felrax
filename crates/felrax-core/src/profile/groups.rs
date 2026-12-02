@@ -113,6 +113,27 @@ impl Groups {
             .collect()
     }
 
+    pub fn server_claims(&self) -> Vec<String> {
+        let mut claims = self
+            .entries
+            .values()
+            .filter(|group| group.enabled)
+            .map(|group| match group.shared_key() {
+                Some(key) => format!(
+                    "{:032x}:{}",
+                    group.id,
+                    key.access_token(group.id)
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>()
+                ),
+                None => format!("{:032x}", group.id),
+            })
+            .collect::<Vec<_>>();
+        claims.sort();
+        claims
+    }
+
     pub fn active_receive_groups(&self) -> Vec<GroupId> {
         self.entries
             .values()

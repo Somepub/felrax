@@ -20,11 +20,15 @@ mod inbound;
 mod inbound_independent;
 mod independent;
 mod outbound;
+#[cfg(not(target_arch = "wasm32"))]
+mod predecode;
 mod processor;
 
 const JOB_CAPACITY: usize = 8_192;
 const RESULT_CAPACITY: usize = JOB_CAPACITY * 2;
 const LIVE_JOB_BURST: usize = 16;
+#[cfg(not(target_arch = "wasm32"))]
+const HISTORY_BATCH: usize = 256;
 
 #[derive(Debug, Clone)]
 pub struct DecodedGroupApplication {
@@ -590,7 +594,31 @@ fn run_worker(
         };
         let started = Instant::now();
         let stop = matches!(&job, GroupWorkerJob::Stop(_));
-        processor.process(job, &results, &runtime_waker, &metrics);
+        match job {
+            GroupWorkerJob::Inbound { envelope, source } if source.is_history() => {
+                let mut batch = vec![(envelope, source)];
+                while batch.len() < HISTORY_BATCH && pending.is_none() {
+                    match jobs.try_recv() {
+                        Ok(GroupWorkerJob::Inbound { envelope, source }) if source.is_history() => {
+                            metrics.queued.fetch_sub(1, Ordering::Relaxed);
+                            batch.push((envelope, source));
+                        }
+                        Ok(other) => {
+                            if matches!(
+                                &other,
+                                GroupWorkerJob::Inbound { .. } | GroupWorkerJob::Outbound(_)
+                            ) {
+                                metrics.queued.fetch_sub(1, Ordering::Relaxed);
+                            }
+                            pending = Some(other);
+                        }
+                        Err(_) => break,
+                    }
+                }
+                processor.process_history_batch(batch, &results, &runtime_waker, &metrics);
+            }
+            job => processor.process(job, &results, &runtime_waker, &metrics),
+        }
         metrics.last_work_ms.store(
             started.elapsed().as_millis().min(u64::MAX as u128) as u64,
             Ordering::Relaxed,

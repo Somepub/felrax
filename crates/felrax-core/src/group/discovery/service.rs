@@ -269,12 +269,17 @@ impl DiscoveryService {
     }
 
     pub fn publish_packet(&self, body: discovery_packet::Body) -> bool {
+        let Some(body) = SealedDiscovery::wrap(body) else {
+            log::warn!("Refusing to publish a targeted discovery packet that cannot be sealed");
+            return false;
+        };
         let kind = match &body {
             discovery_packet::Body::Announcement(_) => "announcement",
             discovery_packet::Body::Invite(_) => "invite",
             discovery_packet::Body::Presence(_) => "presence",
             discovery_packet::Body::InviteDecision(_) => "invite-decision",
             discovery_packet::Body::GroupEvent(_) => "group-event",
+            discovery_packet::Body::Sealed(_) => "sealed",
         };
         let packet = DiscoveryPacket {
             version: 1,
@@ -301,12 +306,13 @@ impl DiscoveryService {
         )
     }
 
-    pub fn publish_group_presence(&self, identity: &Identity, group_id: GroupId, now: u64) -> bool {
-        let mut published = true;
-        for presence in super::group_presence_packets(identity, [group_id], now) {
-            published &= self.publish_packet(discovery_packet::Body::Presence(presence));
-        }
-        published
+    pub fn publish_group_presence(&self, identity: &Identity, group: &Group, now: u64) -> bool {
+        super::group_presence_packets(identity, [group.id], now)
+            .into_iter()
+            .all(|presence| {
+                SealedDiscovery::for_group(discovery_packet::Body::Presence(presence), group)
+                    .is_some_and(|body| self.publish_packet(body))
+            })
     }
 
     pub fn start_outbound_invite(&self, request: NearbyInviteRequest, now: u64) {
@@ -385,6 +391,7 @@ impl DiscoveryService {
         invite_id: &str,
         group_id: GroupId,
         accepted: bool,
+        inviter_signing_public_key: &[u8; 32],
         now: u64,
     ) {
         self.state.lock().resolved_inbound_invites.insert(
@@ -405,7 +412,15 @@ impl DiscoveryService {
             signature: Vec::new(),
         };
         decision.sign(identity);
-        self.publish_packet(discovery_packet::Body::InviteDecision(decision));
+        match SealedDiscovery::for_device(
+            discovery_packet::Body::InviteDecision(decision),
+            inviter_signing_public_key,
+        ) {
+            Some(body) => {
+                self.publish_packet(body);
+            }
+            None => log::warn!("Unable to seal an invite decision for its inviter"),
+        }
     }
 
     pub fn maintain_local(
@@ -454,7 +469,7 @@ impl DiscoveryService {
                                             < PRESENCE_REFRESH_INTERVAL_SECS
                                     },
                                 )))
-                        .then_some(group.id)
+                        .then_some(group)
                     })
                     .collect()
             } else {
@@ -486,10 +501,9 @@ impl DiscoveryService {
             false
         };
         let presence_published = if presence_due {
-            let packets = super::group_presence_packets(identity, presence_groups, now);
-            packets
+            presence_groups
                 .into_iter()
-                .all(|presence| self.publish_packet(discovery_packet::Body::Presence(presence)))
+                .all(|group| self.publish_group_presence(identity, group, now))
         } else {
             false
         };

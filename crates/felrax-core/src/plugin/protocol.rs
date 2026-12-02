@@ -230,6 +230,10 @@ pub enum PluginCommand {
         data_base64: String,
         source: NetworkIngressSource,
     },
+    SendNetworkEnvelopes {
+        data_base64: Vec<String>,
+        source: NetworkIngressSource,
+    },
     ReportReplayStatus {
         active: bool,
         scanned: u64,
@@ -237,6 +241,7 @@ pub enum PluginCommand {
         #[serde(default)]
         server_total: u64,
     },
+    ServerAccess,
     Heartbeat,
     Disconnect,
 }
@@ -308,6 +313,11 @@ pub enum PluginResult {
     },
     PublishAccepted {
         operation_id: String,
+    },
+    ServerAccess {
+        groups: Vec<String>,
+        device_key: String,
+        device_auth: String,
     },
     Heartbeat {
         server_time: u64,

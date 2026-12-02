@@ -12,7 +12,7 @@ use std::{
     fmt::Write as _,
     path::PathBuf,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::mpsc;
 use tokio::sync::watch;
@@ -40,6 +40,8 @@ pub struct TransportConfig {
     pub endpoint: String,
     pub group_ids: Vec<Vec<u8>>,
     pub device_signing_public_key: Vec<u8>,
+    pub group_access_tokens: Vec<Vec<u8>>,
+    pub device_auth: Vec<u8>,
 }
 
 impl TransportConfig {
@@ -48,6 +50,8 @@ impl TransportConfig {
             endpoint: normalize_endpoint(&endpoint.into()),
             group_ids: Vec::new(),
             device_signing_public_key: Vec::new(),
+            group_access_tokens: Vec::new(),
+            device_auth: Vec::new(),
         }
     }
 
@@ -58,6 +62,16 @@ impl TransportConfig {
     ) -> Self {
         self.group_ids = group_ids;
         self.device_signing_public_key = device_signing_public_key;
+        self
+    }
+
+    pub fn with_access_proofs(
+        mut self,
+        group_access_tokens: Vec<Vec<u8>>,
+        device_auth: Vec<u8>,
+    ) -> Self {
+        self.group_access_tokens = group_access_tokens;
+        self.device_auth = device_auth;
         self
     }
 }
@@ -217,7 +231,7 @@ where
         let cached_replay = compact_discovery(cache.snapshot.clone());
         let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay.clone());
         let mut history_discovery = DiscoverySnapshot::default();
-        let first = fetch_page(&mut client, config, cache.cursor, 0, false).await?;
+        let first = fetch_page(&mut client, config, cache.cursor, 0, false, false).await?;
         if first.store_id == cache.store_id && first.high_watermark >= cache.cursor {
             let store_id = first.store_id.clone();
             let mut replay = Vec::new();
@@ -257,6 +271,7 @@ where
                     after,
                     high_watermark.saturating_add(1),
                     false,
+                    true,
                 )
                 .await?;
             }
@@ -280,7 +295,7 @@ where
         log::info!("server store changed; rebuilding replay cache");
     }
 
-    let first = fetch_page(&mut client, config, 0, 0, false).await?;
+    let first = fetch_page(&mut client, config, 0, 0, false, false).await?;
     let mut after = 0;
     let mut replay = Vec::new();
     let mut scanned = 0;
@@ -320,6 +335,7 @@ where
             after,
             high_watermark.saturating_add(1),
             false,
+            true,
         )
         .await?;
     }
@@ -403,7 +419,8 @@ where
         let cached_replay = compact_discovery(cache.snapshot.clone());
         let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay.clone());
         let first =
-            fetch_page_with_filter(&mut client, config, cache.cursor, 0, false, filter).await?;
+            fetch_page_with_filter(&mut client, config, cache.cursor, 0, false, filter, false)
+                .await?;
         if first.store_id == cache.store_id && first.high_watermark >= cache.cursor {
             let store_id = first.store_id.clone();
             let cached_delivered = cached_replay.len() as u64;
@@ -466,6 +483,7 @@ where
                     high_watermark.saturating_add(1),
                     false,
                     filter,
+                    true,
                 )
                 .await?;
             }
@@ -473,7 +491,7 @@ where
         log::info!("server store changed; rebuilding replay cache");
     }
 
-    let first = fetch_page_with_filter(&mut client, config, 0, 0, false, filter).await?;
+    let first = fetch_page_with_filter(&mut client, config, 0, 0, false, filter, false).await?;
     let mut after = 0;
     let mut scanned = 0;
     let store_id = first.store_id.clone();
@@ -531,6 +549,7 @@ where
             high_watermark.saturating_add(1),
             false,
             filter,
+            true,
         )
         .await?;
     }
@@ -546,14 +565,13 @@ where
     F: FnMut(Vec<Envelope>, bool, bool) -> bool + Send,
     P: FnMut(usize, u64) + Send,
 {
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let channel = configured_endpoint(config.endpoint.clone())?
         .connect()
         .await
         .context("failed to connect for map snapshot")?;
     let mut client = FelraxBusClient::new(channel);
-    let first =
-        fetch_page_with_mode(&mut client, config, 0, 0, true, true, HistoryFilter::All).await?;
+    let first = fetch_snapshot_page(&mut client, config, 0, false).await?;
     if !first.current_state_only {
         log::warn!(
             "Server has no current-state snapshot; using cursor-ordered history replay store={}",
@@ -571,7 +589,7 @@ where
         .filter(|cache| cache.store_id == store_id && cache.cursor <= snapshot_watermark)
         .map(|cache| cache.cursor);
     let cached_replay = cache_cursor
-        .and_then(|_| cached.as_ref())
+        .and(cached.as_ref())
         .map(|cache| compact_discovery(cache.snapshot.clone()))
         .unwrap_or_default();
     let cached_delivered = cached_replay.len() as u64;
@@ -621,16 +639,7 @@ where
             "map snapshot made no cursor progress"
         );
         snapshot_before = next_before;
-        page = fetch_page_with_mode(
-            &mut client,
-            config,
-            0,
-            snapshot_before,
-            true,
-            true,
-            HistoryFilter::All,
-        )
-        .await?;
+        page = fetch_snapshot_page(&mut client, config, snapshot_before, true).await?;
     }
     let state_scanned = scanned;
     let snapshot_fetch_ms = started.elapsed().as_millis();
@@ -644,7 +653,7 @@ where
         started.elapsed().as_millis()
     );
 
-    let history_started = std::time::Instant::now();
+    let history_started = Instant::now();
     let mut history_items = 0usize;
     let mut after = cache_cursor.unwrap_or(0);
     let mut total = state_scanned as u64;
@@ -656,6 +665,7 @@ where
             snapshot_watermark.saturating_add(1),
             false,
             HistoryFilter::ExcludeState,
+            false,
         )
         .await?;
         let history_total = history.message_count;
@@ -700,6 +710,7 @@ where
                 snapshot_watermark.saturating_add(1),
                 false,
                 HistoryFilter::ExcludeState,
+                true,
             )
             .await?;
         }
@@ -707,8 +718,16 @@ where
     let history_ms = history_started.elapsed().as_millis();
 
     let mut after = snapshot_watermark;
-    let mut delta =
-        fetch_page_with_filter(&mut client, config, after, 0, false, HistoryFilter::All).await?;
+    let mut delta = fetch_page_with_filter(
+        &mut client,
+        config,
+        after,
+        0,
+        false,
+        HistoryFilter::All,
+        false,
+    )
+    .await?;
     let delta_watermark = delta.high_watermark;
     let server_total = delta.message_count;
     let mut delta_items = 0usize;
@@ -744,6 +763,7 @@ where
             delta_watermark.saturating_add(1),
             false,
             HistoryFilter::All,
+            true,
         )
         .await?;
     }
@@ -921,6 +941,16 @@ fn discovery_snapshot_keys(envelope: &Envelope, now: u64) -> Vec<String> {
                 binary_id(&value.sender_signing_public_key)
             )]
         }
+        Some(discovery_packet::Body::Sealed(value))
+            if value.expires_at >= now && value.packet_id.len() == 16 =>
+        {
+            vec![format!(
+                "sealed:{}{}:{}",
+                binary_id(&value.target_signing_public_key),
+                binary_id(&value.group_id),
+                binary_id(&value.packet_id)
+            )]
+        }
         _ => Vec::new(),
     }
 }
@@ -939,6 +969,7 @@ async fn fetch_page(
     after_cursor: u64,
     before_cursor: u64,
     newest_first: bool,
+    skip_message_count: bool,
 ) -> Result<FetchPage> {
     fetch_page_with_filter(
         client,
@@ -947,6 +978,7 @@ async fn fetch_page(
         before_cursor,
         newest_first,
         HistoryFilter::ExcludeRetainedState,
+        skip_message_count,
     )
     .await
 }
@@ -958,47 +990,61 @@ async fn fetch_page_with_filter(
     before_cursor: u64,
     newest_first: bool,
     filter: HistoryFilter,
+    skip_message_count: bool,
 ) -> Result<FetchPage> {
-    fetch_page_with_mode(
+    send_fetch(
         client,
         config,
-        after_cursor,
-        before_cursor,
-        newest_first,
-        false,
-        filter,
-    )
-    .await
-}
-
-async fn fetch_page_with_mode(
-    client: &mut FelraxBusClient<Channel>,
-    config: &TransportConfig,
-    after_cursor: u64,
-    before_cursor: u64,
-    newest_first: bool,
-    current_state_only: bool,
-    filter: HistoryFilter,
-) -> Result<FetchPage> {
-    let started = std::time::Instant::now();
-    let mut request = group_filtered_request(
         FetchRequest {
             after_cursor,
             before_cursor,
             limit: FETCH_PAGE_SIZE,
             newest_first,
             max_bytes: FETCH_MAX_BYTES,
-            current_state_only,
             exclude_retained_state_history: matches!(
                 filter,
                 HistoryFilter::ExcludeRetainedState | HistoryFilter::ExcludeState
             ),
             retained_state_only: matches!(filter, HistoryFilter::RetainedStateOnly),
             exclude_state: matches!(filter, HistoryFilter::ExcludeState),
-            sender_scoped_state: current_state_only,
+            skip_message_count,
+            ..FetchRequest::default()
         },
+    )
+    .await
+}
+
+async fn fetch_snapshot_page(
+    client: &mut FelraxBusClient<Channel>,
+    config: &TransportConfig,
+    before_cursor: u64,
+    skip_message_count: bool,
+) -> Result<FetchPage> {
+    send_fetch(
+        client,
         config,
-    )?;
+        FetchRequest {
+            before_cursor,
+            limit: FETCH_PAGE_SIZE,
+            newest_first: true,
+            max_bytes: FETCH_MAX_BYTES,
+            current_state_only: true,
+            sender_scoped_state: true,
+            skip_message_count,
+            ..FetchRequest::default()
+        },
+    )
+    .await
+}
+
+async fn send_fetch(
+    client: &mut FelraxBusClient<Channel>,
+    config: &TransportConfig,
+    request: FetchRequest,
+) -> Result<FetchPage> {
+    let started = Instant::now();
+    let after_cursor = request.after_cursor;
+    let mut request = group_filtered_request(request, config)?;
     request.set_timeout(Duration::from_secs(30));
     let page = tokio::time::timeout(Duration::from_secs(30), client.fetch(request))
         .await
@@ -1119,7 +1165,7 @@ impl TransportClient {
                     log::info!("grpc stream established");
                     generation = generation.saturating_add(1);
                     on_connected(generation);
-                    let connected_at = std::time::Instant::now();
+                    let connected_at = Instant::now();
                     if let Some(envelope) = pending.take()
                         && let Err(error) = stream_tx.send(envelope).await
                     {
@@ -1187,7 +1233,7 @@ impl TransportClient {
 }
 
 async fn connect_with_retry(config: &TransportConfig, timeout: Duration) -> Result<Channel> {
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let mut last_error = None;
     while started.elapsed() < timeout {
         match configured_endpoint(config.endpoint.clone())?
@@ -1229,7 +1275,17 @@ fn group_filtered_request<T>(value: T, config: &TransportConfig) -> Result<Reque
     let group_ids = config
         .group_ids
         .iter()
-        .map(|group_id| binary_id(group_id))
+        .enumerate()
+        .map(|(index, group_id)| {
+            match config
+                .group_access_tokens
+                .get(index)
+                .filter(|token| !token.is_empty())
+            {
+                Some(token) => format!("{}:{}", binary_id(group_id), binary_id(token)),
+                None => binary_id(group_id),
+            }
+        })
         .collect::<Vec<_>>()
         .join(",");
     let group_value =
@@ -1244,6 +1300,13 @@ fn group_filtered_request<T>(value: T, config: &TransportConfig) -> Result<Reque
         request
             .metadata_mut()
             .insert("x-felrax-device-key", device_value);
+        if !config.device_auth.is_empty() {
+            let auth_value = MetadataValue::try_from(binary_id(&config.device_auth).as_str())
+                .context("invalid device auth metadata")?;
+            request
+                .metadata_mut()
+                .insert("x-felrax-device-auth", auth_value);
+        }
     }
     Ok(request)
 }

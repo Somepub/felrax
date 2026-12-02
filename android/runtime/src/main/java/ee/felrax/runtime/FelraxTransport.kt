@@ -15,6 +15,12 @@ data class FelraxTransportGroup(
     val name: String,
 )
 
+data class FelraxServerAccess(
+    val groups: List<String> = emptyList(),
+    val deviceKey: String = "",
+    val deviceAuth: String = "",
+)
+
 data class FelraxTransportStatus(
     val id: String,
     val connected: Boolean,
@@ -24,6 +30,10 @@ data class FelraxTransportStatus(
 
 interface FelraxTransportSession {
     fun receive(envelope: ByteArray, source: FelraxIngressSource = FelraxIngressSource.STREAM)
+    fun receiveAll(envelopes: List<ByteArray>, source: FelraxIngressSource) {
+        envelopes.forEach { receive(it, source) }
+    }
+    fun serverAccess(): FelraxServerAccess = FelraxServerAccess()
     fun connected()
     fun disconnected(detail: String? = null)
     fun replayStatus(active: Boolean, scanned: Long, total: Long)

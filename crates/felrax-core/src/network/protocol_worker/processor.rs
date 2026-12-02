@@ -1,13 +1,18 @@
 //! Protocol message processing for the network protocol worker.
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::predecode::{InboundJob, predecode};
 use super::{
     GroupMessageWorkerResult, GroupWorkerJob, GroupWorkerMetrics, RuntimeWaker,
-    inbound::InboundOutcome,
+    inbound::InboundOutcome, inbound_independent::Predecoded,
 };
 #[cfg(test)]
 use crate::group::discovery::DiscoveryService;
 use crate::{
-    envelope::ReplayGuard, group::discovery::DiscoveryServiceHandle, network::bus::NetworkBus,
+    envelope::ReplayGuard,
+    felrax_message::Envelope,
+    group::discovery::DiscoveryServiceHandle,
+    network::{bus::NetworkBus, monitor::NetworkIngressSource},
     profile::ProfileStoreHandle,
 };
 use crossbeam_channel::Sender;
@@ -106,12 +111,7 @@ impl GroupMessageProcessor {
         }
         match job {
             GroupWorkerJob::Inbound { envelope, source } => {
-                if let InboundOutcome::Complete(Some(result)) =
-                    self.process_inbound(*envelope, source, metrics, true)
-                    && results.send(result).is_ok()
-                {
-                    wake(runtime_waker);
-                }
+                self.deliver_inbound(*envelope, source, None, results, runtime_waker, metrics)
             }
             GroupWorkerJob::Outbound(messages) => {
                 self.process_outbound(messages, metrics, results, runtime_waker)
@@ -127,6 +127,53 @@ impl GroupMessageProcessor {
             }
         }
         self.persistence.flush(&self.profile_store, force_persist);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn process_history_batch(
+        &mut self,
+        batch: Vec<InboundJob>,
+        results: &Sender<GroupMessageWorkerResult>,
+        runtime_waker: &RuntimeWaker,
+        metrics: &GroupWorkerMetrics,
+    ) {
+        let predecoded = {
+            let profile = self.profile_store.profile();
+            let profile = profile.read();
+            predecode(&profile, &batch)
+        };
+        metrics
+            .processed
+            .fetch_add(batch.len() as u64, Ordering::Relaxed);
+        self.persistence.mark_dirty();
+        for ((envelope, source), predecoded) in batch.into_iter().zip(predecoded) {
+            self.deliver_inbound(
+                *envelope,
+                source,
+                predecoded,
+                results,
+                runtime_waker,
+                metrics,
+            );
+        }
+        self.persistence.flush(&self.profile_store, false);
+    }
+
+    fn deliver_inbound(
+        &mut self,
+        envelope: Envelope,
+        source: NetworkIngressSource,
+        predecoded: Option<Predecoded>,
+        results: &Sender<GroupMessageWorkerResult>,
+        runtime_waker: &RuntimeWaker,
+        metrics: &GroupWorkerMetrics,
+    ) {
+        if let InboundOutcome::Complete(Some(result)) =
+            self.process_inbound(envelope, source, metrics, predecoded)
+            && results.send(result).is_ok()
+        {
+            wake(runtime_waker);
+        }
     }
 
     pub(super) fn accept_envelope_uid(&mut self, transport_uid: &[u8]) -> bool {
@@ -154,8 +201,10 @@ mod tests {
     use super::super::independent::encode_group_envelope;
     use super::*;
     use crate::{
-        felrax_message::ApplicationContent, group::GroupProtocol, network::bus::PublishPolicy,
-        network::monitor::NetworkIngressSource, profile::load_profile_store,
+        felrax_message::{ApplicationContent, envelope::Body},
+        group::GroupProtocol,
+        network::bus::PublishPolicy,
+        profile::load_profile_store,
     };
 
     #[test]
@@ -224,6 +273,63 @@ mod tests {
         processor.persistence.last_save = Instant::now() - PERSIST_INTERVAL;
         processor.persistence.flush(&processor.profile_store, false);
         assert!(!processor.persistence.dirty);
+    }
+
+    #[test]
+    fn a_history_batch_keeps_order_and_drops_a_tampered_message() {
+        let directory =
+            std::env::temp_dir().join(format!("felrax-history-batch-{}", uuid::Uuid::new_v4()));
+        let profile_store = load_profile_store(directory);
+        let mut envelopes = profile_store.edit(|profile| {
+            let group_id = profile.groups.add("batch", &mut profile.identity).unwrap();
+            let group = profile.groups.receive_group(group_id).unwrap();
+            (1..=96)
+                .map(|sequence| {
+                    encode_group_envelope(
+                        &profile.identity,
+                        group_id,
+                        GroupProtocol::StaticGroupKey,
+                        group.shared_key(),
+                        sequence,
+                        &ApplicationContent {
+                            sent_at: sequence,
+                            command: None,
+                        },
+                        &PublishPolicy::default(),
+                    )
+                    .unwrap()
+                })
+                .collect::<Vec<_>>()
+        });
+        if let Some(Body::StaticGroup(payload)) = envelopes[40].body.as_mut() {
+            payload.signature[0] ^= 1;
+        }
+        let mut processor = GroupMessageProcessor::new(profile_store, Arc::new(NetworkBus::new()));
+        let (results, received) = crossbeam_channel::bounded(128);
+        let metrics = GroupWorkerMetrics::default();
+        processor.process_history_batch(
+            envelopes
+                .into_iter()
+                .map(|envelope| (Box::new(envelope), NetworkIngressSource::Snapshot))
+                .collect(),
+            &results,
+            &RuntimeWaker::default(),
+            &metrics,
+        );
+        let delivered = received
+            .try_iter()
+            .map(|result| match result {
+                GroupMessageWorkerResult::Application(application) => application.content.sent_at,
+                other => panic!("unexpected worker result {other:?}"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            delivered,
+            (1..=96)
+                .filter(|sent_at| *sent_at != 41)
+                .collect::<Vec<_>>()
+        );
+        assert_eq!(metrics.failed.load(Ordering::Relaxed), 1);
     }
 
     #[test]

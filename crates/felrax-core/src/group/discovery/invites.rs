@@ -9,6 +9,7 @@ pub fn publish_invite_decision(
     invite_id: &str,
     group_id: GroupId,
     accepted: bool,
+    inviter_signing_public_key: &[u8; 32],
     now: u64,
 ) {
     if let Some(service) = active_service() {
@@ -31,7 +32,15 @@ pub fn publish_invite_decision(
         signature: Vec::new(),
     };
     decision.sign(identity);
-    publish_packet(discovery_packet::Body::InviteDecision(decision));
+    match SealedDiscovery::for_device(
+        discovery_packet::Body::InviteDecision(decision),
+        inviter_signing_public_key,
+    ) {
+        Some(body) => {
+            publish_packet(body);
+        }
+        None => log::warn!("Unable to seal an invite decision for its inviter"),
+    }
 }
 
 impl InviteDecision {
@@ -685,11 +694,20 @@ pub fn accept_invite(
                 log::warn!("Unable to request group roster after joining: {error}");
             }
             if let Some(service) = active_service() {
-                service.publish_group_presence(
-                    &identity,
-                    group_id,
-                    time::now_ts().seconds.max(0) as u64,
-                );
+                let profile = profile_store.profile();
+                let profile = profile.read();
+                if let Some(group) = profile
+                    .groups
+                    .entries
+                    .values()
+                    .find(|group| group.id == group_id)
+                {
+                    service.publish_group_presence(
+                        &identity,
+                        group,
+                        time::now_ts().seconds.max(0) as u64,
+                    );
+                }
             }
 
             Ok(group_id)
