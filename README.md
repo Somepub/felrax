@@ -26,12 +26,15 @@ Teams can share live positions, map objects, and messages. They can use online o
 
 Try the web version at [felrax.app/webapp](https://felrax.app/webapp).
 
-<p align="center">
-  <img src="docs/images/felrax-desktop.png" alt="Felrax running on desktop" width="100%">
-</p>
-<p align="center">
-  <img src="docs/images/felrax-android.jpg" alt="Felrax running on Android" width="40%">
-</p>
+<table>
+  <tr><th align="center">Desktop</th></tr>
+  <tr><td align="center"><img src="docs/images/felrax-desktop.png" alt="Felrax running on desktop" width="100%"></td></tr>
+</table>
+
+<table>
+  <tr><th align="center">Mobile</th></tr>
+  <tr><td align="center"><img src="docs/images/felrax-android.jpg" alt="Felrax running on Android" width="40%"></td></tr>
+</table>
 
 ## Supported
 
