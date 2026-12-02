@@ -1,28 +1,66 @@
-# Felrax
+<p align="center">
+  <img src="desktop/assets/felrax-logo.png" alt="FELRAX compass logo" width="112">
+</p>
 
-Felrax is a cross-platform tactical mapping and team coordination application for Android, Windows, Linux and Web. iOS and MacOS not yet supported
+<h1 align="center">FELRAX</h1>
 
-![Felrax running on Android](docs/images/felrax-mobile.jpg) ![Felrax running on desktop](docs/images/felrax-desktop.jpg)
+<p align="center">
+  Field mapping and team coordination software.
+</p>
 
-## Overview
+<p align="center">
+  <a href="https://github.com/Somepub/felrax/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/Somepub/felrax?include_prereleases=true&amp;label=latest%20release"></a>
+  <a href="https://github.com/Somepub/felrax/releases"><img alt="GitHub downloads" src="https://img.shields.io/github/downloads/Somepub/felrax/total?label=downloads"></a>
+  <a href="https://github.com/Somepub/felrax/actions/workflows/pr-checks.yml"><img alt="Quality checks" src="https://github.com/Somepub/felrax/actions/workflows/pr-checks.yml/badge.svg"></a>
+</p>
 
-- Share position and course with group members.
-- Send encrypted group messages and manage group members.
-- Add map markers, drawings, and military symbology.
-- Use online and offline map sources.
-- Connect clients through a Felrax server or TAK server or a specific network plugin.
+<p align="center">
+  <a href="https://felrax.app/#downloads"><img alt="Google Play listing pending" src="https://img.shields.io/badge/Google_Play-listing_pending-414141?style=for-the-badge&amp;logo=googleplay&amp;logoColor=white"></a>
+  <a href="https://felrax.app/#downloads"><img alt="Microsoft Store listing pending" src="https://img.shields.io/badge/Microsoft_Store-listing_pending-414141?style=for-the-badge&amp;logo=microsoftstore&amp;logoColor=white"></a>
+  <a href="https://felrax.app/#downloads"><img alt="Flatpak listing pending" src="https://img.shields.io/badge/Flatpak-listing_pending-414141?style=for-the-badge&amp;logo=flatpak&amp;logoColor=white"></a>
+</p>
 
-## Downloads
+FELRAX is a field mapping and team coordination app for mobile, desktop, and web.
+Teams can share live positions, map objects, and messages. They can use online or offline maps, connect to Felrax or TAK servers, and add network integrations through plugins.
+Try the web version at [felrax.app/webapp](https://felrax.app/webapp).
 
-Tagged releases are published on the [GitHub Releases page](https://github.com/Somepub/felrax/releases).
+<p align="center">
+  <img src="docs/images/felrax-desktop.png" alt="Felrax running on desktop" width="100%">
+</p>
+<p align="center">
+  <img src="docs/images/felrax-android.jpg" alt="Felrax running on Android" width="40%">
+</p>
+
+## Supported
+
+- **Clients:** Android, Windows, Linux, and browser/WASM.
+- **Map objects:** Milsymbol-based military symbols, icons, markers, drawings, and pictures.
+- **Groups:** create and manage groups, membership, invitations, and shared team activity.
+- **Felrax Server:** public or self-hosted server for relaying team messages and position updates, with live delivery and history retrieval. See [server behavior](docs/server-relay.md).
+- **TAK Server:** native apps connect to TAK servers, send and receive Cursor-on-Target (CoT) data, and access Marti APIs.
+- **Maps:** online map sources and offline MBTiles/PMTiles archives.
+- **Video streams:** native apps can stream and view video over Iroh or local-network RTP/SRTP.
+- **Notifications:** chat, group invites and changes, map objects, and video-stream events.
+- **Tracking:** live position reports, member tracks, and route history.
+- **Plugins:** connect to external networks and devices and handle incoming messages (not yet fully supported).
+
+## Planned
+
+- Full MIL graphics and symbology.
+- iOS and macOS clients.
+- Full plugin ecosystem and embed products. Plugin and SDK foundations exist, but missing features and doc.
+- Full server support with web UI (something similar to TAK server web interface)
+- UX redesign.
+- More tests (E2E, emulated).
+
 
 ## Development
 
-The [implementation guide](docs/README.md) explains the runtime, wire protocol,
-groups, encryption, message replay, platform services, and profile storage with diagrams.
-Build the searchable [engineering guide](docs/book.toml) with mdBook.
+The [implementation guide](docs/README.md) covers the runtime, wire protocol, groups, encryption, message replay, platform services, and profile storage. Build the searchable engineering guide with [mdBook](docs/book.toml).
 
 ### Prerequisites
+
+Install the pinned Rust toolchain and components:
 
 ```sh
 rustup toolchain install 1.96.0 --profile minimal
@@ -30,38 +68,30 @@ rustup component add rustfmt clippy --toolchain 1.96.0
 rustup default 1.96.0
 ```
 
+Clone Felrax with its required submodules:
+
 ```sh
 git clone --recurse-submodules https://github.com/Somepub/felrax.git
 cd felrax
 ```
 
-#### Windows
-- LLVM [https://github.com/llvm/llvm-project/releases] (or `winget install --id LLVM.LLVM -e `)
-- protobuf-compiler [https://github.com/protocolbuffers/protobuf/releases] (NB! add env Path)
+- **Windows:** install [LLVM](https://github.com/llvm/llvm-project/releases) and [protobuf-compiler](https://github.com/protocolbuffers/protobuf/releases) - add both to `PATH`.
+- **Debian/Ubuntu:** install the native build dependencies:
 
-#### Debian/Ubuntu
-```shell
-sudo apt update
-sudo apt install \
-  pkg-config \
-  build-essential \
-  libfontconfig1-dev \
-  libsystemd-dev \
-  protobuf-compiler \
-  libprotobuf-dev \
-  clang \
-  libclang-dev \
-  gpsd \ # optional
-  gpsd-clients # optional
-```
+  ```sh
+  sudo apt update
+  sudo apt install pkg-config build-essential libfontconfig1-dev libsystemd-dev \
+    protobuf-compiler libprotobuf-dev clang libclang-dev
+  ```
 
-- Android development also needs Android Studio with Android SDK Platform 37, JDK 21, and a connected device or emulator for installation.
+  GPSD and its client tools are optional: `sudo apt install gpsd gpsd-clients`.
 
-- Web development needs Node.js and Yarn.
+- **Android:** install Android Studio with Android SDK Platform 37 and JDK 21.
+- **Web:** install Node.js and npm/yarn.
 
 ### Install the development CLI
 
-From the Felrax repository root:
+From the repository root:
 
 ```sh
 cargo install --path crates/felrax-cli --locked --force
@@ -70,18 +100,13 @@ cargo install --path crates/felrax-cli --locked --force
 ### Run Felrax
 
 ```sh
-felrax start
-felrax start desktop
-felrax start android
-felrax start web
-felrax server
+felrax start          # Launch native desktop
+felrax start android  # Launch Android
+felrax start web      # Launch Web
+felrax server         # Run the server locally
 ```
 
-`felrax start` defaults to the native desktop app. `felrax start desktop` is the explicit equivalent. `felrax start android` builds, installs, and launches Android. `felrax start web` builds the standalone WASM app and starts its Vite server on port 7090. `felrax server` runs the server locally.
-
 ### Build SDK artifacts
-
-These commands build SDK outputs:
 
 ```sh
 felrax build wasm --fast
@@ -93,9 +118,9 @@ felrax build desktop --debug
 felrax build desktop --release
 ```
 
-### Build applications and installers directly
+### Build applications and installers
 
-Build the native desktop application:
+Build the native desktop app:
 
 ```sh
 cargo run --manifest-path desktop/Cargo.toml
@@ -109,9 +134,7 @@ cd android
 ./gradlew :app:installDebug
 ```
 
-On Windows, run `gradlew.bat :app:installDebug`.
-
-Build the felrax server:
+Build the FELRAX server from the repository root:
 
 ```sh
 cargo build --locked --release -p felrax-server
@@ -125,8 +148,6 @@ felrax build desktop-products --windows
 felrax build desktop-products --linux
 ```
 
-Windows packaging requires Inno Setup. Linux packaging requires `dpkg-deb`, `rpmbuild`, and Bash. Release packages are written to `target/desktop-products` by default.
-
 ### Version and release helpers
 
 ```sh
@@ -136,29 +157,23 @@ felrax version set 1.0.0 --dry-run
 felrax release prepare 1.0.0 --dry-run
 ```
 
-Production server deployment configuration is maintained separately and is not included in this repository.
-
-## Third-party notices
-
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-
 ## Contributing
 
 Bug reports, feature requests, questions, and pull requests are welcome. Use the [bug report form](https://github.com/Somepub/felrax/issues/new?template=bug_report.yml) or [feature request form](https://github.com/Somepub/felrax/issues/new?template=feature_request.yml). Open application pull requests against `develop`.
 
-Before pushing a change, run the CI-aligned formatting, Clippy, and test checks:
+Before pushing, run the CI-aligned checks:
 
 ```sh
 felrax lint
 felrax test
 ```
 
-For a stricter check that treats every project warning as an error, run:
+## AI use
 
-```sh
-felrax clippy
-```
+I used AI minimally at the beginning of the project, but later I used Codex more heavily. I still review the code and will always aim to maintain good code quality.
+Some parts are fully vibe-coded, including the docs, tests, UI design, and some core parts.
 
-`felrax lint`, `felrax test`, and `felrax clippy` default to the host OS. Use `--platform linux`, `--platform windows`, or `--platform android` to select a target, or `--platform all` to run every configured platform. On Windows, Linux checks run inside the default WSL distribution; `--platform all` runs Linux in WSL, Windows natively, and Android on the connected device. WSL needs the CI-pinned Rust toolchain and Linux build dependencies. Run `felrax build desktop` first if the matching Desktop SDK has not been staged. Linux developers need MinGW-w64 and Wine for local Windows tests, plus the Android NDK and an attached Android device or emulator for Android tests. On Linux, Windows checks use `cargo-xwin` when installed; Windows runs its tests natively without Wine. Android tests use the connected device's ABI and upload each Rust test binary with `adb`.
+## Third-party notices
 
-All checks use the CI-pinned Rust 1.96.0 toolchain. Formatting is checked once per invocation; Clippy and tests compile against each selected platform target. Android CI runs tests in an x86_64 emulator, and CI also runs native Windows tests. `felrax clippy --fix` applies machine-applicable fixes for every selected target before repeating strict Clippy checks. Linux CI also runs a Rust dependency audit.
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
