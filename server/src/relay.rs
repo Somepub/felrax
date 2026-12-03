@@ -14,9 +14,12 @@ use std::{
         Arc, Mutex as StdMutex, MutexGuard,
         atomic::{AtomicUsize, Ordering},
     },
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
-use tokio::sync::{Mutex, Notify, mpsc};
+use tokio::{
+    sync::{Mutex, Notify, mpsc},
+    time::sleep,
+};
 
 pub type SubscriberId = u64;
 type Subscriber = (
@@ -154,22 +157,51 @@ impl Relay {
     ) -> Result<bool, String> {
         let encoded_len = envelope.encoded_len();
         validation::envelope(&envelope, encoded_len, self.max_message_bytes)?;
-        if !self
-            .ingress_rate
-            .lock()
-            .map_err(|_| "rate limiter unavailable".to_owned())?
-            .allow()
-        {
+        if self.ingress_delay(encoded_len as u64)?.is_some() {
             return Err("rate limit exceeded".to_owned());
         }
-        if !self
+        self.admit(envelope, exclude).await
+    }
+
+    pub async fn accept_throttled(
+        &self,
+        envelope: Envelope,
+        exclude: Option<SubscriberId>,
+    ) -> Result<bool, String> {
+        let encoded_len = envelope.encoded_len();
+        validation::envelope(&envelope, encoded_len, self.max_message_bytes)?;
+        while let Some(delay) = self.ingress_delay(encoded_len as u64)? {
+            sleep(delay).await;
+        }
+        self.admit(envelope, exclude).await
+    }
+
+    fn ingress_delay(&self, bytes: u64) -> Result<Option<Duration>, String> {
+        let mut messages = self
+            .ingress_rate
+            .lock()
+            .map_err(|_| "rate limiter unavailable".to_owned())?;
+        let mut ingress_bytes = self
             .ingress_bytes_rate
             .lock()
-            .map_err(|_| "byte rate limiter unavailable".to_owned())?
-            .allow(encoded_len as u64)
-        {
-            return Err("byte rate limit exceeded".to_owned());
+            .map_err(|_| "byte rate limiter unavailable".to_owned())?;
+        if !ingress_bytes.fits(bytes) {
+            return Err("rate limit exceeded".to_owned());
         }
+        if !messages.allow() {
+            return Ok(Some(messages.retry_after()));
+        }
+        if !ingress_bytes.allow(bytes) {
+            return Ok(Some(ingress_bytes.retry_after()));
+        }
+        Ok(None)
+    }
+
+    async fn admit(
+        &self,
+        envelope: Envelope,
+        exclude: Option<SubscriberId>,
+    ) -> Result<bool, String> {
         let now = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |value| value.as_secs());
@@ -341,6 +373,8 @@ fn charge_queue_bytes(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use felrax_network_engine::proto::message::{TransportPayload, Version, envelope};
+    use std::time::Instant;
 
     fn relay() -> Relay {
         Relay::open(&ServerConfig {
@@ -412,6 +446,48 @@ mod tests {
                 .len(),
             1
         );
+    }
+
+    fn message(index: u32) -> Envelope {
+        Envelope {
+            version: Version::Version1 as i32,
+            transport_uid: index.to_be_bytes().to_vec(),
+            group_id: vec![7; 16],
+            body: Some(envelope::Body::Transport(TransportPayload {
+                sender_device_id: vec![1; 16],
+                sequence: u64::from(index),
+                payload: vec![1],
+                ..TransportPayload::default()
+            })),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_burst_over_the_rate_limit_is_slowed_down_and_fully_stored() {
+        let relay = relay();
+        let started = Instant::now();
+        for index in 0..150 {
+            assert!(relay.accept_throttled(message(index), None).await.unwrap());
+        }
+        assert!(started.elapsed() >= Duration::from_millis(500));
+        let page = relay
+            .fetch(FetchRequest {
+                limit: 1_000,
+                max_bytes: 1024 * 1024,
+                ..FetchRequest::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(page.items.len(), 150);
+    }
+
+    #[tokio::test]
+    async fn a_single_request_over_the_rate_limit_is_refused() {
+        let relay = relay();
+        for index in 0..100 {
+            relay.accept(message(index), None).await.unwrap();
+        }
+        assert!(relay.accept(message(100), None).await.is_err());
     }
 
     #[tokio::test]

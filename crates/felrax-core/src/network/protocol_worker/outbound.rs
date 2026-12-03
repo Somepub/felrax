@@ -19,32 +19,34 @@ const MAX_TRANSIENTS_PER_GROUP: usize = 256;
 
 /// Keep the latest replaceable update per group/slot while preserving distinct events.
 ///
-/// Only messages with a coalesce key participate in replacement and the per-group
-/// transient bound. Commands without that key must not be dropped as stale state.
+/// Only messages with a coalesce key participate in replacement. The per-group
+/// transient bound applies only to keyed messages that are not persisted as state,
+/// so a burst of distinct map objects is never dropped.
 pub(super) fn coalesce_outbound(messages: Vec<OutboundGroupMessage>) -> Vec<OutboundGroupMessage> {
+    let transient = |message: &OutboundGroupMessage| {
+        message.policy.coalesce_key.is_some() && !message.policy.persist_state
+    };
     let mut result = Vec::<Option<OutboundGroupMessage>>::with_capacity(messages.len());
     let mut positions = HashMap::<(Vec<u8>, Vec<u8>), usize>::new();
-    let mut group_counts = HashMap::<GroupId, usize>::new();
+    let mut transients = HashMap::<GroupId, usize>::new();
     for message in messages {
-        if let Some(key) = message.policy.coalesce_key.clone() {
-            if let Some(position) = positions.insert(key, result.len())
-                && let Some(replaced) = result.get_mut(position)
-                && replaced.is_some()
-            {
-                *replaced = None;
-                if let Some(count) = group_counts.get_mut(&message.group_id) {
-                    *count = count.saturating_sub(1);
-                }
-            }
-            let count = group_counts.entry(message.group_id).or_default();
+        if let Some(key) = message.policy.coalesce_key.clone()
+            && let Some(position) = positions.insert(key, result.len())
+            && let Some(replaced) = result.get_mut(position).and_then(Option::take)
+            && transient(&replaced)
+            && let Some(count) = transients.get_mut(&replaced.group_id)
+        {
+            *count = count.saturating_sub(1);
+        }
+        if transient(&message) {
+            let count = transients.entry(message.group_id).or_default();
             if *count >= MAX_TRANSIENTS_PER_GROUP
-                && let Some((position, _)) = result.iter().enumerate().find(|(_, item)| {
-                    item.as_ref().is_some_and(|item| {
-                        item.group_id == message.group_id && item.policy.coalesce_key.is_some()
-                    })
+                && let Some(oldest) = result.iter_mut().find(|item| {
+                    item.as_ref()
+                        .is_some_and(|item| item.group_id == message.group_id && transient(item))
                 })
             {
-                result[position] = None;
+                *oldest = None;
                 *count = count.saturating_sub(1);
             }
             *count += 1;
