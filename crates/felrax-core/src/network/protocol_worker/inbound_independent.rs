@@ -23,16 +23,22 @@ use std::sync::atomic::Ordering;
 #[error("sender is not a unique known group member")]
 struct UnknownGroupSender;
 
+pub(super) struct Predecoded {
+    pub(super) signer: [u8; 32],
+    pub(super) plaintext: Vec<u8>,
+}
+
 impl GroupMessageProcessor {
     pub(super) fn process_independent_group_application(
         &mut self,
         envelope: Envelope,
         group_id: GroupId,
         protocol: InboundProtocol,
-        transport_size: usize,
         source: NetworkIngressSource,
         metrics: &GroupWorkerMetrics,
+        predecoded: Option<Predecoded>,
     ) -> InboundOutcome {
+        let transport_size = envelope.encoded_len();
         let sequence = match envelope.body.as_ref() {
             Some(Body::StaticGroup(payload)) => payload.sequence,
             Some(Body::Transport(payload)) => payload.sequence,
@@ -73,7 +79,12 @@ impl GroupMessageProcessor {
             if member.status == MemberStatus::Revoked {
                 anyhow::bail!("sender is revoked");
             }
-            let plaintext = decode_group_application(group_id, group, member, &envelope, protocol)?;
+            let plaintext = match predecoded
+                .filter(|predecoded| predecoded.signer == member.signing_public_key)
+            {
+                Some(predecoded) => predecoded.plaintext,
+                None => decode_group_application(group_id, group, member, &envelope, protocol)?,
+            };
             let content = ApplicationContent::decode(plaintext.as_slice())?;
             let sender_public_key = member.signing_public_key;
             let seen_at = now_ts().seconds.max(0) as u64;

@@ -521,6 +521,7 @@ impl GroupsPanel {
                             &invite.invite_id,
                             invite.group_id,
                             false,
+                            &invite.sender_signing_public_key,
                             now_ts().seconds.max(0) as u64,
                         );
                         discovery::take_inbound_invite(&invite.request_id);
@@ -873,11 +874,14 @@ impl GroupsPanel {
                             if hosted_groups_before.is_none()
                                 && let Some(group) = groups.entries.get(&selected)
                             {
-                                group_events.push(GroupEvent::for_departure(
-                                    &identity,
-                                    group,
-                                    now_ts().seconds.max(0) as u64,
-                                ));
+                                group_events.push(
+                                    GroupEvent::for_departure(
+                                        &identity,
+                                        group,
+                                        now_ts().seconds.max(0) as u64,
+                                    )
+                                    .seal(group),
+                                );
                             }
                             groups.remove(&selected);
                         }
@@ -896,11 +900,10 @@ impl GroupsPanel {
                 if hosted_groups_before.is_none()
                     && let Some(group) = groups.entries.get(&name)
                 {
-                    group_events.push(GroupEvent::for_departure(
-                        &identity,
-                        group,
-                        now_ts().seconds.max(0) as u64,
-                    ));
+                    group_events.push(
+                        GroupEvent::for_departure(&identity, group, now_ts().seconds.max(0) as u64)
+                            .seal(group),
+                    );
                 }
                 groups.remove(&name);
                 changed = true;
@@ -912,7 +915,7 @@ impl GroupsPanel {
         if changed || tak_servers_changed {
             drop(profile);
             for event in group_events {
-                if let Err(error) = event.publish() {
+                if let Err(error) = event.and_then(GroupEvent::publish_sealed) {
                     log::warn!("Unable to publish group deletion event: {error}");
                 }
             }

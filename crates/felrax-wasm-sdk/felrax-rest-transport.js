@@ -24,6 +24,7 @@ export function createFelraxRestTransport(serverUrl, options = {}) {
     const headers = { ...extra };
     if (Array.isArray(filter.groups)) headers["x-felrax-groups"] = filter.groups.join(",");
     if (typeof filter.deviceKey === "string") headers["x-felrax-device-key"] = filter.deviceKey;
+    if (typeof filter.deviceAuth === "string") headers["x-felrax-device-auth"] = filter.deviceAuth;
     return headers;
   }
 
@@ -36,6 +37,9 @@ export function createFelraxRestTransport(serverUrl, options = {}) {
       currentStateOnly: request.currentStateOnly,
       excludeRetainedStateHistory: request.excludeRetainedStateHistory ?? !request.retainedStateOnly,
       retainedStateOnly: request.retainedStateOnly ?? false,
+      excludeState: request.excludeState ?? false,
+      senderScopedState: request.senderScopedState ?? false,
+      skipMessageCount: request.skipMessageCount ?? false,
       maxBytes: options.maxBytes,
     })}`, { headers: requestHeaders(), signal: abort.signal });
     if (!response.ok) throw new Error(`Felrax history failed: HTTP ${response.status}`);

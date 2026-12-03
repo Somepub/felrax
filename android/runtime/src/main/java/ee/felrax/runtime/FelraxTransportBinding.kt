@@ -39,6 +39,41 @@ internal class FelraxTransportBinding(
             )
         }
 
+        override fun receiveAll(envelopes: List<ByteArray>, source: FelraxIngressSource) {
+            check(active.get()) { "Felrax transport ${transport.id} is not active" }
+            var batch = JSONArray()
+            var batchBytes = 0
+            val flush = {
+                if (batch.length() > 0) {
+                    request(
+                        "sendNetworkEnvelopes",
+                        JSONObject().put("dataBase64", batch).put("source", source.wireName),
+                    )
+                    batch = JSONArray()
+                    batchBytes = 0
+                }
+            }
+            for (envelope in envelopes) {
+                batch.put(Base64.encodeToString(envelope, Base64.NO_WRAP))
+                batchBytes += envelope.size
+                if (batch.length() >= RECEIVE_BATCH_ENVELOPES || batchBytes >= RECEIVE_BATCH_BYTES) {
+                    flush()
+                }
+            }
+            flush()
+        }
+
+        override fun serverAccess(): FelraxServerAccess {
+            check(active.get()) { "Felrax transport ${transport.id} is not active" }
+            val access = request("serverAccess")
+            val groups = access.optJSONArray("groups") ?: JSONArray()
+            return FelraxServerAccess(
+                groups = (0 until groups.length()).map(groups::getString),
+                deviceKey = access.optString("deviceKey"),
+                deviceAuth = access.optString("deviceAuth"),
+            )
+        }
+
         override fun connected() {
             val changed = connected.compareAndSet(false, true)
             if (changed) generation.incrementAndGet()
@@ -243,5 +278,7 @@ internal class FelraxTransportBinding(
     private companion object {
         const val TAG = "felrax-transport"
         const val HEARTBEAT_NANOS = 10_000_000_000L
+        const val RECEIVE_BATCH_ENVELOPES = 256
+        const val RECEIVE_BATCH_BYTES = 512 * 1024
     }
 }

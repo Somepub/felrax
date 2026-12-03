@@ -44,6 +44,14 @@ impl ByteRateWindow {
         self.bytes += bytes;
         true
     }
+
+    pub fn fits(&self, bytes: u64) -> bool {
+        self.limit == 0 || bytes <= self.limit
+    }
+
+    pub fn retry_after(&self) -> Duration {
+        Duration::from_secs(1).saturating_sub(self.started.elapsed())
+    }
 }
 
 impl RateWindow {
@@ -68,6 +76,10 @@ impl RateWindow {
         }
         self.count += 1;
         true
+    }
+
+    pub fn retry_after(&self) -> Duration {
+        Duration::from_secs(1).saturating_sub(self.started.elapsed())
     }
 }
 
@@ -124,9 +136,6 @@ pub fn envelope(envelope: &Envelope, encoded_len: usize, max_bytes: usize) -> Re
 fn validate_discovery(bytes: &[u8]) -> Result<(), String> {
     const MAX_DISCOVERY_BYTES: usize = 1024 * 1024;
     const MAX_GROUPS_PER_PRESENCE: usize = 16;
-    const MAX_INVITE_MEMBERS: usize = 256;
-    const MAX_INVITE_PACKAGES: usize = 256;
-    const MAX_AUDIT_ENTRIES: usize = 512;
     if bytes.is_empty() || bytes.len() > MAX_DISCOVERY_BYTES {
         return Err("discovery packet size is invalid".to_owned());
     }
@@ -149,18 +158,6 @@ fn validate_discovery(bytes: &[u8]) -> Result<(), String> {
                 && value.member_id.len() == 8
                 && value.signature.len() == 64
                 && value.display_name.len() <= 128 => {}
-        Some(discovery_packet::Body::Invite(value))
-            if value.group_id.len() == 16
-                && value.welcome.len() <= MAX_DISCOVERY_BYTES
-                && value.group_name.len() <= 128
-                && value.members.len() <= MAX_INVITE_MEMBERS
-                && value.static_key_packages.len() <= MAX_INVITE_PACKAGES
-                && value.audit_log.len() <= MAX_AUDIT_ENTRIES
-                && value.sender_signing_public_key.len() == 32
-                && value.signature.len() == 64
-                && value.invite_id.len() == 16
-                && (value.target_signing_public_key.is_empty()
-                    || value.target_signing_public_key.len() == 32) => {}
         Some(discovery_packet::Body::InviteDecision(value))
             if value.invite_id.len() == 16
                 && value.group_id.len() == 16
@@ -171,8 +168,19 @@ fn validate_discovery(bytes: &[u8]) -> Result<(), String> {
                 && value.sender_signing_public_key.len() == 32
                 && value.signature.len() == 64
                 && (value.invite_id.is_empty() || value.invite_id.len() == 16)
-                && (value.target_signing_public_key.is_empty()
-                    || value.target_signing_public_key.len() == 32) => {}
+                && value.target_signing_public_key.is_empty() => {}
+        Some(discovery_packet::Body::Sealed(value))
+            if value.nonce.len() == 12
+                && value.ciphertext.len() > 16
+                && value.packet_id.len() == 16
+                && matches!(
+                    (
+                        value.target_signing_public_key.len(),
+                        value.ephemeral_public_key.len(),
+                        value.group_id.len()
+                    ),
+                    (32, 32, 0) | (0, 0, 16)
+                ) => {}
         _ => return Err("invalid discovery packet fields".to_owned()),
     }
     Ok(())

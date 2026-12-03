@@ -730,6 +730,7 @@ fn message_metadata(envelope: &Envelope) -> EventMetadata {
                                 group_ids = group_id.into_iter().collect();
                                 "discovery/group-event"
                             }
+                            Some(discovery_packet::Body::Sealed(_)) => "discovery/sealed",
                             None => "discovery/unknown",
                         }
                         .to_owned()
@@ -889,6 +890,14 @@ fn discovery_packet_detail(packet: &DiscoveryPacket) -> String {
                 "Occurred at: {}",
                 format_timestamp_local(event.occurred_at)
             ));
+        }
+        Some(discovery_packet::Body::Sealed(sealed)) => {
+            lines.push("Type: sealed".to_owned());
+            lines.push(format!(
+                "Target: {}",
+                compact_bytes(&sealed.target_signing_public_key)
+            ));
+            lines.push(format!("Ciphertext: {} B", sealed.ciphertext.len()));
         }
         None => lines.push("Type: none".to_owned()),
     }
@@ -1149,6 +1158,11 @@ fn discovery_identity_key(envelope: &Envelope) -> Option<String> {
             hex_bytes(&value.group_id),
             value.event_type,
             hex_bytes(&value.sender_signing_public_key)
+        )),
+        discovery_packet::Body::Sealed(value) => Some(format!(
+            "sealed:{}:{}",
+            hex_bytes(&value.target_signing_public_key),
+            hex_bytes(&value.packet_id)
         )),
     }
 }

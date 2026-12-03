@@ -269,33 +269,24 @@ mod native_runtime {
                         }
                         Command::Outbound(envelope) => transport.send(envelope).await,
                         Command::Inbound(envelope) => {
-                            if state.history_syncing || state.history_retry_pending {
-                                if state.pending_live.len() >= super::PENDING_LIVE_CAPACITY {
-                                    if !state.live_overflowed {
-                                        log::warn!(
-                                            "network live backlog reached {}; replaying history before releasing live traffic",
-                                            super::PENDING_LIVE_CAPACITY
-                                        );
-                                    }
-                                    state.pending_live.pop_front();
-                                    state.live_overflowed = true;
-                                }
-                                state.pending_live.push_back(envelope);
-                            } else {
-                                if !sink.deliver(envelope.clone(), DeliverySource::Stream) {
-                                    log::warn!(
-                                        "network rejected a live envelope; retaining it and starting history catch-up"
-                                    );
-                                    queue_pending_live(&mut state, envelope);
-                                    let host_generation = state.host_generation;
-                                    let stream_generation = state.stream_generation;
-                                    schedule_history_retry(
-                                        &mut state,
-                                        &actor_commands,
-                                        host_generation,
-                                        stream_generation,
-                                    );
-                                }
+                            let pending_flushed = flush_live(&mut state, &sink);
+                            if pending_flushed
+                                && !sink.deliver(envelope.clone(), DeliverySource::Stream)
+                            {
+                                log::warn!(
+                                    "network rejected a live envelope; retaining it and starting history catch-up"
+                                );
+                                queue_pending_live(&mut state, envelope);
+                                let host_generation = state.host_generation;
+                                let stream_generation = state.stream_generation;
+                                schedule_history_retry(
+                                    &mut state,
+                                    &actor_commands,
+                                    host_generation,
+                                    stream_generation,
+                                );
+                            } else if !pending_flushed {
+                                queue_pending_live(&mut state, envelope);
                             }
                         }
                         Command::StreamConnected(generation) => {
@@ -775,33 +766,24 @@ mod wasm_runtime {
                         }
                         Command::Outbound(envelope) => transport.send(envelope).await,
                         Command::Inbound(envelope) => {
-                            if state.history_syncing || state.history_retry_pending {
-                                if state.pending_live.len() >= super::PENDING_LIVE_CAPACITY {
-                                    if !state.live_overflowed {
-                                        log::warn!(
-                                            "network live backlog reached {}; replaying history before releasing live traffic",
-                                            super::PENDING_LIVE_CAPACITY
-                                        );
-                                    }
-                                    state.pending_live.pop_front();
-                                    state.live_overflowed = true;
-                                }
-                                state.pending_live.push_back(envelope);
-                            } else {
-                                if !sink.deliver(envelope.clone(), DeliverySource::Stream) {
-                                    log::warn!(
-                                        "browser network rejected a live envelope; retaining it and starting history catch-up"
-                                    );
-                                    queue_pending_live(&mut state, envelope);
-                                    let host_generation = state.host_generation;
-                                    let stream_generation = state.stream_generation;
-                                    schedule_history_retry(
-                                        &mut state,
-                                        &actor_commands,
-                                        host_generation,
-                                        stream_generation,
-                                    );
-                                }
+                            let pending_flushed = flush_live(&mut state, &sink);
+                            if pending_flushed
+                                && !sink.deliver(envelope.clone(), DeliverySource::Stream)
+                            {
+                                log::warn!(
+                                    "browser network rejected a live envelope; retaining it and starting history catch-up"
+                                );
+                                queue_pending_live(&mut state, envelope);
+                                let host_generation = state.host_generation;
+                                let stream_generation = state.stream_generation;
+                                schedule_history_retry(
+                                    &mut state,
+                                    &actor_commands,
+                                    host_generation,
+                                    stream_generation,
+                                );
+                            } else if !pending_flushed {
+                                queue_pending_live(&mut state, envelope);
                             }
                         }
                         Command::StreamConnected(generation) => {

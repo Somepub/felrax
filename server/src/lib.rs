@@ -13,7 +13,7 @@ pub use config::ServerConfig;
 use anyhow::Result;
 use relay::Relay;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tonic::transport::Server;
 
 pub async fn run(config: ServerConfig) -> Result<()> {
@@ -45,4 +45,10 @@ pub async fn run(config: ServerConfig) -> Result<()> {
         result = tokio::signal::ctrl_c() => result?,
     }
     Ok(())
+}
+
+pub(crate) fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |value| value.as_secs())
 }

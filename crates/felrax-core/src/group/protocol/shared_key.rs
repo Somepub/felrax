@@ -138,6 +138,22 @@ impl SharedGroupKey {
         Ok(mac.finalize().into_bytes()[..STATE_KEY_LEN].to_vec())
     }
 
+    pub fn discovery_key(&self, group_id: GroupId) -> [u8; 32] {
+        let mut hasher = Sha256::new();
+        hasher.update(b"felrax-group-discovery-v1");
+        hasher.update(self.as_bytes());
+        hasher.update(group_id.to_be_bytes());
+        hasher.finalize().into()
+    }
+
+    pub fn access_token(&self, group_id: GroupId) -> Vec<u8> {
+        let mut hasher = Sha256::new();
+        hasher.update(b"felrax-group-access-v1");
+        hasher.update(self.as_bytes());
+        hasher.update(group_id.to_be_bytes());
+        hasher.finalize().to_vec()
+    }
+
     /// Authenticate and decrypt the GCM payload after the caller verifies its sender signature.
     ///
     /// Successful GCM decryption proves possession of the shared key; it does

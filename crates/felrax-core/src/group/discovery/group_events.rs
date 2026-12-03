@@ -6,7 +6,7 @@
 use super::presence::publish_packet;
 use super::{INVITE_CLOCK_SKEW_SECONDS, OUTBOUND_INVITE_TTL_SECONDS, uuid_bytes};
 use crate::{
-    felrax_discovery::{GroupEvent, GroupEventType, discovery_packet},
+    felrax_discovery::{GroupEvent, GroupEventType, SealedDiscovery, discovery_packet},
     group::{Group, GroupId, MemberStatus},
     profile::{Identity, ProfileStoreHandle, uid_for_public_key},
     time,
@@ -114,8 +114,19 @@ impl GroupEvent {
         event
     }
 
-    pub fn publish(self) -> anyhow::Result<()> {
-        if !publish_packet(discovery_packet::Body::GroupEvent(self)) {
+    pub fn seal(self, group: &Group) -> anyhow::Result<discovery_packet::Body> {
+        let targeted = !self.target_signing_public_key.is_empty();
+        let body = discovery_packet::Body::GroupEvent(self);
+        if targeted {
+            SealedDiscovery::wrap(body)
+        } else {
+            SealedDiscovery::for_group(body, group)
+        }
+        .ok_or_else(|| anyhow::anyhow!("unable to seal group event"))
+    }
+
+    pub fn publish_sealed(body: discovery_packet::Body) -> anyhow::Result<()> {
+        if !publish_packet(body) {
             anyhow::bail!("unable to publish group event");
         }
         Ok(())
@@ -207,8 +218,7 @@ impl GroupEvent {
         let target_signing_public_key = target_device_id
             .and_then(|device_id| group.members.get(device_id))
             .map(|member| member.signing_public_key.to_vec());
-        drop(profile);
-        Self::signed(
+        let body = Self::signed(
             &identity,
             group_id,
             event_type,
@@ -216,7 +226,9 @@ impl GroupEvent {
             time::now_ts().seconds.max(0) as u64,
             target_signing_public_key.as_deref(),
         )
-        .publish()
+        .seal(group)?;
+        drop(profile);
+        Self::publish_sealed(body)
     }
 
     fn sign(&mut self, identity: &Identity) {

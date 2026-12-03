@@ -144,6 +144,8 @@ pub struct NetworkBus {
 struct Inner {
     tx_control_inbound: Sender<InboundEnvelope>,
     rx_control_inbound: Receiver<InboundEnvelope>,
+    tx_live_inbound: Sender<InboundEnvelope>,
+    rx_live_inbound: Receiver<InboundEnvelope>,
     tx_inbound: Sender<InboundEnvelope>,
     rx_inbound: Receiver<InboundEnvelope>,
     transports: Mutex<TransportState>,
@@ -226,11 +228,14 @@ impl NetworkBus {
     pub fn new() -> Self {
         let (tx_control_inbound, rx_control_inbound) =
             bounded::<InboundEnvelope>(CONTROL_INBOUND_CAPACITY);
+        let (tx_live_inbound, rx_live_inbound) = bounded::<InboundEnvelope>(INBOUND_CAPACITY);
         let (tx_inbound, rx_inbound) = bounded::<InboundEnvelope>(INBOUND_CAPACITY);
         Self {
             inner: Arc::new(Inner {
                 tx_control_inbound,
                 rx_control_inbound,
+                tx_live_inbound,
+                rx_live_inbound,
                 tx_inbound,
                 rx_inbound,
                 transports: Mutex::new(TransportState::default()),
@@ -514,6 +519,25 @@ impl NetworkBus {
                 }
             }
         }
+        if source == NetworkIngressSource::Stream {
+            if let Err(error) = self.inner.tx_live_inbound.try_send(InboundEnvelope {
+                envelope: env.clone(),
+                source,
+            }) {
+                self.inner
+                    .monitor
+                    .mark_discarded(&env.transport_uid, "live-inbound-queue-full");
+                log::warn!(
+                    "Failed to queue live inbound message={} reason={}",
+                    short_binary_id(&env.transport_uid),
+                    queue_error_name(&error)
+                );
+                self.forget_inbound_id(&env.transport_uid);
+                return self.encode_ack(&env.transport_uid, false);
+            }
+            self.wake();
+            return self.encode_ack(&env.transport_uid, true);
+        }
         if let Err(error) = self.inner.tx_inbound.try_send(InboundEnvelope {
             envelope: env.clone(),
             source,
@@ -681,11 +705,14 @@ impl NetworkBus {
             .rx_control_inbound
             .try_recv()
             .ok()
+            .or_else(|| self.inner.rx_live_inbound.try_recv().ok())
             .or_else(|| self.inner.rx_inbound.try_recv().ok())
     }
 
     pub fn has_inbound(&self) -> bool {
-        !self.inner.rx_control_inbound.is_empty() || !self.inner.rx_inbound.is_empty()
+        !self.inner.rx_control_inbound.is_empty()
+            || !self.inner.rx_live_inbound.is_empty()
+            || !self.inner.rx_inbound.is_empty()
     }
 
     pub fn replay_status(&self) -> ReplayStatus {
@@ -1226,6 +1253,20 @@ mod tests {
             Some(envelope::Body::Ack(Ack { ok: true, .. }))
         ));
         assert_eq!(bus.try_recv_inbound().unwrap().envelope, envelope);
+    }
+
+    #[test]
+    fn live_envelopes_are_dequeued_before_queued_history() {
+        let bus = NetworkBus::new();
+        let historical = group_message("historical", 1);
+        let live = group_message("live", 2);
+        bus.receive_bytes(&historical.encode_to_vec(), NetworkIngressSource::History);
+        bus.receive_bytes(&live.encode_to_vec(), NetworkIngressSource::Stream);
+
+        let next = bus.try_recv_inbound().unwrap();
+        assert_eq!(next.source, NetworkIngressSource::Stream);
+        assert_eq!(next.envelope, live);
+        assert_eq!(bus.try_recv_inbound().unwrap().envelope, historical);
     }
 
     #[test]

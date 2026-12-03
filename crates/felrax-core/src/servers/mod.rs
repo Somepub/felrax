@@ -7,7 +7,8 @@ use crate::{
         bus::{NetworkBus, ServerConnectionState, ServerReplayDiagnostics},
         monitor::NetworkIngressSource,
     },
-    profile::{FelraxServer, LocalProfile, ProfileHandle},
+    profile::{DEVICE_AUTH_SECONDS, FelraxServer, LocalProfile, ProfileHandle},
+    time::now_ts,
 };
 use felrax_network_engine::{
     proto::message::{Envelope as TransportEnvelope, ReplayCache, envelope},
@@ -83,11 +84,18 @@ impl Drop for FelraxServerManager {
     }
 }
 
-struct ActiveServer {
-    config: FelraxServer,
+#[derive(Clone, PartialEq)]
+struct ServerAccess {
     group_ids: Vec<Vec<u8>>,
+    group_access_tokens: Vec<Vec<u8>>,
     replay_group_state: Vec<u8>,
     device_signing_public_key: Vec<u8>,
+    device_auth: Vec<u8>,
+}
+
+struct ActiveServer {
+    config: FelraxServer,
+    access: ServerAccess,
     runtime: NetworkRuntime,
     transport_id: u64,
     outbound_stop: Arc<AtomicBool>,
@@ -105,6 +113,8 @@ async fn run_manager(
 ) {
     let mut active = HashMap::<String, ActiveServer>::new();
     let mut replay_reset_generation = network.server_history_reset_generation();
+    let mut device_auth = Vec::new();
+    let mut device_auth_expires_at = 0_u64;
     while !stop.load(Ordering::SeqCst) {
         let requested_reset_generation = network.server_history_reset_generation();
         if requested_reset_generation != replay_reset_generation {
@@ -119,7 +129,12 @@ async fn run_manager(
             log::info!("Restarting Felrax server clients from history cursor zero");
         }
 
-        let (configured, group_ids, replay_group_state, device_signing_public_key) = {
+        let now = now_ts().seconds.max(0) as u64;
+        if device_auth_expires_at < now.saturating_add(DEVICE_AUTH_SECONDS / 2) {
+            device_auth_expires_at = now.saturating_add(DEVICE_AUTH_SECONDS);
+            device_auth = profile.read().identity.device_auth(device_auth_expires_at);
+        }
+        let (configured, access) = {
             let profile = profile.read();
             let mut group_ids = profile
                 .groups
@@ -128,12 +143,38 @@ async fn run_manager(
                 .map(|group_id| group_id.to_be_bytes().to_vec())
                 .collect::<Vec<_>>();
             group_ids.sort();
+            let group_access_tokens = profile
+                .groups
+                .entries
+                .values()
+                .filter(|group| group.enabled)
+                .map(|group| {
+                    let token = group
+                        .shared_key()
+                        .map(|key| key.access_token(group.id))
+                        .unwrap_or_default();
+                    (group.id.to_be_bytes().to_vec(), token)
+                })
+                .collect::<HashMap<_, _>>();
+            let group_access_tokens = group_ids
+                .iter()
+                .map(|group_id| {
+                    group_access_tokens
+                        .get(group_id)
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>();
             let replay_group_state = replay_group_state(&profile, &group_ids);
             (
                 profile.settings.felrax_servers.clone(),
-                group_ids,
-                replay_group_state,
-                profile.identity.signing_public_key().to_vec(),
+                ServerAccess {
+                    group_ids,
+                    group_access_tokens,
+                    replay_group_state,
+                    device_signing_public_key: profile.identity.signing_public_key().to_vec(),
+                    device_auth: device_auth.clone(),
+                },
             )
         };
         let configured_ids = configured
@@ -160,14 +201,11 @@ async fn run_manager(
             {
                 continue;
             }
-            let restart = active.get(&server.id).is_some_and(|current| {
-                current.config != server
-                    || current.group_ids != group_ids
-                    || current.replay_group_state != replay_group_state
-                    || current.device_signing_public_key != device_signing_public_key
-            });
+            let restart = active
+                .get(&server.id)
+                .is_some_and(|current| current.config != server || current.access != access);
             if restart && let Some(current) = active.remove(&server.id) {
-                if current.replay_group_state != replay_group_state {
+                if current.access.replay_group_state != access.replay_group_state {
                     log::info!(
                         "Restarting Felrax server client with fresh history cursor after group roster change id={}",
                         server.id
@@ -184,9 +222,7 @@ async fn run_manager(
                 network.clone(),
                 checkpoint_store.clone(),
                 replay_cache_enabled,
-                group_ids.clone(),
-                replay_group_state.clone(),
-                device_signing_public_key.clone(),
+                access.clone(),
             )
             .await
             {
@@ -226,16 +262,14 @@ async fn start_server(
     network: Arc<NetworkBus>,
     checkpoint_store: Option<LocalMapCheckpointStore>,
     replay_cache_enabled: bool,
-    group_ids: Vec<Vec<u8>>,
-    replay_group_state: Vec<u8>,
-    device_signing_public_key: Vec<u8>,
+    access: ServerAccess,
 ) -> anyhow::Result<ActiveServer> {
     let transport_id = transport_id(&server.id);
     let checkpoint_scope = replay_checkpoint_scope(
         &server,
-        &group_ids,
-        &replay_group_state,
-        &device_signing_public_key,
+        &access.group_ids,
+        &access.replay_group_state,
+        &access.device_signing_public_key,
     );
     let archive_checkpoint_key = format!("{}::chat-archive", checkpoint_scope);
     let route_checkpoint_key = format!("{}::route-history", checkpoint_scope);
@@ -315,7 +349,14 @@ async fn start_server(
         })
         .flatten();
     let config = TransportConfig::new(server.normalized_endpoint())
-        .with_group_filter(group_ids.clone(), device_signing_public_key.clone());
+        .with_group_filter(
+            access.group_ids.clone(),
+            access.device_signing_public_key.clone(),
+        )
+        .with_access_proofs(
+            access.group_access_tokens.clone(),
+            access.device_auth.clone(),
+        );
     let route_config = config.clone();
     let runtime = match NetworkRuntime::start_with_config_and_cache(
         config,
@@ -498,7 +539,8 @@ async fn start_server(
     let outbound_stop = Arc::new(AtomicBool::new(false));
     let thread_stop = outbound_stop.clone();
     let id = server.id.clone();
-    let outbound_groups = group_ids
+    let outbound_groups = access
+        .group_ids
         .iter()
         .cloned()
         .collect::<std::collections::HashSet<_>>();
@@ -544,9 +586,7 @@ async fn start_server(
     );
     Ok(ActiveServer {
         config: server,
-        group_ids,
-        replay_group_state,
-        device_signing_public_key,
+        access,
         runtime,
         transport_id,
         outbound_stop,
