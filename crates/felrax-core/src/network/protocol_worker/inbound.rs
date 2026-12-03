@@ -1,13 +1,15 @@
 //! Inbound message processing for the network protocol worker.
 
-use super::{GroupMessageProcessor, GroupMessageWorkerResult, GroupWorkerMetrics};
+use super::{
+    GroupMessageProcessor, GroupMessageWorkerResult, GroupWorkerMetrics,
+    inbound_independent::Predecoded,
+};
 use crate::{
     diagnostics::short_binary_id,
     felrax_message::{Envelope, envelope::Body},
     group::{GroupProtocol, decode_group_id},
     network::monitor::NetworkIngressSource,
 };
-use prost::Message as _;
 use std::sync::atomic::Ordering;
 
 #[derive(Debug, Clone, Copy)]
@@ -29,7 +31,7 @@ pub(super) enum InboundOutcome {
     Complete(Option<GroupMessageWorkerResult>),
 }
 
-fn classify(body: &Body) -> Option<InboundProtocol> {
+pub(super) fn classify(body: &Body) -> Option<InboundProtocol> {
     match body {
         Body::StaticGroup(_) => Some(InboundProtocol::StaticGroupKey),
         Body::Transport(_) => Some(InboundProtocol::TransportOnly),
@@ -43,11 +45,9 @@ impl GroupMessageProcessor {
         envelope: Envelope,
         source: NetworkIngressSource,
         metrics: &GroupWorkerMetrics,
-        check_duplicate: bool,
+        predecoded: Option<Predecoded>,
     ) -> InboundOutcome {
-        if check_duplicate
-            && !envelope.transport_uid.is_empty()
-            && !self.accept_envelope_uid(&envelope.transport_uid)
+        if !envelope.transport_uid.is_empty() && !self.accept_envelope_uid(&envelope.transport_uid)
         {
             metrics.deduplicated.fetch_add(1, Ordering::Relaxed);
             self.network
@@ -59,7 +59,6 @@ impl GroupMessageProcessor {
             );
             return InboundOutcome::Complete(None);
         }
-        let transport_size = envelope.encoded_len();
         let Some(body) = envelope.body.as_ref() else {
             return InboundOutcome::Complete(None);
         };
@@ -85,12 +84,7 @@ impl GroupMessageProcessor {
             return InboundOutcome::Complete(None);
         };
         self.process_independent_group_application(
-            envelope,
-            group_id,
-            protocol,
-            transport_size,
-            source,
-            metrics,
+            envelope, group_id, protocol, source, metrics, predecoded,
         )
     }
 }

@@ -315,6 +315,7 @@ impl PluginHost {
                 &request.invite_id,
                 request.group_id,
                 false,
+                &request.sender_signing_public_key,
                 now_seconds(),
             );
             discovery::take_inbound_invite(&invite_request_id);

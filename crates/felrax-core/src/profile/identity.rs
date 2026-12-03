@@ -74,7 +74,21 @@ impl Identity {
     pub(crate) fn sign_bytes(&self, bytes: &[u8]) -> [u8; 64] {
         self.signing_key().sign(bytes).to_bytes()
     }
+
+    pub fn device_auth(&self, expires_at: u64) -> Vec<u8> {
+        let expires_at = expires_at.to_be_bytes();
+        let message = [
+            DEVICE_AUTH_DOMAIN,
+            self.signing_public_key().as_slice(),
+            &expires_at,
+        ]
+        .concat();
+        [expires_at.as_slice(), &self.sign_bytes(&message)].concat()
+    }
 }
+
+pub const DEVICE_AUTH_SECONDS: u64 = 7 * 24 * 60 * 60;
+const DEVICE_AUTH_DOMAIN: &[u8] = b"felrax-device-auth-v1";
 
 fn initial_sequence_reservation() -> u64 {
     SystemTime::now()

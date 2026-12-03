@@ -523,7 +523,8 @@ impl ChatState {
             *self.unread.entry(uid.clone()).or_insert(0) += 1;
         }
         let messages = self.chats.entry(uid.clone()).or_default();
-        messages.push(msg);
+        let position = messages.partition_point(|existing| existing.ts <= msg.ts);
+        messages.insert(position, msg);
         if messages.len() > MAX_MESSAGES_PER_CHAT {
             let excess = messages.len() - MAX_MESSAGES_PER_CHAT;
             let removed = messages
@@ -553,5 +554,38 @@ impl ChatState {
 
     pub fn has_messages(&self, uid: &str) -> bool {
         self.chats.get(uid).map(|v| !v.is_empty()).unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::*;
+
+    fn message(uid: &str, ts: u64) -> ChatMessage {
+        ChatMessage {
+            uid: uid.to_owned(),
+            text: uid.to_owned(),
+            ts,
+            from_self: false,
+            sender_uid: "sender".to_owned(),
+            sender_name: "Sender".to_owned(),
+        }
+    }
+
+    #[test]
+    fn an_older_message_arriving_late_is_placed_by_its_time() {
+        let mut state = ChatState::new();
+        assert!(state.push_message("chat", message("new", 30)));
+        assert!(state.push_message("chat", message("old", 10)));
+        assert!(state.push_message("chat", message("middle", 20)));
+        assert!(state.push_message("chat", message("same-time", 20)));
+
+        let order = state
+            .messages("chat")
+            .unwrap()
+            .iter()
+            .map(|message| message.uid.as_str())
+            .collect::<Vec<_>>();
+        assert_eq!(order, ["old", "middle", "same-time", "new"]);
     }
 }

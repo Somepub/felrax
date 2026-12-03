@@ -175,30 +175,29 @@ impl PluginHost {
                 .entries
                 .iter()
                 .find(|(_, group)| group.id == group_id)
-                .map(|(name, group)| (name.clone(), group.owner_device_id.clone()));
-            let event = entry.as_ref().map(|(_, owner_device_id)| {
-                GroupEvent::signed(
-                    &profile.identity,
-                    group_id,
-                    if owner_device_id == profile.identity.device_id() {
-                        GroupEventType::GroupDeleted
-                    } else {
-                        GroupEventType::GroupMemberLeft
-                    },
-                    None,
-                    time::now_ts().seconds.max(0) as u64,
-                    None,
-                )
-            });
-            if let Some((name, _)) = entry.as_ref() {
-                profile.groups.remove(name);
-            }
-            event
+                .map(|(name, group)| {
+                    let event = GroupEvent::signed(
+                        &profile.identity,
+                        group_id,
+                        if group.owner_device_id == profile.identity.device_id() {
+                            GroupEventType::GroupDeleted
+                        } else {
+                            GroupEventType::GroupMemberLeft
+                        },
+                        None,
+                        time::now_ts().seconds.max(0) as u64,
+                        None,
+                    );
+                    (name.clone(), event.seal(group))
+                });
+            let (name, event) = entry?;
+            profile.groups.remove(&name);
+            Some(event)
         });
         let Some(event) = event else {
             return Err(plugin_error("groupNotFound", "group does not exist"));
         };
-        if let Err(error) = event.publish() {
+        if let Err(error) = event.and_then(GroupEvent::publish_sealed) {
             log::warn!("Unable to publish group deletion event: {error}");
         }
         self.refresh_groups_with_context(context(plugin_id, request_id));

@@ -82,6 +82,9 @@ message FetchRequest {
   bool current_state_only = 6;
   bool exclude_retained_state_history = 7;
   bool retained_state_only = 8;
+  bool exclude_state = 9;
+  bool sender_scoped_state = 10;
+  bool skip_message_count = 11;
 }
 
 message StoredEnvelope {
