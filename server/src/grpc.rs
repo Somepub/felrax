@@ -12,6 +12,7 @@ use felrax_network_engine::proto::message::{
 use futures::Stream;
 use prost::Message as _;
 use std::pin::Pin;
+use tokio::time::sleep;
 use tokio_stream::{StreamExt, wrappers::ReceiverStream};
 use tonic::{Request, Response, Status, Streaming};
 
@@ -83,9 +84,15 @@ impl FelraxBus for Service {
             let mut byte_window = validation::ByteRateWindow::new(max_bytes);
             while let Ok(Some(envelope)) = inbound.message().await {
                 let envelope_bytes = envelope.encoded_len() as u64;
-                if !rate_window.allow() || !byte_window.allow(envelope_bytes) {
+                if !byte_window.fits(envelope_bytes) {
                     log::warn!("Felrax stream rate limit exceeded subscriber={subscriber_id}");
                     break;
+                }
+                while !rate_window.allow() {
+                    sleep(rate_window.retry_after()).await;
+                }
+                while !byte_window.allow(envelope_bytes) {
+                    sleep(byte_window.retry_after()).await;
                 }
                 if !access.allows_outbound(&envelope) {
                     log::warn!(
@@ -93,13 +100,10 @@ impl FelraxBus for Service {
                     );
                     continue;
                 }
-                if let Err(error) = relay.accept(envelope, Some(subscriber_id)).await {
+                if let Err(error) = relay.accept_throttled(envelope, Some(subscriber_id)).await {
                     log::warn!(
                         "Felrax stream rejected envelope subscriber={subscriber_id}: {error}"
                     );
-                    if error.contains("rate limit exceeded") {
-                        break;
-                    }
                 }
             }
             relay.unsubscribe(subscriber_id).await;

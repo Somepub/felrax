@@ -44,6 +44,14 @@ impl ByteRateWindow {
         self.bytes += bytes;
         true
     }
+
+    pub fn fits(&self, bytes: u64) -> bool {
+        self.limit == 0 || bytes <= self.limit
+    }
+
+    pub fn retry_after(&self) -> Duration {
+        Duration::from_secs(1).saturating_sub(self.started.elapsed())
+    }
 }
 
 impl RateWindow {
@@ -68,6 +76,10 @@ impl RateWindow {
         }
         self.count += 1;
         true
+    }
+
+    pub fn retry_after(&self) -> Duration {
+        Duration::from_secs(1).saturating_sub(self.started.elapsed())
     }
 }
 

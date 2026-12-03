@@ -33,6 +33,28 @@ fn message(sequence: u64, key: Option<&[u8]>) -> OutboundGroupMessage {
 }
 
 #[test]
+fn a_burst_of_distinct_state_objects_is_never_dropped() {
+    let objects = (0..1_000_u64)
+        .map(|index| message(index, Some(format!("feature:{index}").as_bytes())))
+        .collect::<Vec<_>>();
+    assert_eq!(coalesce_outbound(objects).len(), 1_000);
+}
+
+#[test]
+fn unpersisted_keyed_updates_stay_bounded_per_group() {
+    let updates = (0..1_000_u64)
+        .map(|index| {
+            let mut update = message(index, Some(format!("move:{index}").as_bytes()));
+            update.policy.persist_state = false;
+            update
+        })
+        .collect::<Vec<_>>();
+    let kept = coalesce_outbound(updates);
+    assert_eq!(kept.len(), 256);
+    assert_eq!(kept.last().unwrap().summary, "999");
+}
+
+#[test]
 fn coalescing_keeps_the_latest_transient_message_and_all_durable_messages() {
     let messages = coalesce_outbound(vec![
         message(1, Some(b"pli")),
