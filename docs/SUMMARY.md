@@ -32,6 +32,7 @@
 
 # Reference
 
+- [Privacy policy](privacy-policy.md)
 - [Diagrams](diagrams/README.md)
 - [Asset provenance](asset-provenance.md)
 - [Debugging](debugging.md)
