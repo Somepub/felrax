@@ -3,7 +3,7 @@
 use super::RuntimeShared;
 use crate::diagnostics::short_binary_id;
 use crate::felrax_message::{Envelope, command::Cmd, envelope::Body};
-use crate::group::{GroupId, decode_group_id};
+use crate::group::{GroupId, decode_group_id, discovery};
 use crate::map;
 use crate::map::{
     ControllerResult, LocalPersistenceSnapshot, MapError, PliFreshness, PliLocationUpdate,
@@ -13,6 +13,7 @@ use crate::network::{
     monitor::NetworkIngressSource,
     protocol_worker::{DecodedGroupApplication, GroupMessageWorkerResult},
 };
+use crate::profile::wire_device_id_from_public_key;
 use crate::time::now_ts;
 use crate::{
     dispatcher::DispatcherEvent,
@@ -480,8 +481,8 @@ fn refresh_plugin_observers_if_idle(
 
 fn drain_network_into_dispatcher(platform: &mut PlatformRuntime, drain_budget: usize) -> bool {
     let dispatcher = platform.dispatcher.handle();
-    let profile = platform.dispatcher.profile();
-    let Some(profile) = profile.try_read() else {
+    let profile_handle = platform.dispatcher.profile();
+    let Some(profile) = profile_handle.try_read() else {
         return platform.context.network.has_inbound() || !platform.deferred_groups.is_empty();
     };
     let receive_groups = profile
@@ -490,6 +491,9 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime, drain_budget: u
         .into_iter()
         .collect::<HashSet<_>>();
     drop(profile);
+    let mut roster_senders = HashMap::new();
+    let mut requested_rosters = HashSet::new();
+    let mut deferred_remaining = platform.deferred_groups.len();
 
     for iteration in 0..drain_budget {
         if platform.dispatcher.has_interactive_queued()
@@ -498,6 +502,10 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime, drain_budget: u
             break;
         }
         let mut deferred = || {
+            if deferred_remaining == 0 {
+                return None;
+            }
+            deferred_remaining -= 1;
             platform
                 .deferred_groups
                 .pop_front()
@@ -520,12 +528,37 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime, drain_budget: u
         };
         let env = inbound.envelope;
         let source = inbound.source;
-        if matches!(
-            env.body,
-            Some(Body::StaticGroup(_)) | Some(Body::Transport(_))
-        ) && !should_accept_group_envelope(&env, &receive_groups)
-        {
-            if source.is_route_history() {
+        let group_allowed = should_accept_group_envelope(&env, &receive_groups);
+        // Keep retained records queued until the protocol worker can verify
+        // their sender against the group roster.
+        let missing_sender_group = if group_allowed && source.is_history() {
+            let sender_id = match env.body.as_ref() {
+                Some(Body::StaticGroup(payload)) => Some(&payload.sender_device_id),
+                Some(Body::Transport(payload)) => Some(&payload.sender_device_id),
+                _ => None,
+            };
+            sender_id
+                .zip(decode_group_id(&env.group_id))
+                .and_then(|(sender_id, group_id)| {
+                    let senders = roster_senders.entry(group_id).or_insert_with(|| {
+                        profile_handle
+                            .read()
+                            .groups
+                            .receive_group(group_id)
+                            .into_iter()
+                            .flat_map(|group| group.members.values())
+                            .map(|member| {
+                                wire_device_id_from_public_key(&member.signing_public_key)
+                            })
+                            .collect::<HashSet<_>>()
+                    });
+                    (!senders.contains(sender_id)).then_some(group_id)
+                })
+        } else {
+            None
+        };
+        if !group_allowed || missing_sender_group.is_some() {
+            if !group_allowed && source.is_route_history() {
                 platform
                     .context
                     .network
@@ -537,6 +570,21 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime, drain_budget: u
                     .mark_discarded(&env.transport_uid, "unknown-or-disabled-group");
                 continue;
             }
+            if let Some(group_id) = missing_sender_group
+                && requested_rosters.insert(group_id)
+            {
+                discovery::request_group_roster(
+                    &platform.context.profile_store,
+                    &platform.context.discovery,
+                    group_id,
+                    now_ts().seconds.max(0) as u64,
+                );
+            }
+            let reason = if missing_sender_group.is_some() {
+                "unknown-group-sender"
+            } else {
+                "unknown-or-disabled-group"
+            };
             if first_seen.elapsed() < DEFERRED_GROUP_TIMEOUT {
                 if platform.deferred_groups.len() < DEFERRED_GROUP_CAPACITY {
                     platform.deferred_groups.push_back(DeferredGroupEnvelope {
@@ -548,10 +596,15 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime, drain_budget: u
                     });
                     continue;
                 }
+                let overflow_reason = if missing_sender_group.is_some() {
+                    reason
+                } else {
+                    "deferred-queue-full"
+                };
                 platform
                     .context
                     .network
-                    .note_server_history_filtered(&env.transport_uid, "deferred-queue-full");
+                    .note_server_history_filtered(&env.transport_uid, overflow_reason);
                 platform
                     .context
                     .network
@@ -562,17 +615,18 @@ fn drain_network_into_dispatcher(platform: &mut PlatformRuntime, drain_budget: u
             platform
                 .context
                 .network
-                .note_server_history_filtered(&env.transport_uid, "unknown-or-disabled-group");
+                .note_server_history_filtered(&env.transport_uid, reason);
             platform
                 .context
                 .network
                 .monitor()
-                .mark_discarded(&env.transport_uid, "unknown-or-disabled-group");
+                .mark_discarded(&env.transport_uid, reason);
             log::debug!(
-                "Runtime dropped group message={} group={} source={} reason=unknown-or-disabled-group timeout={}s",
+                "Runtime dropped group message={} group={} source={} reason={} timeout={}s",
                 short_binary_id(&env.transport_uid),
                 short_binary_id(&env.group_id),
                 source.wire_name(),
+                reason,
                 DEFERRED_GROUP_TIMEOUT.as_secs(),
             );
             continue;

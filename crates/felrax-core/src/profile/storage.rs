@@ -31,6 +31,11 @@ use zeroize::Zeroizing;
 pub type ProfileStoreHandle = Arc<ProfileStore>;
 
 #[cfg(target_arch = "wasm32")]
+thread_local! {
+    static BROWSER_PROFILE_SAVED: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(target_arch = "wasm32")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WasmProfileStorage {
     Memory,
@@ -80,6 +85,11 @@ enum ProfileStoreBackend {
 }
 
 impl ProfileStore {
+    #[cfg(target_arch = "wasm32")]
+    pub fn set_browser_save_hook(&self, hook: Option<fn()>) {
+        BROWSER_PROFILE_SAVED.with(|slot| slot.set(hook));
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load(dir: impl AsRef<Path>) -> Self {
         let protected_path = dir.as_ref().join("profile.enc");
@@ -379,6 +389,12 @@ impl ProfileStore {
     }
 
     pub fn save(&self) {
+        #[cfg(target_arch = "wasm32")]
+        BROWSER_PROFILE_SAVED.with(|slot| {
+            if let Some(hook) = slot.get() {
+                hook();
+            }
+        });
         let _save_guard = self.save_lock.lock();
         let json = {
             let profile = self.profile.read();

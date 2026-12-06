@@ -6,11 +6,13 @@
 
 use crate::{
     group::{
-        GROUP_NAME_MAX_CHARS, Group, GroupId, GroupProtocol, random_group_id, validate_group_name,
+        GROUP_NAME_MAX_CHARS, Group, GroupId, GroupProtocol, MemberRole, MemberStatus,
+        random_group_id, validate_group_name,
     },
     profile::Identity,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -113,6 +115,21 @@ impl Groups {
             .collect()
     }
 
+    /// Fingerprint the group keys and rosters that are needed to apply server history.
+    pub fn server_replay_fingerprint(&self) -> Vec<u8> {
+        let mut groups = self
+            .entries
+            .values()
+            .filter(|group| group.enabled)
+            .collect::<Vec<_>>();
+        groups.sort_unstable_by_key(|group| group.id);
+        let mut hasher = Sha256::new();
+        for group in groups {
+            hash_group_replay_state(&mut hasher, group);
+        }
+        hasher.finalize().to_vec()
+    }
+
     pub fn server_claims(&self) -> Vec<String> {
         let mut claims = self
             .entries
@@ -177,6 +194,38 @@ impl Groups {
         self.entries
             .values()
             .find(|group| group.id == group_id && group.enabled)
+    }
+}
+
+fn hash_group_replay_state(hasher: &mut Sha256, group: &Group) {
+    hasher.update(group.id.to_be_bytes());
+    hasher.update((group.owner_device_id.len() as u64).to_be_bytes());
+    hasher.update(group.owner_device_id.as_bytes());
+    hasher.update(group.key_epoch.to_be_bytes());
+    hasher.update(group.protocol.code().to_be_bytes());
+    if let Some(key) = group.shared_key() {
+        hasher.update([1]);
+        hasher.update(key.id());
+    } else {
+        hasher.update([0]);
+    }
+    for member in group.members.values() {
+        hasher.update((member.device_id.len() as u64).to_be_bytes());
+        hasher.update(member.device_id.as_bytes());
+        hasher.update(member.signing_public_key);
+        hasher.update(member.encryption_public_key);
+        hasher.update(member.joined_at.to_be_bytes());
+        hasher.update([match member.role {
+            MemberRole::Owner => 0,
+            MemberRole::Admin => 1,
+            MemberRole::Member => 2,
+            MemberRole::Observer => 3,
+        }]);
+        hasher.update([match member.status {
+            MemberStatus::Pending => 0,
+            MemberStatus::Active => 1,
+            MemberStatus::Revoked => 2,
+        }]);
     }
 }
 

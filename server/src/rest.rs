@@ -12,7 +12,7 @@ use axum::{
     extract::{DefaultBodyLimit, Query, State},
     http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header},
     response::IntoResponse,
-    routing::{get, post},
+    routing::{any, get, post},
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use felrax_network_engine::proto::message::{Envelope, FetchPage, FetchRequest};
@@ -22,10 +22,13 @@ use std::{sync::Arc, time::Duration};
 use tokio::sync::Semaphore;
 use tower_http::cors::CorsLayer;
 
+mod ws;
+
 #[derive(Clone)]
 struct RestState {
     relay: RelayHandle,
     request_permits: Arc<Semaphore>,
+    websocket: ws::Config,
 }
 
 #[derive(Deserialize)]
@@ -97,7 +100,7 @@ pub fn router(relay: RelayHandle, config: ServerConfig) -> Router {
     let cors = if allowed_origins.is_empty() {
         cors
     } else {
-        cors.allow_origin(allowed_origins)
+        cors.allow_origin(allowed_origins.clone())
     };
     let request_limit = if config.max_connections == 0 {
         256
@@ -107,11 +110,13 @@ pub fn router(relay: RelayHandle, config: ServerConfig) -> Router {
     let state = RestState {
         relay,
         request_permits: Arc::new(Semaphore::new(request_limit)),
+        websocket: ws::Config::new(&config, allowed_origins),
     };
     Router::new()
         .route("/health", get(health))
         .route("/v1/envelopes", post(send).get(fetch))
         .route("/v1/live", get(live))
+        .route("/v1/ws", any(ws::upgrade))
         .layer(DefaultBodyLimit::max(config.max_message_bytes))
         .layer(cors)
         .with_state(state)

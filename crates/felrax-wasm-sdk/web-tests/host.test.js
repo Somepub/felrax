@@ -45,8 +45,13 @@ test("hosted plugin requests await asynchronous native responses", async () => {
   plugin.close();
 });
 
-test("Tauri host uses the same JSON request contract", async () => {
+test("Tauri host uses the same JSON request contract", async t => {
   const requests = [];
+  t.mock.method(globalThis, "setInterval", () => 1);
+  t.after(() => {
+    delete globalThis.felraxHost;
+    delete globalThis.__TAURI__;
+  });
   globalThis.__TAURI__ = {
     core: {
       async invoke(command, values) {
@@ -58,9 +63,8 @@ test("Tauri host uses the same JSON request contract", async () => {
   const host = detectFelraxHost();
   const response = await host.request({ requestId: "tauri", type: "heartbeat" });
   assert.equal(host.kind, "tauri");
-  assert.equal(requests[0].command, "plugin_request");
-  assert.equal(JSON.parse(requests[0].values.requestJson).type, "heartbeat");
+  const request = requests.find(entry => entry.command === "plugin_request");
+  assert.ok(request);
+  assert.equal(JSON.parse(request.values.requestJson).type, "heartbeat");
   assert.equal(response.ok, true);
-  delete globalThis.felraxHost;
-  delete globalThis.__TAURI__;
 });
