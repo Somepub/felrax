@@ -46,15 +46,10 @@ pub struct PluginsPanel {
     #[cfg(not(target_arch = "wasm32"))]
     discovery_rx: Receiver<Vec<InstalledPlugin>>,
     pub(super) tab: PluginsPanelTab,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) felrax_server_name: String,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) felrax_server_endpoint: String,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) editing_felrax_server_id: Option<String>,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) edit_felrax_server_name: String,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) edit_felrax_server_endpoint: String,
     pub(super) tak_server_name: String,
     pub(super) tak_server_host: String,
@@ -115,15 +110,10 @@ impl PluginsPanel {
             #[cfg(not(target_arch = "wasm32"))]
             discovery_rx,
             tab: PluginsPanelTab::FelraxServers,
-            #[cfg(not(target_arch = "wasm32"))]
             felrax_server_name: String::new(),
-            #[cfg(not(target_arch = "wasm32"))]
             felrax_server_endpoint: String::new(),
-            #[cfg(not(target_arch = "wasm32"))]
             editing_felrax_server_id: None,
-            #[cfg(not(target_arch = "wasm32"))]
             edit_felrax_server_name: String::new(),
-            #[cfg(not(target_arch = "wasm32"))]
             edit_felrax_server_endpoint: String::new(),
             tak_server_name: String::new(),
             tak_server_host: String::new(),

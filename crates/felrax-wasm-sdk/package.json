@@ -9,7 +9,7 @@
     "./plugin": "./felrax-plugin.js",
     "./host": "./felrax-host.js",
     "./runtime": "./felrax-runtime.js",
-    "./rest-transport": "./felrax-rest-transport.js"
+    "./websocket-transport": "./felrax-websocket-transport.js"
   },
   "types": "./felrax-plugin.d.ts",
   "files": [
@@ -18,7 +18,7 @@
     "felrax-plugin.d.ts",
     "felrax-host.js",
     "felrax-runtime.js",
-    "felrax-rest-transport.js"
+    "felrax-websocket-transport.js"
   ],
   "scripts": {
     "test": "node --test web-tests/*.test.js"

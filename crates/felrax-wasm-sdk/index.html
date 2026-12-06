@@ -27,7 +27,8 @@
         <canvas id="felrax-map"></canvas>
 
         <script type="module">
-            import init, { start_map, startNetwork } from "./pkg/felrax_wasm_sdk.js";
+            import init, * as wasm from "./pkg/felrax_wasm_sdk.js";
+            import { startFelraxStandaloneRuntime } from "./felrax-runtime.js";
 
             const canvas = document.getElementById("felrax-map");
         
@@ -45,20 +46,7 @@
             window.addEventListener("resize", resizeCanvas);
 
             await init();
-            start_map();
-
-            const stubTransport = {
-                fetch: async (request) => ({
-                    storeId: "dev",
-                    highWatermark: 0,
-                    hasMore: false,
-                    items: [],
-                }),
-                send: async (bytes) => {},
-            };
-
-            const network = await startNetwork(stubTransport);
-            network.setConnected(1);
+            await startFelraxStandaloneRuntime({ wasm });
         </script>
     </body>
 </html>

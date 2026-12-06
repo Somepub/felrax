@@ -1,10 +1,8 @@
 import { startFelraxStandaloneRuntime } from "../../../crates/felrax-wasm-sdk/felrax-runtime.js";
-import { loadFelraxWebConfig } from "./web-config.js";
 
 export async function connectBrowserRuntime(options = {}) {
-  const config = await loadFelraxWebConfig();
   const wasmModuleUrl = new URL(
-    options.wasmUrl ?? config.wasmUrl ??
+    options.wasmUrl ??
       new URL(/* @vite-ignore */ "../wasm/felrax_wasm_sdk.js", import.meta.url).href,
     import.meta.url,
   ).href;
@@ -14,7 +12,5 @@ export async function connectBrowserRuntime(options = {}) {
 
   return startFelraxStandaloneRuntime({
     wasm,
-    serverUrl: config.server.proxyPath,
-    server: config.server,
   });
 }

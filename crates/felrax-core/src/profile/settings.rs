@@ -6,6 +6,7 @@ use crate::{
     notifications::NotificationKind,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "lowercase")]
@@ -228,6 +229,32 @@ impl std::fmt::Debug for FelraxServer {
 }
 
 impl FelraxServer {
+    /// Scope a replay cursor to the relay, device and visible group state.
+    pub fn replay_checkpoint_scope(
+        &self,
+        group_ids: &[Vec<u8>],
+        replay_group_state: &[u8],
+        device_signing_public_key: &[u8],
+    ) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update(self.normalized_endpoint().as_bytes());
+        hasher.update((group_ids.len() as u64).to_be_bytes());
+        for group_id in group_ids {
+            hasher.update((group_id.len() as u64).to_be_bytes());
+            hasher.update(group_id);
+        }
+        hasher.update((replay_group_state.len() as u64).to_be_bytes());
+        hasher.update(replay_group_state);
+        hasher.update((device_signing_public_key.len() as u64).to_be_bytes());
+        hasher.update(device_signing_public_key);
+        let digest = hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        format!("{}::filter-{digest}", self.id)
+    }
+
     pub const PUBLIC_ID: &'static str = "public-felrax";
     pub const PUBLIC_ENDPOINT: &'static str = "https://public.felrax.app";
 
@@ -254,6 +281,39 @@ impl FelraxServer {
         } else {
             format!("http://{endpoint}")
         }
+    }
+
+    /// Resolve a browser relay setting to its WebSocket endpoint.
+    pub fn websocket_endpoint(endpoint: &str) -> Option<String> {
+        let endpoint = endpoint.trim();
+        let mut url = if endpoint.contains("://") {
+            url::Url::parse(endpoint).ok()?
+        } else {
+            url::Url::parse(&format!("http://{endpoint}")).ok()?
+        };
+        if url.host().is_none()
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+        {
+            return None;
+        }
+        let scheme = match url.scheme() {
+            "http" | "ws" => "ws",
+            "https" | "wss" => "wss",
+            _ => return None,
+        };
+        url.set_scheme(scheme).ok()?;
+        let path = url.path().trim_end_matches('/');
+        if !path.ends_with("/v1/ws") {
+            let path = format!("{path}/v1/ws");
+            url.set_path(&path);
+        } else if path.len() != url.path().len() {
+            let path = path.to_owned();
+            url.set_path(&path);
+        }
+        Some(url.into())
     }
 }
 

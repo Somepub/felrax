@@ -188,6 +188,13 @@ impl GroupMessageProcessor {
         }
         true
     }
+
+    pub(super) fn forget_envelope_uid(&mut self, transport_uid: &[u8]) {
+        if self.seen_envelope_uids.remove(transport_uid) {
+            self.seen_envelope_order
+                .retain(|uid| uid.as_slice() != transport_uid);
+        }
+    }
 }
 
 pub(super) fn wake(runtime_waker: &RuntimeWaker) {

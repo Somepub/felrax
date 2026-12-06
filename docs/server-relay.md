@@ -2,7 +2,7 @@
 
 The Felrax server relays encoded envelopes. It does not run a client's
 `MapController`, decrypt static group commands, or own an authoritative group
-membership database. REST and gRPC share the same `Relay` and SQLite `Store`.
+membership database. WebSocket, REST and gRPC share the same `Relay` and SQLite `Store`.
 
 ![Store first, then forward](diagrams/server-relay-01.svg)
 
@@ -15,6 +15,7 @@ Headers declare routing selections, not membership authority. Static payload sig
 | gRPC `Stream` | Bidirectional `Envelope` stream |
 | gRPC `Send` | One protobuf envelope, protobuf `Ack` response |
 | gRPC `Fetch` | Protobuf `FetchRequest` and `FetchPage` |
+| WebSocket `/v1/ws` | Binary protobuf publishing, subscriptions and paged history on one connection |
 | REST `POST /v1/envelopes` | Raw protobuf envelope body; JSON accepted/stored result |
 | REST `GET /v1/envelopes` | Query filters; JSON page with base64 protobuf bytes per item |
 | REST `GET /v1/live` | Same page representation, bounded long poll when no items are ready |
@@ -24,6 +25,24 @@ REST base64 is an HTTP representation choice, not the binary group wire format.
 A gRPC sender's `Ack.ok` and a REST sender's `accepted` describe server acceptance.
 A duplicate UID can yield successful acceptance without inserting another record.
 Neither response confirms remote application of the command.
+
+The browser negotiates the `felrax.protobuf.v2` subprotocol. Its first text
+message carries the same group claims and signed device proof as the native
+client, as `groups`, `deviceKey` and `deviceAuth`. The relay subscribes the
+client before sending the `ready` text response. Each subsequent binary message
+is a protobuf `RelayFrame`. The `body` field identifies the operation:
+
+| Body | Direction | Payload |
+| --- | --- | --- |
+| `publish` | Client → relay | `Envelope` to publish |
+| `fetch` | Client → relay | `FetchRequest` |
+| `live` | Relay → client | Live `Envelope`, with ID zero |
+| `ack` | Relay → client | `Ack`, with the publish request ID |
+| `page` | Relay → client | `FetchPage`, with the fetch request ID |
+| `error` | Relay → client | Error string, with the fetch request ID |
+
+Requests use nonzero IDs. A publish that reconnects before receiving its
+acknowledgment is retried using the original envelope UID.
 
 ## Subscription filters are client declarations
 
@@ -62,14 +81,14 @@ context authorizes state-slot mutation and preserve that distinction in storage.
 ## Resource and failure behavior
 
 Validation checks envelope version, size, body, IDs, discovery packet structure,
-and state metadata consistency. gRPC streams have per-connection rate/byte limits;
+and state metadata consistency. gRPC and WebSocket streams have per-connection rate/byte limits;
 `Relay` also applies global ingress limits. REST bounds concurrent requests with
 a semaphore and caps request bodies. CORS controls browser access, not membership.
 The server binary defaults `FELRAX_ALLOWED_ORIGINS` to `https://felrax.app`;
 set it to an exact comma-separated origin list when hosting another browser app.
 Local browser development also needs its exact origin (for example,
-`http://localhost:7090`) added to that list. A browser WASM client uses the REST
-API and cannot connect if the deployed server omits `Access-Control-Allow-Origin`.
+`http://localhost:7090`) added to that list. The relay checks the browser's
+WebSocket `Origin` during upgrade, independently of REST CORS headers.
 
 Queue entries charge both subscriber and global byte budgets. Removing/delivering
 an entry releases those charges through `QueuedEnvelope::drop`. A queue that is

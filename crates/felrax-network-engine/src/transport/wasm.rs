@@ -2,7 +2,7 @@
 
 use crate::proto::discovery::{DiscoveryPacket, discovery_packet};
 use crate::proto::message::{
-    Envelope, FetchPage, FetchRequest, ReplayCache, StoredEnvelope, envelope,
+    Ack, Envelope, FetchPage, FetchRequest, ReplayCache, StoredEnvelope, envelope,
 };
 use crate::transport::{REPLAY_CACHE_SCHEMA_VERSION, TransportCapabilities};
 use anyhow::{Result, anyhow};
@@ -13,7 +13,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use wasm_bindgen::{JsCast, JsValue};
 
-const FETCH_PAGE_SIZE: u32 = 5_000;
+const FETCH_PAGE_SIZE: u32 = 256;
 const FETCH_MAX_BYTES: u32 = 2 * 1024 * 1024;
 const SNAPSHOT_DELIVERY_BATCH: usize = 1_000;
 const PRESENCE_GROUPS_PER_PACKET: usize = 16;
@@ -59,8 +59,13 @@ pub fn ordered_replay(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Enve
         .collect()
 }
 
+enum FetchAdapter {
+    Protobuf(Function),
+    Object(Function),
+}
+
 pub struct TransportClient {
-    fetch_fn: Function,
+    fetch: FetchAdapter,
     send_fn: Function,
 }
 
@@ -71,26 +76,42 @@ impl TransportClient {
 
     pub fn start(transport: &JsValue) -> Result<Arc<Self>> {
         Ok(Arc::new(Self {
-            fetch_fn: get_function(transport, "fetch")?,
+            fetch: match get_function(transport, "fetchProtobuf") {
+                Ok(fetch) => FetchAdapter::Protobuf(fetch),
+                Err(_) => FetchAdapter::Object(get_function(transport, "fetch")?),
+            },
             send_fn: get_function(transport, "send")?,
         }))
     }
 
-    pub async fn send(&self, envelope: Envelope) {
-        if let Err(error) = call_send(&self.send_fn, envelope.encode_to_vec()).await {
-            log::warn!("outbound send failed: {error:#}");
-        }
+    pub async fn send(&self, envelope: &Envelope) -> Result<Option<Ack>> {
+        call_send(&self.send_fn, envelope).await
     }
 
     pub fn try_send(&self, envelope: Envelope) -> Result<(), Envelope> {
         let send_fn = self.send_fn.clone();
-        let bytes = envelope.encode_to_vec();
         wasm_bindgen_futures::spawn_local(async move {
-            if let Err(error) = call_send(&send_fn, bytes).await {
-                log::warn!("outbound send failed: {error:#}");
+            match call_send(&send_fn, &envelope).await {
+                Ok(Some(ack)) if !ack.ok => log::warn!("relay rejected outbound envelope"),
+                Err(error) => log::warn!("outbound send failed: {error:#}"),
+                _ => {}
             }
         });
         Ok(())
+    }
+
+    async fn fetch_request(&self, request: FetchRequest) -> Result<FetchPage> {
+        match &self.fetch {
+            FetchAdapter::Protobuf(fetch) => {
+                let bytes = Uint8Array::from(request.encode_to_vec().as_slice());
+                let page = invoke(fetch, &bytes).await?;
+                let page = page
+                    .dyn_into::<Uint8Array>()
+                    .map_err(|_| anyhow!("expected a protobuf FetchPage byte array"))?;
+                Ok(FetchPage::decode(page.to_vec().as_slice())?)
+            }
+            FetchAdapter::Object(fetch) => fetch_object(fetch, request).await,
+        }
     }
 
     async fn fetch_page(
@@ -100,19 +121,14 @@ impl TransportClient {
         newest_first: bool,
         skip_message_count: bool,
     ) -> Result<FetchPage> {
-        call_fetch(
-            &self.fetch_fn,
+        self.fetch_request(FetchRequest {
             after_cursor,
             before_cursor,
-            FETCH_PAGE_SIZE,
-            FETCH_MAX_BYTES,
             newest_first,
-            false,
-            true,
-            false,
-            false,
             skip_message_count,
-        )
+            exclude_retained_state_history: true,
+            ..page_defaults()
+        })
         .await
     }
 
@@ -122,19 +138,14 @@ impl TransportClient {
         before_cursor: u64,
         skip_message_count: bool,
     ) -> Result<FetchPage> {
-        call_fetch(
-            &self.fetch_fn,
+        self.fetch_request(FetchRequest {
             after_cursor,
             before_cursor,
-            FETCH_PAGE_SIZE,
-            FETCH_MAX_BYTES,
-            false,
-            false,
-            true,
-            false,
-            true,
             skip_message_count,
-        )
+            exclude_retained_state_history: true,
+            exclude_state: true,
+            ..page_defaults()
+        })
         .await
     }
 
@@ -144,36 +155,23 @@ impl TransportClient {
         before_cursor: u64,
         skip_message_count: bool,
     ) -> Result<FetchPage> {
-        call_fetch(
-            &self.fetch_fn,
+        self.fetch_request(FetchRequest {
             after_cursor,
             before_cursor,
-            FETCH_PAGE_SIZE,
-            FETCH_MAX_BYTES,
-            false,
-            false,
-            false,
-            false,
-            false,
             skip_message_count,
-        )
+            ..page_defaults()
+        })
         .await
     }
 
     async fn fetch_state_page(&self, before_cursor: u64) -> Result<FetchPage> {
-        call_fetch(
-            &self.fetch_fn,
-            0,
+        self.fetch_request(FetchRequest {
             before_cursor,
-            FETCH_PAGE_SIZE,
-            FETCH_MAX_BYTES,
-            true,
-            true,
-            false,
-            false,
-            false,
-            false,
-        )
+            newest_first: true,
+            current_state_only: true,
+            sender_scoped_state: true,
+            ..page_defaults()
+        })
         .await
     }
 
@@ -631,30 +629,15 @@ pub async fn fetch_history_page(
     transport: &TransportClient,
     request: FetchRequest,
 ) -> Result<FetchPage> {
-    if request.current_state_only {
-        return call_fetch(
-            &transport.fetch_fn,
-            request.after_cursor,
-            request.before_cursor,
-            request.limit,
-            request.max_bytes,
-            request.newest_first,
-            true,
-            request.exclude_retained_state_history,
-            request.retained_state_only,
-            request.exclude_state,
-            request.skip_message_count,
-        )
-        .await;
+    transport.fetch_request(request).await
+}
+
+fn page_defaults() -> FetchRequest {
+    FetchRequest {
+        limit: FETCH_PAGE_SIZE,
+        max_bytes: FETCH_MAX_BYTES,
+        ..FetchRequest::default()
     }
-    transport
-        .fetch_page(
-            request.after_cursor,
-            request.before_cursor,
-            request.newest_first,
-            request.skip_message_count,
-        )
-        .await
 }
 
 fn history_replay(page: &FetchPage) -> impl Iterator<Item = Envelope> + '_ {
@@ -852,74 +835,52 @@ async fn await_maybe_promise(value: JsValue) -> Result<JsValue> {
     }
 }
 
-async fn call_send(send_fn: &Function, bytes: Vec<u8>) -> Result<()> {
-    let array = Uint8Array::from(bytes.as_slice());
-    let result = send_fn
-        .call1(&JsValue::NULL, &array)
-        .map_err(|error| anyhow!("send call failed: {error:?}"))?;
-    await_maybe_promise(result).await?;
-    Ok(())
+async fn invoke(function: &Function, argument: &JsValue) -> Result<JsValue> {
+    let result = function
+        .call1(&JsValue::NULL, argument)
+        .map_err(|error| anyhow!("transport call failed: {error:?}"))?;
+    await_maybe_promise(result).await
 }
 
-async fn call_fetch(
-    fetch_fn: &Function,
-    after_cursor: u64,
-    before_cursor: u64,
-    limit: u32,
-    max_bytes: u32,
-    newest_first: bool,
-    current_state_only: bool,
-    exclude_retained_state_history: bool,
-    retained_state_only: bool,
-    exclude_state: bool,
-    skip_message_count: bool,
-) -> Result<FetchPage> {
-    let request = Object::new();
-    set(
-        &request,
-        "afterCursor",
-        JsValue::from_f64(after_cursor as f64),
-    )?;
-    set(
-        &request,
-        "beforeCursor",
-        JsValue::from_f64(before_cursor as f64),
-    )?;
-    set(&request, "limit", JsValue::from_f64(limit as f64))?;
-    set(&request, "maxBytes", JsValue::from_f64(max_bytes as f64))?;
-    set(&request, "newestFirst", JsValue::from_bool(newest_first))?;
-    set(
-        &request,
-        "currentStateOnly",
-        JsValue::from_bool(current_state_only),
-    )?;
-    set(
-        &request,
-        "excludeRetainedStateHistory",
-        JsValue::from_bool(exclude_retained_state_history),
-    )?;
-    set(
-        &request,
-        "retainedStateOnly",
-        JsValue::from_bool(retained_state_only),
-    )?;
-    set(&request, "excludeState", JsValue::from_bool(exclude_state))?;
-    set(
-        &request,
-        "skipMessageCount",
-        JsValue::from_bool(skip_message_count),
-    )?;
-    set(
-        &request,
-        "senderScopedState",
-        JsValue::from_bool(current_state_only),
-    )?;
+async fn call_send(send: &Function, envelope: &Envelope) -> Result<Option<Ack>> {
+    let bytes = Uint8Array::from(envelope.encode_to_vec().as_slice());
+    let result = invoke(send, &bytes).await?;
+    if let Ok(bytes) = result.dyn_into::<Uint8Array>() {
+        let ack = Ack::decode(bytes.to_vec().as_slice())?;
+        anyhow::ensure!(
+            ack.uid == envelope.transport_uid,
+            "relay acknowledged a different envelope"
+        );
+        return Ok(Some(ack));
+    }
+    Ok(None)
+}
 
-    let result = fetch_fn
-        .call1(&JsValue::NULL, &request)
-        .map_err(|error| anyhow!("fetch call failed: {error:?}"))?;
-    let result = await_maybe_promise(result).await?;
-    parse_fetch_page(&result)
+async fn fetch_object(fetch: &Function, page: FetchRequest) -> Result<FetchPage> {
+    let request = Object::new();
+    for (name, value) in [
+        ("afterCursor", page.after_cursor as f64),
+        ("beforeCursor", page.before_cursor as f64),
+        ("limit", f64::from(page.limit)),
+        ("maxBytes", f64::from(page.max_bytes)),
+    ] {
+        set(&request, name, JsValue::from_f64(value))?;
+    }
+    for (name, value) in [
+        ("newestFirst", page.newest_first),
+        ("currentStateOnly", page.current_state_only),
+        (
+            "excludeRetainedStateHistory",
+            page.exclude_retained_state_history,
+        ),
+        ("retainedStateOnly", page.retained_state_only),
+        ("excludeState", page.exclude_state),
+        ("skipMessageCount", page.skip_message_count),
+        ("senderScopedState", page.sender_scoped_state),
+    ] {
+        set(&request, name, JsValue::from_bool(value))?;
+    }
+    parse_fetch_page(&invoke(fetch, &request).await?)
 }
 
 fn set(target: &Object, key: &str, value: JsValue) -> Result<()> {

@@ -2,96 +2,121 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { startFelraxRuntime, startFelraxStandaloneRuntime } from "../felrax-runtime.js";
 
-test("browser server toggle starts one connection and aborts it when disabled", async t => {
-  let poll;
+class RelaySocket {
+  protocol() { return "test-relay"; }
+  stop() {}
+}
+
+test("browser starts and replaces the live connection on subscription changes", async t => {
+  let profileChanged;
   let enabled = false;
+  let subscription = "device-without-groups";
   let starts = 0;
   let stops = 0;
-  let timerCleared = false;
-  const requests = [];
-  t.mock.method(globalThis, "setInterval", callback => { poll = callback; return 1; });
-  t.mock.method(globalThis, "clearInterval", () => { timerCleared = true; });
+  const sockets = [];
+  class Socket {
+    constructor(url) {
+      this.url = url;
+      sockets.push(this);
+    }
+    close() { this.closed = true; }
+  }
   const runtime = await startFelraxStandaloneRuntime({
     startMap: false,
-    serverUrl: "/api",
     wasm: {
-      isPublicServerEnabled: () => enabled,
+      RelaySocket,
+      setBrowserProfileChangeHandler: callback => { profileChanged = callback; },
+      getBrowserServers: () => enabled ? [{ id: 'public', endpoint: 'wss://example.test/v1/ws', scope: subscription }] : [],
+      subscribeBrowserNotifications: () => ({ drain: () => [] }),
       getServerGroupFilter: () => '{"groups":[]}',
       async startNetwork() {
         starts++;
-        return { setConnected() {}, setDisconnected() {}, setRetrying() {}, stop() { stops++; } };
+        return { stop() { stops++; } };
       },
     },
-    transport: {
-      fetch: async (url, { signal }) => {
-        requests.push({ url, signal });
-        if (url.includes("/v1/envelopes")) {
-          return { ok: true, json: async () => ({ highWatermark: 1, items: [] }) };
-        }
-        return new Promise((resolve, reject) => {
-          signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
-        });
-      },
-    },
+    transport: { WebSocket: Socket },
   });
   t.after(() => runtime.close());
   const settle = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(starts, 0);
-  assert.equal(requests.length, 0);
   enabled = true;
-  poll();
+  profileChanged();
   await settle();
   assert.equal(starts, 1);
-  assert.equal(requests.length, 2);
-  for (let i = 0; i < 5; i++) poll();
+  assert.equal(sockets[0].url, "wss://example.test/v1/ws");
+  profileChanged();
   await settle();
   assert.equal(starts, 1);
-  assert.equal(requests.length, 2);
-  enabled = false;
-  poll();
-  await settle();
-  assert.equal(stops, 1);
-  assert.ok(requests.every(request => request.signal.aborted));
-  enabled = true;
-  poll();
+  subscription = "device-with-group";
+  profileChanged();
   await settle();
   assert.equal(starts, 2);
-  runtime.close();
+  assert.equal(stops, 1);
+  assert.equal(sockets[0].closed, true);
+  enabled = false;
+  profileChanged();
   await settle();
   assert.equal(stops, 2);
-  assert.equal(timerCleared, true);
-  poll();
-  await settle();
-  assert.equal(starts, 2);
+  assert.equal(sockets[1].closed, true);
+  runtime.close();
+  assert.equal(profileChanged, undefined);
 });
 
-test("disabling during asynchronous browser connection startup prevents REST requests", async t => {
-  let poll;
+test("disabling during asynchronous startup prevents WebSocket creation", async t => {
+  let profileChanged;
   let enabled = false;
   let resolveStart;
   let stopped = false;
-  let requests = 0;
-  t.mock.method(globalThis, "setInterval", callback => { poll = callback; return 1; });
-  t.mock.method(globalThis, "clearInterval", () => {});
   const runtime = await startFelraxStandaloneRuntime({
     startMap: false,
-    serverUrl: "/api",
     wasm: {
-      isPublicServerEnabled: () => enabled,
+      RelaySocket,
+      setBrowserProfileChangeHandler: callback => { profileChanged = callback; },
+      getBrowserServers: () => enabled ? [{ id: 'public', endpoint: 'wss://example.test/v1/ws', scope: 'device' }] : [],
+      subscribeBrowserNotifications: () => ({ drain: () => [] }),
       getServerGroupFilter: () => '{}',
       startNetwork: () => new Promise(resolve => { resolveStart = resolve; }),
     },
-    transport: { fetch: async () => { requests++; throw new Error("unexpected request"); } },
+    transport: { WebSocket: class { constructor() { assert.fail("unexpected socket"); } } },
   });
   t.after(() => runtime.close());
   enabled = true;
-  poll();
+  profileChanged();
   enabled = false;
-  poll();
+  profileChanged();
   resolveStart({ stop() { stopped = true; } });
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(stopped, true);
-  assert.equal(requests, 0);
+});
+
+test("changing one saved relay keeps the other relay connected", async t => {
+  const first = { id: "first", endpoint: "wss://first.test/v1/ws", scope: "first" };
+  const second = { id: "second", endpoint: "wss://second.test/v1/ws", scope: "second" };
+  let servers = [first, second];
+  let profileChanged;
+  const started = [];
+  const stopped = [];
+  const runtime = await startFelraxStandaloneRuntime({
+    startMap: false,
+    transport: { WebSocket: class { close() {} } },
+    wasm: {
+      RelaySocket,
+      getBrowserServers: () => servers,
+      getServerGroupFilter: () => '{}',
+      subscribeBrowserNotifications: () => ({ drain: () => [] }),
+      setBrowserProfileChangeHandler: callback => { profileChanged = callback; },
+      async startNetwork(_transport, id) {
+        started.push(id);
+        return { stop: () => stopped.push(id) };
+      },
+    },
+  });
+  t.after(() => runtime.close());
+  servers = [second, { ...first, endpoint: "wss://new.test/v1/ws", scope: "changed" }];
+  profileChanged();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(started, ["first", "second", "first"]);
+  assert.deepEqual(stopped, ["first"]);
 });
 
 test("hosted map completes successful canvas commands in WASM", async () => {

@@ -101,6 +101,20 @@ message FetchPage {
   bool current_state_only = 6;
 }
 
+// One binary WebSocket message after the subscription handshake. Requests
+// use nonzero IDs, replies echo them, and live envelopes use ID zero.
+message RelayFrame {
+  uint32 request_id = 1;
+  oneof body {
+    Envelope publish = 2;
+    FetchRequest fetch = 3;
+    Envelope live = 4;
+    Ack ack = 5;
+    FetchPage page = 6;
+    string error = 7;
+  }
+}
+
 // A replay cursor belongs to store_id. It cannot be reused against a replacement
 // server store merely because the endpoint URL is unchanged.
 message ReplayCache {

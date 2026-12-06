@@ -1,23 +1,7 @@
 # Felrax Web
 
-The standalone browser app reads `public/felrax.config.json` at runtime. The file is copied to the root of the deployed app, so the server can be changed without rebuilding the WASM bundle.
+The browser uses the Felrax server list in its saved profile. The public relay is listed by default. Enable it or add another relay in **Plugins → Felrax Servers**. An HTTPS relay such as `https://public.felrax.app` connects directly to `wss://public.felrax.app/v1/ws`.
 
-```json
-{
-  "server": {
-    "name": "Public Felrax Server",
-    "endpoint": "https://public.felrax.app",
-    "proxyPath": "/api"
-  }
-}
-```
+Serve the updated relay before serving this browser build. The relay's HTTP listener must receive WebSocket upgrades for `/v1/ws`. Add the web app's origin to the relay's `FELRAX_ALLOWED_ORIGINS` setting and allow its WebSocket URL in the site's `connect-src` policy if one is set. The site can be hosted on a static server without an API proxy.
 
-`endpoint` is the Felrax server origin shown in the app. `proxyPath` is a same-origin route; the web host must reverse-proxy it to that endpoint. For example, `/api/v1/live` must reach `https://public.felrax.app/v1/live`. The browser sends requests to the same-origin route, so the Felrax server does not need to enable CORS for the website.
-
-If the app is deployed under a subpath such as `/webapp/`, place `felrax.config.json`, `favicon.ico`, `favicon.png`, and `service-worker.js` in that app's deployed root. The configured proxy route must also be available on the same origin.
-
-For local Vite development, the proxy target defaults to `server.endpoint`. Set `FELRAX_DEV_SERVER` to override that target while keeping the configured same-origin route.
-
-Browser notifications are optional. Enable them in Felrax Settings and allow them in the browser prompt. Alerts can appear while the app tab is open in the background. The app does not deliver notifications after the tab or browser is closed.
-
-To prepare the download-site repository for deployment, run `scripts/release/prepare-webapp-deployment.sh` from the Felrax repository root. It builds the standalone WASM package and copies the web distribution into `felrax.app/public/webapp`. Rebuild the Felrax app container after preparing the files; the site serves the app at `/webapp/` and redirects `/webapp` to that trailing-slash URL.
+For local development, run `yarn dev` and add a local relay such as `http://localhost:8080` in the app. Set the relay's allowed origins to include `http://localhost:7090` when serving the app at that address.
