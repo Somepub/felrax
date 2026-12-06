@@ -381,6 +381,7 @@ mod tests {
             grpc_bind: "127.0.0.1:0".parse().unwrap(),
             http_bind: "127.0.0.1:0".parse().unwrap(),
             allowed_origins: Vec::new(),
+            enforce_websocket_origin: true,
             database: ":memory:".into(),
             max_message_bytes: 1024 * 1024,
             subscriber_capacity: 16,

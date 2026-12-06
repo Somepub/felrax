@@ -8,6 +8,7 @@ pub struct ServerConfig {
     pub grpc_bind: SocketAddr,
     pub http_bind: SocketAddr,
     pub allowed_origins: Vec<String>,
+    pub enforce_websocket_origin: bool,
     pub database: PathBuf,
     pub max_message_bytes: usize,
     pub subscriber_capacity: usize,
@@ -40,6 +41,7 @@ impl ServerConfig {
                 .filter(|origin| !origin.is_empty())
                 .map(str::to_owned)
                 .collect(),
+            enforce_websocket_origin: parse("FELRAX_WS_ENFORCE_ORIGIN", true)?,
             database: PathBuf::from(env("FELRAX_DATABASE", "felrax-server.sqlite3")),
             max_message_bytes: parse("FELRAX_MAX_MESSAGE_BYTES", 4 * 1024 * 1024)?,
             subscriber_capacity: parse("FELRAX_SUBSCRIBER_CAPACITY", 256)?,

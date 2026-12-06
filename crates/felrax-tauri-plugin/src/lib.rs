@@ -71,7 +71,6 @@ impl GroupProtocol {
 }
 
 enum TransportSelection {
-    Rest(String),
     Custom(Arc<dyn Transport>),
     Disabled,
 }
@@ -167,12 +166,6 @@ impl Builder {
     /// Embed the native GTK view into the host window on Linux.
     pub fn embedded_in_host(mut self) -> Self {
         self.embedded_in_host = true;
-        self
-    }
-
-    /// Connect the runtime to its built-in REST transport at `endpoint`.
-    pub fn rest_transport(mut self, endpoint: impl Into<String>) -> Self {
-        self.transport = TransportSelection::Rest(endpoint.into());
         self
     }
 
@@ -364,19 +357,6 @@ impl FelraxRuntime {
 
     fn attach(&self, selection: TransportSelection) -> Result<()> {
         match selection {
-            TransportSelection::Rest(endpoint) => {
-                let endpoint = CString::new(endpoint)?;
-                if unsafe {
-                    ffi::felrax_runtime_attach_rest_transport(
-                        self.transport.raw()?,
-                        endpoint.as_ptr(),
-                    )
-                } {
-                    Ok(())
-                } else {
-                    bail!(last_error())
-                }
-            }
             TransportSelection::Custom(transport) => self.transport.attach_custom(transport),
             TransportSelection::Disabled => Ok(()),
         }

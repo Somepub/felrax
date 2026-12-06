@@ -41,7 +41,7 @@ together so addresses and dependency fingerprints are meaningful.
 | Command response accepted | Local handler/dispatcher accepted work | Transport or peer acceptance |
 | Protocol worker encoded message | A group-specific envelope was built | Server storage |
 | Bus delivered/dispatched | At least one local transport queue accepted bytes | Every transport or remote member received it |
-| REST/gRPC acceptance | Server accepted or recognized the envelope | A peer decrypted/applied it |
+| gRPC/WebSocket acceptance | Server accepted or recognized the envelope | A peer decrypted/applied it |
 | Peer ingress observed | Bytes reached that host | Unique known sender, valid signature, or accepted command |
 | Peer decoded application result | Group protocol checks/decoding completed | Final map rendering or durable local persistence |
 | Local checkpoint staged | Fetch progress is available | Prior application work is processed and written |

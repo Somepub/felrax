@@ -95,16 +95,13 @@ bool felrax_runtime_attach_host_transport(
     const char* transport_id
 );
 
+FelraxBuffer felrax_runtime_server_credentials(FelraxRuntime* runtime);
+
 FelraxRuntime* felrax_runtime_start_with_protocol(
     const char* data_dir,
     const char* ipc_namespace,
     bool gps,
     uint32_t protocol
-);
-
-bool felrax_runtime_attach_rest_transport(
-    FelraxRuntime* runtime,
-    const char* endpoint
 );
 
 bool felrax_runtime_deliver_inbound(

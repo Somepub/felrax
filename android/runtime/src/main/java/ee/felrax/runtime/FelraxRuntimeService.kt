@@ -32,7 +32,6 @@ import java.util.concurrent.atomic.AtomicLong
 class FelraxRuntimeService : Service() {
     @Volatile private var runtime: FelraxRuntimeHandle? = null
     @Volatile private var killProcessOnExit = false
-    @Volatile private var lastEndpoint: String? = null
     @Volatile private var lastGroupProtocol = FelraxGroupProtocol.STATIC_GROUP_KEY
     @Volatile private var groupProtocolConfigured = false
     private val runtimeExecutor = Executors.newSingleThreadExecutor { runnable ->
@@ -206,10 +205,6 @@ class FelraxRuntimeService : Service() {
         return try {
             startForegroundCompat(buildNotification())
             startNotificationPump()
-            if (intent?.hasExtra(EXTRA_SERVER_URL) == true) {
-                lastEndpoint = intent.getStringExtra(EXTRA_SERVER_URL)
-                    ?.takeIf(String::isNotBlank)
-            }
             intent?.getStringExtra(EXTRA_GROUP_PROTOCOL)
                 ?.let(::parseGroupProtocol)
                 ?.let {
@@ -352,16 +347,7 @@ class FelraxRuntimeService : Service() {
         }
         runtime = null
         runCatching {
-            val config = lastEndpoint?.let {
-                FelraxConfig(
-                    FelraxRestTransport(
-                        it,
-                        cacheFile = replayCacheFile(lastGroupProtocol),
-                    ),
-                    defaultProtocol = lastGroupProtocol,
-                )
-            }
-                ?: FelraxConfig(defaultProtocol = lastGroupProtocol)
+            val config = FelraxConfig(defaultProtocol = lastGroupProtocol)
             val handle = FelraxRuntime.start(applicationContext, config)
             runtime = handle
             handle.startLocation()
@@ -395,7 +381,6 @@ class FelraxRuntimeService : Service() {
 
     private fun restoreRuntimeConfiguration() {
         val preferences = getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
-        lastEndpoint = preferences.getString(KEY_SERVER_URL, null)
         lastGroupProtocol = parseGroupProtocol(
             preferences.getString(KEY_GROUP_PROTOCOL, null).orEmpty(),
         ) ?: FelraxGroupProtocol.STATIC_GROUP_KEY
@@ -407,11 +392,6 @@ class FelraxRuntimeService : Service() {
         val editor = preferences.edit()
             .putString(KEY_GROUP_PROTOCOL, lastGroupProtocol.storageNamespace)
             .putBoolean(KEY_GROUP_PROTOCOL_CONFIGURED, groupProtocolConfigured)
-        if (lastEndpoint == null) {
-            editor.remove(KEY_SERVER_URL)
-        } else {
-            editor.putString(KEY_SERVER_URL, lastEndpoint)
-        }
         if (!editor.commit()) {
             Log.e(TAG, "Unable to persist Felrax runtime configuration")
         }
@@ -735,7 +715,6 @@ class FelraxRuntimeService : Service() {
 
     companion object {
         const val ACTION_EXIT = "ee.felrax.runtime.action.EXIT"
-        const val EXTRA_SERVER_URL = "felrax.serverUrl"
         const val EXTRA_GROUP_PROTOCOL = "felrax.groupProtocol"
         const val EXTRA_KILL_PROCESS = "felrax.killProcessOnExit"
         const val EXTRA_UI_ATTACHED = "felrax.uiAttached"
@@ -746,7 +725,6 @@ class FelraxRuntimeService : Service() {
         private const val NOTIFICATION_ID = 20_001
         private const val RUNTIME_HEALTH_INTERVAL_MS = 5_000L
         private const val PREFERENCES_NAME = "felrax_runtime"
-        private const val KEY_SERVER_URL = "server_url"
         private const val KEY_GROUP_PROTOCOL = "group_protocol"
         private const val KEY_GROUP_PROTOCOL_CONFIGURED = "group_protocol_configured"
         private val RETRY_DELAYS_MS = longArrayOf(5_000L, 15_000L, 30_000L, 60_000L)

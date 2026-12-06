@@ -3,7 +3,7 @@
 mod config;
 mod grpc;
 mod relay;
-mod rest;
+mod http;
 mod store;
 mod subscriptions;
 mod validation;
@@ -27,7 +27,7 @@ pub async fn run(config: ServerConfig) -> Result<()> {
         }
     });
     log::info!("Felrax gRPC server starting on {}", config.grpc_bind);
-    log::info!("Felrax REST server starting on {}", config.http_bind);
+    log::info!("Felrax HTTP/WebSocket server starting on {}", config.http_bind);
     let grpc_service = grpc::service(
         relay.clone(),
         config.max_message_bytes,
@@ -38,10 +38,10 @@ pub async fn run(config: ServerConfig) -> Result<()> {
         .add_service(grpc_service)
         .serve(config.grpc_bind);
     let listener = tokio::net::TcpListener::bind(config.http_bind).await?;
-    let rest = axum::serve(listener, rest::router(relay, config));
+    let http = axum::serve(listener, http::router(relay, config));
     tokio::select! {
         result = grpc => result?,
-        result = rest => result?,
+        result = http => result?,
         result = tokio::signal::ctrl_c() => result?,
     }
     Ok(())

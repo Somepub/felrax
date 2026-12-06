@@ -1,6 +1,6 @@
 //! Browser adapter for the same relay used by gRPC.
 
-use super::{RestState, request_permit};
+use super::{HttpState, request_permit};
 use crate::{
     ServerConfig,
     relay::{QueuedEnvelope, RelayHandle, SubscriberId},
@@ -37,6 +37,7 @@ const FRAME_OVERHEAD_LIMIT: usize = 16;
 #[derive(Clone)]
 pub(super) struct Config {
     allowed_origins: Arc<[HeaderValue]>,
+    enforce_origin: bool,
     max_message_bytes: usize,
     messages_per_second: u32,
     bytes_per_second: u64,
@@ -46,6 +47,7 @@ impl Config {
     pub(super) fn new(config: &ServerConfig, allowed_origins: Vec<HeaderValue>) -> Self {
         Self {
             allowed_origins: allowed_origins.into(),
+            enforce_origin: config.enforce_websocket_origin,
             max_message_bytes: config.max_message_bytes,
             messages_per_second: config.max_messages_per_connection_per_second,
             bytes_per_second: config.max_bytes_per_connection_per_second,
@@ -62,11 +64,12 @@ struct Credentials {
 }
 
 pub(super) async fn upgrade(
-    State(state): State<RestState>,
+    State(state): State<HttpState>,
     headers: HeaderMap,
     upgrade: WebSocketUpgrade,
 ) -> Result<impl IntoResponse, (StatusCode, String)> {
-    if let Some(origin) = headers.get(header::ORIGIN)
+    if state.websocket.enforce_origin
+        && let Some(origin) = headers.get(header::ORIGIN)
         && !state.websocket.allowed_origins.contains(origin)
     {
         return Err((
@@ -122,7 +125,7 @@ async fn authenticate(
     Ok((relay.authorize(filter).await?, expiry))
 }
 
-async fn session(mut socket: WebSocket, state: RestState, permit: OwnedSemaphorePermit) {
+async fn session(mut socket: WebSocket, state: HttpState, permit: OwnedSemaphorePermit) {
     let Ok(Ok((access, expiry))) = time::timeout(
         Duration::from_secs(5),
         authenticate(&mut socket, &state.relay),
