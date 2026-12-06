@@ -39,7 +39,7 @@ Enable the public server or add your own relay under **Plugins → Felrax Server
 
 Deploy the contents of `web/felrax-web/dist` with the relative `assets/` and `wasm/` directories intact. Serve production sites over HTTPS and serve `.wasm` with the `application/wasm` content type. If the site sets a Content Security Policy, allow WebAssembly compilation and add each relay's WebSocket URL to `connect-src`.
 
-Run the updated relay and forward WebSocket upgrades to its HTTP listener. Set `FELRAX_ALLOWED_ORIGINS` to include the web app's origin. For example, when developing at `http://localhost:7090`, add that exact origin to the local relay and add `http://localhost:8080` as a server in the app.
+Run the updated relay and forward WebSocket upgrades to its HTTP listener. Set `FELRAX_ALLOWED_ORIGINS` to include the web app's origin. For example, when developing at `http://localhost:7090`, add that exact origin to the relay. To temporarily test against a relay without changing its allowlist, set `FELRAX_WS_ENFORCE_ORIGIN=false` on that relay; the default is `true`, and public production relays should keep it enabled. Add `http://localhost:8080` as a server in the app when using a local relay.
 
 ## TAK network connection
 

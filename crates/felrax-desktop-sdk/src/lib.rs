@@ -4,7 +4,6 @@ pub use felrax_core::group::GroupProtocol;
 
 mod native_ui;
 mod plugin_sdk;
-mod rest_transport;
 mod runtime;
 mod transport;
 
@@ -14,7 +13,6 @@ pub use plugin_sdk::{
     Client, FELRAX_ERR, FELRAX_ERR_DECODE, FELRAX_ERR_INVALID_ARGUMENT, FELRAX_ERR_PANIC,
     FELRAX_NO_MSG, FELRAX_OK, PluginSessionClient,
 };
-pub use rest_transport::RestTransport;
 pub use runtime::{DesktopRuntime, DesktopRuntimeConfig, felrax_sdk_abi_version};
 use std::{ptr, slice, time::Duration};
 pub use transport::{

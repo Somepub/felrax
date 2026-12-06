@@ -49,14 +49,11 @@ fn native_runtime_status(
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     tauri::Builder::default()
         .setup(|app| {
-            let endpoint = std::env::var("FELRAX_SERVER_URL")
-                .unwrap_or_else(|_| "http://212.227.39.208:8080".to_owned());
             let mut plugin = FelraxPlugin::new()
                 .window("main")
                 .top_inset(64.0)
                 .gps(true)
-                .default_protocol(GroupProtocol::StaticGroupKey)
-                .rest_transport(endpoint);
+                .default_protocol(GroupProtocol::StaticGroupKey);
             if let Some(data_dir) = std::env::var_os("FELRAX_DATA_DIR") {
                 plugin = plugin.data_dir(data_dir);
             }

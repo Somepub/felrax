@@ -26,10 +26,6 @@ unsafe extern "C" {
         gps: bool,
         default_protocol: u32,
     ) -> *mut c_void;
-    pub fn felrax_runtime_attach_rest_transport(
-        runtime: *mut c_void,
-        endpoint: *const c_char,
-    ) -> bool;
     pub fn felrax_runtime_attach_host_transport(
         runtime: *mut c_void,
         transport_id: *const c_char,

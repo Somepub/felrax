@@ -61,12 +61,9 @@ class FelraxWebViewActivity : AppCompatActivity() {
     }
 
     private fun startFelraxInternal() {
-        val serverUrl = intent.getStringExtra(FelraxWebView.EXTRA_SERVER_URL)
-            ?.takeIf(String::isNotBlank)
-            ?: FelraxWebView.DEFAULT_SERVER_URL
-        runtimeHost.startService(serverUrl = serverUrl, attachUi = false)
+        runtimeHost.startService(attachUi = false)
         runtimeHost.bind(uiToken = uiLeaseToken)
-        felraxView.start(serverUrl = serverUrl, startRuntime = false)
+        felraxView.start(startRuntime = false)
     }
 
     private fun hasLocationPermission(): Boolean =
