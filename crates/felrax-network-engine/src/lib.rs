@@ -2,6 +2,9 @@
 
 pub mod transport;
 
+/// WebSocket subprotocol for Felrax protobuf protocol version 1.
+pub const RELAY_WEBSOCKET_PROTOCOL: &str = "felrax.protobuf.v1";
+
 pub mod proto {
     #[allow(clippy::double_must_use)]
     pub mod felrax_message {

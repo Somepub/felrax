@@ -629,7 +629,7 @@ fn build_wasm(workspace: &Path, options: &[String]) -> Result<()> {
     #[cfg(windows)]
     let mut command = {
         let mut command = Command::new(windows_bash()?);
-        command.arg(&script);
+        command.arg("crates/felrax-wasm-sdk/build-wasm.sh");
         command
     };
 
@@ -660,7 +660,7 @@ fn build_npm(workspace: &Path, options: &[String]) -> Result<()> {
         "felrax-plugin.d.ts",
         "felrax-host.js",
         "felrax-runtime.js",
-        "felrax-rest-transport.js",
+        "felrax-websocket-transport.js",
     ] {
         copy_required(&source.join(filename), &package.join(filename))?;
     }
@@ -687,7 +687,7 @@ fn build_npm(workspace: &Path, options: &[String]) -> Result<()> {
         "felrax-plugin.d.ts",
         "felrax-host.js",
         "felrax-runtime.js",
-        "felrax-rest-transport.js",
+        "felrax-websocket-transport.js",
         "felrax_wasm_sdk.js",
         "felrax_wasm_sdk.d.ts",
         "felrax_wasm_sdk_bg.wasm",

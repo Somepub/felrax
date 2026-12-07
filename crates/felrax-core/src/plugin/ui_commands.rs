@@ -186,30 +186,47 @@ impl PluginHost {
         device_ids: Vec<String>,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::WEB_UI)?;
+        require(capabilities, capability::GROUPS_CREATE)?;
+        let requested_device_ids = device_ids.into_iter().collect::<BTreeSet<_>>();
+        let invite_devices = if requested_device_ids.is_empty() {
+            Vec::new()
+        } else {
+            require(capabilities, capability::DISCOVERY)?;
+            discovery::visible(now_seconds())
+                .into_iter()
+                .filter(|device| requested_device_ids.contains(&device.device_id))
+                .collect::<Vec<_>>()
+        };
+        if invite_devices.len() != requested_device_ids.len() {
+            return Err(plugin_error(
+                "deviceUnavailable",
+                "one or more selected devices are no longer discovered; refresh the device list and try again",
+            ));
+        }
+
         let result = self.create_group(plugin_id, request_id, capabilities, name)?;
         let PluginResult::Group { group } = &result else {
             return Ok(result);
         };
         let group_id = u128::from_str_radix(group.id.trim_start_matches("0x"), 16)
             .map_err(|_| plugin_error("invalidGroup", "created Group ID is invalid"))?;
-        let devices = discovery::visible(now_seconds());
-        for device_id in device_ids {
-            if let Some(device) = devices.iter().find(|device| device.device_id == device_id) {
-                discovery::begin_static_invite(
-                    &self.profile_store,
-                    device.clone(),
-                    group_id,
-                    now_seconds(),
-                )
+        for device in invite_devices {
+            discovery::begin_static_invite(&self.profile_store, device, group_id, now_seconds())
                 .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
-            }
         }
         self.refresh_groups_with_context(super::PluginEventContext {
             cause: "group-create".to_owned(),
             plugin_id: Some(plugin_id.to_owned()),
             request_id: Some(request_id.to_owned()),
         });
-        Ok(result)
+        let group = self
+            .state
+            .lock()
+            .groups
+            .get(&display_group_id(group_id))
+            .cloned()
+            .ok_or_else(|| plugin_error("groupCreateFailed", "created group was not found"))?;
+        Ok(PluginResult::Group { group })
     }
 
     pub(super) fn invite_group_member(

@@ -27,13 +27,7 @@ import androidx.core.net.toUri
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import ee.felrax.rust.ime.glue.ImeView
-import ee.felrax.runtime.FelraxConfig
-import ee.felrax.runtime.FelraxGroupProtocol
 import ee.felrax.runtime.LocationProvider
-import ee.felrax.runtime.FelraxRestTransport
-import ee.felrax.runtime.FelraxRuntime
-import ee.felrax.runtime.FelraxRuntimeHandle
-import ee.felrax.runtime.FelraxTransport
 import ee.felrax.sdk.FelraxRuntimeHost
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -70,7 +64,6 @@ open class FelraxActivity : NativeActivity() {
     private var locationServiceStartRequested = false
     private val uiLeaseToken = Binder()
     private lateinit var runtimeHost: FelraxRuntimeHost
-    private var embeddedRuntime: FelraxRuntimeHandle? = null
 
     private var notificationPermissionRequested = false
     @Volatile private var qrScanResult: String? = null
@@ -639,9 +632,6 @@ open class FelraxActivity : NativeActivity() {
             Log.d(TAG, "Closing runtime host connection pid=${Process.myPid()}")
             runtimeHost.close()
         }
-        if (shouldRetireUiProcess && keepRuntimeOnFinish()) {
-            embeddedRuntime = null
-        }
         if (shouldRetireUiProcess) {
             Log.i(TAG, "Retiring native UI process after activity removal")
         }
@@ -799,18 +789,7 @@ open class FelraxActivity : NativeActivity() {
         }
         locationServiceStartRequested = true
         try {
-            val serverUrl = runtimeServerUrl()
-            if (serverUrl != null) {
-                embeddedRuntime = FelraxRuntime.start(
-                    applicationContext,
-                    FelraxConfig(
-                        transport = createTransport(serverUrl),
-                        defaultProtocol = FelraxGroupProtocol.STATIC_GROUP_KEY,
-                    ),
-                ).also { it.startLocation() }
-            }
             runtimeHost.startService(
-                serverUrl = serverUrl,
                 attachUi = true,
                 killProcessOnExit = !keepRuntimeOnFinish(),
             )
@@ -819,11 +798,6 @@ open class FelraxActivity : NativeActivity() {
             Log.e("FelraxActivity", "Unable to start location service", t)
         }
     }
-
-    protected open fun runtimeServerUrl(): String? = null
-
-    protected open fun createTransport(serverUrl: String): FelraxTransport =
-        FelraxRestTransport(serverUrl)
 
     protected open fun keepRuntimeOnFinish(): Boolean = true
 

@@ -10,7 +10,7 @@ cd web/felrax-web
 yarn dev --host 0.0.0.0 --port 7090
 ```
 
-The standalone build uses the Felrax Server REST transport and does not bundle the native plugin bridge. `yarn build` creates the standalone browser deployment. `yarn build:hosted` builds the native-host WebView app and `<felrax-map>` element, which retain the host bridge.
+The standalone build uses the Felrax Server WebSocket transport and does not bundle the native plugin bridge. `yarn build` creates the standalone browser deployment. `yarn build:hosted` builds the native-host WebView app and `<felrax-map>` element, which retain the host bridge.
 
 ## Browser data and identity
 
@@ -33,19 +33,13 @@ Image file import works in the browser; camera capture is not wired to the map i
 
 Browser location uses the Geolocation API. The browser prompts for permission when location is enabled. The website must be served from HTTPS or a secure local origin such as `localhost`. Permission denial and unavailable location are shown in the location status card.
 
-## Server connection and CORS
+## Server connections
 
-The browser app connects only to the public Felrax Server through the same-origin `/api` route. The public server card uses the same saved enable/disable setting as the native app; disabling it aborts REST requests and stops the browser network runtime. Production Caddy forwards that route to the server, and Vite proxies it during local development. Browser requests therefore do not need cross-origin permission.
+Enable the public server or add your own relay under **Plugins → Felrax Servers**. The browser uses its saved server settings and opens one direct WebSocket per enabled relay. An HTTPS endpoint becomes a WSS connection to `/v1/ws`. Live traffic, publishes, and retained map history all use that connection.
 
-Deploy the contents of `web/felrax-web/dist` under the app path without changing the relative `assets/` and `wasm/` directories. Serve the site over HTTPS and serve `.wasm` files with the `application/wasm` content type. If the site sets Content Security Policy, allow WebAssembly compilation and `connect-src 'self'` for the same-origin `/api` route.
+Deploy the contents of `web/felrax-web/dist` with the relative `assets/` and `wasm/` directories intact. Serve production sites over HTTPS and serve `.wasm` with the `application/wasm` content type. If the site sets a Content Security Policy, allow WebAssembly compilation and add each relay's WebSocket URL to `connect-src`.
 
-For local browser development on port 7090, the Vite proxy targets `https://public.felrax.app`. To target a local server instead, run:
-
-```sh
-FELRAX_DEV_SERVER=http://127.0.0.1:8080 yarn dev --host 0.0.0.0 --port 7090
-```
-
-`FELRAX_ALLOWED_ORIGINS` remains relevant for other browser clients that connect directly to a server domain. Do not add wildcard origins to a public deployment.
+Run the updated relay and forward WebSocket upgrades to its HTTP listener. Set `FELRAX_ALLOWED_ORIGINS` to include the web app's origin. For example, when developing at `http://localhost:7090`, add that exact origin to the relay. To temporarily test against a relay without changing its allowlist, set `FELRAX_WS_ENFORCE_ORIGIN=false` on that relay; the default is `true`, and public production relays should keep it enabled. Add `http://localhost:8080` as a server in the app when using a local relay.
 
 ## TAK network connection
 

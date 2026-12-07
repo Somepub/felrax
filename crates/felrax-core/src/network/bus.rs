@@ -607,6 +607,9 @@ impl NetworkBus {
     }
 
     pub(crate) fn note_server_history_filtered(&self, uid: &[u8], reason: &str) {
+        if reason == "unknown-group-sender" {
+            self.forget_inbound_id(uid);
+        }
         let Some(server_id) = self.inner.server_envelopes.lock().remove(uid) else {
             return;
         };
@@ -875,7 +878,7 @@ impl NetworkBus {
         true
     }
 
-    fn forget_inbound_id(&self, id: &[u8]) {
+    pub(crate) fn forget_inbound_id(&self, id: &[u8]) {
         if id.is_empty() {
             return;
         }
@@ -891,7 +894,8 @@ impl NetworkBus {
         self.register_transport_with_wake(transport_id, None)
     }
 
-    pub(crate) fn register_transport_with_wake(
+    /// Register a transport and optionally wake its consumer when bytes are queued.
+    pub fn register_transport_with_wake(
         &self,
         transport_id: u64,
         wake: Option<Arc<dyn Fn() + Send + Sync>>,

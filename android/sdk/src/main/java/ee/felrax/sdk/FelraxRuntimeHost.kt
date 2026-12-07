@@ -18,14 +18,10 @@ class FelraxRuntimeHost(
 
     @Synchronized
     fun startService(
-        serverUrl: String? = null,
         attachUi: Boolean = false,
         killProcessOnExit: Boolean = false,
     ) {
         val intent = serviceIntent().apply {
-            serverUrl?.takeIf(String::isNotBlank)?.let {
-                putExtra(EXTRA_SERVER_URL, it)
-            }
             putExtra(EXTRA_UI_ATTACHED, attachUi)
             putExtra(EXTRA_KILL_PROCESS, killProcessOnExit)
         }
@@ -66,7 +62,6 @@ class FelraxRuntimeHost(
 
     @Synchronized
     fun start(
-        serverUrl: String? = null,
         uiToken: IBinder? = null,
         attachUi: Boolean = uiToken != null,
         killProcessOnExit: Boolean = false,
@@ -74,7 +69,7 @@ class FelraxRuntimeHost(
         onDisconnected: (() -> Unit)? = null,
         onError: (Throwable) -> Unit = {},
     ) {
-        startService(serverUrl, attachUi, killProcessOnExit)
+        startService(attachUi, killProcessOnExit)
         bind(uiToken, onConnected, onDisconnected, onError)
     }
 
@@ -118,7 +113,6 @@ class FelraxRuntimeHost(
 
     companion object {
         const val ACTION_EXIT = "ee.felrax.runtime.action.EXIT"
-        const val EXTRA_SERVER_URL = "felrax.serverUrl"
         const val EXTRA_KILL_PROCESS = "felrax.killProcessOnExit"
         const val EXTRA_UI_ATTACHED = "felrax.uiAttached"
         private const val RUNTIME_SERVICE_CLASS = "ee.felrax.runtime.FelraxRuntimeService"

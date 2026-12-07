@@ -133,7 +133,10 @@ impl GroupMessageProcessor {
         ) = match transaction {
             Ok(value) => value,
             Err(error) => {
-                if error.downcast_ref::<UnknownGroupSender>().is_some() {
+                let unknown_group_sender = error.downcast_ref::<UnknownGroupSender>().is_some();
+                if unknown_group_sender {
+                    self.forget_envelope_uid(&envelope.transport_uid);
+                    self.network.forget_inbound_id(&envelope.transport_uid);
                     discovery::request_group_roster(
                         &self.profile_store,
                         &self.discovery,

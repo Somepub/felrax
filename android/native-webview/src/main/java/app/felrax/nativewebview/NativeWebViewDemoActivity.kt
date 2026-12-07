@@ -45,10 +45,6 @@ class NativeWebViewDemoActivity : FelraxActivity() {
         }
     }
 
-    override fun runtimeServerUrl(): String =
-        intent.getStringExtra("felrax.serverUrl")?.takeIf(String::isNotBlank)
-            ?: DEFAULT_SERVER_URL
-
     private fun createNavigationWebView(): WebView = WebView(this).apply {
         setBackgroundColor(Color.TRANSPARENT)
         settings.javaScriptEnabled = true
@@ -108,6 +104,5 @@ class NativeWebViewDemoActivity : FelraxActivity() {
 
     private companion object {
         const val TAG = "NativeWebViewDemo"
-        const val DEFAULT_SERVER_URL = "http://212.227.39.208:8080"
     }
 }

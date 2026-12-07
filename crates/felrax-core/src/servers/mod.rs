@@ -1,13 +1,12 @@
 //! Configuration types for Felrax and TAK server connections.
 
 use crate::{
-    group::{Group, MemberRole, MemberStatus},
     map::LocalMapCheckpointStore,
     network::{
         bus::{NetworkBus, ServerConnectionState, ServerReplayDiagnostics},
         monitor::NetworkIngressSource,
     },
-    profile::{DEVICE_AUTH_SECONDS, FelraxServer, LocalProfile, ProfileHandle},
+    profile::{DEVICE_AUTH_SECONDS, FelraxServer, ProfileHandle},
     time::now_ts,
 };
 use felrax_network_engine::{
@@ -20,7 +19,6 @@ use felrax_network_engine::{
 use felrax_network_plugin::{DeliverySource, HistorySyncStats, NetworkRuntime, RuntimeSink};
 use parking_lot::Mutex;
 use prost::Message as _;
-use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
@@ -165,7 +163,7 @@ async fn run_manager(
                         .unwrap_or_default()
                 })
                 .collect::<Vec<_>>();
-            let replay_group_state = replay_group_state(&profile, &group_ids);
+            let replay_group_state = profile.groups.server_replay_fingerprint();
             (
                 profile.settings.felrax_servers.clone(),
                 ServerAccess {
@@ -265,8 +263,7 @@ async fn start_server(
     access: ServerAccess,
 ) -> anyhow::Result<ActiveServer> {
     let transport_id = transport_id(&server.id);
-    let checkpoint_scope = replay_checkpoint_scope(
-        &server,
+    let checkpoint_scope = server.replay_checkpoint_scope(
         &access.group_ids,
         &access.replay_group_state,
         &access.device_signing_public_key,
@@ -689,83 +686,6 @@ impl RuntimeSink for ServerSink {
             "Felrax server client disconnected id={} generation={generation}",
             self.id
         );
-    }
-}
-
-fn replay_checkpoint_scope(
-    server: &FelraxServer,
-    group_ids: &[Vec<u8>],
-    replay_group_state: &[u8],
-    device_signing_public_key: &[u8],
-) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(server.normalized_endpoint().as_bytes());
-    hasher.update((group_ids.len() as u64).to_be_bytes());
-    for group_id in group_ids {
-        hasher.update((group_id.len() as u64).to_be_bytes());
-        hasher.update(group_id);
-    }
-    hasher.update((replay_group_state.len() as u64).to_be_bytes());
-    hasher.update(replay_group_state);
-    hasher.update((device_signing_public_key.len() as u64).to_be_bytes());
-    hasher.update(device_signing_public_key);
-    let digest = hasher
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
-    format!("{}::filter-{digest}", server.id)
-}
-
-fn replay_group_state(profile: &LocalProfile, group_ids: &[Vec<u8>]) -> Vec<u8> {
-    let mut hasher = Sha256::new();
-    for encoded_group_id in group_ids {
-        let Ok(group_id) = <[u8; 16]>::try_from(encoded_group_id.as_slice()) else {
-            continue;
-        };
-        let group_id = u128::from_be_bytes(group_id);
-        let Some(group) = profile
-            .groups
-            .entries
-            .values()
-            .find(|group| group.id == group_id)
-        else {
-            continue;
-        };
-        hash_group_replay_state(&mut hasher, group);
-    }
-    hasher.finalize().to_vec()
-}
-
-fn hash_group_replay_state(hasher: &mut Sha256, group: &Group) {
-    hasher.update(group.id.to_be_bytes());
-    hasher.update((group.owner_device_id.len() as u64).to_be_bytes());
-    hasher.update(group.owner_device_id.as_bytes());
-    hasher.update(group.key_epoch.to_be_bytes());
-    hasher.update(group.protocol.code().to_be_bytes());
-    if let Some(key) = group.shared_key() {
-        hasher.update([1]);
-        hasher.update(key.id());
-    } else {
-        hasher.update([0]);
-    }
-    for member in group.members.values() {
-        hasher.update((member.device_id.len() as u64).to_be_bytes());
-        hasher.update(member.device_id.as_bytes());
-        hasher.update(member.signing_public_key);
-        hasher.update(member.encryption_public_key);
-        hasher.update(member.joined_at.to_be_bytes());
-        hasher.update([match member.role {
-            MemberRole::Owner => 0,
-            MemberRole::Admin => 1,
-            MemberRole::Member => 2,
-            MemberRole::Observer => 3,
-        }]);
-        hasher.update([match member.status {
-            MemberStatus::Pending => 0,
-            MemberStatus::Active => 1,
-            MemberStatus::Revoked => 2,
-        }]);
     }
 }
 

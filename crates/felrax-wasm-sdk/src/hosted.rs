@@ -238,7 +238,7 @@ pub fn apply_snapshot(value: JsValue) -> Result<(), JsValue> {
             state
                 .dispatcher
                 .dispatch_feature(FeatureInput::MirrorUpsert {
-                    info: map_object_info(object, &own_uid)?,
+                    info: Box::new(map_object_info(object, &own_uid)?),
                 });
         }
         Ok(())
@@ -292,7 +292,7 @@ pub fn apply_event(value: JsValue) -> Result<(), JsValue> {
                 state
                     .dispatcher
                     .dispatch_feature(FeatureInput::MirrorUpsert {
-                        info: map_object_info(object, &own_uid)?,
+                        info: Box::new(map_object_info(*object, &own_uid)?),
                     });
             }
             PluginEvent::MapObjectRemoved { object, .. } => {
@@ -305,7 +305,7 @@ pub fn apply_event(value: JsValue) -> Result<(), JsValue> {
                 discovery::remove(&discovery_id);
             }
             PluginEvent::NearbyInviteUpdated { invite } => {
-                discovery::stage_inbound_invite(invite);
+                discovery::stage_inbound_invite(*invite);
             }
             PluginEvent::NearbyInviteRemoved { request_id } => {
                 discovery::take_inbound_invite(&request_id);

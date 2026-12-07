@@ -241,6 +241,11 @@ impl DiscoveryService {
         self.state.lock().local_discovery_ids.insert(discovery_id);
     }
 
+    /// Schedule an announcement when a new relay stream becomes available.
+    pub fn request_local_announcement(&self) {
+        self.state.lock().local_schedule.response_pending = true;
+    }
+
     pub fn is_local_discovery_id(&self, discovery_id: &str) -> bool {
         self.state.lock().local_discovery_ids.contains(discovery_id)
     }

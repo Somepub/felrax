@@ -1,5 +1,5 @@
 import { detectFelraxHost } from "./felrax-host.js";
-import { createFelraxRestTransport } from "./felrax-rest-transport.js";
+import { createFelraxWebSocketTransport } from "./felrax-websocket-transport.js";
 
 const DEFAULT_MANIFEST = {
   id: "felrax.internal.webview",
@@ -23,7 +23,7 @@ const DEFAULT_MANIFEST = {
 };
 
 export async function startFelraxRuntime(options = {}) {
-  const host = options.host ?? detectFelraxHost();
+  const host = options.host === undefined ? detectFelraxHost() : options.host;
   const manifest = options.manifest ?? DEFAULT_MANIFEST;
   if (host) {
     const { FelraxPlugin } = await import("./felrax-plugin.js");
@@ -104,63 +104,84 @@ export async function startFelraxStandaloneRuntime(options = {}) {
     throw new Error("Standalone browser mode requires the initialized Felrax WASM module");
   }
 
-  if (options.startMap !== false) await options.wasm.start_map();
-  if (options.server) {
-    if (options.startMap === false) {
-      throw new Error("Browser server configuration requires the Felrax map runtime to be initialized");
-    }
-    options.wasm.configureBrowserServer(options.server.name, options.server.endpoint);
-  }
-  let network = null;
-  let transport = null;
+  const { wasm } = options;
+  if (options.startMap !== false) await wasm.start_map();
+
+  const connections = new Map();
   let closed = false;
-  let starting = false;
-  let startFailed = false;
-  let connectionTimer = null;
-  let notificationTimer = null;
+  let connectionSync = Promise.resolve();
 
-  function disconnect() {
-    transport?.stop();
-    network?.stop();
-    transport = null;
-    network = null;
+  function disconnect(id, entry) {
+    connections.delete(id);
+    entry.transport.stop();
+    entry.network?.stop();
   }
 
-  async function syncConnection() {
-    if (closed || !options.wasm.isPublicServerEnabled()) {
-      disconnect();
-      startFailed = false;
-      return;
-    }
-    if (network || starting || startFailed) return;
-    starting = true;
-    const nextTransport = createFelraxRestTransport(options.serverUrl, {
+  async function connect(server) {
+    const credentials = () => JSON.parse(wasm.getServerGroupFilter());
+    const transport = createFelraxWebSocketTransport(server.endpoint, {
+      RelaySocket: wasm.RelaySocket,
       ...options.transport,
-      groupFilter: () => JSON.parse(options.wasm.getServerGroupFilter()),
+      credentials,
     });
+    const entry = {
+      scope: server.scope,
+      subscriptionScope: server.subscriptionScope,
+      replayScope: server.replayScope,
+      transport,
+    };
+    connections.set(server.id, entry);
     try {
-      const nextNetwork = await options.wasm.startNetwork(nextTransport);
-      if (closed || !options.wasm.isPublicServerEnabled()) {
-        nextTransport.stop();
-        nextNetwork.stop();
+      const network = await wasm.startNetwork(transport, server.id);
+      if (connections.get(server.id) !== entry) {
+        network.stop();
         return;
       }
-      transport = nextTransport;
-      network = nextNetwork;
-      void transport.startLive(network);
+      entry.network = network;
+      transport.startLive(network);
     } catch (error) {
-      nextTransport.stop();
-      startFailed = true;
-      throw error;
-    } finally {
-      starting = false;
+      if (connections.get(server.id) === entry) {
+        disconnect(server.id, entry);
+        console.error("Unable to start Felrax relay", error);
+      }
     }
   }
 
-  notificationTimer = setInterval(() => {
-    if (!network) return;
+  async function reconcileConnections() {
+    if (closed) return;
+    const desired = new Map(wasm.getBrowserServers().map(server => [server.id, server]));
+    for (const [id, entry] of connections) {
+      const server = desired.get(id);
+      if (!server || server.scope !== entry.scope) {
+        disconnect(id, entry);
+        continue;
+      }
+      const subscriptionChanged = server.subscriptionScope !== entry.subscriptionScope;
+      const replayChanged = server.replayScope !== entry.replayScope;
+      if (subscriptionChanged) {
+        await entry.transport.updateSubscription();
+      }
+      if (subscriptionChanged || replayChanged) {
+        entry.network?.refreshHistory();
+        entry.subscriptionScope = server.subscriptionScope;
+        entry.replayScope = server.replayScope;
+      }
+    }
+    await Promise.all([...desired.values()]
+      .filter(server => !connections.has(server.id))
+      .map(connect));
+  }
+
+  function syncConnections() {
+    const pending = connectionSync.catch(() => {}).then(reconcileConnections);
+    connectionSync = pending;
+    return pending;
+  }
+
+  const notifications = wasm.subscribeBrowserNotifications();
+  const notificationTimer = setInterval(() => {
     try {
-      for (const notification of network.drainNotifications()) {
+      for (const notification of notifications.drain()) {
         globalThis.dispatchEvent(new CustomEvent("felrax-notification", {
           detail: notification,
         }));
@@ -170,21 +191,25 @@ export async function startFelraxStandaloneRuntime(options = {}) {
     }
   }, 500);
 
-  if (options.serverUrl) {
-    await syncConnection();
-    connectionTimer = setInterval(() => {
-      void syncConnection().catch(error => {
-        console.error("Unable to start Felrax server connection", error);
-      });
-    }, 250);
-  }
   const handle = runtimeHandle("standalone", "browser", false, null);
   handle.close = () => {
+    if (closed) return;
     closed = true;
-    if (connectionTimer !== null) clearInterval(connectionTimer);
-    if (notificationTimer !== null) clearInterval(notificationTimer);
-    disconnect();
+    wasm.setBrowserProfileChangeHandler(undefined);
+    clearInterval(notificationTimer);
+    notifications.free?.();
+    for (const [id, entry] of connections) disconnect(id, entry);
   };
+
+  wasm.setBrowserProfileChangeHandler(() => {
+    void syncConnections().catch(error => console.error("Unable to synchronize Felrax relay", error));
+  });
+  try {
+    await syncConnections();
+  } catch (error) {
+    handle.close();
+    throw error;
+  }
   return handle;
 }
 

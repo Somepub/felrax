@@ -3,7 +3,6 @@
 use felrax_core::platform::{activity_state, battery_percent};
 use felrax_core::time::now_ts;
 
-use crate::rest_transport::RestTransport;
 use crate::{
     DesktopTransport, DesktopTransportStatus, FELRAX_ERR, FELRAX_NO_MSG, FELRAX_OK, HostTransport,
     HostTransportHandle, transport::DesktopTransportBinding,
@@ -15,6 +14,7 @@ use felrax_core::{
     notifications::NotificationEvent,
     platform::{init_platform_for_desktop_sdk, plugins::PluginManager},
     plugin::PluginHost,
+    profile::DEVICE_AUTH_SECONDS,
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
 };
 use galileo::{
@@ -33,6 +33,10 @@ use std::{
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
 static POWER_SYSTEM: std::sync::OnceLock<Mutex<Option<System>>> = std::sync::OnceLock::new();
+
+fn hex_id(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
 
 fn protocol_from_code(code: u32) -> Result<GroupProtocol, String> {
     // This desktop C boundary uses 2/3; core/protobuf GroupProtocol uses 1/2.
@@ -80,6 +84,19 @@ impl DesktopRuntime {
     /// Return a handle for reading and updating the shared runtime state.
     pub fn runtime_handle(&self) -> RuntimeHandle {
         self.runtime.clone()
+    }
+
+    /// Return short-lived credentials for a host-managed Felrax server transport.
+    pub fn server_credentials_json(&self) -> Result<Vec<u8>, String> {
+        let profile = self.runtime.profile();
+        let profile = profile.read();
+        let expires_at = (now_ts().seconds.max(0) as u64).saturating_add(DEVICE_AUTH_SECONDS);
+        let credentials = serde_json::json!({
+            "groups": profile.groups.server_claims(),
+            "deviceKey": hex_id(&profile.identity.signing_public_key()),
+            "deviceAuth": hex_id(&profile.identity.device_auth(expires_at)),
+        });
+        serde_json::to_vec(&credentials).map_err(|error| error.to_string())
     }
 
     pub(crate) fn data_dir(&self) -> &PathBuf {
@@ -204,14 +221,6 @@ impl DesktopRuntime {
         }
         self.host_transport.lock().take();
         Ok(())
-    }
-
-    /// Attach the built-in REST transport at `endpoint`.
-    pub fn attach_rest_transport(&self, endpoint: impl Into<String>) -> Result<(), String> {
-        self.attach_transport(Box::new(
-            RestTransport::with_replay_cache(endpoint, self.data_dir.join("rest-replay.pb"))?
-                .with_profile(self.runtime.profile()),
-        ))
     }
 
     /// Attach a queue-backed transport for a host that performs its own networking.
@@ -520,6 +529,28 @@ pub unsafe extern "C" fn felrax_runtime_attach_host_transport(
 }
 
 #[unsafe(no_mangle)]
+/// Return JSON subscription credentials for a host-managed server transport.
+///
+/// # Safety
+/// `runtime` must be a live pointer returned by a runtime start function. Free
+/// the returned bytes with [`felrax_buffer_free`].
+pub unsafe extern "C" fn felrax_runtime_server_credentials(
+    runtime: *mut DesktopRuntime,
+) -> FelraxBuffer {
+    let Some(runtime) = (unsafe { runtime.as_ref() }) else {
+        set_last_error("runtime is required");
+        return FelraxBuffer::empty();
+    };
+    match runtime.server_credentials_json() {
+        Ok(credentials) => FelraxBuffer::from_vec(credentials),
+        Err(error) => {
+            set_last_error(error);
+            FelraxBuffer::empty()
+        }
+    }
+}
+
+#[unsafe(no_mangle)]
 /// Deliver one encoded envelope from a host-managed transport.
 ///
 /// # Safety
@@ -754,30 +785,6 @@ pub unsafe extern "C" fn felrax_runtime_wait_event(
         .wait_event(session_id, Duration::from_millis(timeout_ms.min(30_000)))
         .map(FelraxBuffer::from_vec)
         .unwrap_or_else(FelraxBuffer::empty)
-}
-
-#[unsafe(no_mangle)]
-/// Attach the runtime's built-in REST transport to an endpoint.
-///
-/// # Safety
-/// `runtime` must be live and `endpoint` must point to a valid NUL-terminated
-/// UTF-8 string.
-pub unsafe extern "C" fn felrax_runtime_attach_rest_transport(
-    runtime: *mut DesktopRuntime,
-    endpoint: *const c_char,
-) -> bool {
-    let result = (|| {
-        let runtime = unsafe { runtime.as_ref() }.ok_or("runtime is required")?;
-        let endpoint = unsafe { required_string(endpoint, "endpoint") }?;
-        runtime.attach_rest_transport(endpoint)
-    })();
-    match result {
-        Ok(()) => true,
-        Err(error) => {
-            set_last_error(error);
-            false
-        }
-    }
 }
 
 #[unsafe(no_mangle)]

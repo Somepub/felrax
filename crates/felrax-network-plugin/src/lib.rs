@@ -61,6 +61,8 @@ pub trait RuntimeSink: 'static {
     fn stream_disconnected(&self, generation: u64);
     /// Report completion of retained history synchronization.
     fn history_sync_complete(&self, _stats: HistorySyncStats, _cache: ReplayCache) {}
+    /// Change the persistence key used by the next retained-history sync.
+    fn replay_checkpoint_scope_changed(&self, _scope: &str) {}
     /// Deliver a group of envelopes; returns `true` only if every envelope was accepted.
     fn deliver_batch(&self, envelopes: Vec<Envelope>, source: DeliverySource) -> bool {
         let mut accepted = true;
@@ -653,7 +655,7 @@ pub use native_runtime::NetworkRuntime;
 mod wasm_runtime {
     use super::{DeliverySource, HistorySyncStats, RuntimeSink, spawn_task, wait_history_retry};
     use felrax_network_engine::{
-        proto::message::{Envelope, ReplayCache, ReplayStatus, Version, envelope},
+        proto::message::{Ack, Envelope, ReplayCache, ReplayStatus, Version, envelope},
         transport::{self, ReplayCacheStore, TransportClient},
     };
     use prost::Message as _;
@@ -665,12 +667,16 @@ mod wasm_runtime {
     #[derive(Clone)]
     pub struct NetworkRuntime {
         commands: mpsc::UnboundedSender<Command>,
+        transport: Arc<TransportClient>,
     }
 
     enum Command {
         HostAvailable,
         HostUnavailable,
-        Outbound(Envelope),
+        RefreshHistory {
+            checkpoint_scope: String,
+            cache: Option<ReplayCache>,
+        },
         Inbound(Envelope),
         StreamConnected(u64),
         StreamDisconnected(u64),
@@ -723,10 +729,12 @@ mod wasm_runtime {
         ) -> anyhow::Result<Self> {
             let (commands, mut receiver) = mpsc::unbounded_channel();
             let transport = TransportClient::start(&transport)?;
+            let actor_transport = transport.clone();
             let cache = initial_cache
                 .or_else(|| replay_cache_store.as_ref().and_then(ReplayCacheStore::load));
             let actor_commands = commands.clone();
             spawn_task(async move {
+                let transport = actor_transport;
                 let mut state = State {
                     host_available: false,
                     stream_generation: 0,
@@ -764,7 +772,23 @@ mod wasm_runtime {
                                 state.live_overflowed = false;
                             }
                         }
-                        Command::Outbound(envelope) => transport.send(envelope).await,
+                        Command::RefreshHistory {
+                            checkpoint_scope,
+                            cache,
+                        } => {
+                            state.host_generation = state.host_generation.saturating_add(1);
+                            state.synced = None;
+                            state.history_retry_pending = false;
+                            state.replay_cache = cache;
+                            sink.replay_checkpoint_scope_changed(&checkpoint_scope);
+                            start_history_if_ready(
+                                &mut state,
+                                &transport,
+                                &replay_cache_store,
+                                &sink,
+                                &actor_commands,
+                            );
+                        }
                         Command::Inbound(envelope) => {
                             let pending_flushed = flush_live(&mut state, &sink);
                             if pending_flushed
@@ -799,6 +823,7 @@ mod wasm_runtime {
                         }
                         Command::StreamDisconnected(generation) => {
                             if state.stream_generation == generation {
+                                state.stream_generation = 0;
                                 state.history_syncing = false;
                                 state.history_retry_pending = false;
                                 state.synced = None;
@@ -840,6 +865,14 @@ mod wasm_runtime {
                                     "discarding stale history sync (host={host_generation} stream={stream_generation}, now host={} stream={})",
                                     state.host_generation,
                                     state.stream_generation
+                                );
+                                state.history_syncing = false;
+                                start_history_if_ready(
+                                    &mut state,
+                                    &transport,
+                                    &replay_cache_store,
+                                    &sink,
+                                    &actor_commands,
                                 );
                                 continue;
                             }
@@ -957,7 +990,10 @@ mod wasm_runtime {
                 }
                 transport.stop();
             });
-            Ok(Self { commands })
+            Ok(Self {
+                commands,
+                transport,
+            })
         }
 
         pub fn host_available(&self) {
@@ -968,8 +1004,17 @@ mod wasm_runtime {
             let _ = self.commands.send(Command::HostUnavailable);
         }
 
-        pub fn send(&self, envelope: Envelope) {
-            let _ = self.commands.send(Command::Outbound(envelope));
+        /// Re-run retained history with the current group visibility and cache.
+        pub fn refresh_history(&self, checkpoint_scope: String, cache: Option<ReplayCache>) {
+            let _ = self.commands.send(Command::RefreshHistory {
+                checkpoint_scope,
+                cache,
+            });
+        }
+
+        /// Send one envelope without blocking inbound delivery or history.
+        pub async fn publish(&self, envelope: &Envelope) -> anyhow::Result<Option<Ack>> {
+            self.transport.send(envelope).await
         }
 
         pub fn deliver_inbound_bytes(&self, bytes: &[u8]) {
