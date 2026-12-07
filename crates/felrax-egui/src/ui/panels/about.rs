@@ -31,6 +31,11 @@ impl AboutPanel {
                     detail(ui, theme, "Version", env!("CARGO_PKG_VERSION"));
                     detail(ui, theme, "Platform", if cfg!(target_arch = "wasm32") { "Web" } else { OS });
                     detail(ui, theme, "Architecture", ARCH);
+                    ui.add_space(8.0);
+                    ui.hyperlink_to(
+                        RichText::new("Privacy policy").color(theme.primary),
+                        "https://felrax.app/privacy-policy",
+                    );
                 });
                 ui.add_space(16.0);
 
