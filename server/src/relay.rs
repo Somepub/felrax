@@ -17,7 +17,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::{
-    sync::{Mutex, Notify, mpsc},
+    sync::{Mutex, mpsc},
     time::sleep,
 };
 
@@ -37,7 +37,6 @@ pub struct Relay {
     group_access: StdMutex<HashMap<Vec<u8>, Vec<u8>>>,
     subscribers: Mutex<HashMap<SubscriberId, Subscriber>>,
     next_subscriber: Mutex<u64>,
-    stored: Notify,
     max_message_bytes: usize,
     subscriber_capacity: usize,
     max_connections: usize,
@@ -69,7 +68,6 @@ impl Relay {
             next_reader: AtomicUsize::new(0),
             subscribers: Mutex::new(HashMap::new()),
             next_subscriber: Mutex::new(1),
-            stored: Notify::new(),
             max_message_bytes: config.max_message_bytes,
             subscriber_capacity: config.subscriber_capacity.max(1),
             max_connections: config.max_connections,
@@ -231,7 +229,6 @@ impl Relay {
         if !inserted {
             return Ok(false);
         }
-        self.stored.notify_waiters();
         let mut subscribers = self.subscribers.lock().await;
         subscribers.retain(|id, (tx, access, queue_bytes)| {
             if Some(*id) == exclude {
@@ -296,10 +293,6 @@ impl Relay {
             }
         }
         self.readers[start % self.readers.len()].lock().ok()
-    }
-
-    pub async fn wait_for_message(&self) {
-        self.stored.notified().await;
     }
 
     pub async fn fetch_authorized(

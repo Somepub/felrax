@@ -52,7 +52,7 @@ async fn health() -> &'static str {
     "ok"
 }
 
-pub(super) fn request_permit(
+fn request_permit(
     state: &HttpState,
 ) -> Result<tokio::sync::OwnedSemaphorePermit, (StatusCode, String)> {
     state

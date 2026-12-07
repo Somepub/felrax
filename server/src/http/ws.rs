@@ -214,20 +214,19 @@ async fn respond(
         }
         Body::UpdateSubscription(request) if frame_len <= AUTH_LIMIT => {
             let group_claims = request.groups.join(",");
-            let result = ClientFilter::parse(Some(&group_claims), None, None, unix_seconds())
-                .map(|mut filter| {
+            let result = ClientFilter::parse(Some(&group_claims), None, None, unix_seconds()).map(
+                |mut filter| {
                     filter
                         .device_signing_public_key
                         .clone_from(&access.device_signing_public_key);
                     filter
-                });
+                },
+            );
             match result {
                 Ok(filter) => {
                     let requested_group_count = filter.groups.len();
                     match relay.authorize(filter).await {
-                        Ok(updated)
-                            if updated.groups.len() == requested_group_count =>
-                        {
+                        Ok(updated) if updated.groups.len() == requested_group_count => {
                             match relay.update_subscription(subscriber, updated.clone()).await {
                                 Ok(()) => {
                                     *access = updated;
@@ -236,20 +235,16 @@ async fn respond(
                                         error: String::new(),
                                     })
                                 }
-                                Err(error) => Body::SubscriptionAck(SubscriptionAck {
-                                    ok: false,
-                                    error,
-                                }),
+                                Err(error) => {
+                                    Body::SubscriptionAck(SubscriptionAck { ok: false, error })
+                                }
                             }
                         }
                         Ok(_) => Body::SubscriptionAck(SubscriptionAck {
                             ok: false,
                             error: "one or more group claims were rejected".to_owned(),
                         }),
-                        Err(error) => Body::SubscriptionAck(SubscriptionAck {
-                            ok: false,
-                            error,
-                        }),
+                        Err(error) => Body::SubscriptionAck(SubscriptionAck { ok: false, error }),
                     }
                 }
                 Err(error) => Body::SubscriptionAck(SubscriptionAck { ok: false, error }),

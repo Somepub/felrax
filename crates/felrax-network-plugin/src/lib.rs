@@ -1005,11 +1005,7 @@ mod wasm_runtime {
         }
 
         /// Re-run retained history with the current group visibility and cache.
-        pub fn refresh_history(
-            &self,
-            checkpoint_scope: String,
-            cache: Option<ReplayCache>,
-        ) {
+        pub fn refresh_history(&self, checkpoint_scope: String, cache: Option<ReplayCache>) {
             let _ = self.commands.send(Command::RefreshHistory {
                 checkpoint_scope,
                 cache,
