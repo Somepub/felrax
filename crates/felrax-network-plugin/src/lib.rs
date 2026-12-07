@@ -61,6 +61,8 @@ pub trait RuntimeSink: 'static {
     fn stream_disconnected(&self, generation: u64);
     /// Report completion of retained history synchronization.
     fn history_sync_complete(&self, _stats: HistorySyncStats, _cache: ReplayCache) {}
+    /// Change the persistence key used by the next retained-history sync.
+    fn replay_checkpoint_scope_changed(&self, _scope: &str) {}
     /// Deliver a group of envelopes; returns `true` only if every envelope was accepted.
     fn deliver_batch(&self, envelopes: Vec<Envelope>, source: DeliverySource) -> bool {
         let mut accepted = true;
@@ -671,6 +673,10 @@ mod wasm_runtime {
     enum Command {
         HostAvailable,
         HostUnavailable,
+        RefreshHistory {
+            checkpoint_scope: String,
+            cache: Option<ReplayCache>,
+        },
         Inbound(Envelope),
         StreamConnected(u64),
         StreamDisconnected(u64),
@@ -766,6 +772,23 @@ mod wasm_runtime {
                                 state.live_overflowed = false;
                             }
                         }
+                        Command::RefreshHistory {
+                            checkpoint_scope,
+                            cache,
+                        } => {
+                            state.host_generation = state.host_generation.saturating_add(1);
+                            state.synced = None;
+                            state.history_retry_pending = false;
+                            state.replay_cache = cache;
+                            sink.replay_checkpoint_scope_changed(&checkpoint_scope);
+                            start_history_if_ready(
+                                &mut state,
+                                &transport,
+                                &replay_cache_store,
+                                &sink,
+                                &actor_commands,
+                            );
+                        }
                         Command::Inbound(envelope) => {
                             let pending_flushed = flush_live(&mut state, &sink);
                             if pending_flushed
@@ -842,6 +865,14 @@ mod wasm_runtime {
                                     "discarding stale history sync (host={host_generation} stream={stream_generation}, now host={} stream={})",
                                     state.host_generation,
                                     state.stream_generation
+                                );
+                                state.history_syncing = false;
+                                start_history_if_ready(
+                                    &mut state,
+                                    &transport,
+                                    &replay_cache_store,
+                                    &sink,
+                                    &actor_commands,
                                 );
                                 continue;
                             }
@@ -971,6 +1002,18 @@ mod wasm_runtime {
 
         pub fn host_unavailable(&self) {
             let _ = self.commands.send(Command::HostUnavailable);
+        }
+
+        /// Re-run retained history with the current group visibility and cache.
+        pub fn refresh_history(
+            &self,
+            checkpoint_scope: String,
+            cache: Option<ReplayCache>,
+        ) {
+            let _ = self.commands.send(Command::RefreshHistory {
+                checkpoint_scope,
+                cache,
+            });
         }
 
         /// Send one envelope without blocking inbound delivery or history.

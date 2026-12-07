@@ -150,6 +150,23 @@ impl Relay {
         log::info!("Felrax subscriber disconnected id={id}");
     }
 
+    pub async fn update_subscription(
+        &self,
+        id: SubscriberId,
+        access: SubscriptionAccess,
+    ) -> Result<(), String> {
+        let mut subscribers = self.subscribers.lock().await;
+        let Some((_, current_access, _)) = subscribers.get_mut(&id) else {
+            return Err("subscriber is no longer connected".to_owned());
+        };
+        if current_access.is_none() {
+            return Err("subscriber has no authenticated filter".to_owned());
+        }
+        *current_access = Some(access);
+        log::debug!("Felrax subscriber filter updated id={id}");
+        Ok(())
+    }
+
     pub async fn accept(
         &self,
         envelope: Envelope,

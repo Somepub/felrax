@@ -101,8 +101,16 @@ message FetchPage {
   bool current_state_only = 6;
 }
 
-// One binary WebSocket message after the subscription handshake. Requests
-// use nonzero IDs, replies echo them, and live envelopes use ID zero.
+message UpdateSubscription {
+  repeated string groups = 1;
+}
+
+message SubscriptionAck {
+  bool ok = 1;
+  string error = 2;
+}
+
+
 message RelayFrame {
   uint32 request_id = 1;
   oneof body {
@@ -112,11 +120,11 @@ message RelayFrame {
     Ack ack = 5;
     FetchPage page = 6;
     string error = 7;
+    UpdateSubscription update_subscription = 8;
+    SubscriptionAck subscription_ack = 9;
   }
 }
 
-// A replay cursor belongs to store_id. It cannot be reused against a replacement
-// server store merely because the endpoint URL is unchanged.
 message ReplayCache {
   string store_id = 1;
   uint64 cursor = 2;
@@ -150,8 +158,6 @@ message TakDeliveryDestination {
   string group_name = 2;
 }
 
-// Local map journal batch. Never broadcast this as a track-history network packet;
-// clients collect track history from individual received PLI records.
 message LocalMapBatch {
   uint32 version = 1;
   repeated LocalMapObject upserts = 2;

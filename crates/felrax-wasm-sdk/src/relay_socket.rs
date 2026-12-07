@@ -2,7 +2,9 @@
 
 use felrax_network_engine::{
     RELAY_WEBSOCKET_PROTOCOL,
-    proto::message::{Envelope, FetchRequest, RelayFrame, relay_frame::Body},
+    proto::message::{
+        Envelope, FetchRequest, RelayFrame, UpdateSubscription, relay_frame::Body,
+    },
 };
 use gloo_timers::callback::Timeout;
 use js_sys::{Function, Promise, Uint8Array};
@@ -25,6 +27,7 @@ struct Pending {
 enum Lane {
     Publish,
     History,
+    Subscription,
 }
 
 #[derive(Default)]
@@ -34,6 +37,7 @@ struct State {
     next_id: u32,
     publish: Option<Pending>,
     history: Option<Pending>,
+    subscription: Option<Pending>,
 }
 
 impl State {
@@ -41,6 +45,7 @@ impl State {
         match lane {
             Lane::Publish => &mut self.publish,
             Lane::History => &mut self.history,
+            Lane::Subscription => &mut self.subscription,
         }
     }
 
@@ -53,6 +58,10 @@ impl State {
                 .is_none_or(|pending| pending.id != self.next_id)
                 && self
                     .history
+                    .as_ref()
+                    .is_none_or(|pending| pending.id != self.next_id)
+                && self
+                    .subscription
                     .as_ref()
                     .is_none_or(|pending| pending.id != self.next_id)
             {
@@ -97,6 +106,15 @@ impl RelaySocket {
         self.request(Lane::History, Body::Fetch(request))
     }
 
+    #[wasm_bindgen(js_name = updateSubscription)]
+    pub fn update_subscription(&self, groups: JsValue) -> Result<Promise, JsValue> {
+        let groups: Vec<String> = serde_wasm_bindgen::from_value(groups).map_err(js_error)?;
+        self.request(
+            Lane::Subscription,
+            Body::UpdateSubscription(UpdateSubscription { groups }),
+        )
+    }
+
     pub fn ready(&self) {
         let mut state = self.state.borrow_mut();
         if state.stopped || state.ready {
@@ -119,6 +137,10 @@ impl RelaySocket {
             state.history.take(),
             "Felrax WebSocket disconnected during history fetch",
         );
+        fail(
+            state.subscription.take(),
+            "Felrax WebSocket disconnected during subscription update",
+        );
     }
 
     pub fn stop(&self) {
@@ -127,6 +149,7 @@ impl RelaySocket {
         state.ready = false;
         fail(state.history.take(), "Felrax WebSocket stopped");
         fail(state.publish.take(), "Felrax WebSocket stopped");
+        fail(state.subscription.take(), "Felrax WebSocket stopped");
     }
 
     /// Decode one server frame and return an unsolicited envelope, if any.
@@ -142,6 +165,17 @@ impl RelaySocket {
             }
             Some(Body::Ack(ack)) => (Lane::Publish, Ok(ack.encode_to_vec())),
             Some(Body::Page(page)) => (Lane::History, Ok(page.encode_to_vec())),
+            Some(Body::SubscriptionAck(ack)) if ack.ok => {
+                (Lane::Subscription, Ok(ack.encode_to_vec()))
+            }
+            Some(Body::SubscriptionAck(ack)) => (
+                Lane::Subscription,
+                Err(if ack.error.is_empty() {
+                    "Felrax server rejected the group subscription update".to_owned()
+                } else {
+                    ack.error
+                }),
+            ),
             Some(Body::Error(error)) => (Lane::History, Err(error)),
             _ => return Err(js_error("unexpected Felrax WebSocket frame")),
         };
@@ -163,7 +197,7 @@ impl RelaySocket {
         let (send, receive) = oneshot::channel();
         {
             let mut state = self.state.borrow_mut();
-            if state.stopped || (!state.ready && matches!(lane, Lane::History)) {
+            if state.stopped || (!state.ready && !matches!(lane, Lane::Publish)) {
                 return Err(js_error("Felrax WebSocket is unavailable"));
             }
             if state.slot(lane).is_some() {

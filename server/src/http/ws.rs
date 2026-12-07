@@ -19,7 +19,7 @@ use axum::{
 };
 use felrax_network_engine::{
     RELAY_WEBSOCKET_PROTOCOL,
-    proto::message::{Ack, RelayFrame, relay_frame::Body},
+    proto::message::{Ack, RelayFrame, SubscriptionAck, relay_frame::Body},
 };
 use futures::{Sink, SinkExt as _, StreamExt as _};
 use prost::Message as _;
@@ -140,6 +140,7 @@ async fn session(mut socket: WebSocket, state: HttpState, permit: OwnedSemaphore
         return;
     };
     drop(permit);
+    let mut access = access;
 
     // Subscribe before acknowledging readiness so a snapshot and the stream overlap.
     if write(&mut socket, Message::Text("ready".into())).await {
@@ -164,7 +165,7 @@ async fn session(mut socket: WebSocket, state: HttpState, permit: OwnedSemaphore
                 while !bytes.allow(size) {
                     time::sleep(bytes.retry_after()).await;
                 }
-                let Some(response) = respond(&state.relay, id, &access, frame).await else {
+                let Some(response) = respond(&state.relay, id, &mut access, frame).await else {
                     return;
                 };
                 if responses.send(response).await.is_err() {
@@ -184,7 +185,7 @@ async fn session(mut socket: WebSocket, state: HttpState, permit: OwnedSemaphore
 async fn respond(
     relay: &RelayHandle,
     subscriber: SubscriberId,
-    access: &SubscriptionAccess,
+    access: &mut SubscriptionAccess,
     frame: Bytes,
 ) -> Option<Message> {
     let frame_len = frame.len();
@@ -211,6 +212,53 @@ async fn respond(
                 }
             }
         }
+        Body::UpdateSubscription(request) if frame_len <= AUTH_LIMIT => {
+            let group_claims = request.groups.join(",");
+            let result = ClientFilter::parse(Some(&group_claims), None, None, unix_seconds())
+                .map(|mut filter| {
+                    filter
+                        .device_signing_public_key
+                        .clone_from(&access.device_signing_public_key);
+                    filter
+                });
+            match result {
+                Ok(filter) => {
+                    let requested_group_count = filter.groups.len();
+                    match relay.authorize(filter).await {
+                        Ok(updated)
+                            if updated.groups.len() == requested_group_count =>
+                        {
+                            match relay.update_subscription(subscriber, updated.clone()).await {
+                                Ok(()) => {
+                                    *access = updated;
+                                    Body::SubscriptionAck(SubscriptionAck {
+                                        ok: true,
+                                        error: String::new(),
+                                    })
+                                }
+                                Err(error) => Body::SubscriptionAck(SubscriptionAck {
+                                    ok: false,
+                                    error,
+                                }),
+                            }
+                        }
+                        Ok(_) => Body::SubscriptionAck(SubscriptionAck {
+                            ok: false,
+                            error: "one or more group claims were rejected".to_owned(),
+                        }),
+                        Err(error) => Body::SubscriptionAck(SubscriptionAck {
+                            ok: false,
+                            error,
+                        }),
+                    }
+                }
+                Err(error) => Body::SubscriptionAck(SubscriptionAck { ok: false, error }),
+            }
+        }
+        Body::UpdateSubscription(_) => Body::SubscriptionAck(SubscriptionAck {
+            ok: false,
+            error: "group subscription update exceeds size limit".to_owned(),
+        }),
         _ => return None,
     };
     Some(protobuf(request_id, response))
