@@ -172,6 +172,7 @@ class FelraxRuntimeService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        activeInstance = this
         monitorDefaultNetwork()
         ensureNotificationChannel()
         restoreRuntimeConfiguration()
@@ -199,6 +200,15 @@ class FelraxRuntimeService : Service() {
             runCatching { startForegroundCompat(buildNotification()) }
             requestExit()
             return START_NOT_STICKY
+        }
+        if (intent?.action == ACTION_STOP_LOCATION_SHARING) {
+            Log.i(TAG, "Stop location sharing notification action received")
+            runtimeExecutor.execute {
+                if (!LocationProvider.stopSharingFromNotification()) {
+                    Log.e(TAG, "Unable to stop location sharing from notification")
+                }
+            }
+            return START_STICKY
         }
         if (exitRequested.get()) return START_NOT_STICKY
 
@@ -243,6 +253,7 @@ class FelraxRuntimeService : Service() {
 
     override fun onDestroy() {
         serviceDestroyed.set(true)
+        if (activeInstance === this) activeInstance = null
         stopMonitoringDefaultNetwork()
         LocationProvider.setForegroundActive(false)
         lifecycleHandler.removeCallbacks(backgroundFallback)
@@ -526,7 +537,16 @@ class FelraxRuntimeService : Service() {
         }
     }
 
+    private fun scheduleLocationSharingNotificationRefresh() {
+        lifecycleHandler.post {
+            if (serviceDestroyed.get() || exitRequested.get()) return@post
+            runCatching { startForegroundCompat(buildNotification()) }
+                .onFailure { Log.w(TAG, "Unable to refresh location-sharing notification", it) }
+        }
+    }
+
     private fun buildNotification(): Notification {
+        val locationSharingEnabled = LocationProvider.isLocationSharingEnabled()
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
             ?: Intent(Intent.ACTION_MAIN).apply {
                 addCategory(Intent.CATEGORY_LAUNCHER)
@@ -546,15 +566,30 @@ class FelraxRuntimeService : Service() {
                 .putExtra(EXTRA_KILL_PROCESS, true),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+        val stopSharingIntent = PendingIntent.getService(
+            this,
+            2,
+            Intent(this, FelraxRuntimeService::class.java)
+                .setAction(ACTION_STOP_LOCATION_SHARING),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val actionIntent = if (locationSharingEnabled) stopSharingIntent else exitIntent
+        val actionTitle = if (locationSharingEnabled) "Stop sharing" else "Exit"
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(applicationInfo.icon.takeIf { it != 0 } ?: R.drawable.felrax_icon)
-            .setContentTitle("Felrax")
-            .setContentText("Runtime active")
+            .setContentTitle(if (locationSharingEnabled) "Felrax location sharing is on" else "Felrax")
+            .setContentText(
+                if (locationSharingEnabled) {
+                    "Only groups with sharing enabled receive your position"
+                } else {
+                    "Location sharing is off"
+                },
+            )
             .setContentIntent(contentIntent)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setOnlyAlertOnce(true)
             .setOngoing(true)
-            .addAction(0, "Exit", exitIntent)
+            .addAction(0, actionTitle, actionIntent)
             .build()
     }
 
@@ -714,7 +749,15 @@ class FelraxRuntimeService : Service() {
             PackageManager.PERMISSION_GRANTED
 
     companion object {
+        @Volatile private var activeInstance: FelraxRuntimeService? = null
+
+        @JvmStatic
+        fun refreshLocationSharingNotification() {
+            activeInstance?.scheduleLocationSharingNotificationRefresh()
+        }
+
         const val ACTION_EXIT = "ee.felrax.runtime.action.EXIT"
+        const val ACTION_STOP_LOCATION_SHARING = "ee.felrax.runtime.action.STOP_LOCATION_SHARING"
         const val EXTRA_GROUP_PROTOCOL = "felrax.groupProtocol"
         const val EXTRA_KILL_PROCESS = "felrax.killProcessOnExit"
         const val EXTRA_UI_ATTACHED = "felrax.uiAttached"

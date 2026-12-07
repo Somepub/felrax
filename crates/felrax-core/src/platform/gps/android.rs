@@ -561,10 +561,23 @@ mod android_gps {
         _env: EnvUnowned<'_>,
         _class: JClass<'_>,
     ) -> bool {
+        disable_location_sharing("Android location permission denied")
+    }
+
+    #[unsafe(no_mangle)]
+    pub extern "system" fn Java_ee_felrax_runtime_LocationProvider_nativeOnStopSharingRequested(
+        _env: EnvUnowned<'_>,
+        _class: JClass<'_>,
+    ) -> bool {
+        disable_location_sharing("notification stop action")
+    }
+
+    fn disable_location_sharing(reason: &str) -> bool {
         let Some(context) = platform::try_get_platform_context() else {
-            log::warn!("Location permission denied before the Felrax platform context was ready");
+            log::warn!("Unable to disable location sharing before runtime startup reason={reason}");
             return false;
         };
+        log::info!("Disabling device location sharing reason={reason}");
         let settings = context.profile_store.edit(|profile| {
             profile.settings.location_enabled = false;
             profile.settings.clone()
@@ -572,7 +585,7 @@ mod android_gps {
         if let Some(manager) = context.gps.as_ref()
             && let Err(error) = apply_profile_settings(manager, &settings)
         {
-            log::warn!("Unable to disable location after permission denial: {error}");
+            log::warn!("Unable to apply disabled location sharing state: {error}");
         }
         true
     }

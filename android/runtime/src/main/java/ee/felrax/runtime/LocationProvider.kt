@@ -121,6 +121,7 @@ object LocationProvider : LocationListenerCompat {
             powerMode != nextPowerMode ||
             automaticProviderSelection != automatic
         enabled = value
+        FelraxRuntimeService.refreshLocationSharingNotification()
         intervalMs = nextIntervalMs
         selectedProvider = provider
         powerMode = nextPowerMode
@@ -148,6 +149,22 @@ object LocationProvider : LocationListenerCompat {
         } else {
             restartSelectedProvider()
         }
+    }
+
+    @JvmStatic
+    @Synchronized
+    fun isLocationSharingEnabled(): Boolean = enabled
+
+    @JvmStatic
+    @Synchronized
+    fun stopSharingFromNotification(): Boolean {
+        if (!nativeOnStopSharingRequested()) return false
+        if (enabled) {
+            enabled = false
+            stop()
+        }
+        FelraxRuntimeService.refreshLocationSharingNotification()
+        return true
     }
 
     @JvmStatic
@@ -1134,4 +1151,7 @@ object LocationProvider : LocationListenerCompat {
 
     @JvmStatic
     external fun nativeOnPermissionDenied(): Boolean
+
+    @JvmStatic
+    external fun nativeOnStopSharingRequested(): Boolean
 }

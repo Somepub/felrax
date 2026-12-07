@@ -327,7 +327,11 @@ jobs:
         run: |
           rustup toolchain install 1.96.0 --profile minimal
           rustup default 1.96.0
-          rustup target add aarch64-linux-android
+          rustup target add \
+            aarch64-linux-android \
+            armv7-linux-androideabi \
+            x86_64-linux-android \
+            i686-linux-android
 
       - name: Set up Java
         uses: actions/setup-java@v6
@@ -373,6 +377,7 @@ jobs:
         env:
           FELRAX_VERSION: ${{ needs.version.outputs.version }}
           ANDROID_VERSION_CODE: ${{ github.run_number }}
+          FELRAX_ANDROID_ABIS: arm64-v8a,armeabi-v7a,x86_64,x86
         run: |
           ./gradlew :app:assembleRelease :app:bundleRelease \
             "-PfelraxVersion=${FELRAX_VERSION}" \
