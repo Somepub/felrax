@@ -21,7 +21,7 @@ use serde::Serialize;
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Mutex as StdMutex},
 };
 use tokio::sync::Notify;
 use wasm_bindgen::prelude::*;
@@ -34,7 +34,7 @@ thread_local! {
 
 struct WasmNetworkSink {
     network: Arc<NetworkBus>,
-    checkpoint_id: String,
+    checkpoint_id: StdMutex<String>,
     server_id: String,
 }
 
@@ -94,9 +94,21 @@ impl RuntimeSink for WasmNetworkSink {
                 decrypt_failed: 0,
             },
         );
+        let checkpoint_id = self
+            .checkpoint_id
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone();
         self.network
-            .stage_server_checkpoint(self.checkpoint_id.clone(), cache.encode_to_vec());
+            .stage_server_checkpoint(checkpoint_id, cache.encode_to_vec());
         felrax_egui::request_repaint();
+    }
+
+    fn replay_checkpoint_scope_changed(&self, scope: &str) {
+        *self
+            .checkpoint_id
+            .lock()
+            .unwrap_or_else(|error| error.into_inner()) = scope.to_owned();
     }
 }
 
@@ -154,11 +166,16 @@ struct BrowserServer {
     id: String,
     endpoint: String,
     scope: String,
+    #[serde(rename = "subscriptionScope")]
+    subscription_scope: String,
+    #[serde(rename = "replayScope")]
+    replay_scope: String,
 }
 
 struct BrowserAccess {
     groups: Vec<Vec<u8>>,
     fingerprint: Vec<u8>,
+    group_claims: Vec<String>,
     device_key: [u8; 32],
 }
 
@@ -174,11 +191,20 @@ impl BrowserAccess {
         Self {
             groups,
             fingerprint: profile.groups.server_replay_fingerprint(),
+            group_claims: profile.groups.server_claims(),
             device_key: profile.identity.signing_public_key(),
         }
     }
 
-    fn scope(&self, server: &FelraxServer) -> String {
+    fn connection_scope(&self, server: &FelraxServer) -> String {
+        server.connection_scope(&self.device_key)
+    }
+
+    fn subscription_scope(&self, server: &FelraxServer) -> String {
+        server.subscription_scope(&self.group_claims)
+    }
+
+    fn replay_scope(&self, server: &FelraxServer) -> String {
         server.replay_checkpoint_scope(&self.groups, &self.fingerprint, &self.device_key)
     }
 }
@@ -198,7 +224,9 @@ pub fn get_browser_servers() -> Result<JsValue, JsValue> {
             Some(BrowserServer {
                 id: server.id.clone(),
                 endpoint: FelraxServer::websocket_endpoint(&server.endpoint)?,
-                scope: access.scope(server),
+                scope: access.connection_scope(server),
+                subscription_scope: access.subscription_scope(server),
+                replay_scope: access.replay_scope(server),
             })
         })
         .collect::<Vec<_>>();
@@ -247,6 +275,31 @@ impl NetworkHandle {
     #[wasm_bindgen(js_name = setRetrying)]
     pub fn set_retrying(&self) {
         self.update_connection(ServerConnectionState::Reconnecting);
+    }
+
+    #[wasm_bindgen(js_name = refreshHistory)]
+    pub fn refresh_history(&self) -> Result<(), JsValue> {
+        if self.stopped.get() {
+            return Err(JsValue::from_str("Felrax network handle is stopped"));
+        }
+        let context =
+            try_get_platform_context().ok_or_else(|| JsValue::from_str("Felrax is not initialized"))?;
+        let checkpoint_id = {
+            let profile = context.profile.read();
+            let server = profile
+                .settings
+                .felrax_servers
+                .iter()
+                .find(|server| server.id == self.server_id && server.enabled)
+                .ok_or_else(|| JsValue::from_str("Felrax server is disabled or missing"))?;
+            BrowserAccess::new(&profile).replay_scope(server)
+        };
+        let cache = context
+            .replay_checkpoint(&checkpoint_id)
+            .and_then(|bytes| ReplayCache::decode(bytes.as_slice()).ok())
+            .filter(replay_cache_is_current);
+        self.runtime.refresh_history(checkpoint_id, cache);
+        Ok(())
     }
 
     pub fn stop(&self) {
@@ -299,7 +352,7 @@ pub async fn start_network(
             .iter()
             .find(|server| server.id == server_id && server.enabled)
             .ok_or_else(|| JsValue::from_str("Felrax server is disabled or missing"))?;
-        BrowserAccess::new(&profile).scope(server)
+        BrowserAccess::new(&profile).replay_scope(server)
     };
     let initial_cache = context
         .replay_checkpoint(&checkpoint_id)
@@ -307,7 +360,7 @@ pub async fn start_network(
         .filter(replay_cache_is_current);
     let sink: Arc<dyn RuntimeSink> = Arc::new(WasmNetworkSink {
         network: network.clone(),
-        checkpoint_id,
+        checkpoint_id: StdMutex::new(checkpoint_id),
         server_id: server_id.clone(),
     });
 

@@ -109,6 +109,7 @@ export async function startFelraxStandaloneRuntime(options = {}) {
 
   const connections = new Map();
   let closed = false;
+  let connectionSync = Promise.resolve();
 
   function disconnect(id, entry) {
     connections.delete(id);
@@ -117,12 +118,18 @@ export async function startFelraxStandaloneRuntime(options = {}) {
   }
 
   async function connect(server) {
+    const credentials = () => JSON.parse(wasm.getServerGroupFilter());
     const transport = createFelraxWebSocketTransport(server.endpoint, {
       RelaySocket: wasm.RelaySocket,
       ...options.transport,
-      credentials: () => JSON.parse(wasm.getServerGroupFilter()),
+      credentials,
     });
-    const entry = { scope: server.scope, transport };
+    const entry = {
+      scope: server.scope,
+      subscriptionScope: server.subscriptionScope,
+      replayScope: server.replayScope,
+      transport,
+    };
     connections.set(server.id, entry);
     try {
       const network = await wasm.startNetwork(transport, server.id);
@@ -140,15 +147,35 @@ export async function startFelraxStandaloneRuntime(options = {}) {
     }
   }
 
-  async function syncConnections() {
+  async function reconcileConnections() {
     if (closed) return;
     const desired = new Map(wasm.getBrowserServers().map(server => [server.id, server]));
     for (const [id, entry] of connections) {
-      if (desired.get(id)?.scope !== entry.scope) disconnect(id, entry);
+      const server = desired.get(id);
+      if (!server || server.scope !== entry.scope) {
+        disconnect(id, entry);
+        continue;
+      }
+      const subscriptionChanged = server.subscriptionScope !== entry.subscriptionScope;
+      const replayChanged = server.replayScope !== entry.replayScope;
+      if (subscriptionChanged) {
+        await entry.transport.updateSubscription();
+      }
+      if (subscriptionChanged || replayChanged) {
+        entry.network?.refreshHistory();
+        entry.subscriptionScope = server.subscriptionScope;
+        entry.replayScope = server.replayScope;
+      }
     }
     await Promise.all([...desired.values()]
       .filter(server => !connections.has(server.id))
       .map(connect));
+  }
+
+  function syncConnections() {
+    const pending = connectionSync.catch(() => {}).then(reconcileConnections);
+    connectionSync = pending;
+    return pending;
   }
 
   const notifications = wasm.subscribeBrowserNotifications();
@@ -175,7 +202,7 @@ export async function startFelraxStandaloneRuntime(options = {}) {
   };
 
   wasm.setBrowserProfileChangeHandler(() => {
-    void syncConnections().catch(error => console.error("Unable to read Felrax relay settings", error));
+    void syncConnections().catch(error => console.error("Unable to synchronize Felrax relay", error));
   });
   try {
     await syncConnections();

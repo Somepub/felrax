@@ -24,11 +24,14 @@ A gRPC sender's `Ack.ok` and a WebSocket sender's `Ack.ok` describe server accep
 A duplicate UID can yield successful acceptance without inserting another record.
 Neither response confirms remote application of the command.
 
-The browser negotiates the `felrax.protobuf.v2` subprotocol. Its first text
-message carries the same group claims and signed device proof as the native
-client, as `groups`, `deviceKey` and `deviceAuth`. The relay subscribes the
-client before sending the `ready` text response. Each subsequent binary message
-is a protobuf `RelayFrame`. The `body` field identifies the operation:
+The browser negotiates `felrax.protobuf.v1`, which supports live group-filter
+updates. The first text message carries the same group
+claims and signed device proof as the native client, as `groups`, `deviceKey`
+and `deviceAuth`. The relay subscribes the client before sending the `ready`
+text response. Each subsequent binary message is a protobuf `RelayFrame`. The
+`body` field identifies the operation. A live subscription can be changed with
+`UpdateSubscription`; the server acknowledges it on the same connection, so
+group creation does not require reconnecting:
 
 | Body | Direction | Payload |
 | --- | --- | --- |
@@ -38,6 +41,8 @@ is a protobuf `RelayFrame`. The `body` field identifies the operation:
 | `ack` | Relay → client | `Ack`, with the publish request ID |
 | `page` | Relay → client | `FetchPage`, with the fetch request ID |
 | `error` | Relay → client | Error string, with the fetch request ID |
+| `update_subscription` | Client → relay | Replacement group claims |
+| `subscription_ack` | Relay → client | Whether the claims were accepted |
 
 Requests use nonzero IDs. A publish that reconnects before receiving its
 acknowledgment is retried using the original envelope UID.

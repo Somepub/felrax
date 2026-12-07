@@ -229,6 +229,43 @@ impl std::fmt::Debug for FelraxServer {
 }
 
 impl FelraxServer {
+    pub fn connection_scope(
+        &self,
+        device_signing_public_key: &[u8],
+    ) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update((self.id.len() as u64).to_be_bytes());
+        hasher.update(self.id.as_bytes());
+        let endpoint = self.normalized_endpoint();
+        hasher.update((endpoint.len() as u64).to_be_bytes());
+        hasher.update(endpoint.as_bytes());
+        hasher.update((device_signing_public_key.len() as u64).to_be_bytes());
+        hasher.update(device_signing_public_key);
+        let digest = hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        format!("{}::connection-{digest}", self.id)
+    }
+
+    pub fn subscription_scope(&self, group_claims: &[String]) -> String {
+        let mut hasher = Sha256::new();
+        hasher.update((self.id.len() as u64).to_be_bytes());
+        hasher.update(self.id.as_bytes());
+        hasher.update((group_claims.len() as u64).to_be_bytes());
+        for claim in group_claims {
+            hasher.update((claim.len() as u64).to_be_bytes());
+            hasher.update(claim.as_bytes());
+        }
+        let digest = hasher
+            .finalize()
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
+        format!("{}::subscription-{digest}", self.id)
+    }
+
     /// Scope a replay cursor to the relay, device and visible group state.
     pub fn replay_checkpoint_scope(
         &self,
