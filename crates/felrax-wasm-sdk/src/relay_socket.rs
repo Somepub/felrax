@@ -2,9 +2,7 @@
 
 use felrax_network_engine::{
     RELAY_WEBSOCKET_PROTOCOL,
-    proto::message::{
-        Envelope, FetchRequest, RelayFrame, UpdateSubscription, relay_frame::Body,
-    },
+    proto::message::{Envelope, FetchRequest, RelayFrame, UpdateSubscription, relay_frame::Body},
 };
 use gloo_timers::callback::Timeout;
 use js_sys::{Function, Promise, Uint8Array};

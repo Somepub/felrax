@@ -211,13 +211,8 @@ impl PluginHost {
         let group_id = u128::from_str_radix(group.id.trim_start_matches("0x"), 16)
             .map_err(|_| plugin_error("invalidGroup", "created Group ID is invalid"))?;
         for device in invite_devices {
-            discovery::begin_static_invite(
-                &self.profile_store,
-                device,
-                group_id,
-                now_seconds(),
-            )
-            .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
+            discovery::begin_static_invite(&self.profile_store, device, group_id, now_seconds())
+                .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
         }
         self.refresh_groups_with_context(super::PluginEventContext {
             cause: "group-create".to_owned(),

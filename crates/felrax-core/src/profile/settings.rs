@@ -229,10 +229,7 @@ impl std::fmt::Debug for FelraxServer {
 }
 
 impl FelraxServer {
-    pub fn connection_scope(
-        &self,
-        device_signing_public_key: &[u8],
-    ) -> String {
+    pub fn connection_scope(&self, device_signing_public_key: &[u8]) -> String {
         let mut hasher = Sha256::new();
         hasher.update((self.id.len() as u64).to_be_bytes());
         hasher.update(self.id.as_bytes());

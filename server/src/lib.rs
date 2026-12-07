@@ -2,8 +2,8 @@
 
 mod config;
 mod grpc;
-mod relay;
 mod http;
+mod relay;
 mod store;
 mod subscriptions;
 mod validation;
@@ -27,7 +27,10 @@ pub async fn run(config: ServerConfig) -> Result<()> {
         }
     });
     log::info!("Felrax gRPC server starting on {}", config.grpc_bind);
-    log::info!("Felrax HTTP/WebSocket server starting on {}", config.http_bind);
+    log::info!(
+        "Felrax HTTP/WebSocket server starting on {}",
+        config.http_bind
+    );
     let grpc_service = grpc::service(
         relay.clone(),
         config.max_message_bytes,

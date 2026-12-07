@@ -282,8 +282,8 @@ impl NetworkHandle {
         if self.stopped.get() {
             return Err(JsValue::from_str("Felrax network handle is stopped"));
         }
-        let context =
-            try_get_platform_context().ok_or_else(|| JsValue::from_str("Felrax is not initialized"))?;
+        let context = try_get_platform_context()
+            .ok_or_else(|| JsValue::from_str("Felrax is not initialized"))?;
         let checkpoint_id = {
             let profile = context.profile.read();
             let server = profile
