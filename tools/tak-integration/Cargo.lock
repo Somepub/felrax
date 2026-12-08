@@ -2569,7 +2569,7 @@ checksum = "b97b65636e5b9ef369943878ac74335ba1c55c1cb6adbf1e2c293c624248d693"
 
 [[package]]
 name = "felrax-core"
-version = "0.1.0-rc2"
+version = "0.1.0-rc3"
 dependencies = [
  "aes-gcm 0.11.1",
  "ahash",
@@ -2665,7 +2665,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-network-engine"
-version = "0.1.0-rc2"
+version = "0.1.0-rc3"
 dependencies = [
  "anyhow",
  "js-sys",
@@ -2683,7 +2683,7 @@ dependencies = [
 
 [[package]]
 name = "felrax-network-plugin"
-version = "0.1.0-rc2"
+version = "0.1.0-rc3"
 dependencies = [
  "anyhow",
  "felrax-network-engine",
