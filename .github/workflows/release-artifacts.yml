@@ -4,9 +4,14 @@ on:
   workflow_dispatch:
     inputs:
       npm_release_tag:
-        description: Publish only the WASM SDK to npm from this existing prerelease tag
+        description: Prerelease version for an npm-only publish or promotion
         required: false
         type: string
+      npm_promote_latest:
+        description: Move npm latest to the already-published version instead of publishing it again
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - "*.*.*"
@@ -28,7 +33,7 @@ env:
 jobs:
   npm-pack:
     name: Pack WASM SDK
-    if: github.event_name == 'workflow_dispatch' && inputs.npm_release_tag != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.npm_release_tag != '' && !inputs.npm_promote_latest
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -112,9 +117,35 @@ jobs:
         run: |
           npm publish "./felrax-wasm-sdk-web-${RELEASE_TAG}.tgz" --access public --tag next --ignore-scripts
 
+  npm-promote-latest:
+    name: Promote published WASM SDK to npm latest
+    if: github.event_name == 'workflow_dispatch' && inputs.npm_promote_latest
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Set npm latest
+        env:
+          RELEASE_TAG: ${{ inputs.npm_release_tag }}
+        shell: bash
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(rc|beta)[0-9]+$ ]]; then
+            echo "Expected a prerelease version such as 0.1.0-rc4." >&2
+            exit 1
+          fi
+          npx --yes --package npm@11.21.0 -- npm dist-tag add "@felrax/wasm-sdk-web@${RELEASE_TAG}" latest
+          npm dist-tag ls @felrax/wasm-sdk-web
+
   version:
     name: Resolve release version
-    if: github.event_name != 'workflow_dispatch' || inputs.npm_release_tag == ''
+    if: github.event_name != 'workflow_dispatch' || (inputs.npm_release_tag == '' && !inputs.npm_promote_latest)
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
