@@ -29,14 +29,14 @@ exclude = [
 [workspace.package]
 authors = ["Mallor Kingsepp <info@felrax.app>", "Mallor Kingsepp <somepub@gmail.com>"]
 edition = "2024"
-version = "0.1.0-rc3"
+version = "0.1.0-rc4"
 repository = "https://github.com/Somepub/felrax"
 
 [workspace.dependencies]
-felrax-core = { path = "crates/felrax-core", version = "0.1.0-rc3", default-features = false }
-felrax-egui = { path = "crates/felrax-egui", version = "0.1.0-rc3", default-features = false }
-felrax-network-engine = { path = "crates/felrax-network-engine", version = "0.1.0-rc3" }
-felrax-network-plugin = { path = "crates/felrax-network-plugin", version = "0.1.0-rc3" }
+felrax-core = { path = "crates/felrax-core", version = "0.1.0-rc4", default-features = false }
+felrax-egui = { path = "crates/felrax-egui", version = "0.1.0-rc4", default-features = false }
+felrax-network-engine = { path = "crates/felrax-network-engine", version = "0.1.0-rc4" }
+felrax-network-plugin = { path = "crates/felrax-network-plugin", version = "0.1.0-rc4" }
 felrax-tauri-plugin = { path = "crates/felrax-tauri-plugin", version = "0.1.0-rc1" }
 
 galileo = { path = "galileo/galileo", version = "0.2.1" }
