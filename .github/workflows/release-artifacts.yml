@@ -400,34 +400,76 @@ jobs:
             "-PfelraxVersion=${FELRAX_VERSION}" \
             "-PandroidVersionCode=${ANDROID_VERSION_CODE}"
 
-      - name: Verify all Android native ABIs
+      - name: Verify and stage Android APKs
         working-directory: android
+        env:
+          FELRAX_VERSION: ${{ needs.version.outputs.version }}
         run: |
           python3 - <<'PY'
           from pathlib import Path
+          import os
+          from shutil import copy2
           from zipfile import ZipFile
 
           abis = ("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
           libraries = ("libfelrax_android.so", "libfelrax_android_network_engine.so")
-          products = (
-              (Path("app/build/outputs/apk/release/app-release.apk"), "lib"),
-              (Path("app/build/outputs/bundle/release/app-release.aab"), "base/lib"),
-          )
+          apk_dir = Path("app/build/outputs/apk/release")
+          apk_paths = sorted(apk_dir.glob("*.apk"))
+          if len(apk_paths) != len(abis) + 1:
+              raise SystemExit(
+                  f"Expected one universal APK and {len(abis)} ABI APKs in {apk_dir}; "
+                  f"found {len(apk_paths)}"
+              )
 
-          for product, lib_root in products:
-              with ZipFile(product) as archive:
+          version = os.environ["FELRAX_VERSION"]
+          staged = Path("../target/android-products")
+          staged.mkdir(parents=True, exist_ok=True)
+          seen = set()
+          for apk in apk_paths:
+              with ZipFile(apk) as archive:
                   entries = set(archive.namelist())
-              missing = [
-                  f"{lib_root}/{abi}/{library}"
+              apk_abis = {
+                  abi for abi in abis
+                  if all(f"lib/{abi}/{library}" in entries for library in libraries)
+              }
+              if any(
+                  f"lib/{abi}/{library}" in entries
                   for abi in abis
                   for library in libraries
-                  if f"{lib_root}/{abi}/{library}" not in entries
-              ]
-              if missing:
-                  raise SystemExit(
-                      f"{product} is missing native ABI libraries: {', '.join(missing)}"
-                  )
-              print(f"{product}: all four ABIs contain both Felrax native libraries")
+              ) and not apk_abis:
+                  raise SystemExit(f"{apk} has an incomplete set of Felrax native libraries")
+
+              if apk_abis == set(abis):
+                  destination = staged / f"felrax-{version}-android-universal.apk"
+              elif len(apk_abis) == 1:
+                  abi = next(iter(apk_abis))
+                  if abi in seen:
+                      raise SystemExit(f"Multiple APKs found for ABI {abi}")
+                  seen.add(abi)
+                  destination = staged / f"felrax-{version}-android-{abi}.apk"
+              else:
+                  raise SystemExit(f"{apk} contains unexpected native ABIs: {sorted(apk_abis)}")
+
+              copy2(apk, destination)
+              print(f"{apk}: staged as {destination}")
+
+          if seen != set(abis):
+              raise SystemExit(f"Missing ABI APKs: {sorted(set(abis) - seen)}")
+
+          bundle = Path("app/build/outputs/bundle/release/app-release.aab")
+          with ZipFile(bundle) as archive:
+              entries = set(archive.namelist())
+          missing = [
+              f"base/lib/{abi}/{library}"
+              for abi in abis
+              for library in libraries
+              if f"base/lib/{abi}/{library}" not in entries
+          ]
+          if missing:
+              raise SystemExit(
+                  f"{bundle} is missing native ABI libraries: {', '.join(missing)}"
+              )
+          print(f"{bundle}: all four ABIs contain both Felrax native libraries")
           PY
 
       - name: Stage signed Android products
@@ -436,8 +478,6 @@ jobs:
           FELRAX_VERSION: ${{ needs.version.outputs.version }}
         run: |
           mkdir -p target/android-products
-          cp android/app/build/outputs/apk/release/app-release.apk \
-            "target/android-products/felrax-${FELRAX_VERSION}-android.apk"
           cp android/app/build/outputs/bundle/release/app-release.aab \
             "target/android-products/felrax-${FELRAX_VERSION}-android.aab"
 
