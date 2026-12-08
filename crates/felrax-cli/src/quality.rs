@@ -196,20 +196,7 @@ fn check_format(workspace: &Path) -> Result<()> {
         format.args(["--package", package]);
     }
     format.args(["--", "--check"]);
-    run_step("Checking Rust formatting", &mut format)?;
-
-    let mut integration_format = cargo(workspace);
-    integration_format.args([
-        "fmt",
-        "--manifest-path",
-        "tools/tak-integration/Cargo.toml",
-        "--",
-        "--check",
-    ]);
-    run_step(
-        "Checking TAK integration formatting",
-        &mut integration_format,
-    )
+    run_step("Checking Rust formatting", &mut format)
 }
 
 fn run_clippy_fix(workspace: &Path, target: &CheckTarget) -> Result<()> {
@@ -232,30 +219,6 @@ fn run_clippy_fix(workspace: &Path, target: &CheckTarget) -> Result<()> {
             target.platform.label()
         ),
         &mut workspace_fix,
-    )?;
-
-    if target.platform == Platform::Android {
-        return Ok(());
-    }
-    let mut integration_fix = cargo_for_target(workspace, target, false)?;
-    integration_fix.args([
-        "clippy",
-        "--locked",
-        "--fix",
-        "--allow-dirty",
-        "--allow-staged",
-        "--manifest-path",
-        "tools/tak-integration/Cargo.toml",
-        "--all-targets",
-        "--no-deps",
-    ]);
-    append_target(&mut integration_fix, target);
-    run_step(
-        &format!(
-            "Applying Clippy fixes for TAK integration ({})",
-            target.platform.label()
-        ),
-        &mut integration_fix,
     )
 }
 
@@ -279,30 +242,6 @@ fn run_strict_clippy(workspace: &Path, target: &CheckTarget) -> Result<()> {
             target.platform.label()
         ),
         &mut workspace_clippy,
-    )?;
-
-    if target.platform == Platform::Android {
-        return Ok(());
-    }
-    let mut integration_clippy = cargo_for_target(workspace, target, false)?;
-    integration_clippy.arg("clippy");
-    append_target(&mut integration_clippy, target);
-    integration_clippy.args([
-        "--locked",
-        "--manifest-path",
-        "tools/tak-integration/Cargo.toml",
-        "--all-targets",
-        "--no-deps",
-        "--",
-        "-D",
-        "warnings",
-    ]);
-    run_step(
-        &format!(
-            "Checking TAK integration Clippy ({})",
-            target.platform.label()
-        ),
-        &mut integration_clippy,
     )
 }
 

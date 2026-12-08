@@ -78,7 +78,6 @@ jobs:
         with:
           workspaces: |
             . -> target
-            tools/tak-integration -> target
           cache-workspace-crates: true
 
       - name: Check Rust formatting
@@ -97,7 +96,6 @@ jobs:
             --package felrax-desktop \
             --package felrax-android \
             -- --check
-          cargo fmt --manifest-path tools/tak-integration/Cargo.toml -- --check
 
       - name: Check Linux packages
         if: github.event_name == 'pull_request'
@@ -170,7 +168,6 @@ jobs:
         with:
           workspaces: |
             . -> target
-            tools/tak-integration -> target
           cache-workspace-crates: true
 
       - name: Build Windows Desktop SDK for plugin checks

@@ -2,6 +2,11 @@ name: Felrax release artifacts
 
 on:
   workflow_dispatch:
+    inputs:
+      npm_release_tag:
+        description: Publish only the WASM SDK to npm from this existing prerelease tag
+        required: false
+        type: string
   push:
     tags:
       - "*.*.*"
@@ -12,7 +17,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: release-artifacts-${{ github.ref }}
+  group: release-artifacts-${{ inputs.npm_release_tag && format('npm-{0}', inputs.npm_release_tag) || github.ref }}
   cancel-in-progress: true
 
 env:
@@ -21,8 +26,95 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
+  npm-pack:
+    name: Pack WASM SDK
+    if: github.event_name == 'workflow_dispatch' && inputs.npm_release_tag != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Validate prerelease tag
+        env:
+          RELEASE_TAG: ${{ inputs.npm_release_tag }}
+        shell: bash
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(rc|beta)[0-9]+$ ]]; then
+            echo "Expected a prerelease tag such as 0.1.0-rc4." >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ inputs.npm_release_tag }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Smoke-test exports and pack the npm package
+        working-directory: crates/felrax-wasm-sdk
+        env:
+          RELEASE_TAG: ${{ inputs.npm_release_tag }}
+        shell: bash
+        run: |
+          node --input-type=commonjs <<'NODE'
+          const fs = require('node:fs');
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          if (pkg.name !== '@felrax/wasm-sdk-web' || pkg.version !== process.env.RELEASE_TAG) {
+            throw new Error(`Unexpected package ${pkg.name}@${pkg.version} for tag ${process.env.RELEASE_TAG}`);
+          }
+          pkg.repository = {
+            type: 'git',
+            url: 'git+https://github.com/Somepub/felrax.git',
+            directory: 'crates/felrax-wasm-sdk',
+          };
+          fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
+          NODE
+          node --input-type=module <<'NODE'
+          import { readFileSync } from 'node:fs';
+          const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+          for (const key of Object.keys(pkg.exports)) {
+            await import(key === '.' ? pkg.name : pkg.name + key.slice(1));
+          }
+          NODE
+          npm pack --pack-destination "$RUNNER_TEMP"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-wasm-sdk
+          path: ${{ runner.temp }}/felrax-wasm-sdk-web-*.tgz
+          if-no-files-found: error
+
+  npm-publish:
+    name: Publish WASM SDK to npm
+    needs: npm-pack
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: npm-wasm-sdk
+
+      - name: Publish prerelease with npm trusted publishing
+        env:
+          RELEASE_TAG: ${{ inputs.npm_release_tag }}
+        shell: bash
+        run: |
+          npm publish "./felrax-wasm-sdk-web-${RELEASE_TAG}.tgz" --access public --tag next --ignore-scripts
+
   version:
     name: Resolve release version
+    if: github.event_name != 'workflow_dispatch' || inputs.npm_release_tag == ''
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.version }}
