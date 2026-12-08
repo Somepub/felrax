@@ -87,9 +87,13 @@ pub fn lint(workspace: &Path, platform: Platform) -> Result<()> {
     check_format(workspace)?;
     let targets = check_targets(platform, false)?;
     for target in &targets {
-        run_lint_for_target(workspace, target)?;
+        ensure_target_installed(&target.triple)?;
+        run_strict_clippy(workspace, target)?;
     }
-    println!("Formatting and Clippy passed for {}.", platform.label());
+    println!(
+        "Formatting and strict Clippy passed for {}.",
+        platform.label()
+    );
     Ok(())
 }
 
@@ -205,80 +209,6 @@ fn check_format(workspace: &Path) -> Result<()> {
     run_step(
         "Checking TAK integration formatting",
         &mut integration_format,
-    )
-}
-
-fn run_lint_for_target(workspace: &Path, target: &CheckTarget) -> Result<()> {
-    ensure_target_installed(&target.triple)?;
-    let mut workspace_clippy = cargo_for_target(workspace, target, false)?;
-    workspace_clippy.arg("clippy");
-    append_target(&mut workspace_clippy, target);
-    append_clippy_packages(&mut workspace_clippy, target);
-    append_clippy_features(&mut workspace_clippy, target);
-    workspace_clippy.args([
-        "--locked",
-        "--all-targets",
-        "--no-deps",
-        "--",
-        "-D",
-        "clippy::correctness",
-        "-D",
-        "clippy::suspicious",
-    ]);
-    run_step(
-        &format!("Linting workspace for {}", target.platform.label()),
-        &mut workspace_clippy,
-    )?;
-
-    if target.platform != Platform::Android {
-        let mut strict_clippy = cargo_for_target(workspace, target, false)?;
-        strict_clippy.arg("clippy");
-        append_target(&mut strict_clippy, target);
-        strict_clippy.args([
-            "--locked",
-            "--no-deps",
-            "--all-targets",
-            "--package",
-            "felrax-server",
-            "--package",
-            "felrax-network-engine",
-            "--package",
-            "felrax-network-plugin",
-            "--",
-            "-D",
-            "warnings",
-        ]);
-        run_step(
-            &format!(
-                "Strictly linting server and network crates for {}",
-                target.platform.label()
-            ),
-            &mut strict_clippy,
-        )?;
-    }
-
-    if target.platform == Platform::Android {
-        return Ok(());
-    }
-    let mut integration_clippy = cargo_for_target(workspace, target, false)?;
-    integration_clippy.arg("clippy");
-    append_target(&mut integration_clippy, target);
-    integration_clippy.args([
-        "--locked",
-        "--manifest-path",
-        "tools/tak-integration/Cargo.toml",
-        "--all-targets",
-        "--no-deps",
-        "--",
-        "-D",
-        "warnings",
-    ]);
-    run_step(
-        &format!(
-            "Strictly linting TAK integration for {}",
-            target.platform.label()
-        ),
-        &mut integration_clippy,
     )
 }
 

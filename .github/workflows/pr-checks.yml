@@ -75,6 +75,8 @@ jobs:
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
 
       - name: Check Rust formatting
         if: github.event_name == 'pull_request'
@@ -111,13 +113,9 @@ jobs:
         if: github.event_name != 'pull_request'
         run: cargo run --locked --no-default-features --package felrax -- build desktop
 
-      - name: Run Linux formatting and Clippy checks
+      - name: Run Linux formatting and strict Clippy checks
         if: github.event_name != 'pull_request'
         run: cargo run --locked --no-default-features --package felrax -- lint --platform linux
-
-      - name: Run strict Linux Clippy checks
-        if: github.event_name != 'pull_request'
-        run: cargo run --locked --no-default-features --package felrax -- clippy --platform linux
 
       - name: Run Linux tests
         if: github.event_name != 'pull_request'
@@ -166,15 +164,14 @@ jobs:
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
 
       - name: Build Windows Desktop SDK for plugin checks
         run: cargo run --locked --no-default-features --package felrax -- build desktop
 
-      - name: Run Windows formatting and Clippy checks
+      - name: Run Windows formatting and strict Clippy checks
         run: cargo run --locked --no-default-features --package felrax -- lint --platform windows
-
-      - name: Run strict Windows Clippy checks
-        run: cargo run --locked --no-default-features --package felrax -- clippy --platform windows
 
       - name: Run Windows tests
         run: cargo run --locked --no-default-features --package felrax -- test --platform windows
@@ -238,6 +235,8 @@ jobs:
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
 
       - name: Install Android SDK and NDK
         uses: android-actions/setup-android@v4
@@ -266,7 +265,6 @@ jobs:
           script: |
             adb devices -l
             cargo run --locked --no-default-features --package felrax -- lint --platform android
-            cargo run --locked --no-default-features --package felrax -- clippy --platform android
             cargo run --locked --no-default-features --package felrax -- test --platform android
         env:
           ANDROID_I_WANT_MY_TCG: "yes"

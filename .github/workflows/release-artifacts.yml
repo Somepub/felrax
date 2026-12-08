@@ -107,6 +107,11 @@ jobs:
           rustup toolchain install 1.96.0 --profile minimal
           rustup default 1.96.0
 
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
+
       - name: Build Felrax desktop
         run: cargo build --locked --release -p felrax-desktop
 
@@ -185,6 +190,11 @@ jobs:
         run: |
           rustup toolchain install 1.96.0 --profile minimal
           rustup default 1.96.0
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
 
       - name: Build Felrax desktop
         shell: powershell
@@ -338,6 +348,12 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+          cache: gradle
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          cache-workspace-crates: true
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
