@@ -394,10 +394,41 @@ jobs:
           FELRAX_VERSION: ${{ needs.version.outputs.version }}
           ANDROID_VERSION_CODE: ${{ github.run_number }}
           FELRAX_ANDROID_ABIS: arm64-v8a,armeabi-v7a,x86_64,x86
+          FELRAX_CLEAN_ANDROID_CARGO_TARGET: "1"
         run: |
           ./gradlew :app:assembleRelease :app:bundleRelease \
             "-PfelraxVersion=${FELRAX_VERSION}" \
             "-PandroidVersionCode=${ANDROID_VERSION_CODE}"
+
+      - name: Verify all Android native ABIs
+        working-directory: android
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+
+          abis = ("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+          libraries = ("libfelrax_android.so", "libfelrax_android_network_engine.so")
+          products = (
+              (Path("app/build/outputs/apk/release/app-release.apk"), "lib"),
+              (Path("app/build/outputs/bundle/release/app-release.aab"), "base/lib"),
+          )
+
+          for product, lib_root in products:
+              with ZipFile(product) as archive:
+                  entries = set(archive.namelist())
+              missing = [
+                  f"{lib_root}/{abi}/{library}"
+                  for abi in abis
+                  for library in libraries
+                  if f"{lib_root}/{abi}/{library}" not in entries
+              ]
+              if missing:
+                  raise SystemExit(
+                      f"{product} is missing native ABI libraries: {', '.join(missing)}"
+                  )
+              print(f"{product}: all four ABIs contain both Felrax native libraries")
+          PY
 
       - name: Stage signed Android products
         shell: bash

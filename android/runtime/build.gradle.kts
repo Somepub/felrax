@@ -220,6 +220,7 @@ fun registerNetworkEngineBuild(variant: String, release: Boolean, abi: AndroidAb
         commandLine(arguments)
         inputs.files(repositoryRoot.resolve("Cargo.toml"), repositoryRoot.resolve("Cargo.lock"))
         inputs.property("androidAbi", abi.name)
+        inputs.property("cleanCargoTarget", System.getenv("FELRAX_CLEAN_ANDROID_CARGO_TARGET") ?: "0")
         inputs.dir(repositoryRoot.resolve("proto"))
         inputs.dir(repositoryRoot.resolve("crates/felrax-network-engine"))
         inputs.dir(repositoryRoot.resolve("crates/felrax-network-plugin"))
@@ -235,6 +236,16 @@ fun registerNetworkEngineBuild(variant: String, release: Boolean, abi: AndroidAb
             val outputFile = destination.get().asFile
             outputFile.parentFile.mkdirs()
             source.copyTo(outputFile, overwrite = true)
+
+            if (release && System.getenv("FELRAX_CLEAN_ANDROID_CARGO_TARGET") == "1") {
+                val releaseDir = rustTargetDir(abi).resolve(profile)
+                listOf("deps", "build", ".fingerprint", "incremental").forEach { directory ->
+                    val intermediates = releaseDir.resolve(directory)
+                    if (intermediates.exists() && !intermediates.deleteRecursively()) {
+                        throw GradleException("Could not remove Cargo intermediates: $intermediates")
+                    }
+                }
+            }
         }
     }
 
