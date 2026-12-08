@@ -66,6 +66,7 @@ open class FelraxActivity : NativeActivity() {
     private lateinit var runtimeHost: FelraxRuntimeHost
 
     private var notificationPermissionRequested = false
+    private var notificationPermissionRequestPending = false
     @Volatile private var qrScanResult: String? = null
     @Volatile private var encfxImportResult: String? = null
     @Volatile private var encfxExportResult: String? = null
@@ -667,12 +668,16 @@ open class FelraxActivity : NativeActivity() {
             !notificationPermissionRequested
         ) {
             notificationPermissionRequested = true
+            notificationPermissionRequestPending = true
             requestPermissions(
                 arrayOf(Manifest.permission.POST_NOTIFICATIONS),
                 REQ_NOTIFICATIONS,
             )
             return
         }
+
+        // Do not race Android's notification prompt with a location permission prompt.
+        if (notificationPermissionRequestPending) return
 
         ensureLocationPermissionAndStartService()
     }
@@ -760,6 +765,7 @@ open class FelraxActivity : NativeActivity() {
                 }
             }
             REQ_NOTIFICATIONS -> {
+                notificationPermissionRequestPending = false
                 ensureLocationPermissionAndStartService()
             }
 
