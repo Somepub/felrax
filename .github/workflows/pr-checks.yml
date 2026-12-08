@@ -76,6 +76,9 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
+          workspaces: |
+            . -> target
+            tools/tak-integration -> target
           cache-workspace-crates: true
 
       - name: Check Rust formatting
@@ -165,6 +168,9 @@ jobs:
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
         with:
+          workspaces: |
+            . -> target
+            tools/tak-integration -> target
           cache-workspace-crates: true
 
       - name: Build Windows Desktop SDK for plugin checks
