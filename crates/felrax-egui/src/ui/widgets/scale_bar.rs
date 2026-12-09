@@ -89,7 +89,7 @@ impl ScaleBar {
     }
 
     pub(crate) fn show_snapshot(ui: &mut Ui, snapshot: ScaleBarSnapshot, panel_open: bool) {
-        let (_, bottom, left, _) = safe_insets();
+        let (_, bottom, left, _) = safe_insets(ui.ctx().pixels_per_point());
         let margins = MapWidget::Scale.margins(ui.ctx());
         let theme = UiTheme::tactical_dark();
         let content = ui.ctx().content_rect();

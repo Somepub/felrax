@@ -118,6 +118,49 @@ impl JImeView {
         self.ime_bottom_px(true)
     }
 
+    pub fn safe_insets_px(&self) -> anyhow::Result<[u32; 4]> {
+        self.jni.java_vm.attach_current_thread(|env| {
+            let left = env
+                .call_method(
+                    self.object.as_obj(),
+                    jni::jni_str!("getSafeInsetLeft"),
+                    jni::jni_sig!("()I"),
+                    &[],
+                )?
+                .i()?;
+            let top = env
+                .call_method(
+                    self.object.as_obj(),
+                    jni::jni_str!("getSafeInsetTop"),
+                    jni::jni_sig!("()I"),
+                    &[],
+                )?
+                .i()?;
+            let right = env
+                .call_method(
+                    self.object.as_obj(),
+                    jni::jni_str!("getSafeInsetRight"),
+                    jni::jni_sig!("()I"),
+                    &[],
+                )?
+                .i()?;
+            let bottom = env
+                .call_method(
+                    self.object.as_obj(),
+                    jni::jni_str!("getSafeInsetBottom"),
+                    jni::jni_sig!("()I"),
+                    &[],
+                )?
+                .i()?;
+            Ok([
+                left.max(0) as u32,
+                top.max(0) as u32,
+                right.max(0) as u32,
+                bottom.max(0) as u32,
+            ])
+        })
+    }
+
     fn ime_bottom_px(&self, overlap: bool) -> anyhow::Result<u32> {
         self.jni.java_vm.attach_current_thread(|env| {
             let value = if overlap {

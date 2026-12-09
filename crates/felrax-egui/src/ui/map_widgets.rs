@@ -531,7 +531,7 @@ impl FelraxUi {
         if credits.is_empty() {
             return;
         }
-        let (_, bottom_inset, _, right_inset) = safe_insets();
+        let (_, bottom_inset, _, right_inset) = safe_insets(ui.ctx().pixels_per_point());
         let bounds = Rect::from_min_max(
             pos2(
                 self.map_rect.left() + 6.0,

@@ -290,6 +290,7 @@ pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeViewportChanged<'a>
     _env: EnvUnowned<'a>,
     _object: JObject<'a>,
 ) {
+    super::manager::refresh_safe_insets();
     with_ime(|ime| ime.viewport_changed());
 }
 

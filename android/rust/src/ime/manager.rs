@@ -19,6 +19,7 @@ pub fn init_global(ctx: AndroidImeContext, handler: impl AndroidImeEditableHandl
     } else {
         let _ = GLOBAL_IME.set(Mutex::new(manager));
     }
+    refresh_safe_insets();
 }
 
 pub fn with_ime<R>(f: impl FnOnce(&mut ImeManager) -> R) -> Option<R> {
@@ -32,6 +33,12 @@ pub fn keyboard_inset_bottom_px() -> u32 {
 
 pub fn keyboard_overlap_bottom_px() -> u32 {
     with_ime(|ime| ime.ctx.view.ime_overlap_bottom_px().unwrap_or(0)).unwrap_or(0)
+}
+
+pub fn refresh_safe_insets() {
+    let insets =
+        with_ime(|ime| ime.ctx.view.safe_insets_px().unwrap_or_default()).unwrap_or_default();
+    felrax_egui::set_platform_safe_insets_px(insets);
 }
 
 pub fn keyboard_editing_active() -> bool {

@@ -176,7 +176,7 @@ impl CodexPanel {
         }
 
         let ctx = ui.ctx().clone();
-        let screen = safe_rect(ctx.content_rect());
+        let screen = safe_rect(ctx.content_rect(), ctx.pixels_per_point());
         let theme = UiTheme::tactical_dark();
         let menu_state = self.menu_state.clone();
 

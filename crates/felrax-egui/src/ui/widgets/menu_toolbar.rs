@@ -210,7 +210,7 @@ impl MenuToolbar {
         let theme = UiTheme::tactical_dark();
         let metrics = ToolbarMetrics::current();
         let margins = MapWidget::MenuToolbar.margins(&ctx);
-        let (safe_top, _, safe_left, _) = safe_insets();
+        let (safe_top, _, safe_left, _) = safe_insets(ctx.pixels_per_point());
 
         let mut clicked_panel = None;
 
@@ -464,7 +464,7 @@ impl MenuToolbar {
     pub fn map_rect(ctx: &egui::Context) -> Rect {
         let metrics = ToolbarMetrics::current();
         let margins = MapWidget::MenuToolbar.margins(ctx);
-        let (safe_top, _, safe_left, _) = safe_insets();
+        let (safe_top, _, safe_left, _) = safe_insets(ctx.pixels_per_point());
         let min = pos2(safe_left + margins.left, safe_top + margins.top);
         Rect::from_min_size(min, metrics.size())
     }

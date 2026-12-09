@@ -22,6 +22,7 @@ import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputContentInfo;
 import android.view.inputmethod.InputMethodManager;
+import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import java.lang.ref.WeakReference;
@@ -110,6 +111,10 @@ public class ImeView extends View {
     private volatile int imeInsetBottom;
     private volatile int imeOverlapBottom;
     private volatile boolean imeVisible;
+    private volatile int safeInsetLeft;
+    private volatile int safeInsetTop;
+    private volatile int safeInsetRight;
+    private volatile int safeInsetBottom;
     private volatile WeakReference<View> imeViewport = new WeakReference<>(null);
     private boolean viewportListenerInstalled;
     private InnerInputConnection activeConnection;
@@ -182,6 +187,22 @@ public class ImeView extends View {
         return imeOverlapBottom;
     }
 
+    public int getSafeInsetLeft() {
+        return safeInsetLeft;
+    }
+
+    public int getSafeInsetTop() {
+        return safeInsetTop;
+    }
+
+    public int getSafeInsetRight() {
+        return safeInsetRight;
+    }
+
+    public int getSafeInsetBottom() {
+        return safeInsetBottom;
+    }
+
     public void setImeViewport(View viewport) {
         imeViewport = new WeakReference<>(viewport);
         post(this::updateImeInsetBottom);
@@ -221,20 +242,40 @@ public class ImeView extends View {
         int inset = visible
             ? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
             : 0;
+        Insets safeInsets = insets != null
+            ? insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() |
+                    WindowInsetsCompat.Type.displayCutout()
+            )
+            : Insets.NONE;
         View viewport = imeViewport.get();
         int overlap = visible ? visibleImeOverlap(viewport != null ? viewport : decorView, inset) : 0;
-        if (imeInsetBottom != inset || imeOverlapBottom != overlap || imeVisible != visible) {
+        if (
+            imeInsetBottom != inset ||
+            imeOverlapBottom != overlap ||
+            imeVisible != visible ||
+            safeInsetLeft != safeInsets.left ||
+            safeInsetTop != safeInsets.top ||
+            safeInsetRight != safeInsets.right ||
+            safeInsetBottom != safeInsets.bottom
+        ) {
             int previous = imeInsetBottom;
             int previousOverlap = imeOverlapBottom;
             boolean wasVisible = imeVisible;
             imeInsetBottom = inset;
             imeOverlapBottom = overlap;
             imeVisible = visible;
+            safeInsetLeft = safeInsets.left;
+            safeInsetTop = safeInsets.top;
+            safeInsetRight = safeInsets.right;
+            safeInsetBottom = safeInsets.bottom;
             Log.d(
                 TAG,
                 "IME viewport changed inset=" + previous + "->" + inset +
                     " overlap=" + previousOverlap + "->" + overlap +
                     " visible=" + wasVisible + "->" + visible +
+                    " safeInsets=" + safeInsets.left + "," + safeInsets.top + "," +
+                        safeInsets.right + "," + safeInsets.bottom +
                     " viewport=" + (viewport == null ? "activity" : "map") +
                     " size=" + (viewport != null ? viewport.getWidth() : decorView.getWidth()) +
                     "x" + (viewport != null ? viewport.getHeight() : decorView.getHeight())

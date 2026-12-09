@@ -264,7 +264,7 @@ impl FelraxUi {
             .as_millis()
             .saturating_sub(maintenance_ms);
         CentralPanel::default()
-            .frame(get_main_frame())
+            .frame(get_main_frame(ui.ctx().pixels_per_point()))
             .show(ui, |ui| {
                 let map_started_at = Instant::now();
                 self.show_map(ui);

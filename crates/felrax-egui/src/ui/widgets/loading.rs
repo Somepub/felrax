@@ -62,7 +62,7 @@ impl LoadingIndicator {
 
         let theme = UiTheme::tactical_dark();
         let margins = MapWidget::Loading.margins(ui.ctx());
-        let (safe_top, _, safe_left, _) = safe_insets();
+        let (safe_top, _, safe_left, _) = safe_insets(ui.ctx().pixels_per_point());
         ui.ctx().request_repaint();
 
         Area::new(Id::unique("map_loading_indicator"))

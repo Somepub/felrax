@@ -110,7 +110,7 @@ impl Info {
         }
 
         let theme = UiTheme::tactical_dark();
-        let (_, bottom, _, right) = safe_insets();
+        let (_, bottom, _, right) = safe_insets(ui.ctx().pixels_per_point());
         let margins = MapWidget::Info.margins(ui.ctx());
         let content = ui.ctx().content_rect();
         let portrait = content.height() > content.width();
