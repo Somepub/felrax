@@ -45,32 +45,32 @@ pub fn create_platform_location_services(
     #[cfg(target_os = "android")]
     {
         let provider = std::sync::Arc::new(AndroidLocationManager::new(dispatcher));
-        return PlatformLocationServices {
+        PlatformLocationServices {
             location: std::sync::Arc::new(LocationService::new(provider.clone())),
             android_provider: provider,
-        };
+        }
     }
     #[cfg(target_os = "linux")]
     {
-        return PlatformLocationServices {
+        PlatformLocationServices {
             location: std::sync::Arc::new(LocationService::new(std::sync::Arc::new(
                 linux::LinuxLocationManager::new(dispatcher),
             ))),
-        };
+        }
     }
     #[cfg(target_os = "windows")]
     {
-        return PlatformLocationServices {
+        PlatformLocationServices {
             location: std::sync::Arc::new(LocationService::new(windows::create_provider(
                 dispatcher,
             ))),
-        };
+        }
     }
     #[cfg(target_arch = "wasm32")]
     {
-        return PlatformLocationServices {
+        PlatformLocationServices {
             location: std::sync::Arc::new(LocationService::new(wasm::create_provider(dispatcher))),
-        };
+        }
     }
     #[cfg(not(any(
         target_os = "android",
