@@ -1,5 +1,7 @@
 use serde::Deserialize;
-use std::sync::OnceLock;
+use std::{io::Read, sync::OnceLock};
+
+use flate2::read::GzDecoder;
 
 #[derive(Debug, Deserialize)]
 struct LegacySidcMapping {
@@ -14,8 +16,13 @@ struct LegacySidcMapping {
 fn mappings() -> &'static [LegacySidcMapping] {
     static MAPPINGS: OnceLock<Vec<LegacySidcMapping>> = OnceLock::new();
     MAPPINGS.get_or_init(|| {
-        serde_json::from_slice(include_bytes!("../../assets/milsymbol/2525c_to_2525d.json"))
-            .expect("embedded 2525C-to-2525D mapping is valid")
+        let compressed = include_bytes!("../../assets/milsymbol/2525c_to_2525d.json.gz");
+        let mut decoder = GzDecoder::new(compressed.as_slice());
+        let mut json = Vec::new();
+        decoder
+            .read_to_end(&mut json)
+            .expect("embedded 2525C-to-2525D mapping must decompress");
+        serde_json::from_slice(&json).expect("embedded 2525C-to-2525D mapping is valid JSON")
     })
 }
 

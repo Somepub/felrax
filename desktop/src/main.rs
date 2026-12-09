@@ -33,7 +33,7 @@ mod window_manager;
 use window_manager::DesktopWindowManager;
 
 fn load_icon() -> Result<IconData, Box<dyn Error>> {
-    let icon_bytes = include_bytes!("../assets/felrax-logo.png");
+    let icon_bytes = include_bytes!("../../crates/felrax-core/assets/imgs/felrax-logo.png");
     let image = image::load_from_memory(icon_bytes)?.to_rgba8();
     let (width, height) = image.dimensions();
 

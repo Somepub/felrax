@@ -8,7 +8,7 @@
 #define OutputDir "."
 #endif
 #ifndef IconPath
-#define IconPath "desktop\assets\felrax.ico"
+#define IconPath "crates\felrax-core\assets\imgs\felrax.ico"
 #endif
 
 [Setup]

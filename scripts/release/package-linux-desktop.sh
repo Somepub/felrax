@@ -37,7 +37,7 @@ mkdir -p \
     "${install_root}/DEBIAN"
 
 install -m 0755 "${binary}" "${install_root}/usr/bin/felrax"
-install -m 0644 "${repo_root}/desktop/assets/felrax-logo.png" \
+install -m 0644 "${repo_root}/crates/felrax-core/assets/imgs/felrax-logo.png" \
     "${install_root}/usr/share/icons/hicolor/256x256/apps/felrax.png"
 install -m 0644 "${repo_root}/LICENSE" \
     "${install_root}/usr/share/doc/felrax/LICENSE"

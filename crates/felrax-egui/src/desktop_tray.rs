@@ -14,7 +14,7 @@ use tray_icon::{
 
 const OPEN_ID: &str = "felrax.tray.open";
 const EXIT_ID: &str = "felrax.tray.exit";
-const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../desktop/assets/felrax-logo.png");
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../../felrax-core/assets/imgs/felrax-logo.png");
 
 static CLOSED_TO_TRAY: AtomicBool = AtomicBool::new(false);
 static WAYLAND_WINDOW: AtomicBool = AtomicBool::new(false);

@@ -78,6 +78,12 @@ impl AboutPanel {
                     license_notice(ui, theme, "milstandard-e 0.2.14", "MIT",
                         "APP-06(E)(1) symbol and modifier tables.",
                         include_str!("../../../../../third_party_licenses/milstandard-e-MIT.txt"));
+                    license_notice(ui, theme, "2525C-to-2525D SIDC crosswalk", "Apache-2.0 notice",
+                        "Mapping data derived from Esri's joint-military-symbology-xml legacy crosswalk.",
+                        include_str!("../../../../../third_party_licenses/Joint_Military_Symbology_XML.NOTICE.txt"));
+                    license_notice(ui, theme, "Apache License 2.0", "Apache-2.0",
+                        "License for the source mapping data referenced in the crosswalk notice.",
+                        include_str!("../../../../../third_party_licenses/Joint_Military_Symbology_XML_Apache-2.0.txt"));
                 });
                 ui.add_space(16.0);
                 ComponentLayout::section_title(ui, theme, "Author and contact");

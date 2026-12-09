@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="desktop/assets/felrax-logo.png" alt="FELRAX compass logo" width="112">
+  <img src="crates/felrax-core/assets/imgs/felrax-logo.png" alt="FELRAX compass logo" width="112">
 </p>
 
 <h1 align="center">FELRAX</h1>
@@ -12,12 +12,6 @@
   <a href="https://github.com/Somepub/felrax/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/Somepub/felrax?include_prereleases=true&amp;label=latest%20release"></a>
   <a href="https://github.com/Somepub/felrax/releases"><img alt="GitHub downloads" src="https://img.shields.io/github/downloads/Somepub/felrax/total?label=downloads"></a>
   <a href="https://github.com/Somepub/felrax/actions/workflows/pr-checks.yml"><img alt="Quality checks" src="https://github.com/Somepub/felrax/actions/workflows/pr-checks.yml/badge.svg"></a>
-</p>
-
-<p align="center">
-  <a href="https://felrax.app/#downloads"><img alt="Google Play listing pending" src="https://img.shields.io/badge/Google_Play-listing_pending-414141?style=for-the-badge&amp;logo=googleplay&amp;logoColor=white"></a>
-  <a href="https://felrax.app/#downloads"><img alt="Microsoft Store listing pending" src="https://img.shields.io/badge/Microsoft_Store-listing_pending-414141?style=for-the-badge&amp;logo=microsoftstore&amp;logoColor=white"></a>
-  <a href="https://felrax.app/#downloads"><img alt="Flatpak listing pending" src="https://img.shields.io/badge/Flatpak-listing_pending-414141?style=for-the-badge&amp;logo=flatpak&amp;logoColor=white"></a>
 </p>
 
 FELRAX is a field mapping and team coordination app for mobile, desktop, and web.
@@ -48,15 +42,13 @@ Try the web version at [felrax.app/webapp](https://felrax.app/webapp).
 - **Tracking:** live position reports, member tracks, and route history.
 - **Plugins:** connect to external networks and devices and handle incoming messages (not yet fully supported).
 
-## Planned
+## Roadmap
 
-- Full MIL graphics and symbology.
-- iOS and macOS clients.
-- Full plugin ecosystem and embed products. Plugin and SDK foundations exist, but missing features and doc.
-- Full server support with web UI (something similar to TAK server web interface)
-- UX redesign.
-- More tests (E2E, emulated).
-
+- Add full MIL-STD-2525 tactical graphics support.
+- Build iOS and macOS clients.
+- Expand plugin and embedding support.
+- Add a web interface for server administration.
+- Continue improving the interface and automated integration coverage.
 
 ## Development
 
@@ -91,11 +83,11 @@ cd felrax
   GPSD and its client tools are optional: `sudo apt install gpsd gpsd-clients`.
 
 - **Android:** install Android Studio with Android SDK Platform 37 and JDK 21.
-- **Web:** install Node.js and npm/yarn.
+- **Web:** install Node.js and npm/yarn/pnpm.
 
 ### Install the development CLI
 
-From the repository root:
+Install the CLI from the repository root. Re-run this command after changing the CLI to update the installed copy:
 
 ```sh
 cargo install --path crates/felrax-cli --locked --force
@@ -103,42 +95,49 @@ cargo install --path crates/felrax-cli --locked --force
 
 ### Run Felrax
 
-```sh
-felrax start          # Launch native desktop
-felrax start android  # Launch Android
-felrax start web      # Launch Web
-felrax server         # Run the server locally
-```
-
-### Build SDK artifacts
+Run these commands from the repository root. `felrax start` launches the native desktop app by default. Add a target to start Android or Web:
 
 ```sh
-felrax build wasm --fast
-felrax build npm --fast
-felrax build android --debug --full
-felrax build android --debug --plugin
-felrax build android --debug --all
-felrax build desktop --debug
-felrax build desktop --release
+felrax start          # Desktop (default)
+felrax start android
+felrax start web
 ```
 
-### Build applications and installers
+Start the local Felrax server separately:
 
-Build the native desktop app:
+```sh
+felrax server
+```
+
+To run the desktop app directly from source without installing the CLI:
 
 ```sh
 cargo run --manifest-path desktop/Cargo.toml
-cargo build --locked --release -p felrax-desktop
 ```
 
-Build and install the Android app from the repository root:
+To build, install, and launch the Android debug app without the CLI:
 
 ```sh
 cd android
 ./gradlew :app:installDebug
 ```
 
-Build the FELRAX server from the repository root:
+### Build applications
+
+Build the native desktop app:
+
+```sh
+cargo build --locked --release -p felrax-desktop
+```
+
+Build the Android debug APK from the repository root:
+
+```sh
+cd android
+./gradlew :app:assembleDebug
+```
+
+Build the Felrax server:
 
 ```sh
 cargo build --locked --release -p felrax-server
@@ -150,6 +149,20 @@ Build desktop installers on their target operating system:
 felrax build desktop-products
 felrax build desktop-products --windows
 felrax build desktop-products --linux
+```
+
+### Build SDK artifacts
+
+These commands build SDK packages; they do not launch or package the Felrax app:
+
+```sh
+felrax build wasm --fast
+felrax build npm --fast
+felrax build android --debug --full
+felrax build android --debug --plugin
+felrax build android --debug --all
+felrax build desktop --debug
+felrax build desktop --release
 ```
 
 ### Version and release helpers
@@ -174,8 +187,8 @@ felrax test
 
 ## AI use
 
-I used AI minimally at the beginning of the project, but later I used Codex more heavily. I still review the code and will always aim to maintain good code quality.
-Some parts are fully vibe-coded, including the docs, tests, UI design, and some core parts.
+I used AI minimally at the beginning of the project, but later I used Codex more heavily. I came up with Felrax’s architecture and technical direction. I review the code and do my best to keep it in good shape.
+Some parts are fully vibe-coded, including the docs, tests, parts of UI design, and some core parts.
 
 ## Third-party notices
 

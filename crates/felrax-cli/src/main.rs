@@ -940,7 +940,7 @@ fn package_windows_desktop(
     output: &Path,
 ) -> Result<()> {
     let installer_script = workspace.join("desktop/packaging/windows/Felrax.iss");
-    let icon = workspace.join("desktop/assets/felrax.ico");
+    let icon = workspace.join("crates/felrax-core/assets/imgs/felrax.ico");
     let source_dir = binary
         .parent()
         .context("desktop executable has no parent directory")?;
