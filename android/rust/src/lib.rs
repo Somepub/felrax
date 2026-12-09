@@ -8,8 +8,6 @@ mod embedded_view;
 
 use android_activity::AndroidApp;
 use egui_wgpu::WgpuSetup;
-#[cfg(feature = "stress-visual")]
-use felrax_core::stress::start_visual_workload;
 use felrax_core::{
     camera::notify_android_preview_refresh,
     group::GroupProtocol,
@@ -462,8 +460,6 @@ fn ensure_android_runtime(
     let map = create_map(tile_cache_dir)?;
     let runtime = RuntimeHost::start(RuntimeOptions::android(), platform, map)
         .map_err(|error| format!("Failed to start Android runtime: {error:?}"))?;
-    #[cfg(feature = "stress-visual")]
-    start_visual_workload(&runtime, false);
     let mut state = android_state()
         .lock()
         .map_err(|_| "Android runtime state lock poisoned".to_owned())?;

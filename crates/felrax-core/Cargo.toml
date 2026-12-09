@@ -14,7 +14,6 @@ codec-vp8 = []
 codec-h264 = []
 transport-only = []
 milgraphics = []
-stress-visual = []
 
 [dependencies]
 galileo = { workspace = true }

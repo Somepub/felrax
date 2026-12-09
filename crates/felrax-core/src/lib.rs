@@ -27,8 +27,6 @@ pub mod profile;
 pub mod runtime;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod servers;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod stress;
 pub mod tak;
 pub mod text;
 pub mod time;

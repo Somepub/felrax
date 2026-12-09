@@ -97,7 +97,7 @@ impl MapController {
                 self.map_state.read().object_info.write().upsert(info);
                 self.persist_object(&feature_uid);
                 log::trace!(
-                    "Map object created by stress source=local object={} groups=[{}] sharing={}",
+                    "Map object created source=local object={} groups=[{}] sharing={}",
                     short_id(&feature_uid),
                     group_names,
                     if valid_groups.is_empty() {

@@ -17,8 +17,6 @@ android/tools
 *.dll
 profile.enc
 map-objects.encfx
-stress-artifacts/
-stress-report*.json
 anr-stack.txt
 __pycache__/
 samples/python-webview/generated/

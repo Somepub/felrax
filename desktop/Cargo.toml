@@ -12,11 +12,6 @@ codec-vp8 = ["felrax-core/codec-vp8", "felrax-egui/codec-vp8"]
 codec-h264 = ["felrax-core/codec-h264", "felrax-egui/codec-h264"]
 transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
 milgraphics = ["felrax-core/milgraphics", "felrax-egui/milgraphics"]
-hotreload = [
-    "dep:dioxus-devtools",
-    "felrax-egui/hotreload",
-]
-stress-visual = ["felrax-core/stress-visual"]
 
 [dependencies]
 felrax-core = { workspace = true, default-features = false }
@@ -33,9 +28,7 @@ raw-window-handle = "0.6"
 web-time = { workspace = true }
 
 ctrlc = "3.5.0"
-dioxus-devtools = { version = "0.8.0-alpha.3", optional = true }
 image = "0.25.10"
-subsecond = { version = "0.8.0-alpha.3", optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 eframe = { workspace = true, features = ["wayland", "x11"] }

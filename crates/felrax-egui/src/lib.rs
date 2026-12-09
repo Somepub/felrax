@@ -185,22 +185,6 @@ impl eframe::App for FelraxUi {
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        #[cfg(feature = "hotreload")]
-        {
-            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                subsecond::call(|| {
-                    self.show_ui(ui);
-                });
-            }));
-
-            if let Err(err) = result {
-                log::error!("hotreload update panic: {err:?}");
-            }
-        }
-
-        #[cfg(not(feature = "hotreload"))]
-        {
-            self.show_ui(ui);
-        }
+        self.show_ui(ui);
     }
 }

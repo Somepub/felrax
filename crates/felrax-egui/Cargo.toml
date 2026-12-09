@@ -13,7 +13,6 @@ codec-av1 = ["felrax-core/codec-av1"]
 codec-vp8 = ["felrax-core/codec-vp8"]
 codec-h264 = ["felrax-core/codec-h264"]
 transport-only = ["felrax-core/transport-only"]
-hotreload = ["dep:dioxus-devtools", "dep:subsecond"]
 milgraphics = ["felrax-core/milgraphics"]
 desktop-tray = ["dep:tray-icon"]
 
@@ -71,11 +70,9 @@ web-sys = { version = "0.3.0", features = [
 ] }
 
 [target.'cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))'.dependencies]
-dioxus-devtools = { version = "0.8.0-alpha.3", optional = true }
 notify-rust = "4.19.0"
 rfd = "0.18.0"
 rqrr = "0.11.0"
-subsecond = { version = "0.8.0-alpha.3", optional = true }
 tray-icon = { version = "0.26.1", default-features = false, features = ["ksni"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

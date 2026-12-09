@@ -7,8 +7,6 @@ use eframe::{
     egui_wgpu::WgpuSetup,
     wgpu::{Backends, PowerPreference},
 };
-#[cfg(feature = "stress-visual")]
-use felrax_core::stress::start_visual_workload;
 use felrax_core::{
     group::GroupProtocol,
     map::{
@@ -139,9 +137,6 @@ fn main() -> Result<(), Box<dyn Error>> {
         log::warn!("Unable to install Ctrl+C shutdown handler: {error}");
     }
 
-    #[cfg(feature = "hotreload")]
-    dioxus_devtools::connect_subsecond();
-
     init_fonts();
 
     let profile_dir = felrax_data_dir();
@@ -162,9 +157,6 @@ fn main() -> Result<(), Box<dyn Error>> {
 
     let runtime = RuntimeHost::start(RuntimeOptions::desktop(), platform, map)
         .map_err(|error| format!("Failed to start Felrax runtime: {error}"))?;
-
-    #[cfg(feature = "stress-visual")]
-    start_visual_workload(&runtime, true);
 
     let menu_state = UiStateHandle::default();
 

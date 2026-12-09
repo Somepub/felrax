@@ -504,8 +504,7 @@ fn remember_workspace(workspace: &Path) {
 
 fn start_desktop(workspace: &Path) -> Result<()> {
     let running = native_desktop_processes(workspace);
-    let sandbox = env::var_os("FELRAX_STRESS_SANDBOX").is_some_and(|value| value == "1");
-    if !running.is_empty() && !sandbox {
+    if !running.is_empty() {
         println!(
             "Felrax Desktop is already running (PID {}). Use `felrax restart` to rebuild and restart it.",
             display_pids(&running)

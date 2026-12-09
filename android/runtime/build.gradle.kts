@@ -171,21 +171,11 @@ fun registerRustTask(
         ?.filter(String::isNotEmpty)
         ?.toMutableList()
         ?: mutableListOf()
-    if (System.getenv("FELRAX_STRESS_VISUAL") == "1") {
-        rustFeatures += "stress-visual"
-        environment("FELRAX_STRESS_VISUAL_MODE", System.getenv("FELRAX_STRESS_VISUAL_MODE") ?: "stream-burst")
-        environment("FELRAX_STRESS_VISUAL_OBJECTS", System.getenv("FELRAX_STRESS_VISUAL_OBJECTS") ?: "1000")
-        environment("FELRAX_STRESS_VISUAL_SEED", System.getenv("FELRAX_STRESS_VISUAL_SEED") ?: "24301")
-    }
     if (rustFeatures.isNotEmpty()) args += listOf("--features", rustFeatures.distinct().joinToString(","))
     commandLine(args)
     inputs.files(repositoryRoot.resolve("Cargo.toml"), repositoryRoot.resolve("Cargo.lock"))
-    inputs.property("stressVisual", System.getenv("FELRAX_STRESS_VISUAL") ?: "0")
     inputs.property("rustFeatures", System.getenv("FELRAX_RUST_FEATURES") ?: "")
     inputs.property("androidAbi", abi.name)
-    inputs.property("stressVisualMode", System.getenv("FELRAX_STRESS_VISUAL_MODE") ?: "stream-burst")
-    inputs.property("stressVisualObjects", System.getenv("FELRAX_STRESS_VISUAL_OBJECTS") ?: "1000")
-    inputs.property("stressVisualSeed", System.getenv("FELRAX_STRESS_VISUAL_SEED") ?: "24301")
     inputs.dir(repositoryRoot.resolve("android/rust/src"))
     inputs.files(fileTree(repositoryRoot.resolve("crates")) { exclude("felrax-wasm-sdk/pkg/**") })
     inputs.dir(repositoryRoot.resolve("galileo"))
