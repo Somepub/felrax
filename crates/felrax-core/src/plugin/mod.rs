@@ -11,14 +11,14 @@ mod state;
 mod ui_commands;
 
 #[cfg(not(test))]
-use crate::platform::gps::GpsOrigin;
+use crate::platform::location::GpsOrigin;
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     group::{GroupId, GroupProtocol, discovery, presence::PresenceRegistry},
     map::{FeatureInput, MapStateHandle},
     network::bus::{NetworkBus, PublishUpdate},
     notifications::{NotificationCenter, NotificationCenterHandle},
-    platform::gps::{GpsLocation, LocationStatus},
+    platform::location::{GpsLocation, LocationStatus},
     profile::{DEVICE_AUTH_SECONDS, LocationMode, ProfileStoreHandle},
     time::{self, now_ts},
 };

@@ -6,7 +6,7 @@ use felrax_core::platform::{activity_state, battery_percent};
 
 use felrax_core::network::monitor::NetworkIngressSource;
 use felrax_core::platform::PowerActivityState;
-use felrax_core::platform::gps::LocationProviderKind;
+use felrax_core::platform::location::LocationProviderKind;
 use felrax_core::profile::LocationMode;
 
 use crate::ui::{
@@ -22,7 +22,7 @@ use felrax_core::{
         monitor::{NetworkMonitor, NetworkTotals},
         protocol_worker::GroupMessageWorkerHandle,
     },
-    platform::gps::LocationStatus,
+    platform::location::LocationStatus,
 };
 use parking_lot::Mutex;
 use std::collections::VecDeque;

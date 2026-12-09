@@ -41,7 +41,7 @@ use crate::{
         bus::{NetworkBus, PublishObserver, PublishPolicy, PublishUpdateKind},
         protocol_worker::{GroupMessageWorkerHandle, OutboundGroupMessage, OutboundObjectUpdate},
     },
-    platform::gps::{GpsLocation, GpsOrigin, LastKnownLocationStore},
+    platform::location::{GpsLocation, GpsOrigin, LastKnownLocationStore},
     profile::{
         Identity, NotificationSettings, ProfileHandle, ProfileStoreHandle, uid_for_public_key,
     },

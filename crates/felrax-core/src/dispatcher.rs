@@ -13,7 +13,7 @@ use crate::{
         monitor::NetworkIngressSource,
         protocol_worker::{DecodedGroupApplication, OutboundObjectUpdate},
     },
-    platform::gps::{GpsLocation, LocationStatus},
+    platform::location::{GpsLocation, LocationStatus},
     plugin::PluginCommand,
     profile::{ProfileHandle, TakServerContact},
     tak::{TakCotObject, TakCotParser, TakOutboundMessage},

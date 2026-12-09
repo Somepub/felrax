@@ -12,7 +12,7 @@ use crate::{
         route::RouteHistoryStore,
         route::RouteStateHandle,
     },
-    platform::gps::{
+    platform::location::{
         GpsStateHandle, LocationReportState, LocationReportStateHandle, LocationStatusHandle,
     },
 };

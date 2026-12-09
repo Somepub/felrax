@@ -22,7 +22,7 @@ use crate::{
         pli::PliLocationUpdate,
         state::MapStateHandle,
     },
-    platform::gps::GpsLocation,
+    platform::location::GpsLocation,
 };
 pub use draft_points::DraftPointRenderer;
 pub use events::{FeatureSource, RenderEvent, RenderResult};

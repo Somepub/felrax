@@ -1,11 +1,13 @@
-//! Android handling for GPS providers.
+//! Android location provider backed by native Android location APIs.
 
 use crate::platform;
+use crate::platform::location::providers::{self, android_gnss, android_network};
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
-    platform::gps::{
-        GpsLocation, GpsOrigin, GpsSettings, LocationCoordinator, LocationFixState,
-        LocationProviderKind, LocationStatus, ProviderAction, ProviderChannel, ProviderPreference,
+    platform::location::{
+        GpsLocation, GpsOrigin, LocationCoordinator, LocationEndpoints, LocationFixState,
+        LocationProvider, LocationProviderKind, LocationSettings, LocationStatus, ProviderAction,
+        ProviderChannel, ProviderPreference,
     },
 };
 use parking_lot::Mutex;
@@ -15,35 +17,31 @@ use std::{
     time::Duration,
 };
 
-pub struct AndroidGpsManager {
+pub struct AndroidLocationManager {
     dispatcher: DispatcherHandle,
-    runtime_settings: Mutex<GpsSettings>,
-    coordinator: Arc<Mutex<LocationCoordinator>>,
+    runtime_settings: Mutex<LocationSettings>,
+    pub(super) coordinator: Arc<Mutex<LocationCoordinator>>,
     transition: Arc<Mutex<()>>,
-    last_status: Mutex<Option<platform::gps::LocationStatus>>,
+    last_status: Mutex<Option<platform::location::LocationStatus>>,
     last_location: Mutex<Option<GpsLocation>>,
     stop_tx: Mutex<Option<mpsc::Sender<()>>>,
     thread_handle: Mutex<Option<JoinHandle<()>>>,
-    radio_port: Arc<Mutex<u16>>,
-    radio_stop_tx: Mutex<Option<mpsc::Sender<()>>>,
-    radio_thread_handle: Mutex<Option<JoinHandle<()>>>,
+    radio_provider: providers::NmeaUdpLocationProvider,
 }
 
-impl AndroidGpsManager {
+impl AndroidLocationManager {
     pub fn new(dispatcher: DispatcherHandle) -> Self {
         let coordinator = Arc::new(Mutex::new(LocationCoordinator::new()));
         Self {
-            dispatcher,
-            runtime_settings: Mutex::new(GpsSettings::default()),
+            dispatcher: dispatcher.clone(),
+            runtime_settings: Mutex::new(LocationSettings::default()),
             coordinator,
             transition: Arc::new(Mutex::new(())),
             last_status: Mutex::new(None),
             last_location: Mutex::new(None),
             stop_tx: Mutex::new(None),
             thread_handle: Mutex::new(None),
-            radio_port: Arc::new(Mutex::new(4350)),
-            radio_stop_tx: Mutex::new(None),
-            radio_thread_handle: Mutex::new(None),
+            radio_provider: providers::NmeaUdpLocationProvider::new(dispatcher.clone()),
         }
     }
 
@@ -83,7 +81,7 @@ impl AndroidGpsManager {
         if self.runtime_settings.lock().preference == ProviderPreference::Radio {
             return self.start_radio_location_updates();
         }
-        android_gps::start_location_updates()?;
+        android_api::start_location_updates()?;
         if self.thread_handle.lock().is_some() {
             return Ok(());
         }
@@ -99,10 +97,10 @@ impl AndroidGpsManager {
                 };
                 if let Some(action) = action {
                     log::info!("Android Auto location provider transition: {:?}", action);
-                    if let Some(context) = platform::try_get_platform_context()
-                        && let Some(manager) = context.gps.as_ref()
-                    {
-                        manager.apply_provider_action(action);
+                    if let Some(context) = platform::try_get_platform_context() {
+                        context
+                            .android_location_provider
+                            .apply_provider_action(action);
                     }
                 }
             }
@@ -120,10 +118,10 @@ impl AndroidGpsManager {
             let _ = handle.join();
         }
         self.coordinator.lock().stop();
-        android_gps::stop_location_updates()
+        android_api::stop_location_updates()
     }
 
-    pub fn apply_settings(&self, settings: GpsSettings) {
+    pub fn apply_settings(&self, settings: LocationSettings) {
         let previous = *self.runtime_settings.lock();
         *self.runtime_settings.lock() = settings;
         if previous.preference != settings.preference {
@@ -156,7 +154,7 @@ impl AndroidGpsManager {
                 })
                 .or_else(|| coordinator.active())
         };
-        if let Err(e) = android_gps::configure(
+        if let Err(e) = android_api::configure(
             settings.enabled,
             settings.interval_ms as i64,
             selected,
@@ -167,7 +165,7 @@ impl AndroidGpsManager {
         }
         self.dispatch_status(LocationStatus::now(
             selected
-                .map(android_gps::provider_kind_for_channel)
+                .map(provider_kind_for_channel)
                 .unwrap_or(LocationProviderKind::Unknown),
             if !settings.enabled {
                 LocationFixState::Disabled
@@ -188,40 +186,21 @@ impl AndroidGpsManager {
         radio_port: u16,
         _location_api: &str,
     ) {
-        let mut configured = self.radio_port.lock();
-        let changed = *configured != radio_port;
-        *configured = radio_port;
-        drop(configured);
-        if changed && self.radio_thread_handle.lock().is_some() {
-            self.stop_radio_location_updates();
-            let _ = self.start_radio_location_updates();
-        }
+        self.radio_provider.configure_endpoints(&LocationEndpoints {
+            radio_port,
+            ..LocationEndpoints::default()
+        });
     }
 
     fn start_radio_location_updates(&self) -> Result<(), String> {
-        if self.radio_thread_handle.lock().is_some() {
-            return Ok(());
-        }
-        let (stop_tx, stop_rx) = mpsc::channel();
-        let dispatcher = self.dispatcher.clone();
-        let port = *self.radio_port.lock();
-        *self.radio_stop_tx.lock() = Some(stop_tx);
-        *self.radio_thread_handle.lock() = Some(thread::spawn(move || {
-            super::radio::run_radio(dispatcher, port, stop_rx);
-        }));
-        Ok(())
+        self.radio_provider.start_updates()
     }
 
     fn stop_radio_location_updates(&self) {
-        if let Some(stop_tx) = self.radio_stop_tx.lock().take() {
-            let _ = stop_tx.send(());
-        }
-        if let Some(handle) = self.radio_thread_handle.lock().take() {
-            let _ = handle.join();
-        }
+        let _ = self.radio_provider.stop_updates();
     }
 
-    fn dispatch_status(&self, status: LocationStatus) {
+    pub(super) fn dispatch_status(&self, status: LocationStatus) {
         let mut previous = self.last_status.lock();
         let changed = previous.as_ref().is_none_or(|old| {
             old.provider != status.provider
@@ -239,7 +218,7 @@ impl AndroidGpsManager {
         }
     }
 
-    fn dispatch_location(&self, location: GpsLocation) -> bool {
+    pub(super) fn dispatch_location(&self, location: GpsLocation) -> bool {
         let Some(location) = location.sanitized() else {
             log::warn!("Discarding Android location with invalid coordinates or values");
             return false;
@@ -286,7 +265,7 @@ impl AndroidGpsManager {
             .dispatch(DispatcherEvent::Heading(heading_deg));
     }
 
-    fn apply_provider_action(&self, action: ProviderAction) {
+    pub(super) fn apply_provider_action(&self, action: ProviderAction) {
         let is_current = {
             let _transition = self.transition.lock();
             self.coordinator.lock().action_is_current(action)
@@ -298,13 +277,47 @@ impl AndroidGpsManager {
             );
             return;
         }
-        let provider = match action {
-            ProviderAction::Select(provider) => Some(provider),
-            ProviderAction::Stop => None,
+        let result = match action {
+            ProviderAction::Select(ProviderChannel::Satellite) => {
+                android_gnss::AndroidGnssProvider.start_updates()
+            }
+            ProviderAction::Select(ProviderChannel::Network) => {
+                android_network::AndroidNetworkProvider.start_updates()
+            }
+            ProviderAction::Stop => android_api::select_provider(None),
         };
-        if let Err(error) = android_gps::select_provider(provider) {
+        if let Err(error) = result {
             log::warn!("Unable to apply Android location provider: {error}");
         }
+    }
+
+    pub(super) fn select_provider(&self, provider: Option<ProviderChannel>) -> Result<(), String> {
+        android_api::select_provider(provider)
+    }
+}
+
+impl LocationProvider for AndroidLocationManager {
+    fn configure_endpoints(&self, endpoints: &LocationEndpoints) {
+        self.configure_endpoint("", "", 0, endpoints.radio_port, "");
+    }
+
+    fn apply_settings(&self, settings: LocationSettings) {
+        AndroidLocationManager::apply_settings(self, settings);
+    }
+
+    fn start_updates(&self) -> Result<(), String> {
+        self.start_location_updates()
+    }
+
+    fn stop_updates(&self) -> Result<(), String> {
+        self.stop_location_updates()
+    }
+}
+
+fn provider_kind_for_channel(provider: ProviderChannel) -> LocationProviderKind {
+    match provider {
+        ProviderChannel::Satellite => android_gnss::kind(),
+        ProviderChannel::Network => android_network::kind(),
     }
 }
 
@@ -341,19 +354,13 @@ fn distance_meters(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 {
     6_371_000.0 * (2.0 * h.sqrt().atan2((1.0 - h).sqrt()))
 }
 
-mod android_gps {
+mod android_api {
     use super::*;
-    use crate::platform::{
-        self,
-        gps::{
-            GpsLocation, GpsOrigin, LocationFixState, LocationProviderKind, LocationStatus,
-            apply_profile_settings,
-        },
-    };
+    use crate::platform::{self, location::apply_profile_settings};
     use jni::{
         EnvUnowned,
         objects::{JClass, JValue},
-        sys::{jdouble, jlong},
+        sys::jdouble,
     };
     pub fn start_location_updates() -> Result<(), String> {
         platform::jni::with_context(|env, context| {
@@ -421,66 +428,9 @@ mod android_gps {
 
     fn provider_code(provider: Option<ProviderChannel>) -> i32 {
         match provider {
-            Some(ProviderChannel::Satellite) => 1,
-            Some(ProviderChannel::Network) => 2,
+            Some(ProviderChannel::Satellite) => android_gnss::ANDROID_PROVIDER_ID,
+            Some(ProviderChannel::Network) => android_network::ANDROID_PROVIDER_ID,
             None => 0,
-        }
-    }
-
-    #[unsafe(no_mangle)]
-    pub extern "system" fn Java_ee_felrax_runtime_LocationProvider_nativeOnLocationChanged(
-        _env: EnvUnowned<'_>,
-        _class: JClass<'_>,
-        latitude: jdouble,
-        longitude: jdouble,
-        accuracy: jdouble,
-        altitude: jdouble,
-        speed: jdouble,
-        bearing: f64,
-        provider: i32,
-        timestamp: jlong,
-        elapsed_realtime_ns: jlong,
-    ) {
-        log::trace!("GPS {} {} acc={}", latitude, longitude, accuracy,);
-
-        let heading_deg = if bearing >= 0.0 { Some(bearing) } else { None };
-
-        let now = web_time::SystemTime::now()
-            .duration_since(web_time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
-        let observed_at = u64::try_from(timestamp)
-            .ok()
-            .filter(|value| *value > 0)
-            .unwrap_or(now);
-        let location = GpsLocation {
-            latitude,
-            longitude,
-            accuracy,
-            altitude: altitude.is_finite().then_some(altitude),
-            speed: (speed.is_finite() && speed >= 0.0).then_some(speed),
-            heading_deg,
-            timestamp: observed_at,
-            origin: GpsOrigin::Device,
-            provider: provider_kind(provider),
-            elapsed_realtime_ns: u64::try_from(elapsed_realtime_ns)
-                .ok()
-                .filter(|value| *value > 0),
-        };
-
-        if let Some(context) = platform::try_get_platform_context()
-            && let Some(manager) = context.gps.as_ref()
-            && manager.dispatch_location(location)
-        {
-            manager.dispatch_status(LocationStatus::now(
-                provider_kind(provider),
-                LocationFixState::Fix,
-                true,
-            ));
-            manager.coordinator.lock().observe_fix_age(
-                provider_channel(provider),
-                web_time::Duration::from_secs(now.saturating_sub(observed_at)),
-            );
         }
     }
 
@@ -493,66 +443,10 @@ mod android_gps {
         if !heading_deg.is_finite() {
             return;
         }
-        if let Some(context) = platform::try_get_platform_context()
-            && let Some(manager) = context.gps.as_ref()
-        {
-            manager.dispatch_heading(heading_deg);
-        }
-    }
-
-    #[unsafe(no_mangle)]
-    pub extern "system" fn Java_ee_felrax_runtime_LocationProvider_nativeOnGnssStatus(
-        _env: EnvUnowned<'_>,
-        _class: JClass<'_>,
-        provider: i32,
-        state: i32,
-        used_in_fix: i32,
-        satellite_count: i32,
-        provider_enabled: jni::sys::jboolean,
-    ) {
-        log::trace!(
-            "Android GNSS status satellites={} used_in_fix={} has_fix={}",
-            satellite_count,
-            used_in_fix,
-            state == 2
-        );
-        let availability_only = state == 4;
-        let mut status = LocationStatus::now(
-            provider_kind(provider),
-            match state {
-                0 => LocationFixState::Unavailable,
-                2 => LocationFixState::Fix,
-                3 => LocationFixState::Disabled,
-                _ => LocationFixState::Searching,
-            },
-            provider_enabled,
-        );
-        status.satellites_used = used_in_fix.clamp(0, u16::MAX as i32) as u16;
-        status.satellites_visible = satellite_count.clamp(0, u16::MAX as i32) as u16;
-        if let Some(context) = platform::try_get_platform_context()
-            && let Some(manager) = context.gps.as_ref()
-        {
-            if !availability_only {
-                manager.dispatch_status(status);
-            }
-            if provider == 1 {
-                manager
-                    .coordinator
-                    .lock()
-                    .observe_signal(ProviderChannel::Satellite, provider_enabled && state == 2);
-            }
-            let action = {
-                let mut coordinator = manager.coordinator.lock();
-                let availability_action = if state == 3 {
-                    None
-                } else {
-                    coordinator.observe_availability(provider_channel(provider), provider_enabled)
-                };
-                availability_action.or_else(|| coordinator.tick())
-            };
-            if let Some(action) = action {
-                manager.apply_provider_action(action);
-            }
+        if let Some(context) = platform::try_get_platform_context() {
+            context
+                .android_location_provider
+                .dispatch_heading(heading_deg);
         }
     }
 
@@ -582,34 +476,9 @@ mod android_gps {
             profile.settings.location_enabled = false;
             profile.settings.clone()
         });
-        if let Some(manager) = context.gps.as_ref()
-            && let Err(error) = apply_profile_settings(manager, &settings)
-        {
+        if let Err(error) = apply_profile_settings(&context.location, &settings) {
             log::warn!("Unable to apply disabled location sharing state: {error}");
         }
         true
-    }
-
-    fn provider_kind(provider: i32) -> LocationProviderKind {
-        match provider {
-            1 => LocationProviderKind::AndroidGps,
-            2 => LocationProviderKind::AndroidNetwork,
-            _ => LocationProviderKind::Unknown,
-        }
-    }
-
-    pub(super) fn provider_kind_for_channel(provider: ProviderChannel) -> LocationProviderKind {
-        match provider {
-            ProviderChannel::Satellite => LocationProviderKind::AndroidGps,
-            ProviderChannel::Network => LocationProviderKind::AndroidNetwork,
-        }
-    }
-
-    fn provider_channel(provider: i32) -> ProviderChannel {
-        if provider == 2 {
-            ProviderChannel::Network
-        } else {
-            ProviderChannel::Satellite
-        }
     }
 }

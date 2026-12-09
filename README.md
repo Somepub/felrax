@@ -185,6 +185,8 @@ felrax lint
 felrax test
 ```
 
+`felrax test --platform all` uses an installed Android SDK emulator for Android Rust tests. It starts a compatible AVD headlessly when one is not already running and shuts down only the emulator it started. Set `ANDROID_SERIAL` to explicitly run Android tests on a chosen device or emulator. The Android SDK, emulator, an AVD, and the matching Rust target must be installed; a physical phone is not required.
+
 ## AI use
 
 I used AI minimally at the beginning of the project, but later I used Codex more heavily. I came up with Felrax’s architecture and technical direction. I review the code and do my best to keep it in good shape.

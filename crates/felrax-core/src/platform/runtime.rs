@@ -7,7 +7,7 @@
 use crate::map;
 #[cfg(not(target_os = "android"))]
 use crate::platform;
-use crate::platform::gps::{self, LastKnownLocationStore};
+use crate::platform::location::{self, LastKnownLocationStore};
 use crate::{
     dispatcher::Dispatcher,
     group::{self, GroupId, GroupProtocol},
@@ -56,7 +56,9 @@ pub struct PlatformContext {
     pub protocol_worker: GroupMessageWorkerHandle,
     pub plugins: Arc<PluginHost>,
     pub notifications: NotificationCenterHandle,
-    pub gps: Option<Arc<gps::GpsManager>>,
+    pub location: Arc<location::LocationService>,
+    #[cfg(target_os = "android")]
+    pub android_location_provider: Arc<location::AndroidLocationManager>,
     pub default_protocol: GroupProtocol,
 }
 
@@ -208,7 +210,7 @@ fn init_platform_with_protocol_and_store(
     plugins.set_default_group_protocol(default_protocol);
     plugins.set_local_discovery(true);
 
-    let gps = Some(Arc::new(gps::GpsManager::new(dispatcher.handle())));
+    let location_services = location::create_platform_location_services(dispatcher.handle());
 
     let context = Arc::new(PlatformContext {
         profile_store,
@@ -225,18 +227,18 @@ fn init_platform_with_protocol_and_store(
         protocol_worker: protocol_worker.handle(),
         plugins: plugins.clone(),
         notifications,
-        gps,
+        location: location_services.location,
+        #[cfg(target_os = "android")]
+        android_location_provider: location_services.android_provider,
         default_protocol,
     });
 
     *platform_context_slot().write() = Some(context.clone());
     plugins.refresh();
 
-    if let Some(gps) = context.gps.as_ref() {
-        let settings = context.profile.read().settings.clone();
-        gps::apply_profile_settings(gps, &settings)?;
-        log::info!("GPS location updates started");
-    }
+    let settings = context.profile.read().settings.clone();
+    location::apply_profile_settings(&context.location, &settings)?;
+    log::info!("Location updates initialized");
 
     #[cfg(any(target_os = "windows", target_os = "linux"))]
     std::thread::spawn(

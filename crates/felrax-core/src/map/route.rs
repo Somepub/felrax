@@ -1,7 +1,7 @@
 //! Route state and geometry for the map model.
 
 use super::pli::PliLocationUpdate;
-use crate::platform::gps::LocationProviderKind;
+use crate::platform::location::LocationProviderKind;
 use parking_lot::RwLock;
 use std::{
     collections::{HashMap, HashSet},

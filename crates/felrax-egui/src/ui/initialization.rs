@@ -252,7 +252,7 @@ impl FelraxUi {
         let settings = SettingsPanel::new(SettingsPanelDependencies {
             menu_state: menu_state.clone(),
             profile_store: platform.profile_store.clone(),
-            gps: platform.gps.clone(),
+            location: platform.location.clone(),
             dispatcher: dispatcher.clone(),
             location_status,
             gps_state: current_gps.clone(),

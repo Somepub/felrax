@@ -11,7 +11,7 @@ use crate::{
     network::monitor::{
         NetworkEventWire, NetworkIngressSource, NetworkMonitorSnapshotWire, NetworkTotals,
     },
-    platform::gps::{GpsLocation, LocationReportState, LocationStatus},
+    platform::location::{GpsLocation, LocationReportState, LocationStatus},
     profile::{MapCamera, Settings},
 };
 use serde::{Deserialize, Serialize};

@@ -14,7 +14,7 @@ use felrax_core::{
         MAX_MAP_ZOOM, MIN_MAP_ZOOM, MapFocusViewport, focus_map_position,
         web_mercator_resolution_for_zoom, web_mercator_zoom_for_resolution,
     },
-    platform::gps::GpsLocation,
+    platform::location::GpsLocation,
 };
 use galileo::Map;
 use web_time::Duration;

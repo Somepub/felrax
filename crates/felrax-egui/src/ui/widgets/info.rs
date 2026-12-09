@@ -12,7 +12,7 @@ use eframe::egui::{
 use felrax_core::ui_profile;
 use felrax_core::{
     coordinates::{format_coordinates, format_mgrs},
-    platform::gps::{
+    platform::location::{
         GpsLocation, GpsOrigin, LocationFixState, LocationProviderKind, LocationStatus,
         MAX_ALTITUDE_METERS, MAX_SPEED_METERS_PER_SECOND, MIN_ALTITUDE_METERS,
         MIN_SPEED_METERS_PER_SECOND, within,

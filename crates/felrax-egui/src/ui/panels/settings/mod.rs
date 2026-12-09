@@ -27,9 +27,9 @@ use felrax_core::dispatcher::{DispatcherEvent, DispatcherHandle};
 use felrax_core::map::{
     MaintenanceInput, MapStateHandle, VehicleModelCategory, VehicleModelIdentity,
 };
-use felrax_core::platform::gps::{
-    GpsLocation, GpsManager, GpsOrigin, GpsStateHandle, LocationFixState, LocationProviderKind,
-    LocationStatusHandle, apply_profile_settings,
+use felrax_core::platform::location::{
+    GpsLocation, GpsOrigin, GpsStateHandle, LocationFixState, LocationProviderKind,
+    LocationService, LocationStatusHandle, apply_profile_settings,
 };
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::{
@@ -56,7 +56,7 @@ use felrax_core::platform::orientation::set_orientation;
 pub struct SettingsPanel {
     menu_state: UiStateHandle,
     profile_store: ProfileStoreHandle,
-    gps: Option<Arc<GpsManager>>,
+    location: Arc<LocationService>,
     dispatcher: DispatcherHandle,
     location_status: LocationStatusHandle,
     gps_state: GpsStateHandle,
@@ -85,7 +85,7 @@ pub struct SettingsPanelDependencies {
     /// Profile storage and update handle.
     pub profile_store: ProfileStoreHandle,
     /// Optional native GNSS manager.
-    pub gps: Option<Arc<GpsManager>>,
+    pub location: Arc<LocationService>,
     /// Runtime dispatcher for settings actions.
     pub dispatcher: DispatcherHandle,
     /// Current location provider status.
@@ -103,7 +103,7 @@ impl SettingsPanel {
         let SettingsPanelDependencies {
             menu_state,
             profile_store,
-            gps,
+            location,
             dispatcher,
             location_status,
             gps_state,
@@ -113,7 +113,7 @@ impl SettingsPanel {
         Self {
             menu_state,
             profile_store,
-            gps,
+            location,
             dispatcher,
             location_status,
             gps_state,
@@ -400,10 +400,7 @@ impl SettingsPanel {
     }
 
     fn apply_location_settings(&self, settings: &Settings) {
-        let Some(gps) = &self.gps else {
-            return;
-        };
-        if let Err(error) = apply_profile_settings(gps, settings) {
+        if let Err(error) = apply_profile_settings(&self.location, settings) {
             log::warn!("Unable to apply location settings: {error}");
         }
     }

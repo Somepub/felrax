@@ -1,8 +1,8 @@
 //! Platform services used by the Felrax runtime.
 
-pub mod gps;
 pub mod gpu;
 pub mod ipc;
+pub mod location;
 pub mod plugins;
 pub mod power;
 mod runtime;

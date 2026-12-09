@@ -36,7 +36,7 @@ use felrax_core::{
         FeatureInput, MaintenanceInput, MapCameraStartup, MapClickContext, MapObjectPayload,
         MapSelectionUiHandles, MarkerStateHandle,
     },
-    platform::gps::{GpsLocation, GpsOrigin, GpsStateHandle, apply_profile_settings},
+    platform::location::{GpsLocation, GpsOrigin, GpsStateHandle, apply_profile_settings},
     plugin::PluginCommand,
     profile::{LocationMode, MapCamera, ProfileStoreHandle},
     time::now_ts,
@@ -434,9 +434,7 @@ impl FelraxUi {
                     });
             } else {
                 let context = self.runtime.context();
-                if let Some(gps) = &context.gps
-                    && let Err(error) = apply_profile_settings(gps, &settings)
-                {
+                if let Err(error) = apply_profile_settings(&context.location, &settings) {
                     log::warn!("Unable to pause device location for manual position: {error}");
                 }
                 self.profile_store.save();

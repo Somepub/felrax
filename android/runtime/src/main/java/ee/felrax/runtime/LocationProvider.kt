@@ -79,12 +79,14 @@ object LocationProvider : LocationListenerCompat {
     private var adaptiveReferenceLocation: Location? = null
     private var adaptiveStationarySinceMs = 0L
     @Volatile
-    private var selectedProvider = 1
+    private var selectedProvider = GNSS_PROVIDER_ID
 
     @Volatile
     private var foregroundActive = false
 
     private const val LOCATION_PERMISSION_REQUEST_CODE = 1001
+    private const val GNSS_PROVIDER_ID = 1
+    private const val NETWORK_PROVIDER_ID = 2
     private const val MAX_LAST_KNOWN_AGE_MS = 30_000L
     private const val STARTUP_WARMUP_MS = 60_000L
     private const val STARTUP_ACQUISITION_INTERVAL_MS = 1_000L
@@ -138,7 +140,7 @@ object LocationProvider : LocationListenerCompat {
             "Location configured enabled=$value reportInterval=${intervalMs}ms provider=$provider powerMode=$powerMode"
         )
         if (enabled && appContext != null && !hasLocationPermission(appContext!!)) {
-            nativeOnGnssStatus(selectedProvider, 3, 0, 0, false)
+            dispatchNativeProviderStatus(selectedProvider, 3, 0, 0, false)
             if (requestPermissionForEnable) requestPermissionFromSettings()
             return
         }
@@ -205,7 +207,7 @@ object LocationProvider : LocationListenerCompat {
         activity.runOnUiThread {
             if (!hasLocationPermission(activity)) {
                 Log.i("app.felrax", "Location permission unavailable; not starting provider")
-                nativeOnGnssStatus(selectedProvider, 3, 0, 0, false)
+                dispatchNativeProviderStatus(selectedProvider, 3, 0, 0, false)
                 return@runOnUiThread
             }
             startLocationInternal(activity)
@@ -290,7 +292,7 @@ object LocationProvider : LocationListenerCompat {
         if (!hasFine && !hasCoarse) {
             Log.w("app.felrax", "Location permission not granted; provider remains disabled")
             if (locationManager != null || handlerThread != null) stop()
-            nativeOnGnssStatus(selectedProvider, 3, 0, 0, false)
+            dispatchNativeProviderStatus(selectedProvider, 3, 0, 0, false)
             return
         }
 
@@ -322,7 +324,7 @@ object LocationProvider : LocationListenerCompat {
         activeProviderCode = 0
         activeProviderName = null
         releaseForegroundObserver()
-        nativeOnGnssStatus(if (stoppedProvider == 0) selectedProvider else stoppedProvider, 3, 0, 0, false)
+        dispatchNativeProviderStatus(if (stoppedProvider == 0) selectedProvider else stoppedProvider, 3, 0, 0, false)
     }
 
     @Synchronized
@@ -356,7 +358,7 @@ object LocationProvider : LocationListenerCompat {
 
         if (!hasLocationPermission(ctx)) {
             Log.w("app.felrax", "startLocationInternal skipped (location permission unavailable)")
-            nativeOnGnssStatus(selectedProvider, 3, 0, 0, false)
+            dispatchNativeProviderStatus(selectedProvider, 3, 0, 0, false)
             return
         }
 
@@ -377,14 +379,14 @@ object LocationProvider : LocationListenerCompat {
             override fun onStarted() {
                 if (!usingGps) return
                 Log.d("app.felrax", "GNSS listener started")
-                nativeOnGnssStatus(1, if (hasGpsFix) 2 else 1, 0, 0, true)
+                dispatchNativeProviderStatus(GNSS_PROVIDER_ID, if (hasGpsFix) 2 else 1, 0, 0, true)
             }
 
             override fun onStopped() {
                 if (!usingGps) return
                 hasGpsFix = false
                 Log.d("app.felrax", "GNSS listener stopped")
-                nativeOnGnssStatus(
+                dispatchNativeProviderStatus(
                     1,
                     1,
                     0,
@@ -400,7 +402,7 @@ object LocationProvider : LocationListenerCompat {
                     if (status.usedInFix(index)) used++
                 }
                 if (usingGps && used == 0) hasGpsFix = false
-                nativeOnGnssStatus(
+                dispatchNativeProviderStatus(
                     1,
                     if (hasGpsFix) 2 else 1,
                     used,
@@ -413,7 +415,7 @@ object LocationProvider : LocationListenerCompat {
             locationManager?.registerGnssStatusCallback(gnssCallback!!, handler)
         } catch (error: SecurityException) {
             Log.w("app.felrax", "GNSS listener permission missing", error)
-            nativeOnGnssStatus(1, 0, 0, 0, false)
+            dispatchNativeProviderStatus(GNSS_PROVIDER_ID, 0, 0, 0, false)
         }
 
         if (foregroundActive) startOrientationSensor()
@@ -462,7 +464,7 @@ object LocationProvider : LocationListenerCompat {
             LocationManager.NETWORK_PROVIDER to 2,
         )) {
             val available = runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
-            nativeOnGnssStatus(code, 4, 0, 0, available)
+            dispatchNativeProviderStatus(code, 4, 0, 0, available)
         }
     }
 
@@ -493,12 +495,12 @@ object LocationProvider : LocationListenerCompat {
         try {
             if (!hasLocationPermission()) {
                 Log.w("app.felrax", "$provider provider skipped; location permission unavailable")
-                nativeOnGnssStatus(providerCode, 0, 0, 0, false)
+                dispatchNativeProviderStatus(providerCode, 0, 0, 0, false)
                 return
             }
             if (locationManager?.isProviderEnabled(provider) != true) {
                 Log.w("app.felrax", "$provider provider is disabled or unavailable")
-                nativeOnGnssStatus(providerCode, 0, 0, 0, false)
+                dispatchNativeProviderStatus(providerCode, 0, 0, 0, false)
                 return
             }
             locationManager?.requestLocationUpdates(
@@ -510,7 +512,7 @@ object LocationProvider : LocationListenerCompat {
             )
             startGpsProbeIfNeeded(provider)
             scheduleStartupWarmup(provider, requestGeneration)
-            nativeOnGnssStatus(providerCode, 1, 0, 0, true)
+            dispatchNativeProviderStatus(providerCode, 1, 0, 0, true)
             if (fireLastKnown) {
                 locationManager
                     ?.getLastKnownLocation(provider)
@@ -524,11 +526,11 @@ object LocationProvider : LocationListenerCompat {
         } catch (error: SecurityException) {
             usingGps = false
             Log.e("app.felrax", "$provider provider permission denied", error)
-            nativeOnGnssStatus(providerCode, 0, 0, 0, false)
+            dispatchNativeProviderStatus(providerCode, 0, 0, 0, false)
         } catch (error: Exception) {
             usingGps = false
             Log.e("app.felrax", "$provider provider unavailable", error)
-            nativeOnGnssStatus(providerCode, 0, 0, 0, false)
+            dispatchNativeProviderStatus(providerCode, 0, 0, 0, false)
         }
     }
 
@@ -555,7 +557,7 @@ object LocationProvider : LocationListenerCompat {
                 if (!enabled) return
                 if (!hasLocationPermission(activity)) {
                     if (locationManager != null || handlerThread != null) stop()
-                    nativeOnGnssStatus(selectedProvider, 3, 0, 0, false)
+                    dispatchNativeProviderStatus(selectedProvider, 3, 0, 0, false)
                 } else if (locationManager == null) {
                     Log.i("app.felrax", "Starting location provider after permission became available")
                     startLocationInternal(activity.applicationContext)
@@ -626,7 +628,7 @@ object LocationProvider : LocationListenerCompat {
         if (!startupWarmup) return
         if (!hasLocationPermission()) {
             Log.w("app.felrax", "Unable to finish location warm-up; permission unavailable")
-            nativeOnGnssStatus(providerCode(provider), 0, 0, 0, false)
+            dispatchNativeProviderStatus(providerCode(provider), 0, 0, 0, false)
             return
         }
         startupWarmup = false
@@ -650,7 +652,7 @@ object LocationProvider : LocationListenerCompat {
             )
         } catch (error: SecurityException) {
             Log.w("app.felrax", "Location permission unavailable while restoring normal cadence", error)
-            nativeOnGnssStatus(providerCode(provider), 0, 0, 0, false)
+            dispatchNativeProviderStatus(providerCode(provider), 0, 0, 0, false)
         } catch (error: Exception) {
             Log.w("app.felrax", "Unable to restore normal location cadence", error)
         }
@@ -748,7 +750,7 @@ object LocationProvider : LocationListenerCompat {
         if (generation != requestGeneration || !enabled) return
         if (!hasLocationPermission()) {
             Log.w("app.felrax", "Location watchdog re-register skipped; permission unavailable")
-            nativeOnGnssStatus(providerCode(provider), 0, 0, 0, false)
+            dispatchNativeProviderStatus(providerCode(provider), 0, 0, 0, false)
             return
         }
         try {
@@ -765,7 +767,7 @@ object LocationProvider : LocationListenerCompat {
             Log.i("app.felrax", "Location provider re-registered provider=$provider")
         } catch (error: SecurityException) {
             Log.w("app.felrax", "Location permission unavailable while re-registering provider=$provider", error)
-            nativeOnGnssStatus(providerCode(provider), 0, 0, 0, false)
+            dispatchNativeProviderStatus(providerCode(provider), 0, 0, 0, false)
         } catch (error: Exception) {
             Log.e("app.felrax", "Location watchdog re-register failed provider=$provider", error)
             handler?.postDelayed({ reRegisterContinuousProvider(provider, generation) }, 60_000L)
@@ -914,7 +916,7 @@ object LocationProvider : LocationListenerCompat {
     }
 
     private fun providerCode(provider: String): Int =
-        if (provider == LocationManager.GPS_PROVIDER) 1 else 2
+        if (provider == LocationManager.GPS_PROVIDER) GNSS_PROVIDER_ID else NETWORK_PROVIDER_ID
 
     private fun startGpsProbeIfNeeded(activeProvider: String) {
         if (
@@ -1007,7 +1009,7 @@ object LocationProvider : LocationListenerCompat {
                     "app.felrax",
                     "GNSS recovery probe received a fix accuracy=${location.accuracy}m; returning to GNSS",
                 )
-                nativeOnLocationChanged(
+                dispatchNativeLocationChanged(
                     location.latitude,
                     location.longitude,
                     location.accuracy.toDouble(),
@@ -1018,11 +1020,11 @@ object LocationProvider : LocationListenerCompat {
                     } else {
                         -1.0
                     },
-                    1,
+                    GNSS_PROVIDER_ID,
                     location.time / 1000L,
                     location.elapsedRealtimeNanos,
                 )
-                nativeOnGnssStatus(1, 2, 0, 0, true)
+                dispatchNativeProviderStatus(GNSS_PROVIDER_ID, 2, 0, 0, true)
             }
             return
         }
@@ -1038,7 +1040,7 @@ object LocationProvider : LocationListenerCompat {
                 "app.felrax",
                 "Ignoring poor or implausible $provider location accuracy=${location.accuracy}"
             )
-            nativeOnGnssStatus(
+            dispatchNativeProviderStatus(
                 providerCode(provider),
                 1,
                 0,
@@ -1061,7 +1063,7 @@ object LocationProvider : LocationListenerCompat {
             finishStartupWarmup(provider)
         }
         updateAdaptiveCadence(location)
-        nativeOnLocationChanged(
+        dispatchNativeLocationChanged(
             location.latitude,
             location.longitude,
             location.accuracy.toDouble(),
@@ -1072,12 +1074,12 @@ object LocationProvider : LocationListenerCompat {
             } else {
                 -1.0
             },
-            if (gpsFix) 1 else 2,
+            if (gpsFix) GNSS_PROVIDER_ID else NETWORK_PROVIDER_ID,
             location.time / 1000L,
             location.elapsedRealtimeNanos
         )
         if (!gpsFix) {
-            nativeOnGnssStatus(2, 2, 0, 0, true)
+            dispatchNativeProviderStatus(NETWORK_PROVIDER_ID, 2, 0, 0, true)
         }
     }
 
@@ -1094,9 +1096,9 @@ object LocationProvider : LocationListenerCompat {
         }
         val code = providerCode(provider)
         if (provider == activeProviderName) {
-            nativeOnGnssStatus(code, if (provider == LocationManager.GPS_PROVIDER && hasGpsFix) 2 else 1, 0, 0, true)
+            dispatchNativeProviderStatus(code, if (provider == LocationManager.GPS_PROVIDER && hasGpsFix) 2 else 1, 0, 0, true)
         } else {
-            nativeOnGnssStatus(code, 4, 0, 0, true)
+            dispatchNativeProviderStatus(code, 4, 0, 0, true)
             if (
                 provider == LocationManager.GPS_PROVIDER &&
                 activeProviderName == LocationManager.NETWORK_PROVIDER
@@ -1114,9 +1116,9 @@ object LocationProvider : LocationListenerCompat {
         }
         val code = providerCode(provider)
         if (provider == activeProviderName) {
-            nativeOnGnssStatus(code, 0, 0, 0, false)
+            dispatchNativeProviderStatus(code, 0, 0, 0, false)
         } else {
-            nativeOnGnssStatus(code, 4, 0, 0, false)
+            dispatchNativeProviderStatus(code, 4, 0, 0, false)
         }
         if (provider == LocationManager.GPS_PROVIDER) {
             hasGpsFix = false
@@ -1124,8 +1126,7 @@ object LocationProvider : LocationListenerCompat {
         }
     }
 
-    @JvmStatic
-    external fun nativeOnLocationChanged(
+    private fun dispatchNativeLocationChanged(
         latitude: Double,
         longitude: Double,
         accuracy: Double,
@@ -1135,6 +1136,52 @@ object LocationProvider : LocationListenerCompat {
         provider: Int,
         timestamp: Long,
         elapsedRealtimeNs: Long
+    ) {
+        when (provider) {
+            GNSS_PROVIDER_ID -> nativeOnGnssLocationChanged(
+                latitude, longitude, accuracy, altitude, speed, bearing, timestamp, elapsedRealtimeNs
+            )
+            NETWORK_PROVIDER_ID -> nativeOnNetworkLocationChanged(
+                latitude, longitude, accuracy, altitude, speed, bearing, timestamp, elapsedRealtimeNs
+            )
+        }
+    }
+
+    private fun dispatchNativeProviderStatus(
+        provider: Int,
+        state: Int,
+        usedInFix: Int,
+        satelliteCount: Int,
+        providerEnabled: Boolean,
+    ) {
+        when (provider) {
+            GNSS_PROVIDER_ID -> nativeOnGnssStatus(state, usedInFix, satelliteCount, providerEnabled)
+            NETWORK_PROVIDER_ID -> nativeOnNetworkStatus(state, providerEnabled)
+        }
+    }
+
+    @JvmStatic
+    external fun nativeOnGnssLocationChanged(
+        latitude: Double,
+        longitude: Double,
+        accuracy: Double,
+        altitude: Double,
+        speed: Double,
+        bearing: Double,
+        timestamp: Long,
+        elapsedRealtimeNs: Long,
+    )
+
+    @JvmStatic
+    external fun nativeOnNetworkLocationChanged(
+        latitude: Double,
+        longitude: Double,
+        accuracy: Double,
+        altitude: Double,
+        speed: Double,
+        bearing: Double,
+        timestamp: Long,
+        elapsedRealtimeNs: Long,
     )
 
     @JvmStatic
@@ -1142,12 +1189,14 @@ object LocationProvider : LocationListenerCompat {
 
     @JvmStatic
     external fun nativeOnGnssStatus(
-        provider: Int,
         state: Int,
         usedInFix: Int,
         satelliteCount: Int,
-        providerEnabled: Boolean
+        providerEnabled: Boolean,
     )
+
+    @JvmStatic
+    external fun nativeOnNetworkStatus(state: Int, providerEnabled: Boolean)
 
     @JvmStatic
     external fun nativeOnPermissionDenied(): Boolean

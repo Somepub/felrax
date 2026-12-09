@@ -1,5 +1,5 @@
 use crate::{
-    platform::gps::{GpsLocation, GpsOrigin},
+    platform::location::{GpsLocation, GpsOrigin},
     profile::MapCamera,
 };
 use web_time::{Duration, Instant};

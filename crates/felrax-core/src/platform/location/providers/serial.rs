@@ -1,18 +1,108 @@
 //! Serial handling for GPS providers.
 
-use super::nmea::{NmeaState, parse_nmea};
-use super::{GpsSettings, LocationFixState, LocationProviderKind, LocationStatus};
+use super::super::nmea::{NmeaState, parse_nmea};
+use super::super::{LocationEndpoints, LocationProvider, LocationProviderWorker};
+use super::{LocationFixState, LocationProviderKind, LocationSettings, LocationStatus};
 use crate::dispatcher::{DispatcherEvent, DispatcherHandle};
 use serialport::SerialPort;
 use std::{
     io::{self, BufRead, BufReader},
-    sync::mpsc,
+    sync::{Arc, Mutex, mpsc},
     thread,
     time::Duration,
 };
 
 const DEFAULT_BAUD_RATE: u32 = 9600;
 const RECONNECT_DELAY: Duration = Duration::from_secs(2);
+
+pub(crate) struct SerialLocationProvider {
+    dispatcher: DispatcherHandle,
+    settings: Arc<Mutex<LocationSettings>>,
+    port_name: Arc<Mutex<String>>,
+    baud_rate: Arc<Mutex<u32>>,
+    worker: LocationProviderWorker,
+}
+
+impl SerialLocationProvider {
+    pub(crate) fn new(dispatcher: DispatcherHandle) -> Self {
+        Self {
+            dispatcher,
+            settings: Arc::new(Mutex::new(LocationSettings::default())),
+            port_name: Arc::new(Mutex::new(String::new())),
+            baud_rate: Arc::new(Mutex::new(DEFAULT_BAUD_RATE)),
+            worker: LocationProviderWorker::new(),
+        }
+    }
+
+    fn restart_if_running(&self) {
+        if self.worker.is_running() {
+            let _ = self.worker.stop();
+            let _ = self.start_updates();
+        }
+    }
+}
+
+impl LocationProvider for SerialLocationProvider {
+    fn configure_endpoints(&self, endpoints: &LocationEndpoints) {
+        let changed = {
+            let mut port = self
+                .port_name
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let mut baud = self
+                .baud_rate
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let changed =
+                *port != endpoints.serial_port.trim() || *baud != endpoints.serial_baud_rate;
+            *port = endpoints.serial_port.trim().to_owned();
+            *baud = endpoints.serial_baud_rate;
+            changed
+        };
+        if changed {
+            self.restart_if_running();
+        }
+    }
+
+    fn apply_settings(&self, settings: LocationSettings) {
+        let changed = {
+            let mut current = self
+                .settings
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if *current == settings {
+                false
+            } else {
+                *current = settings;
+                true
+            }
+        };
+        if changed {
+            self.restart_if_running();
+        }
+    }
+
+    fn start_updates(&self) -> Result<(), String> {
+        let dispatcher = self.dispatcher.clone();
+        let settings = self.settings.clone();
+        let port_name = self
+            .port_name
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        let baud_rate = *self
+            .baud_rate
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.worker.start("felrax-serial-location", move |stop_rx| {
+            run_serial(dispatcher, settings, port_name, baud_rate, stop_rx);
+        })
+    }
+
+    fn stop_updates(&self) -> Result<(), String> {
+        self.worker.stop()
+    }
+}
 
 pub fn available_serial_ports() -> Vec<String> {
     serialport::available_ports()
@@ -22,7 +112,7 @@ pub fn available_serial_ports() -> Vec<String> {
 
 pub(crate) fn run_serial(
     dispatcher: DispatcherHandle,
-    settings: std::sync::Arc<std::sync::Mutex<GpsSettings>>,
+    settings: std::sync::Arc<std::sync::Mutex<LocationSettings>>,
     port_name: String,
     baud_rate: u32,
     stop_rx: mpsc::Receiver<()>,

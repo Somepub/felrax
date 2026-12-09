@@ -1,16 +1,15 @@
 //! Windows GPS location provider.
 
-use crate::platform;
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
-    platform::gps::{
-        GpsLocation, GpsOrigin, GpsSettings, LocationFixState, LocationProviderKind,
-        LocationStatus, ProviderPreference,
+    platform::location::{
+        GpsLocation, GpsOrigin, LocationEndpoints, LocationFixState, LocationProvider,
+        LocationProviderKind, LocationProviderWorker, LocationSettings, LocationStatus,
     },
 };
 use std::{
     sync::{Arc, Mutex, mpsc},
-    thread::{self, JoinHandle},
+    thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use windows::{
@@ -114,32 +113,22 @@ impl Drop for WindowsLocationHandler<'_> {
     }
 }
 
-pub struct WindowsGpsManager {
+pub struct WindowsLocationProvider {
     dispatcher: DispatcherHandle,
-    settings: Arc<Mutex<GpsSettings>>,
-    location_api: Arc<Mutex<String>>,
-    serial_port: Arc<Mutex<String>>,
-    serial_baud_rate: Arc<Mutex<u32>>,
-    radio_port: Arc<Mutex<u16>>,
-    stop_tx: Mutex<Option<mpsc::Sender<()>>>,
-    thread_handle: Mutex<Option<JoinHandle<()>>>,
+    settings: Arc<Mutex<LocationSettings>>,
+    worker: LocationProviderWorker,
 }
 
-impl WindowsGpsManager {
+impl WindowsLocationProvider {
     pub fn new(dispatcher: DispatcherHandle) -> Self {
         Self {
             dispatcher,
-            settings: Arc::new(Mutex::new(GpsSettings::default())),
-            location_api: Arc::new(Mutex::new(String::new())),
-            serial_port: Arc::new(Mutex::new(String::new())),
-            serial_baud_rate: Arc::new(Mutex::new(9600)),
-            radio_port: Arc::new(Mutex::new(4350)),
-            stop_tx: Mutex::new(None),
-            thread_handle: Mutex::new(None),
+            settings: Arc::new(Mutex::new(LocationSettings::default())),
+            worker: LocationProviderWorker::new(),
         }
     }
 
-    pub fn apply_settings(&self, new_settings: GpsSettings) {
+    pub fn apply_settings(&self, new_settings: LocationSettings) {
         let restart = {
             let mut settings = self
                 .settings
@@ -149,173 +138,47 @@ impl WindowsGpsManager {
             *settings = new_settings;
             restart
         };
-        if restart
-            && self
-                .thread_handle
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .is_some()
-        {
-            let _ = self.stop_location_updates();
+        if restart && self.worker.is_running() {
+            let _ = self.worker.stop();
             let _ = self.start_location_updates();
         }
     }
 
     pub fn start_location_updates(&self) -> Result<(), String> {
-        if self
-            .thread_handle
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .is_some()
-        {
-            return Ok(());
-        }
-
-        let (stop_tx, stop_rx) = mpsc::channel();
-
         let dispatcher = self.dispatcher.clone();
         let settings = self.settings.clone();
-        let location_api = self.location_api.clone();
-        let serial_port = self.serial_port.clone();
-        let serial_baud_rate = self.serial_baud_rate.clone();
-        let radio_port = self.radio_port.clone();
-
-        *self
-            .stop_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(stop_tx);
-
-        let handle = thread::spawn(move || {
-            run_windows_location(
-                dispatcher,
-                settings,
-                location_api,
-                serial_port,
-                serial_baud_rate,
-                radio_port,
-                stop_rx,
-            );
-        });
-
-        *self
-            .thread_handle
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(handle);
-
-        Ok(())
+        self.worker
+            .start("felrax-windows-location", move |stop_rx| {
+                run_windows_location(dispatcher, settings, stop_rx);
+            })
     }
 
     pub fn stop_location_updates(&self) -> Result<(), String> {
-        if let Some(tx) = self
-            .stop_tx
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
-        {
-            let _ = tx.send(());
-        }
+        self.worker.stop()
+    }
+}
 
-        if let Some(handle) = self
-            .thread_handle
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take()
-        {
-            let _ = handle.join();
-        }
+impl LocationProvider for WindowsLocationProvider {
+    fn configure_endpoints(&self, _: &LocationEndpoints) {}
 
-        Ok(())
+    fn apply_settings(&self, settings: LocationSettings) {
+        WindowsLocationProvider::apply_settings(self, settings);
     }
 
-    pub fn configure_endpoint(
-        &self,
-        _address: &str,
-        serial_port: &str,
-        serial_baud_rate: u32,
-        radio_port: u16,
-        location_api: &str,
-    ) {
-        let mut configured = self
-            .location_api
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let location_api = location_api.trim();
-        let mut changed = *configured != location_api;
-        *configured = location_api.to_owned();
-        drop(configured);
-        let mut configured_serial_port = self
-            .serial_port
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        changed |= *configured_serial_port != serial_port.trim();
-        *configured_serial_port = serial_port.trim().to_owned();
-        drop(configured_serial_port);
-        let mut configured_baud_rate = self
-            .serial_baud_rate
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        changed |= *configured_baud_rate != serial_baud_rate;
-        *configured_baud_rate = serial_baud_rate;
-        drop(configured_baud_rate);
-        let mut configured_radio_port = self
-            .radio_port
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        changed |= *configured_radio_port != radio_port;
-        *configured_radio_port = radio_port;
-        drop(configured_radio_port);
-        if changed
-            && self
-                .thread_handle
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner())
-                .is_some()
-        {
-            let _ = self.stop_location_updates();
-            let _ = self.start_location_updates();
-        }
+    fn start_updates(&self) -> Result<(), String> {
+        self.start_location_updates()
+    }
+
+    fn stop_updates(&self) -> Result<(), String> {
+        self.stop_location_updates()
     }
 }
 
 fn run_windows_location(
     dispatcher: DispatcherHandle,
-    settings: Arc<Mutex<GpsSettings>>,
-    location_api: Arc<Mutex<String>>,
-    serial_port: Arc<Mutex<String>>,
-    serial_baud_rate: Arc<Mutex<u32>>,
-    radio_port: Arc<Mutex<u16>>,
+    settings: Arc<Mutex<LocationSettings>>,
     stop_rx: mpsc::Receiver<()>,
 ) {
-    let api_url = location_api
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    let serial_port = serial_port
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .clone();
-    let serial_baud_rate = *serial_baud_rate
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let radio_port = *radio_port
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let preference = settings
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .preference;
-    if preference == ProviderPreference::NetworkOnly {
-        run_network_location(dispatcher, settings, api_url, stop_rx);
-        return;
-    }
-    if preference == ProviderPreference::Serial {
-        super::serial::run_serial(dispatcher, settings, serial_port, serial_baud_rate, stop_rx);
-        return;
-    }
-    if preference == ProviderPreference::Radio {
-        super::radio::run_radio(dispatcher, radio_port, stop_rx);
-        return;
-    }
     dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
         LocationProviderKind::WindowsLocation,
         LocationFixState::Searching,
@@ -432,72 +295,6 @@ fn run_windows_location(
     drop(handler);
     dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
         LocationProviderKind::WindowsLocation,
-        LocationFixState::Disabled,
-        false,
-    )));
-}
-
-fn run_network_location(
-    dispatcher: DispatcherHandle,
-    settings: Arc<Mutex<GpsSettings>>,
-    url: String,
-    stop_rx: mpsc::Receiver<()>,
-) {
-    if url.is_empty() {
-        log::warn!("Network location selected but no location API URL is configured");
-        dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-            LocationProviderKind::NetworkLocation,
-            LocationFixState::Unavailable,
-            false,
-        )));
-        return;
-    }
-
-    log::info!("Using network location API: {url}");
-    dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-        LocationProviderKind::NetworkLocation,
-        LocationFixState::Searching,
-        true,
-    )));
-    loop {
-        if stop_rx.try_recv().is_ok() {
-            break;
-        }
-        let (enabled, interval_ms) = {
-            let settings = settings
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            (settings.enabled, settings.interval_ms)
-        };
-        if enabled {
-            match platform::gps::fetch_location_api(&url) {
-                Ok(location) => {
-                    dispatcher.dispatch(DispatcherEvent::Gps(location));
-                    dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-                        LocationProviderKind::NetworkLocation,
-                        LocationFixState::Fix,
-                        true,
-                    )));
-                }
-                Err(error) => {
-                    log::warn!("Network location request failed: {error}");
-                    dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-                        LocationProviderKind::NetworkLocation,
-                        LocationFixState::Unavailable,
-                        false,
-                    )));
-                }
-            }
-        }
-        if stop_rx
-            .recv_timeout(Duration::from_millis(interval_ms))
-            .is_ok()
-        {
-            break;
-        }
-    }
-    dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
-        LocationProviderKind::NetworkLocation,
         LocationFixState::Disabled,
         false,
     )));

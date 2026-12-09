@@ -16,7 +16,7 @@ use crate::{
         MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeatureStroke},
         PliSymbolAppearance,
     },
-    platform::gps::GpsLocation,
+    platform::location::GpsLocation,
     profile::{Identity, PliSymbolSettings},
     time::now_ts,
 };

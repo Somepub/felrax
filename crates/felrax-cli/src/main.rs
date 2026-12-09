@@ -64,7 +64,7 @@ enum CliCommand {
     #[command(about = "Run formatting and Clippy checks across supported platforms")]
     Lint(QualityArgs),
     #[command(about = "Run Rust tests across supported platforms")]
-    Test(QualityArgs),
+    Test(TestArgs),
     #[command(about = "Run strict Clippy checks and report compiler warnings")]
     Clippy(ClippyArgs),
     #[command(subcommand, about = "Build Felrax packages")]
@@ -114,6 +114,12 @@ struct QualityArgs {
         help = "Platform to check (defaults to the host OS; 'all' runs every configured platform)"
     )]
     platform: quality::Platform,
+}
+
+#[derive(Debug, Args)]
+struct TestArgs {
+    #[command(flatten)]
+    quality: QualityArgs,
 }
 
 #[derive(Debug, Subcommand)]
@@ -348,7 +354,7 @@ fn main() -> Result<()> {
         },
         CliCommand::Server(args) => start_server(&workspace, &args.options),
         CliCommand::Lint(args) => quality::lint(&workspace, args.platform),
-        CliCommand::Test(args) => quality::test(&workspace, args.platform),
+        CliCommand::Test(args) => quality::test(&workspace, args.quality.platform),
         CliCommand::Clippy(args) => quality::clippy(&workspace, args.quality.platform, args.fix),
         CliCommand::Build(BuildCommand::Wasm(args)) => build_wasm(&workspace, &args.options()),
         CliCommand::Build(BuildCommand::Npm(args)) => build_npm(&workspace, &args.options()),

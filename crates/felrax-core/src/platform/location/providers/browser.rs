@@ -2,8 +2,9 @@
 
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
-    platform::gps::{
-        GpsLocation, GpsOrigin, GpsSettings, LocationFixState, LocationProviderKind, LocationStatus,
+    platform::location::{
+        GpsLocation, GpsOrigin, LocationEndpoints, LocationFixState, LocationProvider,
+        LocationProviderKind, LocationSettings, LocationStatus,
     },
 };
 use std::{
@@ -46,12 +47,12 @@ impl Drop for WasmGpsWatch {
     }
 }
 
-pub struct WasmGpsManager {
+pub struct BrowserLocationProvider {
     dispatcher: DispatcherHandle,
-    settings: Arc<Mutex<GpsSettings>>,
+    settings: Arc<Mutex<LocationSettings>>,
 }
 
-impl WasmGpsManager {
+impl BrowserLocationProvider {
     pub fn new(dispatcher: DispatcherHandle) -> Self {
         DISPATCHER.with(|cell| {
             *cell.borrow_mut() = Some(dispatcher.clone());
@@ -59,11 +60,11 @@ impl WasmGpsManager {
 
         Self {
             dispatcher,
-            settings: Arc::new(Mutex::new(GpsSettings::default())),
+            settings: Arc::new(Mutex::new(LocationSettings::default())),
         }
     }
 
-    pub fn apply_settings(&self, new_settings: GpsSettings) {
+    pub fn apply_settings(&self, new_settings: LocationSettings) {
         let mut settings = self
             .settings
             .lock()
@@ -93,15 +94,21 @@ impl WasmGpsManager {
         stop_browser_gps();
         Ok(())
     }
+}
 
-    pub fn configure_endpoint(
-        &self,
-        _address: &str,
-        _serial_port: &str,
-        _serial_baud_rate: u32,
-        _radio_port: u16,
-        _location_api: &str,
-    ) {
+impl LocationProvider for BrowserLocationProvider {
+    fn configure_endpoints(&self, _: &LocationEndpoints) {}
+
+    fn apply_settings(&self, settings: LocationSettings) {
+        BrowserLocationProvider::apply_settings(self, settings);
+    }
+
+    fn start_updates(&self) -> Result<(), String> {
+        self.start_location_updates()
+    }
+
+    fn stop_updates(&self) -> Result<(), String> {
+        self.stop_location_updates()
     }
 }
 
@@ -129,7 +136,7 @@ pub fn felrax_push_gps(
     });
 }
 
-fn start_browser_gps(settings: Arc<Mutex<GpsSettings>>) -> Result<(), String> {
+fn start_browser_gps(settings: Arc<Mutex<LocationSettings>>) -> Result<(), String> {
     let already_running = WATCH.with(|cell| cell.borrow().is_some());
     if already_running {
         return Ok(());

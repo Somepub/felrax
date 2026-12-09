@@ -4,7 +4,7 @@
 use crate::ui::components::InputWidth;
 use felrax_core::group::discovery::publish_group_roster;
 #[cfg(any(target_os = "linux", target_os = "windows"))]
-use felrax_core::platform::gps::available_serial_ports;
+use felrax_core::platform::location::available_serial_ports;
 use felrax_core::time::now_ts;
 
 use felrax_core::profile::{NativeLocationPlatform, PliSymbolSettings, Settings};

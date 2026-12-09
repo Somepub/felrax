@@ -10,7 +10,7 @@ use crate::{
     group::{MemberStatus, discovery, display_group_id},
     map::{ChatInput, MaintenanceInput},
     platform::{
-        gps::{apply_profile_settings, searching_status_for},
+        location::{apply_profile_settings, searching_status_for},
         plugins::{PluginLifecycleState, PluginManager},
         try_get_platform_context,
     },
@@ -141,8 +141,7 @@ impl PluginHost {
                 .dispatch_maintenance(map::MaintenanceInput::PublishPliAppearance);
         }
         if let Some(platform) = try_get_platform_context()
-            && let Some(gps) = &platform.gps
-            && let Err(error) = apply_profile_settings(gps, &settings)
+            && let Err(error) = apply_profile_settings(&platform.location, &settings)
         {
             log::warn!("Unable to apply hosted location settings: {error}");
         }

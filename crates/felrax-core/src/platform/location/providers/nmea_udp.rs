@@ -1,11 +1,12 @@
-//! Radio handling for GPS providers.
+//! NMEA location provider receiving sentences over UDP.
 
-use super::nmea::{NmeaState, parse_nmea};
+use super::super::nmea::{NmeaState, parse_nmea};
+use super::super::{LocationEndpoints, LocationProvider, LocationProviderWorker, LocationSettings};
 use super::{LocationFixState, LocationProviderKind, LocationStatus};
 use crate::dispatcher::{DispatcherEvent, DispatcherHandle};
 use std::{
     net::UdpSocket,
-    sync::mpsc,
+    sync::{Arc, Mutex, mpsc},
     time::{Duration, Instant},
 };
 
@@ -13,7 +14,67 @@ const DEFAULT_PORT: u16 = 4350;
 const PACKET_TIMEOUT: Duration = Duration::from_secs(15);
 const BIND_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
-pub(crate) fn run_radio(dispatcher: DispatcherHandle, port: u16, stop_rx: mpsc::Receiver<()>) {
+pub(crate) struct NmeaUdpLocationProvider {
+    dispatcher: DispatcherHandle,
+    port: Arc<Mutex<u16>>,
+    worker: LocationProviderWorker,
+}
+
+impl NmeaUdpLocationProvider {
+    pub(crate) fn new(dispatcher: DispatcherHandle) -> Self {
+        Self {
+            dispatcher,
+            port: Arc::new(Mutex::new(DEFAULT_PORT)),
+            worker: LocationProviderWorker::new(),
+        }
+    }
+
+    fn restart_if_running(&self) {
+        if self.worker.is_running() {
+            let _ = self.worker.stop();
+            let _ = self.start_updates();
+        }
+    }
+}
+
+impl LocationProvider for NmeaUdpLocationProvider {
+    fn configure_endpoints(&self, endpoints: &LocationEndpoints) {
+        let changed = {
+            let mut port = self
+                .port
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if *port == endpoints.radio_port {
+                false
+            } else {
+                *port = endpoints.radio_port;
+                true
+            }
+        };
+        if changed {
+            self.restart_if_running();
+        }
+    }
+
+    fn apply_settings(&self, _: LocationSettings) {}
+
+    fn start_updates(&self) -> Result<(), String> {
+        let dispatcher = self.dispatcher.clone();
+        let port = *self
+            .port
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        self.worker.start("felrax-nmea-udp", move |stop_rx| {
+            run_nmea_udp(dispatcher, port, stop_rx);
+        })
+    }
+
+    fn stop_updates(&self) -> Result<(), String> {
+        self.worker.stop()
+    }
+}
+
+pub(crate) fn run_nmea_udp(dispatcher: DispatcherHandle, port: u16, stop_rx: mpsc::Receiver<()>) {
     let port = if port == 0 { DEFAULT_PORT } else { port };
     let mut last_bind_error = None;
     let mut last_bind_report = None;
@@ -103,7 +164,7 @@ pub(crate) fn run_radio(dispatcher: DispatcherHandle, port: u16, stop_rx: mpsc::
             Ok((size, source)) => {
                 received_datagrams += 1;
                 if received_datagrams == 1 {
-                    log::info!("First Radio GNSS UDP datagram received peer={source} bytes={size}");
+                    log::info!("First NMEA UDP datagram received peer={source} bytes={size}");
                 }
                 let Ok(payload) = std::str::from_utf8(&buffer[..size]) else {
                     invalid_payloads += 1;
@@ -131,13 +192,9 @@ pub(crate) fn run_radio(dispatcher: DispatcherHandle, port: u16, stop_rx: mpsc::
                     if let Some(location) = parse_nmea(sentence, &mut nmea) {
                         parsed_fixes += 1;
                         if parsed_fixes == 1 {
-                            log::info!(
-                                "First Radio GNSS fix parsed datagrams={received_datagrams}"
-                            );
+                            log::info!("First NMEA UDP fix parsed datagrams={received_datagrams}");
                         } else if unavailable {
-                            log::info!(
-                                "Radio GNSS fix recovered after packet loss or invalid data"
-                            );
+                            log::info!("NMEA UDP fix recovered after packet loss or invalid data");
                         }
                         dispatcher.dispatch(DispatcherEvent::Gps(location));
                         dispatcher.dispatch(DispatcherEvent::LocationStatus(LocationStatus::now(
@@ -158,7 +215,7 @@ pub(crate) fn run_radio(dispatcher: DispatcherHandle, port: u16, stop_rx: mpsc::
                     std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
                 ) => {}
             Err(error) => {
-                log::warn!("Radio GNSS UDP receive failed on port {port}: {error}");
+                log::warn!("NMEA UDP receive failed on port {port}: {error}");
                 break;
             }
         }
@@ -166,7 +223,7 @@ pub(crate) fn run_radio(dispatcher: DispatcherHandle, port: u16, stop_rx: mpsc::
         if last_fix.elapsed() >= PACKET_TIMEOUT && last_report.elapsed() >= PACKET_TIMEOUT {
             last_report = Instant::now();
             if received_datagrams == 0 {
-                log::warn!("Radio GNSS still listening for UDP data port={port} datagrams=0");
+                log::warn!("NMEA UDP still listening for UDP data port={port} datagrams=0");
                 continue;
             }
 
@@ -176,7 +233,7 @@ pub(crate) fn run_radio(dispatcher: DispatcherHandle, port: u16, stop_rx: mpsc::
                 "NMEA received · no valid fix".to_owned()
             };
             log::warn!(
-                "Radio GNSS has no valid fix port={port} datagrams={received_datagrams} sentences={received_sentences} gga_rmc={supported_sentences} fixes={parsed_fixes} invalid_payloads={invalid_payloads} last_sentence={last_sentence_type}"
+                "NMEA UDP has no valid fix port={port} datagrams={received_datagrams} sentences={received_sentences} gga_rmc={supported_sentences} fixes={parsed_fixes} invalid_payloads={invalid_payloads} last_sentence={last_sentence_type}"
             );
             if !unavailable || last_status_error.as_deref() != Some(error.as_str()) {
                 let mut status = LocationStatus::now(

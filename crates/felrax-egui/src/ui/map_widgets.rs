@@ -18,7 +18,7 @@ use felrax_core::{
     dispatcher::DispatcherHandle,
     map::{MapClickContext, MarkerStateHandle, web_mercator_to_lat_lon},
     network::bus::ServerConnectionState,
-    platform::gps::{GpsLocation, GpsStateHandle, LocationStatus},
+    platform::location::{GpsLocation, GpsStateHandle, LocationStatus},
     profile::CoordinateFormat,
 };
 #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
