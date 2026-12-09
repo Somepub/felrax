@@ -822,7 +822,7 @@ impl SettingsPanel {
                 &mut open_sections,
                 SECTION_DISPLAY,
                 UiIcon::Settings,
-                "DEVICE DISPLAY",
+                "DISPLAY",
                 |ui| {
                     let before = profile.settings.screen_orientation;
 
@@ -859,6 +859,17 @@ impl SettingsPanel {
                     if profile.settings.screen_orientation != before {
                         changed = true;
                         set_orientation(profile.settings.screen_orientation);
+                    }
+
+                    if !self.profile_store.is_hosted_view() {
+                        ui.add_space(S8);
+                        changed |= setting_toggle_card(
+                            ui,
+                            theme,
+                            "Map edge-to-edge",
+                            "Extend the map beneath system bars",
+                            &mut profile.settings.edge_to_edge_map,
+                        );
                     }
                 },
             );

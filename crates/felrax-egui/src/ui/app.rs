@@ -89,6 +89,8 @@ pub struct FelraxUi {
     pub(super) cached_uid: String,
     pub(super) cached_callsign: String,
     pub(super) cached_show_map_grid: bool,
+    #[cfg(target_os = "android")]
+    pub(super) cached_edge_to_edge_map: bool,
     pub(super) cached_marker_meta: MarkerStateHandle,
     pub(super) cached_current_gps: GpsStateHandle,
 
@@ -197,6 +199,10 @@ impl FelraxUi {
             self.cached_uid.clone_from(&profile.identity.uid);
             self.cached_callsign = profile.identity.callsign.clone();
             self.cached_show_map_grid = profile.settings.show_map_grid;
+            #[cfg(target_os = "android")]
+            {
+                self.cached_edge_to_edge_map = profile.settings.edge_to_edge_map;
+            }
             (self.cached_callsign.clone(), self.cached_show_map_grid)
         } else {
             ui.ctx().request_repaint_after(Duration::from_millis(16));
@@ -259,12 +265,19 @@ impl FelraxUi {
         let mut map_overlay_ms = 0_u128;
         let mut map_widgets_ms = 0_u128;
         let mut panels_ms = 0_u128;
+        #[cfg(target_os = "android")]
+        let edge_to_edge_map = self.cached_edge_to_edge_map;
+        #[cfg(not(target_os = "android"))]
+        let edge_to_edge_map = false;
         let prelude_ms = frame_started_at
             .elapsed()
             .as_millis()
             .saturating_sub(maintenance_ms);
         CentralPanel::default()
-            .frame(get_main_frame(ui.ctx().pixels_per_point()))
+            .frame(get_main_frame(
+                ui.ctx().pixels_per_point(),
+                edge_to_edge_map,
+            ))
             .show(ui, |ui| {
                 let map_started_at = Instant::now();
                 self.show_map(ui);

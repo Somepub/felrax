@@ -10,6 +10,7 @@ use crate::ui::app::FelraxUi;
 use crate::ui::{
     components::{ComponentButtons, ComponentIcons, UiIcon, UiTheme, tokens::*},
     format::short_object_id,
+    platform::margin::safe_rect,
 };
 use eframe::egui::{
     Align2, Area, Color32, FontId, Frame as EguiFrame, Margin, Order, Rect, ScrollArea, Sense,
@@ -254,7 +255,8 @@ impl FelraxUi {
 
         ui.ctx()
             .request_repaint_after(web_time::Duration::from_secs(1));
-        let width = (self.map_rect.width() - S12 * 2.0).clamp(MAP_CHOOSER_MIN_W, MAP_CHOOSER_MAX_W);
+        let safe_map_rect = safe_rect(ui.ctx().content_rect(), ui.ctx().pixels_per_point());
+        let width = (safe_map_rect.width() - S12 * 2.0).clamp(MAP_CHOOSER_MIN_W, MAP_CHOOSER_MAX_W);
 
         let visible_choice_count = if ui_profile::compact_ui() {
             choices.len() + 1
@@ -264,10 +266,10 @@ impl FelraxUi {
 
         let desired_list_height = (visible_choice_count.min(5) as f32 * 72.0).max(72.0);
         let height = (84.0 + desired_list_height)
-            .min(self.map_rect.height() - 24.0)
+            .min(safe_map_rect.height() - 24.0)
             .max(156.0);
         let list_height = (height - 84.0).max(72.0);
-        let card_rect = Rect::from_center_size(self.map_rect.center(), vec2(width, height));
+        let card_rect = Rect::from_center_size(safe_map_rect.center(), vec2(width, height));
         let mut close = false;
         let mut chosen = None;
 
@@ -275,9 +277,9 @@ impl FelraxUi {
 
         Area::new(ui.make_persistent_id("map_object_chooser"))
             .order(Order::Foreground)
-            .fixed_pos(self.map_rect.min)
+            .fixed_pos(safe_map_rect.min)
             .show(ui.ctx(), |ui| {
-                let full_rect = self.map_rect;
+                let full_rect = safe_map_rect;
                 ui.set_min_size(full_rect.size());
                 ui.painter().rect_filled(full_rect, 0.0, theme.map.scrim);
                 let scrim = ui.interact(

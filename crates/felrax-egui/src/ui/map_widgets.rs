@@ -4,7 +4,7 @@ use felrax_core::ui_profile::compact_ui;
 
 use super::app::{AddMapFlow, FelraxUi};
 use crate::map::{BaseTile, map_tiles_loading};
-use crate::ui::platform::margin::safe_insets;
+use crate::ui::platform::margin::{safe_insets, safe_rect};
 use crate::ui::{
     format::short_object_id,
     state::Panel,
@@ -532,12 +532,13 @@ impl FelraxUi {
             return;
         }
         let (_, bottom_inset, _, right_inset) = safe_insets(ui.ctx().pixels_per_point());
+        let safe_map_rect = safe_rect(ui.ctx().content_rect(), ui.ctx().pixels_per_point());
         let bounds = Rect::from_min_max(
             pos2(
-                self.map_rect.left() + 6.0,
-                self.map_rect.bottom() - bottom_inset - 21.0,
+                safe_map_rect.left() + 6.0,
+                safe_map_rect.bottom() - bottom_inset - 21.0,
             ),
-            self.map_rect.right_bottom() - vec2(right_inset + 6.0, bottom_inset + 3.0),
+            safe_map_rect.right_bottom() - vec2(right_inset + 6.0, bottom_inset + 3.0),
         );
         ui.scope_builder(
             UiBuilder::new()

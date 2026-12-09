@@ -13,6 +13,7 @@ use crate::ui::{
     components::{UiTheme, tokens::*},
     map_render::marker_preview::marker_cursor_texture,
     panels::{FeatureToolsPickerResult, add_map_action_color, paint_add_map_action_preview},
+    platform::margin::safe_rect,
     state::Panel,
     widgets::{AddMapAction, AddMapDrawing, AddObjectRadialChoice, AddObjectRadialMenu},
 };
@@ -101,18 +102,19 @@ impl FelraxUi {
                 self.map_rect.top() + context.screen_position.y() as f32,
             )
         };
+        let safe_map_rect = safe_rect(ui.ctx().content_rect(), ui.ctx().pixels_per_point());
         let center = pos2(
             desired
                 .x
-                .clamp(self.map_rect.left() + 128.0, self.map_rect.right() - 128.0),
+                .clamp(safe_map_rect.left() + 128.0, safe_map_rect.right() - 128.0),
             desired
                 .y
-                .clamp(self.map_rect.top() + 128.0, self.map_rect.bottom() - 128.0),
+                .clamp(safe_map_rect.top() + 128.0, safe_map_rect.bottom() - 128.0),
         );
         let settings = self.profile_store.profile().read().settings.clone();
         let response = AddObjectRadialMenu::new(
             "add_map_radial",
-            self.map_rect,
+            safe_map_rect,
             center,
             context.latitude,
             context.longitude,

@@ -138,6 +138,11 @@ impl FelraxUi {
                 profile.settings.show_map_grid,
             )
         };
+        #[cfg(target_os = "android")]
+        let cached_edge_to_edge_map = {
+            let profile = profile_store.profile();
+            profile.read().settings.edge_to_edge_map
+        };
         egui_ctx.data_mut(|data| {
             data.insert_temp(Id::unique(LOCAL_TILES_ID), local_tile_sources);
         });
@@ -344,6 +349,8 @@ impl FelraxUi {
             cached_uid,
             cached_callsign,
             cached_show_map_grid,
+            #[cfg(target_os = "android")]
+            cached_edge_to_edge_map,
             cached_marker_meta: marker_meta.clone(),
             cached_current_gps: current_gps,
             feature_tools,

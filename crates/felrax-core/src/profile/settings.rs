@@ -867,6 +867,10 @@ pub struct Settings {
     #[cfg(target_os = "android")]
     #[serde(default)]
     pub screen_orientation: ScreenOrientation,
+
+    #[cfg(target_os = "android")]
+    #[serde(default)]
+    pub edge_to_edge_map: bool,
 }
 
 impl Default for Settings {
@@ -911,6 +915,8 @@ impl Default for Settings {
             tak_objects_persistent: true,
             #[cfg(target_os = "android")]
             screen_orientation: ScreenOrientation::Auto,
+            #[cfg(target_os = "android")]
+            edge_to_edge_map: false,
         }
     }
 }

@@ -58,7 +58,7 @@ impl CodexPanel {
         bullet(
             ui,
             theme,
-            "Device Display can follow rotation or lock portrait or landscape.",
+            "Display can follow rotation or lock portrait or landscape. Map edge-to-edge extends the map beneath Android system bars while keeping controls in their safe areas.",
         );
         heading(ui, theme, "Local Storage actions");
         bullet(

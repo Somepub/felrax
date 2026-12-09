@@ -7,7 +7,7 @@ use crate::ui::platform::keyboard::platform_safe_insets_px;
 use eframe::egui::{Frame, Rect, pos2};
 use felrax_core::ui_profile;
 
-pub fn get_main_frame(pixels_per_point: f32) -> Frame {
+pub fn get_main_frame(pixels_per_point: f32, edge_to_edge_map: bool) -> Frame {
     if ui_profile::embedded_host() {
         return Frame::NONE;
     }
@@ -15,6 +15,10 @@ pub fn get_main_frame(pixels_per_point: f32) -> Frame {
     #[cfg(target_os = "android")]
     {
         use eframe::egui::Margin;
+
+        if edge_to_edge_map {
+            return Frame::NONE;
+        }
 
         let (top, bottom, left, right) = safe_insets(pixels_per_point);
         let margin = |points: f32| points.round().clamp(0.0, i8::MAX as f32) as i8;
@@ -29,6 +33,7 @@ pub fn get_main_frame(pixels_per_point: f32) -> Frame {
     #[cfg(not(target_os = "android"))]
     {
         let _ = pixels_per_point;
+        let _ = edge_to_edge_map;
         Frame::NONE
     }
 }
