@@ -32,7 +32,7 @@ pub mod linux_host;
 #[cfg(target_os = "android")]
 pub mod android;
 
-pub const IPC_NAMESPACE_ENV: &str = "FELRAX_IPC_NAMESPACE";
+pub const DEFAULT_IPC_NAMESPACE: &str = "default";
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 fn endpoint(namespace: &str) -> std::io::Result<String> {
@@ -91,8 +91,7 @@ pub struct ClientInner {
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 impl ClientInner {
     pub fn connect() -> std::io::Result<Self> {
-        let namespace = std::env::var(IPC_NAMESPACE_ENV).unwrap_or_else(|_| "default".to_owned());
-        let endpoint = endpoint(&namespace)?;
+        let endpoint = endpoint(DEFAULT_IPC_NAMESPACE)?;
         #[cfg(target_os = "windows")]
         {
             return Ok(Self {

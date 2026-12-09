@@ -39,8 +39,6 @@ fn hex_id(bytes: &[u8]) -> String {
 }
 
 fn protocol_from_code(code: u32) -> Result<GroupProtocol, String> {
-    // This desktop C boundary uses 2/3; core/protobuf GroupProtocol uses 1/2.
-    // Keep callers tied to this API's mapping until the boundaries are unified.
     match code {
         2 => Ok(GroupProtocol::StaticGroupKey),
         3 => Ok(GroupProtocol::TransportOnly),
@@ -55,21 +53,12 @@ fn protocol_storage_namespace(protocol: GroupProtocol) -> &'static str {
     }
 }
 
-/// Inputs used to start a [`DesktopRuntime`].
 pub struct DesktopRuntimeConfig {
-    /// Directory where profile data and tile cache files are stored.
     pub data_dir: PathBuf,
-    /// Namespace used to isolate local IPC endpoints.
-    pub ipc_namespace: String,
-    /// Whether to start the platform GPS provider.
-    pub gps: bool,
-    /// Optional transport started with the runtime.
     pub transport: Option<Box<dyn DesktopTransport>>,
-    /// Protocol used for newly created groups.
     pub default_protocol: GroupProtocol,
 }
 
-/// Owns the Felrax runtime and the desktop host connections attached to it.
 pub struct DesktopRuntime {
     runtime: RuntimeHandle,
     plugins: Arc<PluginHost>,
@@ -114,12 +103,7 @@ impl DesktopRuntime {
             .join(protocol_storage_namespace(config.default_protocol));
         std::fs::create_dir_all(&data_dir).map_err(|error| error.to_string())?;
         PluginManager::init()?;
-        let platform = init_platform_for_desktop_sdk(
-            data_dir.clone(),
-            config.default_protocol,
-            config.gps,
-            config.ipc_namespace,
-        )?;
+        let platform = init_platform_for_desktop_sdk(data_dir.clone(), config.default_protocol)?;
         let plugins = platform.context.plugins.clone();
         let notification_rx = platform.context.notifications.subscribe();
         let tile_cache = data_dir.join("tile_cache");
@@ -382,23 +366,16 @@ unsafe fn required_string(value: *const c_char, name: &str) -> Result<String, St
 
 #[unsafe(no_mangle)]
 /// Start the runtime with the static group key protocol.
-///
-/// # Safety
-/// Both string pointers must reference valid NUL-terminated UTF-8 strings. The
-/// returned runtime pointer must be stopped exactly once with
-/// [`felrax_runtime_stop`].
 pub unsafe extern "C" fn felrax_runtime_start(
     data_dir: *const c_char,
     ipc_namespace: *const c_char,
-    gps: bool,
+    _gps: bool,
 ) -> *mut DesktopRuntime {
     let result = (|| {
         let data_dir = unsafe { required_string(data_dir, "data_dir") }?;
-        let ipc_namespace = unsafe { required_string(ipc_namespace, "ipc_namespace") }?;
+        let _ipc_namespace = unsafe { required_string(ipc_namespace, "ipc_namespace") }?;
         DesktopRuntime::start(DesktopRuntimeConfig {
             data_dir: PathBuf::from(data_dir),
-            ipc_namespace,
-            gps,
             transport: None,
             default_protocol: GroupProtocol::StaticGroupKey,
         })
@@ -414,25 +391,18 @@ pub unsafe extern "C" fn felrax_runtime_start(
 
 #[unsafe(no_mangle)]
 /// Start the runtime with an explicitly selected group protocol.
-///
-/// # Safety
-/// Both string pointers must reference valid NUL-terminated UTF-8 strings. The
-/// returned runtime pointer must be stopped exactly once with
-/// [`felrax_runtime_stop`].
 pub unsafe extern "C" fn felrax_runtime_start_with_protocol(
     data_dir: *const c_char,
     ipc_namespace: *const c_char,
-    gps: bool,
+    _gps: bool,
     protocol: u32,
 ) -> *mut DesktopRuntime {
     let result = (|| {
         let data_dir = unsafe { required_string(data_dir, "data_dir") }?;
-        let ipc_namespace = unsafe { required_string(ipc_namespace, "ipc_namespace") }?;
+        let _ipc_namespace = unsafe { required_string(ipc_namespace, "ipc_namespace") }?;
         let default_protocol = protocol_from_code(protocol)?;
         DesktopRuntime::start(DesktopRuntimeConfig {
             data_dir: PathBuf::from(data_dir),
-            ipc_namespace,
-            gps,
             transport: None,
             default_protocol,
         })
@@ -448,10 +418,6 @@ pub unsafe extern "C" fn felrax_runtime_start_with_protocol(
 
 #[unsafe(no_mangle)]
 /// Register a trusted web UI and its JSON-encoded capability list.
-///
-/// # Safety
-/// `runtime` must be live. Both string pointers must reference valid
-/// NUL-terminated UTF-8 strings.
 pub unsafe extern "C" fn felrax_runtime_register_web_ui(
     runtime: *mut DesktopRuntime,
     web_ui_id: *const c_char,
@@ -477,10 +443,6 @@ pub unsafe extern "C" fn felrax_runtime_register_web_ui(
 
 #[unsafe(no_mangle)]
 /// Register a trusted native plugin and its JSON-encoded capability list.
-///
-/// # Safety
-/// `runtime` must be live. Both string pointers must reference valid
-/// NUL-terminated UTF-8 strings.
 pub unsafe extern "C" fn felrax_runtime_register_plugin(
     runtime: *mut DesktopRuntime,
     plugin_id: *const c_char,
@@ -506,10 +468,6 @@ pub unsafe extern "C" fn felrax_runtime_register_plugin(
 
 #[unsafe(no_mangle)]
 /// Attach the named host-managed transport to the runtime.
-///
-/// # Safety
-/// `runtime` must be live and `transport_id` must point to a valid
-/// NUL-terminated UTF-8 string.
 pub unsafe extern "C" fn felrax_runtime_attach_host_transport(
     runtime: *mut DesktopRuntime,
     transport_id: *const c_char,
@@ -530,10 +488,6 @@ pub unsafe extern "C" fn felrax_runtime_attach_host_transport(
 
 #[unsafe(no_mangle)]
 /// Return JSON subscription credentials for a host-managed server transport.
-///
-/// # Safety
-/// `runtime` must be a live pointer returned by a runtime start function. Free
-/// the returned bytes with [`felrax_buffer_free`].
 pub unsafe extern "C" fn felrax_runtime_server_credentials(
     runtime: *mut DesktopRuntime,
 ) -> FelraxBuffer {
@@ -552,10 +506,6 @@ pub unsafe extern "C" fn felrax_runtime_server_credentials(
 
 #[unsafe(no_mangle)]
 /// Deliver one encoded envelope from a host-managed transport.
-///
-/// # Safety
-/// `runtime` must be live and `envelope` must be readable for `envelope_len`
-/// bytes.
 pub unsafe extern "C" fn felrax_runtime_deliver_inbound(
     runtime: *mut DesktopRuntime,
     envelope: *const u8,
@@ -594,9 +544,6 @@ pub unsafe extern "C" fn felrax_runtime_deliver_inbound(
 
 #[unsafe(no_mangle)]
 /// Deliver a UTF-8 TAK CoT message and return the number of recipients reached.
-///
-/// # Safety
-/// `runtime` must be live and `cot` must be readable for `cot_len` bytes.
 pub unsafe extern "C" fn felrax_runtime_deliver_tak_cot(
     runtime: *mut DesktopRuntime,
     cot: *const u8,
@@ -622,9 +569,6 @@ pub unsafe extern "C" fn felrax_runtime_deliver_tak_cot(
 
 #[unsafe(no_mangle)]
 /// Update the runtime's retained-history replay progress.
-///
-/// # Safety
-/// `runtime` must be a live pointer returned by a runtime start function.
 pub unsafe extern "C" fn felrax_runtime_report_replay_status(
     runtime: *mut DesktopRuntime,
     active: bool,
@@ -647,9 +591,6 @@ pub unsafe extern "C" fn felrax_runtime_report_replay_status(
 
 #[unsafe(no_mangle)]
 /// Detach the host-managed transport from a live runtime.
-///
-/// # Safety
-/// `runtime` must be a live pointer returned by a runtime start function.
 pub unsafe extern "C" fn felrax_runtime_detach_host_transport(runtime: *mut DesktopRuntime) {
     if let Some(runtime) = unsafe { runtime.as_ref() } {
         runtime.detach_transport();
@@ -658,10 +599,6 @@ pub unsafe extern "C" fn felrax_runtime_detach_host_transport(runtime: *mut Desk
 
 #[unsafe(no_mangle)]
 /// Wait for one outbound envelope and return its SDK-allocated bytes.
-///
-/// # Safety
-/// `runtime` must be live. `out_ptr` and `out_len` must point to writable
-/// output locations; release returned bytes with [`felrax_buffer_free`].
 pub unsafe extern "C" fn felrax_runtime_wait_outbound(
     runtime: *mut DesktopRuntime,
     timeout_ms: u64,
@@ -694,10 +631,6 @@ pub unsafe extern "C" fn felrax_runtime_wait_outbound(
 
 #[unsafe(no_mangle)]
 /// Wait for a runtime notification and return its JSON encoding.
-///
-/// # Safety
-/// `runtime` must be a live pointer returned by a runtime start function. Free
-/// a nonempty result with [`felrax_buffer_free`].
 pub unsafe extern "C" fn felrax_runtime_wait_notification(
     runtime: *mut DesktopRuntime,
     timeout_ms: u64,
@@ -715,10 +648,6 @@ pub unsafe extern "C" fn felrax_runtime_wait_notification(
 
 #[unsafe(no_mangle)]
 /// Update whether the host-managed transport is connected and attach a status detail.
-///
-/// # Safety
-/// `runtime` must be live and `detail` must point to a valid NUL-terminated
-/// UTF-8 string.
 pub unsafe extern "C" fn felrax_runtime_set_transport_connected(
     runtime: *mut DesktopRuntime,
     connected: bool,
@@ -746,10 +675,6 @@ pub extern "C" fn felrax_sdk_abi_version() -> u32 {
 
 #[unsafe(no_mangle)]
 /// Send a JSON command to the runtime and return its SDK-allocated response.
-///
-/// # Safety
-/// `runtime` must be live and `request` must be readable for `request_len`
-/// bytes. Free the returned buffer with [`felrax_buffer_free`].
 pub unsafe extern "C" fn felrax_runtime_request(
     runtime: *mut DesktopRuntime,
     request: *const u8,
@@ -769,9 +694,6 @@ pub unsafe extern "C" fn felrax_runtime_request(
 
 #[unsafe(no_mangle)]
 /// Wait for a plugin event and return its SDK-allocated JSON bytes.
-///
-/// # Safety
-/// `runtime` must be live. Free a nonempty result with [`felrax_buffer_free`].
 pub unsafe extern "C" fn felrax_runtime_wait_event(
     runtime: *mut DesktopRuntime,
     session_id: u64,
@@ -789,9 +711,6 @@ pub unsafe extern "C" fn felrax_runtime_wait_event(
 
 #[unsafe(no_mangle)]
 /// Return the current power and process resource snapshot as JSON bytes.
-///
-/// # Safety
-/// `runtime` must be live. Free a nonempty result with [`felrax_buffer_free`].
 pub unsafe extern "C" fn felrax_runtime_power_snapshot(
     runtime: *mut DesktopRuntime,
 ) -> FelraxBuffer {
@@ -804,10 +723,6 @@ pub unsafe extern "C" fn felrax_runtime_power_snapshot(
 
 #[unsafe(no_mangle)]
 /// Release a byte buffer allocated by this SDK.
-///
-/// # Safety
-/// `buffer` must be the exact value returned by a Felrax function that returns
-/// [`FelraxBuffer`], and it must not have been freed already.
 pub unsafe extern "C" fn felrax_buffer_free(buffer: FelraxBuffer) {
     if buffer.data.is_null() {
         return;
@@ -818,18 +733,12 @@ pub unsafe extern "C" fn felrax_buffer_free(buffer: FelraxBuffer) {
 
 #[unsafe(no_mangle)]
 /// Return the last runtime error as a thread-local NUL-terminated string.
-///
-/// The pointer remains valid until the next SDK call that updates the error on
-/// the same thread.
 pub extern "C" fn felrax_runtime_last_error() -> *const c_char {
     LAST_ERROR.with(|slot| slot.borrow().as_ptr())
 }
 
 #[unsafe(no_mangle)]
 /// Stop and release a runtime created by a runtime start function.
-///
-/// # Safety
-/// A non-null pointer must be live and must not have been stopped already.
 pub unsafe extern "C" fn felrax_runtime_stop(runtime: *mut DesktopRuntime) {
     if runtime.is_null() {
         return;

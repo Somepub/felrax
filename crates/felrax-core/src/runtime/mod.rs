@@ -11,7 +11,7 @@ pub mod host;
 pub mod wasm;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use host::{HostRuntimeSettings, RuntimeHost, RuntimeOptions};
+pub use host::{RuntimeHost, RuntimeOptions};
 
 #[cfg(target_arch = "wasm32")]
 pub use wasm::WasmRuntime;
@@ -75,9 +75,6 @@ pub struct RuntimeHandle {
 }
 
 impl RuntimeHandle {
-    /// Stop server managers and request termination of the runtime worker.
-    ///
-    /// Returning does not mean the worker has exited; use [`Self::shutdown`] to wait.
     pub fn stop(&self) {
         #[cfg(not(target_arch = "wasm32"))]
         self.tak_servers.stop();
@@ -88,7 +85,6 @@ impl RuntimeHandle {
         self.wake();
     }
 
-    /// Stop the runtime and wait for its worker to release the shared map.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn shutdown(&self) {
         self.stop();
@@ -97,9 +93,6 @@ impl RuntimeHandle {
         }
     }
 
-    /// Notify the worker to inspect its queues. Multiple wakes may coalesce.
-    ///
-    /// Enqueue the actual work before waking; a wake token carries no command.
     pub fn wake(&self) {
         let _ = self.wake_tx.try_send(());
     }

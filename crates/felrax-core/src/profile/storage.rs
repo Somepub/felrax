@@ -295,9 +295,6 @@ impl ProfileStore {
     }
 
     /// Allocate a sender sequence, reserving another persisted block when needed.
-    ///
-    /// Persistence is attempted before consuming a new block. Since `save` logs
-    /// errors rather than returning them, failed storage weakens restart durability.
     pub fn next_sequence(&self) -> u64 {
         let mut state = self.sequence.lock();
         if state.next >= state.reserved_until {

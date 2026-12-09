@@ -317,7 +317,6 @@ impl FelraxServer {
         }
     }
 
-    /// Resolve a browser relay setting to its WebSocket endpoint.
     pub fn websocket_endpoint(endpoint: &str) -> Option<String> {
         let endpoint = endpoint.trim();
         let mut url = if endpoint.contains("://") {
@@ -752,9 +751,6 @@ impl CoordinateFormat {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
     /// Whether the first-launch guide invitation has already been answered.
-    ///
-    /// This lives in the profile so the choice follows the user's encrypted
-    /// profile on desktop, Android, and the web client.
     #[serde(default)]
     pub guide_tour_seen: bool,
 

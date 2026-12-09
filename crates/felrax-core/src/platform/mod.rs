@@ -25,7 +25,7 @@ pub mod orientation;
 pub use runtime::{init_hosted_platform_wasm, init_platform_wasm};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use runtime::{init_platform, init_platform_for_desktop_sdk};
+pub use runtime::{init_platform, init_platform_for_desktop_sdk, init_platform_with_protocol};
 
 pub use gpu::gpu_percent;
 pub use power::{PowerActivityState, activity_state, battery_percent};

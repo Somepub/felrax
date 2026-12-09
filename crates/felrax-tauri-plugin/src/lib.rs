@@ -78,10 +78,8 @@ enum TransportSelection {
 /// Configures and installs the Felrax UI and runtime in a Tauri application.
 pub struct Builder {
     data_dir: Option<PathBuf>,
-    namespace: Option<String>,
     window_label: String,
     top_inset: f32,
-    gps: bool,
     default_protocol: GroupProtocol,
     visible: bool,
     transport: TransportSelection,
@@ -94,10 +92,8 @@ impl Default for Builder {
     fn default() -> Self {
         Self {
             data_dir: None,
-            namespace: None,
             window_label: "main".to_owned(),
             top_inset: 0.0,
-            gps: true,
             default_protocol: GroupProtocol::StaticGroupKey,
             visible: true,
             transport: TransportSelection::Disabled,
@@ -120,12 +116,6 @@ impl Builder {
         self
     }
 
-    /// Set the namespace used to isolate Felrax IPC endpoints.
-    pub fn namespace(mut self, namespace: impl Into<String>) -> Self {
-        self.namespace = Some(namespace.into());
-        self
-    }
-
     /// Select the Tauri window that hosts the Felrax UI.
     pub fn window(mut self, label: impl Into<String>) -> Self {
         self.window_label = label.into();
@@ -135,12 +125,6 @@ impl Builder {
     /// Set the top inset in logical points reserved above the embedded UI.
     pub fn top_inset(mut self, points: f32) -> Self {
         self.top_inset = points.max(0.0);
-        self
-    }
-
-    /// Enable or disable GPS startup for this runtime.
-    pub fn gps(mut self, enabled: bool) -> Self {
-        self.gps = enabled;
         self
     }
 
@@ -204,19 +188,11 @@ impl Builder {
             None => app.path().app_local_data_dir()?,
         };
         std::fs::create_dir_all(&data_dir)?;
-        let namespace = self
-            .namespace
-            .unwrap_or_else(|| app.config().identifier.clone());
         #[cfg(target_os = "linux")]
         if self.embedded_in_host && self.overlay_host_label.is_some() {
             bail!("Felrax cannot use an embedded GTK view and a Tauri overlay window together");
         }
-        let runtime = Arc::new(FelraxRuntime::start(
-            data_dir,
-            namespace,
-            self.gps,
-            self.default_protocol,
-        )?);
+        let runtime = Arc::new(FelraxRuntime::start(data_dir, self.default_protocol)?);
 
         app.wry_plugin(EguiBuilder::new(app.handle().clone()));
         let ui_top_inset = if self.overlay_host_label.is_some() || {
@@ -309,12 +285,7 @@ unsafe impl Send for FelraxRuntime {}
 unsafe impl Sync for FelraxRuntime {}
 
 impl FelraxRuntime {
-    fn start(
-        data_dir: PathBuf,
-        namespace: String,
-        gps: bool,
-        default_protocol: GroupProtocol,
-    ) -> Result<Self> {
+    fn start(data_dir: PathBuf, default_protocol: GroupProtocol) -> Result<Self> {
         let sdk_version = unsafe { ffi::felrax_sdk_abi_version() };
         if sdk_version != SDK_ABI_VERSION {
             bail!("incompatible Felrax SDK ABI: expected {SDK_ABI_VERSION}, got {sdk_version}");
@@ -338,12 +309,12 @@ impl FelraxRuntime {
             );
         }
         let data_dir = CString::new(data_dir.to_string_lossy().as_bytes())?;
-        let namespace = CString::new(namespace)?;
+        let ipc_namespace = CString::new("default")?;
         let raw = unsafe {
             ffi::felrax_runtime_start_with_protocol(
                 data_dir.as_ptr(),
-                namespace.as_ptr(),
-                gps,
+                ipc_namespace.as_ptr(),
+                true,
                 default_protocol.code(),
             )
         };

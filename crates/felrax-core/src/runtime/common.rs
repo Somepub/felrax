@@ -94,7 +94,7 @@ const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(2);
 
 const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
 const DISPLAY_SCALE_REFRESH_BUDGET: usize = 1;
-const SLOW_PASS_THRESHOLD: Duration = Duration::from_millis(100);
+const SLOW_PASS_THRESHOLD: Duration = Duration::from_millis(250);
 const STARTUP_CONTENTION_WINDOW: Duration = Duration::from_secs(5);
 const DEFERRED_GROUP_TIMEOUT: Duration = Duration::from_secs(30);
 const DEFERRED_GROUP_CAPACITY: usize = 4096;

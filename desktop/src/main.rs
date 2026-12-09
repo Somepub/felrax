@@ -8,7 +8,6 @@ use eframe::{
     wgpu::{Backends, PowerPreference},
 };
 use felrax_core::{
-    group::GroupProtocol,
     map::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
         create_selection_handler,
@@ -151,7 +150,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     let eframe_state_path = profile_dir.join("desktop-egui-state-v2.ron");
     log::info!("Using Felrax data directory {}", profile_dir.display());
 
-    let platform = init_platform(profile_dir, GroupProtocol::StaticGroupKey)?;
+    let platform = init_platform(profile_dir)?;
 
     let map = create_map(cache_path.clone())?;
 

@@ -16,11 +16,11 @@ use felrax_core::{
         create_selection_handler,
     },
     platform::{
-        init_platform, jni as platform_jni,
+        init_platform_with_protocol, jni as platform_jni,
         plugins::{android as android_plugins, PluginManager},
         try_get_platform_context,
     },
-    runtime::{HostRuntimeSettings, RuntimeHandle, RuntimeHost, RuntimeOptions},
+    runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
@@ -280,10 +280,7 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     std::fs::create_dir_all(&tile_cache_dir)
         .map_err(|error| format!("Failed to create tile cache dir: {error}"))?;
 
-    let runtime = ensure_android_runtime(
-        &data_dir,
-        HostRuntimeSettings::new(GroupProtocol::StaticGroupKey),
-    )?;
+    let runtime = ensure_android_runtime(&data_dir, GroupProtocol::StaticGroupKey)?;
     runtime
         .context()
         .notifications
@@ -417,18 +414,18 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
 
 fn ensure_android_runtime(
     data_dir: impl AsRef<Path>,
-    settings: HostRuntimeSettings,
+    default_protocol: GroupProtocol,
 ) -> Result<RuntimeHandle, String> {
     let _init_guard = ANDROID_RUNTIME_INIT
         .get_or_init(|| StdMutex::new(()))
         .lock()
         .map_err(|_| "Android runtime initialization lock poisoned".to_owned())?;
-    let data_dir = resolve_android_runtime_data_dir(data_dir.as_ref(), settings.default_protocol);
+    let data_dir = resolve_android_runtime_data_dir(data_dir.as_ref(), default_protocol);
     if let Ok(mut state) = android_state().lock() {
         if let Some(runtime) = state.runtime.as_ref() {
             if runtime.is_running() {
                 if state.runtime_data_dir.as_ref() != Some(&data_dir)
-                    || state.runtime_protocol != Some(settings.default_protocol)
+                    || state.runtime_protocol != Some(default_protocol)
                 {
                     return Err(format!(
                         "Android runtime is already active for data directory {} and protocol {:?}; requested {} and {:?}",
@@ -439,7 +436,7 @@ fn ensure_android_runtime(
                             .display(),
                         state.runtime_protocol,
                         data_dir.display(),
-                        settings.default_protocol,
+                        default_protocol,
                     ));
                 }
                 return Ok(runtime.clone());
@@ -455,7 +452,7 @@ fn ensure_android_runtime(
     std::fs::create_dir_all(&tile_cache_dir)
         .map_err(|error| format!("Failed to create tile cache dir: {error}"))?;
 
-    let platform = init_platform(data_dir.clone(), settings.default_protocol)
+    let platform = init_platform_with_protocol(data_dir.clone(), default_protocol)
         .map_err(|error| format!("Failed to initialize Android platform: {error:?}"))?;
     let map = create_map(tile_cache_dir)?;
     let runtime = RuntimeHost::start(RuntimeOptions::android(), platform, map)
@@ -466,11 +463,11 @@ fn ensure_android_runtime(
     log::info!(
         "Android runtime initialized data_dir={} protocol={:?}",
         data_dir.display(),
-        settings.default_protocol,
+        default_protocol,
     );
     state.runtime = Some(runtime.clone());
     state.runtime_data_dir = Some(data_dir);
-    state.runtime_protocol = Some(settings.default_protocol);
+    state.runtime_protocol = Some(default_protocol);
     Ok(runtime)
 }
 
@@ -566,8 +563,15 @@ fn start_runtime_internal(
         let data_dir = PathBuf::from(data_dir);
         std::fs::create_dir_all(&data_dir)
             .map_err(|error| format!("unable to create runtime data directory: {error}"))?;
-        let settings = HostRuntimeSettings::from_code(protocol)?;
-        ensure_android_runtime(data_dir, settings)?;
+        let default_protocol = GroupProtocol::from_code(protocol)
+            .ok_or_else(|| format!("unsupported Felrax group protocol code {protocol}"))?;
+        if !default_protocol.is_available() {
+            return Err(format!(
+                "Felrax group protocol {} is not compiled in",
+                default_protocol.label()
+            ));
+        }
+        ensure_android_runtime(data_dir, default_protocol)?;
         if activate_embedded_transport {
             for plugin in PluginManager::discover()
                 .into_iter()

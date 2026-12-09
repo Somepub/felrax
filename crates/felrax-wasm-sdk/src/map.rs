@@ -1,6 +1,5 @@
 //! Map handling for the WebAssembly SDK.
 
-use felrax_core::group::GroupProtocol;
 use felrax_core::map::FeatureInput;
 use felrax_core::plugin::PluginCommand;
 
@@ -150,11 +149,10 @@ async fn start_map_with_hosted(hosted: bool) -> Result<(), JsValue> {
 
     let _ = init_fonts();
 
-    let default_protocol = GroupProtocol::StaticGroupKey;
     let mut platform = if hosted {
-        init_hosted_platform_wasm(default_protocol).await
+        init_hosted_platform_wasm().await
     } else {
-        init_platform_wasm(default_protocol).await
+        init_platform_wasm().await
     }
     .map_err(|err| JsValue::from_str(&err))?;
 

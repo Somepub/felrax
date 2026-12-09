@@ -59,7 +59,7 @@ The current boundaries do not all use the same numeric values:
 | Boundary | Static key | Transport-only |
 | --- | --- | --- |
 | Protobuf `felrax_message.GroupProtocol` | 1 | 2 |
-| Core `GroupProtocol::code` / `HostRuntimeSettings::from_code` | 1 | 2 |
+| Core `GroupProtocol::code` / `GroupProtocol::from_code` | 1 | 2 |
 | Desktop SDK `protocol_from_code` / Tauri `GroupProtocol::code` | 2 | 3 |
 
 This is an existing integration inconsistency. Use the mapping for the called
