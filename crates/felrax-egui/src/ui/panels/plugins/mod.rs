@@ -76,8 +76,7 @@ pub struct PluginsPanel {
     #[cfg(target_os = "android")]
     pub(super) tak_import_pending: bool,
     #[cfg(target_arch = "wasm32")]
-    pub(super) tak_browser_import_result:
-        Option<crossbeam_channel::Receiver<Result<Option<(String, Vec<TakServerImport>)>, String>>>,
+    pub(super) tak_browser_import_result: Option<super::BrowserTakImportReceiver>,
 }
 
 impl PluginsPanel {
@@ -158,7 +157,6 @@ impl PluginsPanel {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = storage;
-            return;
         }
         #[cfg(not(target_arch = "wasm32"))]
         for plugin in plugins.iter().filter(|plugin| plugin.development) {

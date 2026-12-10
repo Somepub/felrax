@@ -23,8 +23,10 @@ use std::{cell::RefCell, path::PathBuf, rc::Rc};
 use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
 
 thread_local! {
-    static RUNTIME_GENERATION: std::cell::Cell<u64> = std::cell::Cell::new(0);
+    static RUNTIME_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
+
+type RuntimeFrameCallback = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;
 
 fn next_runtime_generation() -> u64 {
     RUNTIME_GENERATION.with(|generation| {
@@ -46,7 +48,7 @@ fn start_runtime_loop(
 ) {
     let runtime = Rc::new(RefCell::new(runtime));
 
-    let callback: Rc<RefCell<Option<Closure<dyn FnMut()>>>> = Rc::new(RefCell::new(None));
+    let callback: RuntimeFrameCallback = Rc::new(RefCell::new(None));
 
     let callback_for_loop = callback.clone();
     let runtime_for_loop = runtime.clone();
@@ -147,7 +149,7 @@ async fn start_map_with_hosted(hosted: bool) -> Result<(), JsValue> {
     logging::init();
     configure_touch_surface()?;
 
-    let _ = init_fonts();
+    init_fonts();
 
     let mut platform = if hosted {
         init_hosted_platform_wasm().await

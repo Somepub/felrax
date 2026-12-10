@@ -35,7 +35,9 @@ use crate::profile::{WasmProfileStorage, load_profile_store_wasm};
 
 use parking_lot::RwLock;
 use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, OnceLock, atomic::AtomicBool};
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, OnceLock};
 use web_time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -79,6 +81,7 @@ pub struct PlatformRuntime {
     pub(crate) cache_transient_watermarks: HashMap<(u8, GroupId, String), u64>,
     pub(crate) deferred_groups: VecDeque<DeferredGroupEnvelope>,
     pub(crate) observed_state_refresh_pending: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) observed_state_refresh_running: Arc<AtomicBool>,
 }
 
@@ -257,6 +260,7 @@ fn init_platform_with_protocol_and_store(
         cache_transient_watermarks: HashMap::new(),
         deferred_groups: VecDeque::new(),
         observed_state_refresh_pending: false,
+        #[cfg(not(target_arch = "wasm32"))]
         observed_state_refresh_running: Arc::new(AtomicBool::new(false)),
     })
 }

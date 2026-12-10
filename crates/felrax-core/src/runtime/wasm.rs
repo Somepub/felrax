@@ -26,7 +26,7 @@ impl WasmRuntime {
 
             platform
                 .dispatcher
-                .initialize(&mut *map_guard)
+                .initialize(&mut map_guard)
                 .map_err(|err| format!("Failed to initialize dispatcher: {err}"))?;
         }
 
@@ -97,13 +97,9 @@ impl WasmRuntime {
             return;
         }
 
-        while let Ok(command) = self.shared.command_rx.try_recv() {
-            match command {
-                RuntimeCommand::Stop => {
-                    self.shared.running.store(false, Ordering::SeqCst);
-                    return;
-                }
-            }
+        if let Ok(RuntimeCommand::Stop) = self.shared.command_rx.try_recv() {
+            self.shared.running.store(false, Ordering::SeqCst);
+            return;
         }
 
         while self.shared.wake_rx.try_recv().is_ok() {}

@@ -88,6 +88,7 @@ impl TransportClient {
         call_send(&self.send_fn, envelope).await
     }
 
+    #[allow(clippy::result_large_err)]
     pub fn try_send(&self, envelope: Envelope) -> Result<(), Envelope> {
         let send_fn = self.send_fn.clone();
         wasm_bindgen_futures::spawn_local(async move {
@@ -673,6 +674,7 @@ fn compact_discovery(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Envel
     snapshot.into_vec()
 }
 
+#[derive(Default)]
 struct DiscoverySnapshot {
     positions: HashMap<String, usize>,
     entries: Vec<DiscoverySnapshotEntry>,
@@ -681,15 +683,6 @@ struct DiscoverySnapshot {
 struct DiscoverySnapshotEntry {
     envelope: Envelope,
     active_keys: usize,
-}
-
-impl Default for DiscoverySnapshot {
-    fn default() -> Self {
-        Self {
-            positions: HashMap::new(),
-            entries: Vec::new(),
-        }
-    }
 }
 
 impl FromIterator<Envelope> for DiscoverySnapshot {

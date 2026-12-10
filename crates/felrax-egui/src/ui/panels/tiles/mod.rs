@@ -1,5 +1,6 @@
 //! Map tile sources, loaders, and cache setup.
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::map;
 use crate::ui::components::ButtonSpec;
 use crate::ui::components::tokens::*;

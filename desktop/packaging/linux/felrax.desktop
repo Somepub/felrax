@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Felrax
+Comment=Field mapping and team coordination
+TryExec=felrax
+Exec=felrax
+Icon=app.felrax.Felrax
+Terminal=false
+Type=Application
+Categories=Geography;Network;
+StartupNotify=true
+StartupWMClass=felrax

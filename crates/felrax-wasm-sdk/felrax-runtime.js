@@ -137,6 +137,12 @@ export async function startFelraxStandaloneRuntime(options = {}) {
         network.stop();
         return;
       }
+      const currentServer = wasm.getBrowserServers().find(candidate => candidate.id === server.id);
+      if (!currentServer || currentServer.scope !== entry.scope) {
+        disconnect(server.id, entry);
+        network.stop();
+        return;
+      }
       entry.network = network;
       transport.startLive(network);
     } catch (error) {

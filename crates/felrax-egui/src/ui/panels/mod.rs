@@ -17,6 +17,12 @@ mod settings;
 mod tiles;
 mod track_history;
 
+#[cfg(target_arch = "wasm32")]
+type BrowserTakImportResult =
+    Result<Option<(String, Vec<felrax_core::tak::TakServerImport>)>, String>;
+#[cfg(target_arch = "wasm32")]
+type BrowserTakImportReceiver = crossbeam_channel::Receiver<BrowserTakImportResult>;
+
 #[cfg(not(target_arch = "wasm32"))]
 mod camera;
 

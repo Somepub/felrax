@@ -8,6 +8,8 @@ use felrax_core::platform::invite_io::{open_tak_file, poll_tak_file_selection};
 use felrax_core::tak::import_tak_file;
 use felrax_core::time::now_ts;
 
+#[cfg(target_arch = "wasm32")]
+use crate::ui::panels::BrowserTakImportReceiver;
 use felrax_core::dispatcher::DispatcherEvent;
 use felrax_core::profile::TakServerConnectionState;
 use felrax_core::tak::TakServerImport;
@@ -1250,12 +1252,7 @@ fn load_tak_bytes(
 }
 
 #[cfg(target_arch = "wasm32")]
-fn start_browser_tak_import(
-    password: &str,
-) -> Result<
-    crossbeam_channel::Receiver<Result<Option<(String, Vec<TakServerImport>)>, String>>,
-    String,
-> {
+fn start_browser_tak_import(password: &str) -> Result<BrowserTakImportReceiver, String> {
     let file = pick_file(
         ".zip,.p12,.pfx,.pem,.crt,.cer,.key,application/zip,application/x-pkcs12,text/plain",
         64 * 1024 * 1024,

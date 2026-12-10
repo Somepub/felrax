@@ -15,6 +15,7 @@ const CI_TOOLCHAIN: &str = "1.96.0";
 const WINDOWS_GNU_TARGET: &str = "x86_64-pc-windows-gnu";
 const WINDOWS_MSVC_TARGET: &str = "x86_64-pc-windows-msvc";
 const ANDROID_ARM64_TARGET: &str = "aarch64-linux-android";
+const WASM_TARGET: &str = "wasm32-unknown-unknown";
 
 const WORKSPACE_PACKAGES: &[&str] = &[
     "felrax-egui",
@@ -54,6 +55,22 @@ const ANDROID_CLIPPY_PACKAGES: &[&str] = &[
     "felrax-android",
 ];
 
+const WASM_PACKAGES: &[&str] = &[
+    "felrax-core",
+    "felrax-egui",
+    "felrax-network-engine",
+    "felrax-network-plugin",
+    "felrax-wasm-sdk",
+];
+
+const WASM_TEST_PACKAGES: &[&str] = &[
+    "felrax-core",
+    "felrax-egui",
+    "felrax-network-engine",
+    "felrax-network-plugin",
+    "felrax-wasm-sdk",
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Platform {
     Host,
@@ -61,6 +78,7 @@ pub enum Platform {
     Linux,
     Windows,
     Android,
+    Wasm,
 }
 
 impl Platform {
@@ -71,6 +89,7 @@ impl Platform {
             Self::Linux => "Linux",
             Self::Windows => "Windows",
             Self::Android => "Android",
+            Self::Wasm => "WebAssembly",
         }
     }
 }
@@ -117,6 +136,10 @@ pub fn test(workspace: &Path, platform: Platform) -> Result<()> {
     let targets = check_targets(platform, android_serial)?;
     for target in &targets {
         ensure_target_installed(&target.triple)?;
+        if target.platform == Platform::Wasm {
+            run_wasm_tests(workspace, target)?;
+            continue;
+        }
         let packages = if target.platform == Platform::Android {
             ANDROID_TEST_PACKAGES
         } else {
@@ -240,14 +263,13 @@ fn run_strict_clippy(workspace: &Path, target: &CheckTarget) -> Result<()> {
     append_target(&mut workspace_clippy, target);
     append_clippy_packages(&mut workspace_clippy, target);
     append_clippy_features(&mut workspace_clippy, target);
-    workspace_clippy.args([
-        "--locked",
-        "--all-targets",
-        "--no-deps",
-        "--",
-        "-D",
-        "warnings",
-    ]);
+    workspace_clippy.args(["--locked"]);
+    if target.platform == Platform::Wasm {
+        workspace_clippy.arg("--lib");
+    } else {
+        workspace_clippy.arg("--all-targets");
+    }
+    workspace_clippy.args(["--no-deps", "--", "-D", "warnings"]);
     run_step(
         &format!(
             "Checking {} Clippy and compiler warnings",
@@ -264,9 +286,16 @@ fn check_targets(platform: Platform, android_serial: Option<&str>) -> Result<Vec
         Platform::Host if host.contains("windows") => vec![Platform::Windows],
         Platform::Host => bail!("host platform is not configured for quality checks: {host}"),
         Platform::All if host.contains("linux") => {
-            vec![Platform::Linux, Platform::Windows, Platform::Android]
+            vec![
+                Platform::Linux,
+                Platform::Windows,
+                Platform::Android,
+                Platform::Wasm,
+            ]
         }
-        Platform::All if host.contains("windows") => vec![Platform::Windows, Platform::Android],
+        Platform::All if host.contains("windows") => {
+            vec![Platform::Windows, Platform::Android, Platform::Wasm]
+        }
         Platform::All => vec![Platform::Linux],
         selected => vec![selected],
     };
@@ -288,6 +317,7 @@ fn check_targets(platform: Platform, android_serial: Option<&str>) -> Result<Vec
                     bail!("Windows cross-checks from this host are not configured")
                 }
                 Platform::Android => android_target(android_serial)?,
+                Platform::Wasm => WASM_TARGET.to_owned(),
             };
             let use_xwin = selected == Platform::Windows
                 && host.contains("linux")
@@ -319,6 +349,31 @@ fn android_target(serial: Option<&str>) -> Result<String> {
         };
     }
     Ok(ANDROID_ARM64_TARGET.to_owned())
+}
+
+fn run_wasm_tests(workspace: &Path, target: &CheckTarget) -> Result<()> {
+    let mut rust_tests = cargo(workspace);
+    rust_tests.args(["test", "--locked"]);
+    for package in WASM_TEST_PACKAGES {
+        rust_tests.args(["--package", package]);
+    }
+    run_step("Running WebAssembly SDK Rust tests", &mut rust_tests)?;
+
+    let mut wasm_check = cargo_for_target(workspace, target, false)?;
+    wasm_check.args(["check", "--locked", "--lib"]);
+    for package in WASM_PACKAGES {
+        wasm_check.args(["--package", package]);
+    }
+    run_step("Checking WebAssembly library compilation", &mut wasm_check)?;
+
+    let mut javascript_tests = Command::new("npm");
+    javascript_tests
+        .current_dir(workspace)
+        .args(["--prefix", "crates/felrax-wasm-sdk", "test"]);
+    run_step(
+        "Running WebAssembly SDK JavaScript tests",
+        &mut javascript_tests,
+    )
 }
 
 fn host_target() -> Result<String> {
@@ -854,7 +909,11 @@ fn append_target(command: &mut Command, target: &CheckTarget) {
 }
 
 fn append_clippy_packages(command: &mut Command, target: &CheckTarget) {
-    if target.platform == Platform::Android {
+    if target.platform == Platform::Wasm {
+        for package in WASM_PACKAGES {
+            command.args(["--package", package]);
+        }
+    } else if target.platform == Platform::Android {
         for package in ANDROID_CLIPPY_PACKAGES {
             command.args(["--package", package]);
         }

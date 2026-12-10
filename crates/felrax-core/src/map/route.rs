@@ -214,6 +214,7 @@ struct PersistedRouteHistory {
     state: RouteState,
 }
 
+#[cfg_attr(target_arch = "wasm32", derive(Default))]
 pub struct RouteHistoryStore {
     #[cfg(not(target_arch = "wasm32"))]
     path: Option<PathBuf>,
@@ -496,6 +497,7 @@ fn write_route_history(
     Ok(())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Default for RouteHistoryStore {
     fn default() -> Self {
         #[cfg(not(target_arch = "wasm32"))]

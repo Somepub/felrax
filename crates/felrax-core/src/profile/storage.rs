@@ -36,18 +36,12 @@ thread_local! {
 }
 
 #[cfg(target_arch = "wasm32")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WasmProfileStorage {
     Memory,
+    #[default]
     LocalStorage,
     SessionStorage,
-}
-
-#[cfg(target_arch = "wasm32")]
-impl Default for WasmProfileStorage {
-    fn default() -> Self {
-        Self::LocalStorage
-    }
 }
 
 pub struct ProfileStore {

@@ -19,6 +19,24 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
+  linux-app-metadata:
+    name: Linux app metadata
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Install AppStream and desktop file validators
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends appstream desktop-file-utils
+
+      - name: Validate AppStream metadata
+        run: appstreamcli validate --no-net --pedantic desktop/packaging/linux/app.felrax.Felrax.metainfo.xml
+
+      - name: Validate desktop entry
+        run: desktop-file-validate desktop/packaging/linux/felrax.desktop
+
   linux:
     name: Felrax Linux checks
     runs-on: ubuntu-24.04
@@ -71,7 +89,13 @@ jobs:
         run: |
           rustup toolchain install 1.96.0 --profile minimal
           rustup component add rustfmt clippy --toolchain 1.96.0
+          rustup target add wasm32-unknown-unknown --toolchain 1.96.0
           rustup default 1.96.0
+
+      - name: Set up Node.js for WASM SDK tests
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -109,6 +133,12 @@ jobs:
             --package felrax-server \
             --package felrax-desktop-sdk \
             --package felrax-desktop
+
+      - name: Run WASM lint
+        run: cargo run --locked --no-default-features --package felrax -- lint --platform wasm
+
+      - name: Run WASM tests
+        run: cargo run --locked --no-default-features --package felrax -- test --platform wasm
 
       - name: Build Linux Desktop SDK for plugin checks
         if: github.event_name != 'pull_request'

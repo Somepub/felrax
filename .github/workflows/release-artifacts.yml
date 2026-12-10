@@ -580,10 +580,54 @@ jobs:
           path: target/android-products/*
           if-no-files-found: error
 
+  flatpak:
+    name: Linux Flatpak bundle
+    if: github.ref_type == 'tag'
+    needs: [version, quality]
+    runs-on: ubuntu-24.04
+    outputs:
+      manifest-present: ${{ steps.manifest.outputs.present }}
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
+      options: --privileged
+    permissions:
+      contents: read
+    steps:
+      - name: Check out Felrax and its required source
+        uses: actions/checkout@v7
+        with:
+          token: ${{ secrets.FELRAX_CI_TOKEN }}
+
+      - name: Check for the manually maintained Flatpak manifest
+        id: manifest
+        shell: bash
+        run: |
+          if [[ -f desktop/packaging/flatpak/app.felrax.Felrax.yml ]]; then
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "present=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::Flatpak bundle skipped until the Flatpak manifest is added."
+          fi
+
+      - name: Check out Galileo source
+        if: steps.manifest.outputs.present == 'true'
+        run: git submodule update --init --recursive
+
+      - name: Build Flatpak bundle
+        if: steps.manifest.outputs.present == 'true'
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: desktop/packaging/flatpak/app.felrax.Felrax.yml
+          bundle: felrax-${{ needs.version.outputs.version }}-linux-x86_64.flatpak
+          artifact-name: felrax-flatpak
+
   release:
     name: Publish release artifacts
-    if: github.ref_type == 'tag'
-    needs: [version, linux, windows, android]
+    if: >-
+      ${{ always() && github.ref_type == 'tag' && needs.version.result == 'success' &&
+      needs.linux.result == 'success' && needs.windows.result == 'success' &&
+      needs.android.result == 'success' && needs.flatpak.result == 'success' }}
+    needs: [version, linux, windows, android, flatpak]
     runs-on: ubuntu-24.04
     steps:
       - name: Download Linux products
@@ -602,6 +646,13 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: felrax-android-${{ needs.version.outputs.version }}
+          path: release-assets
+
+      - name: Download Flatpak bundle
+        if: needs.flatpak.outputs.manifest-present == 'true'
+        uses: actions/download-artifact@v7
+        with:
+          name: felrax-flatpak
           path: release-assets
 
       - name: Create or update GitHub release

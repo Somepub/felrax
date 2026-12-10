@@ -32,6 +32,7 @@ use galileo::platform::PlatformService;
 use galileo::render::text::{FontStyle, FontWeight, HorizontalAlignment, VerticalAlignment};
 use galileo::tile_schema::TileIndex;
 use galileo::tile_schema::TileSchemaBuilder;
+#[cfg(not(target_arch = "wasm32"))]
 use galileo_types::cartesian::Rect;
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -821,8 +822,7 @@ pub fn switch_base_layer(
             {
                 return Err(galileo::error::GalileoError::Configuration(
                     "Imported server maps are available in the native app.".into(),
-                )
-                .into());
+                ));
             }
         }
 
@@ -969,7 +969,7 @@ pub fn switch_local_base_layer(
         }
         match layer {
             browser_archive::BrowserPmtilesLayer::Raster(layer) => layers.insert(0, layer),
-            browser_archive::BrowserPmtilesLayer::Vector(layer) => layers.insert(0, layer),
+            browser_archive::BrowserPmtilesLayer::Vector(layer) => layers.insert(0, *layer),
         }
         map.redraw();
         drop(map);

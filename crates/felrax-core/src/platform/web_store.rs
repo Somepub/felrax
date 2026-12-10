@@ -41,7 +41,7 @@ impl WebRecordStoreBackend {
 
 thread_local! {
     static BACKEND: RefCell<Option<WebRecordStoreBackend>> = const { RefCell::new(None) };
-    static PENDING: RefCell<BTreeMap<String, Vec<u8>>> = RefCell::new(BTreeMap::new());
+    static PENDING: RefCell<BTreeMap<String, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
     static WRITING: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -178,15 +178,11 @@ pub fn queue_save_bytes(id: &str, payload: Vec<u8>) {
 
 fn start_writer() {
     wasm_bindgen_futures::spawn_local(async move {
-        loop {
-            let Some((id, payload)) = PENDING.with(|slot| {
-                let mut pending = slot.borrow_mut();
-                let next = pending.keys().next().cloned();
-                next.and_then(|key| pending.remove_entry(&key))
-            }) else {
-                break;
-            };
-
+        while let Some((id, payload)) = PENDING.with(|slot| {
+            let mut pending = slot.borrow_mut();
+            let next = pending.keys().next().cloned();
+            next.and_then(|key| pending.remove_entry(&key))
+        }) {
             let bytes = Uint8Array::from(payload.as_slice());
             let length = payload.len();
             let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {

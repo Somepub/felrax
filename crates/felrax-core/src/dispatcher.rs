@@ -332,6 +332,7 @@ impl Dispatcher {
             + usize::from(self.profile_identity_refresh_pending)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn profile_identity_refresh_pending(&self) -> bool {
         self.profile_identity_refresh_pending
     }

@@ -429,7 +429,7 @@ pub(crate) fn process_runtime_once(
 
 fn refresh_plugin_observers_if_idle(
     platform: &mut PlatformRuntime,
-    wake_tx: &crossbeam_channel::Sender<()>,
+    _wake_tx: &crossbeam_channel::Sender<()>,
 ) {
     if !platform.observed_state_refresh_pending
         || platform.context.network.replay_status().active
@@ -444,6 +444,7 @@ fn refresh_plugin_observers_if_idle(
 
     #[cfg(target_arch = "wasm32")]
     {
+        let _ = _wake_tx;
         platform.context.plugins.refresh_observed_state();
         platform.observed_state_refresh_pending = false;
     }
@@ -460,7 +461,7 @@ fn refresh_plugin_observers_if_idle(
 
         let running = running.clone();
         let plugins = platform.context.plugins.clone();
-        let wake_tx = wake_tx.clone();
+        let wake_tx = _wake_tx.clone();
         match std::thread::Builder::new()
             .name("felrax-plugin-observers".to_owned())
             .spawn(move || {

@@ -140,7 +140,7 @@ pub fn poll_selection() -> Option<Result<String, String>> {
     {
         #[cfg(target_arch = "wasm32")]
         {
-            return BROWSER_IMPORT.with(|slot| {
+            BROWSER_IMPORT.with(|slot| {
                 let receiver = slot.borrow_mut().take()?;
                 let result = receiver.try_recv();
                 match result {
@@ -153,7 +153,7 @@ pub fn poll_selection() -> Option<Result<String, String>> {
                         None
                     }
                 }
-            });
+            })
         }
         #[cfg(not(target_arch = "wasm32"))]
         None

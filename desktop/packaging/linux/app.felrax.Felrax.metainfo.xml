@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.felrax.Felrax</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>Felrax</name>
+  <summary>Field mapping and team coordination</summary>
+  <developer id="app.felrax">
+    <name>Mallor Kingsepp</name>
+  </developer>
+  <launchable type="desktop-id">felrax.desktop</launchable>
+  <description>
+    <p>Felrax is a field mapping and team coordination app for Linux desktops. Share live positions, messages, and map objects with your team.</p>
+    <p>Use online or offline maps, create markers and drawings, review route history, and connect to Felrax or TAK servers.</p>
+  </description>
+  <screenshots>
+    <screenshot type="default">
+      <image type="source" width="2560" height="1369">https://raw.githubusercontent.com/Somepub/felrax/a5a728254a079b30a4598be3c764a731571b4af6/docs/images/felrax-desktop.png</image>
+      <caption>Felrax desktop map and team coordination</caption>
+    </screenshot>
+  </screenshots>
+  <url type="homepage">https://felrax.app/</url>
+  <url type="bugtracker">https://github.com/Somepub/felrax/issues</url>
+  <url type="vcs-browser">https://github.com/Somepub/felrax</url>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0-rc4" date="2026-12-08">
+      <url type="details">https://github.com/Somepub/felrax/releases/tag/0.1.0-rc4</url>
+      <description>
+        <p>Release candidate for Linux desktop testing before the first stable release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

@@ -127,10 +127,10 @@ impl LastKnownLocationStore {
         }
 
         #[cfg(target_arch = "wasm32")]
-        if self.persistent {
-            if let Ok(bytes) = serde_json::to_vec(location) {
-                platform::web_store::queue_save_bytes(WEB_RECORD_ID, bytes);
-            }
+        if self.persistent
+            && let Ok(bytes) = serde_json::to_vec(location)
+        {
+            platform::web_store::queue_save_bytes(WEB_RECORD_ID, bytes);
         }
     }
 }

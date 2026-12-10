@@ -557,10 +557,10 @@ impl MapController {
                 )))]
                 {
                     self.camera_stream_groups.clear();
-                    return Ok(ControllerResult {
+                    Ok(ControllerResult {
                         map_changed: false,
                         ui_changed: true,
-                    });
+                    })
                 }
             }
 

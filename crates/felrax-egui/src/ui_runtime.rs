@@ -4,12 +4,13 @@ use felrax_core::profile::{
     TakServerGroup, TakServerGroupStatus, TakServerMissionContent, TakServerStatus,
 };
 
+use felrax_core::runtime::RuntimeSnapshot;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     map::{MapSelectionUiHandles, MapStateHandle, RendererHandle},
     platform::PlatformContextHandle,
     profile::ProfileHandle,
-    runtime::{RuntimeHandle, RuntimeSnapshot},
+    runtime::RuntimeHandle,
 };
 use galileo::SharedMap;
 
@@ -25,6 +26,7 @@ impl UiRuntime {
         Self { inner }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn snapshot(&self) -> RuntimeSnapshot {
         self.inner.snapshot()
     }

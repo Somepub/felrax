@@ -42,7 +42,7 @@ impl Filter {
             }
         }
 
-        directives.sort_by(|left, right| right.target.len().cmp(&left.target.len()));
+        directives.sort_by_key(|directive| std::cmp::Reverse(directive.target.len()));
 
         Self {
             default_level,

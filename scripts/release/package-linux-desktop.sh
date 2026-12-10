@@ -31,14 +31,17 @@ install_root="${work_dir}/felrax-${version}"
 mkdir -p \
     "${install_root}/usr/bin" \
     "${install_root}/usr/share/applications" \
-    "${install_root}/usr/share/icons/hicolor/256x256/apps" \
+    "${install_root}/usr/share/icons/hicolor/512x512/apps" \
+    "${install_root}/usr/share/metainfo" \
     "${install_root}/usr/share/doc/felrax" \
     "${install_root}/usr/share/doc/felrax/third_party_licenses" \
     "${install_root}/DEBIAN"
 
 install -m 0755 "${binary}" "${install_root}/usr/bin/felrax"
 install -m 0644 "${repo_root}/crates/felrax-core/assets/imgs/felrax-logo.png" \
-    "${install_root}/usr/share/icons/hicolor/256x256/apps/felrax.png"
+    "${install_root}/usr/share/icons/hicolor/512x512/apps/app.felrax.Felrax.png"
+install -m 0644 "${repo_root}/desktop/packaging/linux/app.felrax.Felrax.metainfo.xml" \
+    "${install_root}/usr/share/metainfo/app.felrax.Felrax.metainfo.xml"
 install -m 0644 "${repo_root}/LICENSE" \
     "${install_root}/usr/share/doc/felrax/LICENSE"
 install -m 0644 "${repo_root}/THIRD_PARTY_NOTICES.md" \
@@ -46,19 +49,8 @@ install -m 0644 "${repo_root}/THIRD_PARTY_NOTICES.md" \
 install -m 0644 "${repo_root}"/third_party_licenses/* \
     "${install_root}/usr/share/doc/felrax/third_party_licenses/"
 
-cat > "${install_root}/usr/share/applications/felrax.desktop" <<EOF
-[Desktop Entry]
-Name=Felrax
-Comment=Felrax field map and position sharing
-TryExec=/usr/bin/felrax
-Exec=/usr/bin/felrax
-Icon=/usr/share/icons/hicolor/256x256/apps/felrax.png
-Terminal=false
-Type=Application
-Categories=Network;
-StartupNotify=true
-StartupWMClass=felrax
-EOF
+install -m 0644 "${repo_root}/desktop/packaging/linux/felrax.desktop" \
+    "${install_root}/usr/share/applications/felrax.desktop"
 
 case "${arch}" in
     x86_64) deb_arch="amd64"; rpm_arch="x86_64" ;;
@@ -115,11 +107,13 @@ Felrax is a field map application for position, groups, markers, and video.
 %install
 mkdir -p %{buildroot}/usr/bin
 mkdir -p %{buildroot}/usr/share/applications
-mkdir -p %{buildroot}/usr/share/icons/hicolor/256x256/apps
+mkdir -p %{buildroot}/usr/share/icons/hicolor/512x512/apps
+mkdir -p %{buildroot}/usr/share/metainfo
 mkdir -p %{buildroot}/usr/share/doc/felrax
 install -m 0755 usr/bin/felrax %{buildroot}/usr/bin/felrax
 install -m 0644 usr/share/applications/felrax.desktop %{buildroot}/usr/share/applications/felrax.desktop
-install -m 0644 usr/share/icons/hicolor/256x256/apps/felrax.png %{buildroot}/usr/share/icons/hicolor/256x256/apps/felrax.png
+install -m 0644 usr/share/icons/hicolor/512x512/apps/app.felrax.Felrax.png %{buildroot}/usr/share/icons/hicolor/512x512/apps/app.felrax.Felrax.png
+install -m 0644 usr/share/metainfo/app.felrax.Felrax.metainfo.xml %{buildroot}/usr/share/metainfo/app.felrax.Felrax.metainfo.xml
 install -m 0644 usr/share/doc/felrax/LICENSE %{buildroot}/usr/share/doc/felrax/LICENSE
 mkdir -p %{buildroot}/usr/share/doc/felrax/third_party_licenses
 install -m 0644 usr/share/doc/felrax/THIRD_PARTY_NOTICES.md %{buildroot}/usr/share/doc/felrax/THIRD_PARTY_NOTICES.md
@@ -128,7 +122,8 @@ install -m 0644 usr/share/doc/felrax/third_party_licenses/* %{buildroot}/usr/sha
 %files
 /usr/bin/felrax
 /usr/share/applications/felrax.desktop
-/usr/share/icons/hicolor/256x256/apps/felrax.png
+/usr/share/icons/hicolor/512x512/apps/app.felrax.Felrax.png
+/usr/share/metainfo/app.felrax.Felrax.metainfo.xml
 %doc /usr/share/doc/felrax/THIRD_PARTY_NOTICES.md
 %license /usr/share/doc/felrax/LICENSE
 %doc /usr/share/doc/felrax/third_party_licenses/*
@@ -143,7 +138,9 @@ tar_root="${work_dir}/felrax-${version}-linux-${arch}"
 mkdir -p "${tar_root}"
 cp "${install_root}/usr/bin/felrax" "${tar_root}/felrax"
 cp "${install_root}/usr/share/applications/felrax.desktop" "${tar_root}/felrax.desktop"
-cp "${install_root}/usr/share/icons/hicolor/256x256/apps/felrax.png" "${tar_root}/felrax.png"
+cp "${install_root}/usr/share/icons/hicolor/512x512/apps/app.felrax.Felrax.png" \
+    "${tar_root}/app.felrax.Felrax.png"
+cp "${install_root}/usr/share/metainfo/app.felrax.Felrax.metainfo.xml" "${tar_root}/app.felrax.Felrax.metainfo.xml"
 cp "${repo_root}/LICENSE" "${tar_root}/LICENSE"
 cp "${repo_root}/THIRD_PARTY_NOTICES.md" "${tar_root}/THIRD_PARTY_NOTICES.md"
 cp -R "${repo_root}/third_party_licenses" "${tar_root}/third_party_licenses"
