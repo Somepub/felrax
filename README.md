@@ -82,6 +82,16 @@ cd felrax
 
   GPSD and its client tools are optional: `sudo apt install gpsd gpsd-clients`.
 
+- **Arch Linux / CachyOS**
+
+  ```sh
+  sudo pacman -Syu --needed base-devel fontconfig systemd-libs protobuf clang
+  ```
+
+  `base-devel` includes `pkgconf` (which provides `pkg-config`), `protobuf` includes `protoc`, and `clang` pulls in `clang-libs` for `libclang.so`.
+
+  To install the optional GPSD daemon and client tools, run `sudo pacman -Syu --needed gpsd`.
+
 - **Android:** install Android Studio with Android SDK Platform 37 and JDK 21.
 - **Web:** install Node.js and npm/yarn/pnpm.
 
