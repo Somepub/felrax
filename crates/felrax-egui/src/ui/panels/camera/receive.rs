@@ -1,6 +1,10 @@
 //! Receive handling for camera application panels.
 
 use crate::ui::components::tokens::*;
+use crate::ui::components::{
+    ActionButtonSpec, ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentMedia,
+    TextureFit, UiIcon, UiTheme,
+};
 use eframe::egui::{
     Align, Area, Color32, ColorImage, Context, Frame, Layout, Order, RichText, TextureHandle,
     TextureOptions, Ui,
@@ -12,11 +16,6 @@ use felrax_core::ui_profile;
 use felrax_core::{group::GroupId, map::MapStateHandle};
 use std::collections::HashMap;
 use web_time::Instant;
-
-use crate::ui::components::{
-    ActionButtonSpec, ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentMedia,
-    TextureFit, UiIcon, UiTheme,
-};
 
 const STREAM_TEXTURE_UPDATE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
 

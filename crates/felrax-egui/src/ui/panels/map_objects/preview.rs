@@ -1,15 +1,14 @@
 //! Preview rendering for map objects in the layer panel.
 
-use felrax_core::map::vehicle_model_svg;
-
+use super::*;
 use felrax_core::felrax_message::Feature;
-#[cfg(feature = "milgraphics")]
-use felrax_core::felrax_message::MilGraphic;
 use felrax_core::felrax_message::drawing::Kind;
+use felrax_core::map::vehicle_model_svg;
 use felrax_core::map::{PliSymbolAppearance, VehicleModelCategory, VehicleModelIdentity};
 use felrax_core::profile::PliSymbolStyle;
 
-use super::*;
+#[cfg(feature = "milgraphics")]
+use felrax_core::felrax_message::MilGraphic;
 
 pub(crate) fn paint_pli_symbol_preview(
     ui: &mut Ui,

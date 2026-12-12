@@ -1,15 +1,14 @@
 //! Android handling for platform plugins.
 
+use crate::platform::{
+    jni as platform_jni,
+    plugins::{BackendPluginStatus, InstalledPlugin},
+};
 use jni::{
     Env,
     objects::{JObject, JObjectArray, JString, JValue},
     signature::RuntimeMethodSignature,
     strings::JNIString,
-};
-
-use crate::platform::{
-    jni as platform_jni,
-    plugins::{BackendPluginStatus, InstalledPlugin},
 };
 
 type JniResult<T> = Result<T, String>;

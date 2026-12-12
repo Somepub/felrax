@@ -1,20 +1,11 @@
 //! Runtime startup, platform integration, and shared services.
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::{servers, tak};
 pub mod common;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod host;
-
 #[cfg(target_arch = "wasm32")]
 pub mod wasm;
-
-#[cfg(not(target_arch = "wasm32"))]
-pub use host::{RuntimeHost, RuntimeOptions};
-
-#[cfg(target_arch = "wasm32")]
-pub use wasm::WasmRuntime;
 
 use crate::{
     dispatcher::DispatcherHandle,
@@ -33,6 +24,15 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 use web_time::Instant;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::{servers, tak};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use host::{RuntimeHost, RuntimeOptions};
+
+#[cfg(target_arch = "wasm32")]
+pub use wasm::WasmRuntime;
 
 #[derive(Debug, Clone)]
 pub enum RuntimeCommand {

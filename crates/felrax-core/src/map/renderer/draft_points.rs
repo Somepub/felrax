@@ -8,13 +8,14 @@ use crate::map::{
     },
 };
 use crate::{felrax_message::Feature, map::feature::ShapeFeatureBuilder};
+use galileo::{Color, Map, layer::FeatureId};
+use galileo_types::{cartesian::Point2, geometry::Geom, impls::Contour};
+
 #[cfg(feature = "milgraphics")]
 use crate::{
     felrax_message::{MilGraphic, Point, feature::Geom as FeatureGeom},
     map::web_mercator_to_lat_lon,
 };
-use galileo::{Color, Map, layer::FeatureId};
-use galileo_types::{cartesian::Point2, geometry::Geom, impls::Contour};
 
 #[derive(Default)]
 pub struct DraftPointRenderer {

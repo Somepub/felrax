@@ -1,28 +1,27 @@
 //! Point placement tools for feature tool application panels.
 
-use crate::ui::components::ActionButtonSpec;
-use crate::ui::platform::images::{FeatureImagePreview, feature_image_preview};
-use felrax_core::map::{rasterize_symbol_rgba_with_outline, vehicle_model_svg};
-
-use felrax_core::map::MapSymbolSize;
-use felrax_core::text::FEATURE_TEXT_MAX_CHARS;
-
 use super::{FeatureToolsPanel, actions::FeatureChoiceChip, style_row};
+use crate::ui::components::ActionButtonSpec;
 use crate::ui::components::{
     ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentInputs, ComponentMedia,
     ComponentSelect, InputWidth, MilSymbolBuilder, TextInputSpec, UiIcon, UiTheme,
     paint_named_phosphor_icon,
 };
+use crate::ui::platform::images::{FeatureImagePreview, feature_image_preview};
 use crate::ui::widgets::AddMapAction;
 use eframe::egui::{
     Color32, ScrollArea, Sense, Slider, Stroke, TextureHandle, TextureOptions, Ui, color_picker,
     pos2, vec2,
 };
 use egui_phosphor_icons::Icon;
+use felrax_core::map::MapSymbolSize;
 use felrax_core::map::{MarkerLabelSize, MarkerMode, VehicleModelCategory, VehicleModelIdentity};
+use felrax_core::map::{rasterize_symbol_rgba_with_outline, vehicle_model_svg};
+use felrax_core::text::FEATURE_TEXT_MAX_CHARS;
+use std::sync::OnceLock;
+
 #[cfg(feature = "milgraphics")]
 use felrax_core::milgraphics::GraphicSidc;
-use std::sync::OnceLock;
 
 impl FeatureToolsPanel {
     pub(super) fn points_body(&mut self, ui: &mut Ui, theme: UiTheme) {

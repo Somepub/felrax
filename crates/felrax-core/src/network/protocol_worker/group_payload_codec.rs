@@ -2,6 +2,7 @@
 //! Static-key decoding verifies the roster member's signature before decryption.
 //! Transport-only payloads use plaintext and rely on the host transport for sender trust.
 
+use super::inbound::InboundProtocol;
 use crate::{
     envelope::EnvelopeBuilder,
     felrax_message::{ApplicationContent, Envelope, TransportPayload, envelope::Body},
@@ -14,9 +15,7 @@ use crate::{
 use prost::Message as _;
 use sha2::{Digest, Sha256};
 
-use super::inbound::InboundProtocol;
-
-trait IndependentGroupCodec {
+trait GroupPayloadCodec {
     fn encode(
         &self,
         identity: &Identity,
@@ -40,7 +39,7 @@ struct SharedKeyCodec;
 
 struct TransportOnlyCodec;
 
-impl IndependentGroupCodec for SharedKeyCodec {
+impl GroupPayloadCodec for SharedKeyCodec {
     fn encode(
         &self,
         identity: &Identity,
@@ -102,7 +101,7 @@ impl IndependentGroupCodec for SharedKeyCodec {
     }
 }
 
-impl IndependentGroupCodec for TransportOnlyCodec {
+impl GroupPayloadCodec for TransportOnlyCodec {
     fn encode(
         &self,
         identity: &Identity,
@@ -263,7 +262,7 @@ mod tests {
 
     #[test]
     #[cfg(feature = "transport-only")]
-    fn transport_messages_are_order_independent_and_protocol_checked() {
+    fn transport_accepts_reordered_messages_and_checks_protocol() {
         let identity = Identity::generate();
         let group =
             Group::new_with_protocol(8, "transport", &identity, GroupProtocol::TransportOnly);

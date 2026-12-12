@@ -1,8 +1,6 @@
 //! Camera behavior for map controller.
 
 use super::helpers::command_publish_policy;
-#[cfg(target_os = "android")]
-use crate::camera::android::current_camera_offer_payload;
 use crate::{
     camera::{VideoCodec, stream_announcement_is_fresh},
     envelope::EnvelopeBuilder,
@@ -17,6 +15,9 @@ use crate::{
     time::now_ts,
 };
 use galileo::Map;
+
+#[cfg(target_os = "android")]
+use crate::camera::android::current_camera_offer_payload;
 
 #[derive(Debug, Clone)]
 pub enum CameraInput {

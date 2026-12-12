@@ -1,13 +1,15 @@
 //! Cache handling for GPS providers.
 
 use super::GpsLocation;
-#[cfg(target_arch = "wasm32")]
-use crate::platform;
 use parking_lot::RwLock;
 use std::sync::Arc;
 
+#[cfg(target_arch = "wasm32")]
+use crate::platform;
+
 #[cfg(not(target_arch = "wasm32"))]
 use crate::platform::secure_storage::{protect, unprotect};
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     fs,

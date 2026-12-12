@@ -441,6 +441,12 @@ felrax clippy
 felrax test
 ```
 
+In Rust files, put file documentation and inner attributes first, followed by
+file module declarations (`mod name;` or `pub mod name;`) and imports. Within
+each section, put unconditional entries first. Keep ordinary imports together
+and separate imports carrying `#[cfg]` or `#[cfg_attr]` with a blank line.
+Inline modules stay with their implementation.
+
 `felrax lint --platform all`, `felrax clippy --platform all`, and `felrax test --platform all` check the supported platforms. On Linux they cover Linux, Windows, Android, and WebAssembly. On Windows they cover Windows, Android, and WebAssembly, and run Linux checks through WSL.
 
 #### Linux: Debian, Ubuntu, Fedora, Arch, and CachyOS

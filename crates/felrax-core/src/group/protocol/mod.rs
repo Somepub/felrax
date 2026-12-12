@@ -63,7 +63,7 @@ impl GroupProtocol {
                 "Independent AES-GCM packets for unreliable or out-of-order networks"
             }
             Self::TransportOnly => {
-                "No Felrax encryption; use only when the transport already provides security"
+                "No Felrax encryption - use only when the transport already provides security"
             }
         }
     }

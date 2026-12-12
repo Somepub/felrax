@@ -1,14 +1,14 @@
 //! UI maintenance work for the Felrax UI.
 
-use felrax_core::group::discovery::pending_inbound_invites;
-
 use super::app::FelraxUi;
 use crate::ui::toast::{Toast, ToastAction};
 use eframe::egui;
+use felrax_core::group::discovery::pending_inbound_invites;
 use web_time::{Duration, Instant};
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::camera_polling;
+
 #[cfg(not(target_arch = "wasm32"))]
 use sysinfo::{Pid, ProcessesToUpdate, System};
 

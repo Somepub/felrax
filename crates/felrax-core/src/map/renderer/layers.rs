@@ -2,21 +2,19 @@
 
 #![cfg_attr(target_arch = "wasm32", allow(clippy::arc_with_non_send_sync))]
 
-use std::sync::Arc;
-
-use galileo::{
-    Map,
-    layer::{FeatureLayer, Layer, feature_layer::FeatureLayerOptions},
-};
-use galileo_types::{cartesian::Point2, geo::Crs, geometry_type::CartesianSpace2d};
-use parking_lot::RwLock;
-
 use crate::map::renderer::{
     pli::PliRenderFeature,
     self_marker::SelfMarkerFeature,
     shape::{ShapeFeature, ShapeSymbol},
     symbols::{arrow_point::ArrowPointSymbol, pli_point::PliArrowSymbol},
 };
+use galileo::{
+    Map,
+    layer::{FeatureLayer, Layer, feature_layer::FeatureLayerOptions},
+};
+use galileo_types::{cartesian::Point2, geo::Crs, geometry_type::CartesianSpace2d};
+use parking_lot::RwLock;
+use std::sync::Arc;
 
 pub type DrawLayer = Arc<RwLock<FeatureLayer<Point2, ShapeFeature, ShapeSymbol, CartesianSpace2d>>>;
 

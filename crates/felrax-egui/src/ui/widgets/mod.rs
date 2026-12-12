@@ -10,11 +10,12 @@ mod info;
 mod loading;
 mod map_controls;
 mod menu_toolbar;
-#[cfg(feature = "milgraphics")]
-mod milgraphic_placement;
 mod moving_object;
 mod radial_menu;
 mod scale_bar;
+
+#[cfg(feature = "milgraphics")]
+mod milgraphic_placement;
 
 pub use add_map_radial::{AddMapAction, AddMapDrawing, AddObjectRadialChoice, AddObjectRadialMenu};
 pub use chat::Chat;
@@ -29,9 +30,10 @@ pub use loading::LoadingIndicator;
 pub use map_controls::MapControls;
 pub(crate) use map_controls::{MapControlAction, MapControlSnapshot};
 pub use menu_toolbar::MenuToolbar;
-#[cfg(feature = "milgraphics")]
-pub use milgraphic_placement::{MilGraphicPlacementAction, MilGraphicPlacementIndicator};
 pub use moving_object::MovingObjectIndicator;
 pub use radial_menu::{RadialAction, RadialTarget, SelectObjectRadialMenu, marker_radial_items};
 pub use scale_bar::ScaleBar;
 pub(crate) use scale_bar::ScaleBarSnapshot;
+
+#[cfg(feature = "milgraphics")]
+pub use milgraphic_placement::{MilGraphicPlacementAction, MilGraphicPlacementIndicator};

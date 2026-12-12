@@ -1,16 +1,6 @@
 //! Application UI composition for the Felrax UI.
 
-#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
-use crate::desktop_notifications::is_window_available;
-#[cfg(all(
-    feature = "desktop-tray",
-    not(target_os = "android"),
-    not(target_arch = "wasm32")
-))]
-use crate::desktop_tray::{ensure_tray, hide_on_close};
 use crate::map;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::ui::panels::PowerProfilerPanel;
 use crate::ui::panels::show_first_launch_prompt;
 use crate::ui_runtime::UiRuntime;
 use crate::{
@@ -45,8 +35,22 @@ use galileo_egui::{EguiMap, EguiMapState};
 use std::{collections::BTreeSet, path::PathBuf};
 use web_time::{Duration, Instant};
 
+#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+use crate::desktop_notifications::is_window_available;
+
+#[cfg(all(
+    feature = "desktop-tray",
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
+))]
+use crate::desktop_tray::{ensure_tray, hide_on_close};
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::panels::PowerProfilerPanel;
+
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::panels::CameraFeedPanel;
+
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::panels::NotificationsPanel;
 

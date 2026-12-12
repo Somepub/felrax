@@ -3,15 +3,15 @@
 mod groups;
 mod identity;
 mod map_sources;
-pub use map_sources::{
-    OnlineMapSource, RemoteTileLayer, RemoteTileRequest, normalized_template, validate_map_url,
-};
 mod settings;
 mod storage;
 
 pub use groups::Groups;
 pub use identity::{DEVICE_AUTH_SECONDS, Identity};
 pub(crate) use identity::{uid_for_public_key, wire_device_id_from_public_key};
+pub use map_sources::{
+    OnlineMapSource, RemoteTileLayer, RemoteTileRequest, normalized_template, validate_map_url,
+};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
 pub use settings::{

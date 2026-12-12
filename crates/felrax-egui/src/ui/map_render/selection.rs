@@ -1,15 +1,11 @@
 //! Map selection overlay rendering.
 
-use felrax_core::text::ellipsize;
-
-use felrax_core::map::PliSymbolAppearance;
-use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
-
 use crate::ui::app::FelraxUi;
 use crate::ui::components::{UiTheme, tokens::*};
 use eframe::egui::{FontId, Rect, Shape, Stroke, Ui, pos2, vec2};
-#[cfg(feature = "milgraphics")]
-use felrax_core::milgraphics::{Cp, MilGraphic as RenderMilGraphic};
+use felrax_core::map::PliSymbolAppearance;
+use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
+use felrax_core::text::ellipsize;
 use felrax_core::ui_profile;
 use felrax_core::{
     felrax_message::feature::Geom as FeatureGeom,
@@ -20,6 +16,9 @@ use felrax_core::{
 };
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2, Vector2};
 use std::sync::Arc;
+
+#[cfg(feature = "milgraphics")]
+use felrax_core::milgraphics::{Cp, MilGraphic as RenderMilGraphic};
 
 const SELECTION_RENDER_SNAPSHOT_ID: &str = "felrax_selection_render_snapshot";
 

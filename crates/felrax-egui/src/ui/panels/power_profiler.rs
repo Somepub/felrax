@@ -1,20 +1,16 @@
 //! Power and resource monitor panel.
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-use felrax_core::platform::gpu_percent;
-use felrax_core::platform::{activity_state, battery_percent};
-
-use felrax_core::network::monitor::NetworkIngressSource;
-use felrax_core::platform::PowerActivityState;
-use felrax_core::platform::location::LocationProviderKind;
-use felrax_core::profile::LocationMode;
-
 use crate::ui::{
     components::{ComponentIcons, PanelShell, UiIcon, UiTheme, tokens::*},
     state::{Panel, UiStateHandle},
 };
 use crate::ui_runtime::UiRuntime;
 use eframe::egui::{Color32, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2, vec2};
+use felrax_core::network::monitor::NetworkIngressSource;
+use felrax_core::platform::PowerActivityState;
+use felrax_core::platform::location::LocationProviderKind;
+use felrax_core::platform::{activity_state, battery_percent};
+use felrax_core::profile::LocationMode;
 use felrax_core::ui_profile;
 use felrax_core::{
     map::MapStateHandle,
@@ -27,6 +23,9 @@ use felrax_core::{
 use parking_lot::Mutex;
 use std::collections::VecDeque;
 use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use felrax_core::platform::gpu_percent;
 
 #[cfg(not(target_arch = "wasm32"))]
 use sysinfo::{Pid, ProcessesToUpdate, System};

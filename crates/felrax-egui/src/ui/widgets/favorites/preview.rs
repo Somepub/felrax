@@ -1,8 +1,7 @@
 //! Favorite object preview.
 
-use felrax_core::map::VehicleModelIdentity;
-
 use super::*;
+use felrax_core::map::VehicleModelIdentity;
 
 pub(super) fn action_label(action: &AddMapAction) -> &str {
     match action {

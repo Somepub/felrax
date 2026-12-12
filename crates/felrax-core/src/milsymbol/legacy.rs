@@ -1,7 +1,6 @@
+use flate2::read::GzDecoder;
 use serde::Deserialize;
 use std::{io::Read, sync::OnceLock};
-
-use flate2::read::GzDecoder;
 
 #[derive(Debug, Deserialize)]
 struct LegacySidcMapping {

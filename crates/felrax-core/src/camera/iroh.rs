@@ -1,5 +1,9 @@
 //! Iroh handling for Felrax core camera.
 
+use super::vp8::Vp8Frame;
+use super::{StreamReceiver, StreamTransportState, viewer::set_transport_state};
+use crate::camera::VideoCodec;
+use crate::profile::{Identity, uid_for_public_key};
 use anyhow::{Context, Result};
 use crossbeam_channel::{Receiver, Sender, TrySendError};
 use iroh::Watcher as _;
@@ -8,11 +12,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use web_time::Duration;
-
-use super::vp8::Vp8Frame;
-use super::{StreamReceiver, StreamTransportState, viewer::set_transport_state};
-use crate::camera::VideoCodec;
-use crate::profile::{Identity, uid_for_public_key};
 
 const ALPN: &[u8] = b"felrax-video";
 const MAX_NAL_SIZE: usize = 1024 * 1024;

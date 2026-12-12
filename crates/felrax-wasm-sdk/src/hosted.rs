@@ -3,7 +3,6 @@
 use felrax_core::group::display_group_id;
 use felrax_core::group::{GroupAuditEntry, GroupMember};
 use felrax_core::plugin::PluginEventEnvelope;
-
 use felrax_core::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     felrax_message::{Pli, Point},

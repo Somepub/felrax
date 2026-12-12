@@ -1,5 +1,15 @@
 //! Inbound and outbound protocol message processing.
 
+mod group_payload_codec;
+mod inbound;
+mod outbound;
+mod processor;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod predecode;
+#[cfg(test)]
+mod tests;
+
 use crate::{
     felrax_message::{ApplicationContent, Envelope},
     group::{self, GroupId, GroupProtocol},
@@ -15,14 +25,6 @@ use std::sync::{
     atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
 };
 use web_time::Instant;
-
-mod inbound;
-mod inbound_independent;
-mod independent;
-mod outbound;
-#[cfg(not(target_arch = "wasm32"))]
-mod predecode;
-mod processor;
 
 const JOB_CAPACITY: usize = 8_192;
 const RESULT_CAPACITY: usize = JOB_CAPACITY * 2;
@@ -628,6 +630,3 @@ fn run_worker(
         }
     }
 }
-
-#[cfg(test)]
-mod tests;

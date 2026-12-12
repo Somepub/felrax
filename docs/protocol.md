@@ -76,4 +76,4 @@ configuration function. The matching implementations are in
 - [Discovery schema](https://github.com/Somepub/felrax/blob/develop/proto/felrax_discovery.proto)
 - [Group enums](https://github.com/Somepub/felrax/blob/develop/proto/felrax_group.proto)
 - [Envelope construction](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/envelope/builder.rs)
-- [Group encode/decode implementations](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/network/protocol_worker/independent.rs)
+- [Group encode/decode implementations](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/network/protocol_worker/group_payload_codec.rs)

@@ -17,10 +17,6 @@ use eframe::egui::{
     Align, Align2, Color32, CornerRadius, FontId, Frame, Id, Layout, Margin, Pos2, Rect, RichText,
     Sense, Shape, Stroke, TextEdit, TextureHandle, TextureOptions, Ui, pos2, vec2,
 };
-#[cfg(feature = "milgraphics")]
-use felrax_core::map::lat_lon_to_web_mercator;
-#[cfg(feature = "milgraphics")]
-use felrax_core::milgraphics::{Cp, MilGraphic as RenderMilGraphic, MilGraphicOptions};
 use felrax_core::{
     felrax_message::{MilSymbol as FeatureMilSymbol, feature::Geom},
     map::{
@@ -31,8 +27,6 @@ use felrax_core::{
     time::format_device_last_report,
 };
 use galileo_egui::EguiMapState;
-#[cfg(feature = "milgraphics")]
-use galileo_types::cartesian::CartesianPoint2d as _;
 use layers::*;
 use preview::paint_layer_text;
 pub(crate) use preview::{milsymbol_texture, paint_object_preview, paint_pli_symbol_preview};
@@ -40,6 +34,15 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
 };
+
+#[cfg(feature = "milgraphics")]
+use felrax_core::map::lat_lon_to_web_mercator;
+
+#[cfg(feature = "milgraphics")]
+use felrax_core::milgraphics::{Cp, MilGraphic as RenderMilGraphic, MilGraphicOptions};
+
+#[cfg(feature = "milgraphics")]
+use galileo_types::cartesian::CartesianPoint2d as _;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Visibility {

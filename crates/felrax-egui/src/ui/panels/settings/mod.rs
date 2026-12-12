@@ -1,13 +1,10 @@
 //! Application settings controls and sections.
 
-use felrax_core::profile::Settings;
-
-use crate::request_shutdown;
-use crate::ui::components::tokens::*;
-
 mod controls;
 mod sections;
 
+use crate::request_shutdown;
+use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{
         ChoiceChip, ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout,
@@ -32,12 +29,19 @@ use felrax_core::platform::location::{
     LocationService, LocationStatusHandle, apply_profile_settings,
 };
 use felrax_core::plugin::PluginCommand;
+use felrax_core::profile::Settings;
 use felrax_core::profile::{
     CoordinateFormat, LocationMode, LocationPowerMode, ManualIntervalUnit, PliSymbolStyle,
     ProfileStoreHandle, ReportingRate, TileCacheLimit,
 };
 use felrax_core::time::format_device_last_report;
 use std::sync::{Arc, OnceLock};
+
+#[cfg(target_os = "android")]
+use felrax_core::profile::ScreenOrientation;
+
+#[cfg(target_os = "android")]
+use felrax_core::platform::orientation::set_orientation;
 
 const SECTION_DEVICE: u8 = 1 << 0;
 const SECTION_LOCATION: u8 = 1 << 1;
@@ -46,12 +50,6 @@ const SECTION_MAP: u8 = 1 << 2;
 const SECTION_DISPLAY: u8 = 1 << 3;
 const SECTION_STORAGE: u8 = 1 << 4;
 const SECTION_NOTIFICATIONS: u8 = 1 << 5;
-
-#[cfg(target_os = "android")]
-use felrax_core::profile::ScreenOrientation;
-
-#[cfg(target_os = "android")]
-use felrax_core::platform::orientation::set_orientation;
 
 pub struct SettingsPanel {
     menu_state: UiStateHandle,

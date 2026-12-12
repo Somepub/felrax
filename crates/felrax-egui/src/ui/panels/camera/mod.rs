@@ -1,29 +1,10 @@
 //! Platform camera transports and the shared viewer lifecycle.
 
-use crate::ui::components::{ActionButtonSpec, ButtonSpec, ComponentSelection};
-use crate::ui::platform::images::prepare_rgba_image;
-#[cfg(target_os = "android")]
-use felrax_core::camera::android::configure_camera;
-#[cfg(target_os = "android")]
-use felrax_core::camera::decode_loop;
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-use felrax_core::camera::desktop::{
-    capture_error, is_capturing, list_cameras, start_capture,
-    start_preview as desktop_start_preview, stop_capture, stop_preview as desktop_stop_preview,
-    take_preview_frame,
-};
-use felrax_core::camera::{VideoCodec, get_max_fps};
-#[cfg(target_os = "android")]
-use felrax_core::camera::{
-    android_preview_refresh_generation, start_preview as camera_start_preview,
-    stop_preview as camera_stop_preview,
-};
-
-use felrax_core::felrax_message::ImageFeature;
-
 pub mod receive;
 
 use crate::ui::components::tokens::*;
+use crate::ui::components::{ActionButtonSpec, ButtonSpec, ComponentSelection};
+use crate::ui::platform::images::prepare_rgba_image;
 use crate::ui::{
     components::{
         ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentInputs,
@@ -35,8 +16,8 @@ use crate::ui::{
 use eframe::egui::{
     Checkbox, Color32, ColorImage, Context, Id, RichText, TextureHandle, TextureOptions, Ui, vec2,
 };
-#[cfg(not(target_arch = "wasm32"))]
-use felrax_core::map::CameraInput;
+use felrax_core::camera::{VideoCodec, get_max_fps};
+use felrax_core::felrax_message::ImageFeature;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::StreamTransport,
@@ -47,11 +28,35 @@ use felrax_core::{
 use receive::{RgbaFrame, StreamPanel};
 use std::cell::Cell;
 use std::collections::HashSet;
+use web_time::Instant;
+
+#[cfg(target_os = "android")]
+use felrax_core::camera::android::configure_camera;
+
+#[cfg(target_os = "android")]
+use felrax_core::camera::decode_loop;
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use felrax_core::camera::desktop::{
+    capture_error, is_capturing, list_cameras, start_capture,
+    start_preview as desktop_start_preview, stop_capture, stop_preview as desktop_stop_preview,
+    take_preview_frame,
+};
+
+#[cfg(target_os = "android")]
+use felrax_core::camera::{
+    android_preview_refresh_generation, start_preview as camera_start_preview,
+    stop_preview as camera_stop_preview,
+};
+
+#[cfg(not(target_arch = "wasm32"))]
+use felrax_core::map::CameraInput;
+
 #[cfg(target_os = "android")]
 use std::sync::Arc;
+
 #[cfg(target_os = "android")]
 use std::sync::atomic::{AtomicBool, Ordering};
-use web_time::Instant;
 
 pub type CameraFeedPanel = CameraPanel;
 

@@ -1,6 +1,5 @@
 //! Map input, network events, persistence, and outbound updates.
 
-use crate::map;
 mod camera;
 mod chat;
 mod discovery_events;
@@ -16,6 +15,7 @@ mod network;
 mod outbound;
 mod persistence;
 
+use crate::map;
 use crate::{
     camera::VideoCodec,
     diagnostics::{feature_kind, short_binary_id, short_id},

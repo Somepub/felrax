@@ -1,14 +1,12 @@
 //! Main content shown in the selected map object panel.
 
-use felrax_core::coordinates::format_coordinates;
-
+use super::*;
 use crate::ui::panels::map_objects;
+use felrax_core::coordinates::format_coordinates;
 use felrax_core::felrax_message::Feature;
 use felrax_core::felrax_message::drawing::Kind;
 use felrax_core::map::VehicleModelIdentity;
 use felrax_core::profile::CoordinateFormat;
-
-use super::*;
 
 pub(super) fn show_object_info(
     ui: &mut Ui,

@@ -1,11 +1,5 @@
 //! Map object chooser for map interaction.
 
-use felrax_core::coordinates::format_coordinates;
-use felrax_core::time::format_device_last_report;
-
-use felrax_core::felrax_message::drawing::Kind;
-use felrax_core::felrax_message::feature::Geom;
-
 use crate::ui::app::FelraxUi;
 use crate::ui::{
     components::{ComponentButtons, ComponentIcons, UiIcon, UiTheme, tokens::*},
@@ -16,7 +10,11 @@ use eframe::egui::{
     Align2, Area, Color32, FontId, Frame as EguiFrame, Margin, Order, Rect, ScrollArea, Sense,
     Stroke, Ui, Vec2, pos2, vec2,
 };
+use felrax_core::coordinates::format_coordinates;
+use felrax_core::felrax_message::drawing::Kind;
+use felrax_core::felrax_message::feature::Geom;
 use felrax_core::profile::CoordinateFormat;
+use felrax_core::time::format_device_last_report;
 use felrax_core::ui_profile;
 use felrax_core::{
     dispatcher::DispatcherHandle,

@@ -1,19 +1,13 @@
 //! Feature drawing and placement tools.
 
-use crate::ui::components::ButtonSpec;
-use crate::ui::platform::images::{FeatureImagePreview, feature_image_preview};
-#[cfg(target_os = "android")]
-use crate::ui::platform::images::{import_selected_image, poll_image_selection};
-use felrax_core::map::VehicleModelIdentity;
-
-#[cfg(target_os = "android")]
-use crate::ui as ui_module;
-use crate::ui::components::tokens::*;
 mod actions;
 mod lines;
 mod points;
 mod preview;
 
+use crate::ui::components::ButtonSpec;
+use crate::ui::components::tokens::*;
+use crate::ui::platform::images::{FeatureImagePreview, feature_image_preview};
 use crate::{
     UiStateHandle,
     ui::components::{
@@ -23,14 +17,11 @@ use crate::{
     },
     ui::widgets::{AddMapAction, AddMapDrawing},
 };
-#[cfg(feature = "milgraphics")]
-use eframe::egui::Shape;
 use eframe::egui::{
     self, Align, Align2, Color32, FontId, Frame, Id, Layout, Margin, Rect, RichText, ScrollArea,
     Sense, Stroke, Ui, UiBuilder, pos2, vec2,
 };
-#[cfg(feature = "milgraphics")]
-use felrax_core::milgraphics::GraphicSidc;
+use felrax_core::map::VehicleModelIdentity;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::{Feature, ImageFeature, feature::Geom},
@@ -40,13 +31,26 @@ use felrax_core::{
     },
     milsymbol::{Affiliation, MilSymbol, MilSymbolBuilderState, MilSymbolTextState},
 };
-#[cfg(feature = "milgraphics")]
-use preview::graphic_icon;
 use preview::{
     action_display_label, action_icon_fallback, feature_preview_chip, paint_feature_preview,
     style_row,
 };
 pub(crate) use preview::{add_map_action_color, paint_add_map_action_preview};
+
+#[cfg(target_os = "android")]
+use crate::ui::platform::images::{import_selected_image, poll_image_selection};
+
+#[cfg(target_os = "android")]
+use crate::ui as ui_module;
+
+#[cfg(feature = "milgraphics")]
+use eframe::egui::Shape;
+
+#[cfg(feature = "milgraphics")]
+use felrax_core::milgraphics::GraphicSidc;
+
+#[cfg(feature = "milgraphics")]
+use preview::graphic_icon;
 
 const TOOL_CHIP_H: f32 = 48.0;
 

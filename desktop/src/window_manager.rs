@@ -3,9 +3,10 @@ use eframe::egui_wgpu::{WgpuSetup, WgpuSetupExisting};
 use felrax_core::runtime::RuntimeHandle;
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo_egui::{EguiMapOptions, EguiMapState};
+use std::{error::Error, path::PathBuf, time::Instant};
+
 #[cfg(target_os = "linux")]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::{error::Error, path::PathBuf, time::Instant};
 
 pub(crate) struct DesktopWindowManager {
     runtime: RuntimeHandle,

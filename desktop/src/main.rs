@@ -2,6 +2,9 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod single_instance;
+mod window_manager;
+
 use eframe::{
     egui::IconData,
     egui_wgpu::WgpuSetup,
@@ -23,10 +26,6 @@ use galileo::{
     layer::{data_provider::remove_parameters_modifier, raster_tile_layer::RasterTileLayerBuilder},
 };
 use std::{error::Error, path::PathBuf, sync::Arc};
-
-mod single_instance;
-mod window_manager;
-
 use window_manager::DesktopWindowManager;
 
 fn load_icon() -> Result<IconData, Box<dyn Error>> {

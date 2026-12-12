@@ -6,7 +6,6 @@ mod ui_runtime;
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 mod desktop_notifications;
-
 #[cfg(all(
     feature = "desktop-tray",
     not(target_os = "android"),
@@ -14,12 +13,6 @@ mod desktop_notifications;
 ))]
 mod desktop_tray;
 
-#[cfg(all(
-    feature = "desktop-tray",
-    not(target_os = "android"),
-    not(target_arch = "wasm32")
-))]
-pub use crate::desktop_tray::{set_wayland_window, wait_for_window_reopen};
 pub use crate::ui::{FelraxUi, UiState, UiStateHandle};
 pub use crate::ui::{
     KeyboardHost, KeyboardState, clear_keyboard_host, install_keyboard_host,
@@ -27,18 +20,25 @@ pub use crate::ui::{
     set_platform_safe_insets_px,
 };
 pub use crate::ui_runtime::UiRuntime;
-
 use eframe::egui::Ui;
 use galileo::error::GalileoError;
+use parking_lot::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use thiserror::Error;
+
+#[cfg(all(
+    feature = "desktop-tray",
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
+))]
+pub use crate::desktop_tray::{set_wayland_window, wait_for_window_reopen};
+
 #[cfg(all(
     feature = "desktop-tray",
     not(target_os = "android"),
     not(target_arch = "wasm32")
 ))]
 use parking_lot::Condvar;
-use parking_lot::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use thiserror::Error;
 
 static SHUTDOWN_REQUESTED: AtomicBool = AtomicBool::new(false);
 static WINDOW_CONTEXT: Mutex<Option<eframe::egui::Context>> = Mutex::new(None);

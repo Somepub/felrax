@@ -7,6 +7,12 @@
 use felrax_network_engine::proto::message::{Envelope, ReplayCache};
 
 #[cfg(not(target_arch = "wasm32"))]
+pub use native_runtime::NetworkRuntime;
+
+#[cfg(target_arch = "wasm32")]
+pub use wasm_runtime::NetworkRuntime;
+
+#[cfg(not(target_arch = "wasm32"))]
 fn spawn_task(future: impl std::future::Future<Output = ()> + Send + 'static) {
     tokio::spawn(future);
 }
@@ -647,9 +653,6 @@ mod native_runtime {
     }
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub use native_runtime::NetworkRuntime;
-
 #[cfg(target_arch = "wasm32")]
 mod wasm_runtime {
     use super::{DeliverySource, HistorySyncStats, RuntimeSink, spawn_task, wait_history_retry};
@@ -1161,6 +1164,3 @@ mod wasm_runtime {
             .collect()
     }
 }
-
-#[cfg(target_arch = "wasm32")]
-pub use wasm_runtime::NetworkRuntime;

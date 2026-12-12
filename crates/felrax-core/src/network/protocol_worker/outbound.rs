@@ -2,7 +2,8 @@
 
 use super::{
     GroupMessageProcessor, GroupMessageWorkerResult, GroupWorkerMetrics, OutboundGroupMessage,
-    OutboundObjectUpdate, RuntimeWaker, independent::encode_group_envelope, processor::wake,
+    OutboundObjectUpdate, RuntimeWaker, group_payload_codec::encode_group_envelope,
+    processor::wake,
 };
 use crate::{
     diagnostics::short_binary_id,
@@ -204,7 +205,7 @@ impl GroupMessageProcessor {
             }
         }
         let elapsed = started.elapsed();
-        if elapsed.as_millis() >= 16 {
+        if elapsed.as_millis() >= 32 {
             log::debug!(
                 "Group-message worker outbound batch crypto+persist={}ms",
                 elapsed.as_millis()

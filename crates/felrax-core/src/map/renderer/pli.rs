@@ -23,6 +23,7 @@ use galileo_types::{
     geometry::Geom,
 };
 use web_time::Instant;
+
 #[derive(Debug, Clone)]
 pub struct PliRenderFeature {
     pub uid: String,

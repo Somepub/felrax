@@ -5,6 +5,7 @@ use crate::ui::components::{UiIcon, UiTheme};
 use crate::ui::widgets::{AddMapAction, AddMapDrawing};
 use eframe::egui::{Slider, Ui, color_picker};
 use felrax_core::map::DrawMode;
+
 #[cfg(feature = "milgraphics")]
 use felrax_core::milgraphics::GraphicSidc;
 

@@ -1,13 +1,14 @@
 //! Module definitions for codex components.
 
+mod groups;
+mod markers;
+
 #[cfg(target_arch = "wasm32")]
 mod browser;
 #[cfg(not(target_arch = "wasm32"))]
 mod felrax_server;
-mod groups;
 #[cfg(not(target_arch = "wasm32"))]
 mod location;
-mod markers;
 #[cfg(not(target_arch = "wasm32"))]
 mod offline_maps;
 #[cfg(not(target_arch = "wasm32"))]

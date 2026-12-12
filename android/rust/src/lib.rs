@@ -2,9 +2,8 @@
 
 #![cfg(target_os = "android")]
 
-mod ime;
-use ime::{with_ime, AndroidImeContext, AndroidImeEditableHandler};
 mod embedded_view;
+mod ime;
 
 use android_activity::AndroidApp;
 use egui_wgpu::WgpuSetup;
@@ -28,6 +27,7 @@ use galileo::{
     control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, Map, MapBuilder,
 };
 use galileo_egui::InitBuilder;
+use ime::{with_ime, AndroidImeContext, AndroidImeEditableHandler};
 use jni::{
     errors::ThrowRuntimeExAndDefault,
     objects::{Global, JClass, JObject, JString},

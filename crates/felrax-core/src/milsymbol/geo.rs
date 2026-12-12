@@ -1,8 +1,7 @@
 //! Geo handling for the military symbol renderer.
 
-use crate::bbox::BBox;
-
 use super::{Affiliation, Dimension, tables};
+use crate::bbox::BBox;
 
 pub enum Shape {
     Path(&'static str),

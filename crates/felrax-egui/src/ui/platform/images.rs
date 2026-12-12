@@ -1,21 +1,25 @@
 //! Images handling for platform-specific UI adapters.
 
-#[cfg(target_os = "android")]
-use felrax_core::platform::invite_io::{open_image_file, poll_image_file_selection};
-
 use eframe::egui::Id;
 use eframe::egui::{ColorImage, TextureHandle, TextureOptions, Ui};
-#[cfg(not(target_arch = "wasm32"))]
-use felrax_core::map::prepare_rgba_image_feature;
 use felrax_core::{
     felrax_message::ImageFeature,
     map::{MAX_IMAGE_IMPORT_BYTES, decode_image_feature, prepare_image_feature},
 };
+use std::hash::{Hash, Hasher};
+
+#[cfg(target_os = "android")]
+use felrax_core::platform::invite_io::{open_image_file, poll_image_file_selection};
+
+#[cfg(not(target_arch = "wasm32"))]
+use felrax_core::map::prepare_rgba_image_feature;
+
 #[cfg(target_arch = "wasm32")]
 use std::future::Future;
-use std::hash::{Hash, Hasher};
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
+
 #[cfg(target_os = "android")]
 use std::path::PathBuf;
 

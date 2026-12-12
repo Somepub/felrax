@@ -1,14 +1,15 @@
 //! Outbound message processing for map controller.
 
 use super::*;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::camera::rtp::multicast_group_for;
 use crate::{
     camera::{STREAM_ANNOUNCE_INTERVAL, VideoCodec},
     felrax_message,
     map::{PliSymbolAppearance, TakDeliveryDestination},
     tak::{self, TAK_BROADCAST_GROUP},
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::camera::rtp::multicast_group_for;
 
 impl MapController {
     pub(crate) fn send_tak(&self, cot: Option<String>) {

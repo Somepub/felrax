@@ -4,8 +4,6 @@ use super::{
     BrowserTileArchiveDescriptor, MAX_TILE_PAYLOAD_BYTES, line_rule, openfreemap_style,
     polygon_rule,
 };
-#[cfg(target_arch = "wasm32")]
-use crate::platform::web_store::read_tile_archive_range;
 use crate::profile::{LocalTileFormat, LocalTileSource};
 use bytes::Bytes;
 use futures::io::{AsyncRead, AsyncSeek, SeekFrom};
@@ -37,6 +35,9 @@ use std::{
     sync::{Arc, Mutex},
     task::{Context, Poll, Waker},
 };
+
+#[cfg(target_arch = "wasm32")]
+use crate::platform::web_store::read_tile_archive_range;
 
 pub(super) enum BrowserPmtilesLayer {
     Raster(RasterTileLayer),

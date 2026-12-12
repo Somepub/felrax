@@ -1,13 +1,5 @@
 //! Map source selection and insertion for map interaction.
 
-#[cfg(feature = "milgraphics")]
-use felrax_core::envelope::random_object_id;
-
-#[cfg(feature = "milgraphics")]
-use felrax_core::felrax_message::Feature as FeatureProto;
-use felrax_core::felrax_message::Text;
-use felrax_core::map::MapObjectPayload;
-
 use crate::ui::{
     app::{AddMapFlow, FelraxUi},
     components::{UiTheme, tokens::*},
@@ -18,6 +10,8 @@ use crate::ui::{
     widgets::{AddMapAction, AddMapDrawing, AddObjectRadialChoice, AddObjectRadialMenu},
 };
 use eframe::egui::{Color32, Rect, Stroke, Ui, Vec2, pos2, vec2};
+use felrax_core::felrax_message::Text;
+use felrax_core::map::MapObjectPayload;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::{
@@ -30,13 +24,20 @@ use felrax_core::{
         quick_feature_style, quick_phosphor_icon_style,
     },
 };
+use galileo_types::cartesian::CartesianPoint2d as _;
+
+#[cfg(feature = "milgraphics")]
+use felrax_core::envelope::random_object_id;
+
+#[cfg(feature = "milgraphics")]
+use felrax_core::felrax_message::Feature as FeatureProto;
+
 #[cfg(feature = "milgraphics")]
 use felrax_core::{
     felrax_message::{MilGraphic as FeatureMilGraphic, Point as FeaturePoint},
     map::GraphicMode,
     milgraphics::GraphicSidc,
 };
-use galileo_types::cartesian::CartesianPoint2d as _;
 
 impl FelraxUi {
     pub(crate) fn apply_pending_map_focus(&mut self, ctx: &eframe::egui::Context) {

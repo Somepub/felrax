@@ -1,7 +1,5 @@
 //! Favorite object previews and navigation.
 
-use felrax_core::map::VehicleModelIdentity;
-
 mod preview;
 mod rail;
 
@@ -19,6 +17,7 @@ use eframe::egui::{
     Align2, Area, Color32, FontId, Frame, Id, Order, Rect, Sense, Spinner, Stroke, StrokeKind,
     TextureHandle, TextureOptions, Ui, Vec2, pos2, vec2,
 };
+use felrax_core::map::VehicleModelIdentity;
 use felrax_core::{
     map::{MarkerLabelSize, MarkerMode, MarkerStateHandle, rasterize_symbol_rgba_contained},
     milsymbol::{MilSymbol, MilSymbolOptions, MilSymbolTextState},

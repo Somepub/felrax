@@ -4,8 +4,6 @@
 //! the same profile, discovery state, and network bus rather than initialize copies.
 
 use crate::map;
-#[cfg(not(target_os = "android"))]
-use crate::platform;
 use crate::platform::location::{self, LastKnownLocationStore};
 use crate::{
     dispatcher::Dispatcher,
@@ -19,6 +17,13 @@ use crate::{
     plugin::PluginHost,
     profile::{ProfileHandle, ProfileStoreHandle},
 };
+use parking_lot::RwLock;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, OnceLock};
+use web_time::Instant;
+
+#[cfg(not(target_os = "android"))]
+use crate::platform;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::camera;
@@ -32,12 +37,8 @@ use crate::platform::ipc;
 #[cfg(target_arch = "wasm32")]
 use crate::profile::{WasmProfileStorage, load_profile_store_wasm};
 
-use parking_lot::RwLock;
-use std::collections::{HashMap, VecDeque};
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::AtomicBool;
-use std::sync::{Arc, OnceLock};
-use web_time::Instant;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;

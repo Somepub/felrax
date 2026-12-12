@@ -1,4 +1,5 @@
 use super::LocationSettings;
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     sync::{Mutex, mpsc},

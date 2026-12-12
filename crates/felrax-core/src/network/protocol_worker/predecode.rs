@@ -1,5 +1,6 @@
 use super::{
-    inbound::classify, inbound_independent::Predecoded, independent::decode_group_application,
+    group_payload_codec::decode_group_application,
+    inbound::{Predecoded, classify},
 };
 use crate::{
     felrax_message::{Envelope, envelope::Body},

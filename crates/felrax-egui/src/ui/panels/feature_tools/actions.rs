@@ -1,17 +1,18 @@
 //! Feature tool actions for feature tool application panels.
 
-#[cfg(target_arch = "wasm32")]
-use crate::ui::platform::images::begin_browser_image_selection;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::ui::platform::images::choose_image;
-#[cfg(target_os = "android")]
-use felrax_core::platform::invite_io::capture_image_file;
-
-use felrax_core::map::{MapSymbolSize, VehicleModelIdentity};
-
 use super::preview::FeaturePreviewChip;
 use super::*;
+use felrax_core::map::{MapSymbolSize, VehicleModelIdentity};
 use felrax_core::ui_profile;
+
+#[cfg(target_arch = "wasm32")]
+use crate::ui::platform::images::begin_browser_image_selection;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::platform::images::choose_image;
+
+#[cfg(target_os = "android")]
+use felrax_core::platform::invite_io::capture_image_file;
 
 pub(super) struct FeatureChoiceChip<'a> {
     pub(super) width: f32,

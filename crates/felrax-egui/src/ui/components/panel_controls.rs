@@ -1,14 +1,13 @@
 //! Panel controls handling for reusable UI components.
 
-use crate::ui::components::ButtonSpec;
-use felrax_core::text::ellipsize;
-
 use super::tokens::*;
 use super::{
     ButtonContent, ButtonVariant, ComponentButtons, ComponentDisplay, ComponentIcons, UiIcon,
     UiTheme,
 };
+use crate::ui::components::ButtonSpec;
 use eframe::egui::{Align2, FontId, Id, Layout, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use felrax_core::text::ellipsize;
 
 pub const PANEL_CONTROL_SIZE: f32 = 36.0;
 pub const PANEL_CONTROL_GAP: f32 = 6.0;

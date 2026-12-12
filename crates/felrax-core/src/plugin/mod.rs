@@ -10,8 +10,9 @@ mod session;
 mod state;
 mod ui_commands;
 
-#[cfg(not(test))]
-use crate::platform::location::GpsOrigin;
+#[cfg(test)]
+mod tests;
+
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     group::{GroupId, GroupProtocol, discovery, presence::PresenceRegistry},
@@ -36,6 +37,9 @@ use std::{
     },
 };
 use web_time::{Duration, Instant};
+
+#[cfg(not(test))]
+use crate::platform::location::GpsOrigin;
 
 const MAX_SESSION_EVENTS: usize = 4_096;
 const SESSION_UNRESPONSIVE_AFTER: Duration = Duration::from_secs(30);
@@ -1169,6 +1173,3 @@ fn namespaced_or_absolute_id(plugin_id: &str, id: &str) -> String {
         format!("{plugin_id}:{id}")
     }
 }
-
-#[cfg(test)]
-mod tests;

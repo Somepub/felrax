@@ -2,11 +2,10 @@
 
 mod egui_plugin;
 mod ffi;
+mod transport;
+
 #[cfg(target_os = "linux")]
 mod gtk_view;
-#[cfg(target_os = "linux")]
-use gtk_view::EmbeddedMapView;
-mod transport;
 
 use crate::egui_plugin::{
     AppHandleExt as EguiAppHandleExt, Builder as EguiBuilder, EguiInitializeFn, EguiUiFn,
@@ -27,12 +26,16 @@ use std::{
 use tauri::{App, AppHandle, Manager, PhysicalPosition, PhysicalSize, Window, WindowEvent, Wry};
 use transport::RuntimeTransport;
 pub use transport::{IngressSource, Transport, TransportContext, TransportError, TransportResult};
-#[cfg(any(target_os = "linux", windows))]
-use wgpu_core_deps_windows_linux_android as _;
 use {
     naga as _, naga_types as _, wgpu_core as _, wgpu_hal as _, wgpu_naga_bridge as _,
     wgpu_types as _,
 };
+
+#[cfg(target_os = "linux")]
+use gtk_view::EmbeddedMapView;
+
+#[cfg(any(target_os = "linux", windows))]
+use wgpu_core_deps_windows_linux_android as _;
 
 const SDK_ABI_VERSION: u32 = 1;
 const NATIVE_UI_ABI_VERSION: u32 = 1;

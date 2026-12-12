@@ -1,18 +1,15 @@
 //! Group membership, presence, and discovery state.
 
-use std::{collections::BTreeMap, num::NonZeroU128};
-
-use serde::{Deserialize, Serialize};
-use thiserror::Error;
-use zeroize::{Zeroize, ZeroizeOnDrop};
-
-use crate::{profile::Identity, time::now_ts};
-
 pub mod discovery;
 pub mod presence;
 mod protocol;
 
+use crate::{profile::Identity, time::now_ts};
 pub use protocol::{GroupProtocol, KEY_ID_LEN, STATE_KEY_LEN, SharedGroupKey, StateMetadata};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, num::NonZeroU128};
+use thiserror::Error;
+use zeroize::{Zeroize, ZeroizeOnDrop};
 
 pub type GroupId = u128;
 pub const UNSET: GroupId = 0;

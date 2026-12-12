@@ -1,7 +1,5 @@
 //! Map rendering for Tauri window integration.
 
-#[cfg(target_os = "linux")]
-use crate::gtk_view;
 use anyhow::Error;
 use egui::mutex::RwLock;
 use egui_wgpu::wgpu;
@@ -13,6 +11,9 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+
+#[cfg(target_os = "linux")]
+use crate::gtk_view;
 
 pub struct Renderer {
     gpu: Gpu,

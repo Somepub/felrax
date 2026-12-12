@@ -1,7 +1,5 @@
 //! Switch map tile sources and apply cache limits.
 
-use felrax_core::profile::TileCacheLimit;
-
 use super::app::FelraxUi;
 use crate::map::{
     BaseTile, LocalTileSource, apply_tile_cache_limit as update_tile_cache_limit,
@@ -9,6 +7,7 @@ use crate::map::{
 };
 use crate::ui::panels::{ACTIVE_LOCAL_TILE_ID, TileSwitch};
 use eframe::egui::{self, Id, Ui};
+use felrax_core::profile::TileCacheLimit;
 
 const PENDING_ONLINE_TILE_ID: &str = "tiles_pending_online";
 const PENDING_LOCAL_TILE_ID: &str = "tiles_pending_local";

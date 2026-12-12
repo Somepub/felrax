@@ -11,12 +11,13 @@ use std::{
     collections::{HashMap, VecDeque},
     sync::Arc,
 };
+use tiny_skia::{Pixmap, Transform};
 
 #[cfg(target_arch = "wasm32")]
 use std::cell::RefCell;
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::OnceLock;
-use tiny_skia::{Pixmap, Transform};
 
 pub struct RasterizedSymbol {
     pub rgba: Vec<u8>,

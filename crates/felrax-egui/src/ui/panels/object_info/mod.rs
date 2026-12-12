@@ -5,9 +5,6 @@ mod details;
 
 use crate::ui::components::ActionButtonSpec;
 use crate::ui::platform::images::{FeatureImagePreview, feature_image_preview};
-use content::*;
-use details::*;
-
 use crate::ui::{
     components::{
         ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentDisplay,
@@ -18,6 +15,8 @@ use crate::ui::{
     state::{Panel, UiStateHandle},
 };
 use crate::ui_runtime::UiRuntime;
+use content::*;
+use details::*;
 use eframe::egui::{
     Align, Align2, Button, Color32, FontFamily, FontId, Frame, Id, Key, Label, Layout, Margin,
     Modal, Modifiers, Rect, RichText, Sense, Stroke, TextureHandle, Ui, UiBuilder, Vec2, pos2,

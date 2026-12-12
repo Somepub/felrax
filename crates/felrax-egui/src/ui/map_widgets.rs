@@ -1,7 +1,5 @@
 //! Map widgets handling for the Felrax UI.
 
-use felrax_core::ui_profile::compact_ui;
-
 use super::app::{AddMapFlow, FelraxUi};
 use crate::map::{BaseTile, map_tiles_loading};
 use crate::ui::platform::margin::{safe_insets, safe_rect};
@@ -14,6 +12,7 @@ use crate::ui::{
     },
 };
 use eframe::egui::{Align, Color32, Id, Layout, Rect, RichText, Ui, UiBuilder, pos2, vec2};
+use felrax_core::ui_profile::compact_ui;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     map::{MapClickContext, MarkerStateHandle, web_mercator_to_lat_lon},
@@ -21,13 +20,15 @@ use felrax_core::{
     platform::location::{GpsLocation, GpsStateHandle, LocationStatus},
     profile::CoordinateFormat,
 };
-#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
-use galileo_types::cartesian::Point2;
 use std::{collections::VecDeque, sync::Arc};
 use web_time::{Duration, Instant};
 
+#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+use galileo_types::cartesian::Point2;
+
 #[cfg(feature = "milgraphics")]
 use crate::ui::widgets::{MilGraphicPlacementAction, MilGraphicPlacementIndicator};
+
 #[cfg(feature = "milgraphics")]
 use felrax_core::map::{GraphicMode, InteractionInput, finish_graphic_placement};
 

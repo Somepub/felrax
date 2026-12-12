@@ -1,19 +1,5 @@
 //! Input handling for map controller.
 
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-use crate::camera::VideoCodec;
-#[cfg(target_os = "android")]
-use crate::camera::android::{configure_camera, set_stream_groups, start_capture, stop_capture};
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-use crate::camera::desktop::{
-    start_streaming as desktop_start_streaming, stop_streaming as desktop_stop_streaming,
-};
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-use crate::camera::desktop_stream::{
-    DesktopStreamConfig, OfferPublisher, StreamStartedPublisher, ViewerAuthorizer,
-};
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-use crate::camera::rtp::multicast_group_for;
 use crate::{
     envelope,
     felrax_message::{Feature, StreamTransport},
@@ -32,6 +18,29 @@ use crate::{
     },
     time::now_ts,
 };
+use galileo::Map;
+use galileo_types::cartesian::Point2;
+use web_time::Instant;
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use crate::camera::VideoCodec;
+
+#[cfg(target_os = "android")]
+use crate::camera::android::{configure_camera, set_stream_groups, start_capture, stop_capture};
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use crate::camera::desktop::{
+    start_streaming as desktop_start_streaming, stop_streaming as desktop_stop_streaming,
+};
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use crate::camera::desktop_stream::{
+    DesktopStreamConfig, OfferPublisher, StreamStartedPublisher, ViewerAuthorizer,
+};
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use crate::camera::rtp::multicast_group_for;
+
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 use crate::{
     envelope::EnvelopeBuilder,
@@ -40,11 +49,9 @@ use crate::{
     network::protocol_worker::{GroupMessageWorkerHandle, OutboundGroupMessage},
     profile::{ProfileHandle, ProfileStoreHandle},
 };
-use galileo::Map;
-use galileo_types::cartesian::Point2;
+
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 use std::sync::Arc;
-use web_time::Instant;
 
 #[derive(Debug, Clone)]
 pub enum InputEvent {

@@ -63,6 +63,6 @@ controls.
 
 - [Encryption, signatures, wrapping and state keys](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/group/protocol/shared_key.rs)
 - [Identity and compact sender ID](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/profile/identity.rs)
-- [Protocol codecs](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/network/protocol_worker/independent.rs)
-- [Inbound verification and history exception](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/network/protocol_worker/inbound_independent.rs)
+- [Protocol codecs](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/network/protocol_worker/group_payload_codec.rs)
+- [Inbound verification and history exception](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/network/protocol_worker/inbound.rs)
 - [Replay window](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/envelope/replay.rs)

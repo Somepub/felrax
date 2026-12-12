@@ -1,28 +1,11 @@
 //! Group chat, controls, and member management.
 
-use crate::ui::components::{ActionButtonSpec, ButtonSpec};
-use felrax_core::group::discovery::{
-    begin_static_invite, complete_outbound_invite, publish_group_roster, retry_outbound_invite,
-    visible,
-};
-use felrax_core::platform::try_get_platform_context;
-use felrax_core::tak::{
-    is_tak_broadcast_chatroom, tak_server_contact_chat_id, tak_server_group_chat_id,
-};
-use felrax_core::time::now_ts;
-
-use felrax_core::group::MemberStatus;
-use felrax_core::group::discovery::OutboundInviteRetry;
-use felrax_core::profile::TakServerContact;
-use felrax_core::tak::TAK_BROADCAST_CHATROOM;
-
-use crate::ui::components::tokens::*;
-use crate::ui_runtime::UiRuntime;
-
 mod chat;
 mod controls;
 mod members;
 
+use crate::ui::components::tokens::*;
+use crate::ui::components::{ActionButtonSpec, ButtonSpec};
 use crate::ui::{
     components::{
         BulkAction, ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentDisplay,
@@ -33,6 +16,7 @@ use crate::ui::{
     toast::{Toast, Toasts},
     widgets::{Confirmation, ConfirmationResult},
 };
+use crate::ui_runtime::UiRuntime;
 use chat::*;
 use controls::*;
 use eframe::egui::{
@@ -40,11 +24,24 @@ use eframe::egui::{
     Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use felrax_core::felrax_discovery::GroupEvent;
+use felrax_core::group::MemberStatus;
+use felrax_core::group::discovery::OutboundInviteRetry;
+use felrax_core::group::discovery::{
+    begin_static_invite, complete_outbound_invite, publish_group_roster, retry_outbound_invite,
+    visible,
+};
 use felrax_core::group::{
     GROUP_NAME_MAX_CHARS, GroupId, GroupProtocol, discovery, display_group_id,
 };
+use felrax_core::platform::try_get_platform_context;
 use felrax_core::plugin::PluginCommand;
+use felrax_core::profile::TakServerContact;
 use felrax_core::profile::{Groups, LocalProfile, ProfileStoreHandle, TakServer};
+use felrax_core::tak::TAK_BROADCAST_CHATROOM;
+use felrax_core::tak::{
+    is_tak_broadcast_chatroom, tak_server_contact_chat_id, tak_server_group_chat_id,
+};
+use felrax_core::time::now_ts;
 use felrax_core::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     map::{ChatInput, MapStateHandle},

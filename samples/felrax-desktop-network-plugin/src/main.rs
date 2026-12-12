@@ -1,10 +1,5 @@
 //! Application entry point for the desktop network plugin sample.
 
-#[allow(non_upper_case_globals, non_camel_case_types, non_snake_case)]
-pub mod felrax_sdk {
-    include!(concat!(env!("OUT_DIR"), "/felrax_sdk.rs"));
-}
-
 use anyhow::{Context, Result, anyhow};
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
 use crossbeam_channel::bounded;
@@ -21,6 +16,11 @@ use std::ptr;
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
+
+#[allow(non_upper_case_globals, non_camel_case_types, non_snake_case)]
+pub mod felrax_sdk {
+    include!(concat!(env!("OUT_DIR"), "/felrax_sdk.rs"));
+}
 
 #[derive(Clone)]
 struct SdkIngress {

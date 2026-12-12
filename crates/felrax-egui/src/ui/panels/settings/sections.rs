@@ -1,16 +1,17 @@
 //! Settings section definitions and navigation behavior.
 
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-use crate::ui::components::InputWidth;
-use felrax_core::group::discovery::publish_group_roster;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-use felrax_core::platform::location::available_serial_ports;
-use felrax_core::time::now_ts;
-
-use felrax_core::profile::{NativeLocationPlatform, PliSymbolSettings, Settings};
-
 use super::*;
 use crate::ui::panels::paint_pli_symbol_preview;
+use felrax_core::group::discovery::publish_group_roster;
+use felrax_core::profile::{NativeLocationPlatform, PliSymbolSettings, Settings};
+use felrax_core::time::now_ts;
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use crate::ui::components::InputWidth;
+
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+use felrax_core::platform::location::available_serial_ports;
+
 #[cfg(target_arch = "wasm32")]
 use wasm_bindgen::JsCast;
 

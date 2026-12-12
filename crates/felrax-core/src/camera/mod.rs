@@ -1,5 +1,61 @@
 //! Platform camera transports and the shared viewer lifecycle.
 
+#[cfg(target_os = "android")]
+pub mod android;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod av1;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod decode;
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+pub mod desktop;
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+pub(crate) mod desktop_stream;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod iroh;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod rtp;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod streams;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod viewer;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod vp8;
+
+pub use crate::felrax_message::VideoCodec;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform;
+
+#[cfg(target_os = "android")]
+use android::request_preview_keyframe;
+
+#[cfg(target_os = "android")]
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+pub use desktop::{DesktopCamera, list_cameras, start_capture, stop_capture};
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+pub use decode::{FfmpegInfo, check_ffmpeg, check_ffmpeg_hw};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use decode::decode_loop;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use iroh::IrohStream;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use rtp::RtpStream;
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::{Arc, Mutex};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use streams::{CameraStreamManager, ReceivedCameraFrame, StreamInfo, StreamViewStatus};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use viewer::{StreamTransportState, StreamViewer};
+
 pub(crate) const STREAM_ANNOUNCE_INTERVAL: web_time::Duration = web_time::Duration::from_secs(30);
 pub(crate) const STREAM_ANNOUNCE_STALE_AFTER: web_time::Duration =
     web_time::Duration::from_secs(90);
@@ -9,40 +65,6 @@ pub(crate) fn stream_announcement_is_fresh(sent_at: u64, now: u64) -> bool {
         && now.saturating_sub(sent_at) < STREAM_ANNOUNCE_STALE_AFTER.as_secs()
         && sent_at.saturating_sub(now) <= 30
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-use crate::platform;
-#[cfg(target_os = "android")]
-use android::request_preview_keyframe;
-#[cfg(target_os = "android")]
-use std::sync::atomic::{AtomicU64, Ordering};
-#[cfg(target_os = "android")]
-pub mod android;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod av1;
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-pub mod desktop;
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-pub(crate) mod desktop_stream;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) mod vp8;
-
-#[cfg(not(target_arch = "wasm32"))]
-pub mod decode;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod iroh;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod rtp;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod streams;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod viewer;
-
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-pub use desktop::{DesktopCamera, list_cameras, start_capture, stop_capture};
-
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-pub use decode::{FfmpegInfo, check_ffmpeg, check_ffmpeg_hw};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub trait StreamReceiver: Send + 'static {
@@ -58,19 +80,6 @@ pub trait StreamReceiver: Send + 'static {
         "stream"
     }
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-pub use decode::decode_loop;
-#[cfg(not(target_arch = "wasm32"))]
-pub use iroh::IrohStream;
-#[cfg(not(target_arch = "wasm32"))]
-pub use rtp::RtpStream;
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::{Arc, Mutex};
-#[cfg(not(target_arch = "wasm32"))]
-pub use streams::{CameraStreamManager, ReceivedCameraFrame, StreamInfo, StreamViewStatus};
-#[cfg(not(target_arch = "wasm32"))]
-pub use viewer::{StreamTransportState, StreamViewer};
 
 #[cfg(target_os = "android")]
 static ANDROID_PREVIEW_REFRESH_GENERATION: AtomicU64 = AtomicU64::new(0);
@@ -91,8 +100,6 @@ pub struct RgbaFrame {
     pub height: usize,
     pub rgba: Vec<u8>,
 }
-
-pub use crate::felrax_message::VideoCodec;
 
 impl VideoCodec {
     pub fn from_wire(value: i32) -> Self {

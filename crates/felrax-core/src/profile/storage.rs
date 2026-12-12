@@ -3,8 +3,6 @@
 //! persistence stays disabled unless the old files can be archived.
 
 use super::{LocalProfile, PROFILE_FORMAT_VERSION, PROFILE_SCHEMA_VERSION};
-#[cfg(target_arch = "wasm32")]
-use crate::platform;
 use crate::plugin::PluginCommand;
 use crate::profile::ProfileHandle;
 use parking_lot::{Mutex, RwLock};
@@ -12,6 +10,9 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+
+#[cfg(target_arch = "wasm32")]
+use crate::platform;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::{

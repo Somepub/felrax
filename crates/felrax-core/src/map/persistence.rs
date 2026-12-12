@@ -3,15 +3,8 @@
 //! dirty IDs under the state lock, perform protection/I/O outside it, and requeue
 //! changes on append failure. This local format is never a group wire message.
 
-#[cfg(target_arch = "wasm32")]
-use super::persistence_codec::decode_batch;
-#[cfg(not(target_arch = "wasm32"))]
-use super::persistence_codec::{decode_object, encode_object, valid_integrity, with_integrity};
-#[cfg(target_arch = "wasm32")]
-use super::persistence_codec::{encode_object, with_integrity};
+use super::persistence_codec::CACHE_VERSION;
 use super::persistence_metrics::{CacheMetrics, LocalPersistenceSnapshot};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::felrax_message::LocalMapObject;
 use crate::{
     felrax_message::{LocalMapBatch, LocalReplayCheckpoint},
     map::{MapObjectInfo, MapObjectPayload},
@@ -27,6 +20,18 @@ use std::{
     },
     time::Duration,
 };
+
+#[cfg(target_arch = "wasm32")]
+use super::persistence_codec::decode_batch;
+
+#[cfg(not(target_arch = "wasm32"))]
+use super::persistence_codec::{decode_object, encode_object, valid_integrity, with_integrity};
+
+#[cfg(target_arch = "wasm32")]
+use super::persistence_codec::{encode_object, with_integrity};
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::felrax_message::LocalMapObject;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
@@ -50,8 +55,6 @@ const COMPACT_MAX_RECORDS: u64 = 64;
 
 #[cfg(not(target_arch = "wasm32"))]
 const MAX_RECORD_BYTES: usize = 256 * 1024 * 1024;
-
-use super::persistence_codec::CACHE_VERSION;
 
 #[derive(Default)]
 struct CacheState {

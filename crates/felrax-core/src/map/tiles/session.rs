@@ -1,8 +1,7 @@
+use super::{BaseTile, switch_base_layer, switch_local_base_layer};
 use crate::profile::{LocalTileSource, MapTilePreference, ProfileStoreHandle, TileCacheLimit};
 use galileo_egui::EguiMapState;
 use std::path::Path;
-
-use super::{BaseTile, switch_base_layer, switch_local_base_layer};
 
 pub struct ActiveTileSelection {
     pub base: BaseTile,

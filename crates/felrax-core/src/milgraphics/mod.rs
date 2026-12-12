@@ -7,12 +7,14 @@ mod registry;
 mod upstream;
 mod vector;
 
+#[cfg(test)]
+mod tests;
+
 pub use crate::bbox::BBox;
 pub use catalog::{GraphicKind, GraphicSidc, PlacementKind, PlacementSpec};
-pub use vector::{VectorContour, VectorLabel, VectorMilGraphic, VectorPath, VectorRgba};
-
 use registry::lookup;
 use std::fmt::Write as _;
+pub use vector::{VectorContour, VectorLabel, VectorMilGraphic, VectorPath, VectorRgba};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Cp {
@@ -185,6 +187,3 @@ impl MilGraphic {
         );
     }
 }
-
-#[cfg(test)]
-mod tests;

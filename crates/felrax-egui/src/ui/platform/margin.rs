@@ -1,11 +1,13 @@
 //! Margin handling for platform-specific UI adapters.
 
-#[cfg(target_os = "android")]
-use crate::ui as ui_module;
-#[cfg(target_os = "android")]
-use crate::ui::platform::keyboard::platform_safe_insets_px;
 use eframe::egui::{Frame, Rect, pos2};
 use felrax_core::ui_profile;
+
+#[cfg(target_os = "android")]
+use crate::ui as ui_module;
+
+#[cfg(target_os = "android")]
+use crate::ui::platform::keyboard::platform_safe_insets_px;
 
 pub fn get_main_frame(pixels_per_point: f32, edge_to_edge_map: bool) -> Frame {
     if ui_profile::embedded_host() {

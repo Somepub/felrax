@@ -1,12 +1,11 @@
 //! Native desktop runtime and C ABI for embedding Felrax in desktop applications.
 
-pub use felrax_core::group::GroupProtocol;
-
 mod native_ui;
 mod plugin_sdk;
 mod runtime;
 mod transport;
 
+pub use felrax_core::group::GroupProtocol;
 pub use felrax_core::notifications::{NotificationEvent, NotificationKind};
 pub use native_ui::FelraxNativeUi;
 pub use plugin_sdk::{

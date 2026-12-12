@@ -17,12 +17,13 @@ use std::{
     panic::AssertUnwindSafe,
     ptr,
 };
-#[cfg(any(target_os = "linux", windows))]
-use wgpu_core_deps_windows_linux_android as _;
 use {
     naga as _, naga_types as _, wgpu_core as _, wgpu_hal as _, wgpu_naga_bridge as _,
     wgpu_types as _,
 };
+
+#[cfg(any(target_os = "linux", windows))]
+use wgpu_core_deps_windows_linux_android as _;
 
 const NATIVE_UI_ABI_VERSION: u32 = 1;
 const NATIVE_UI_ABI_FINGERPRINT: &[u8] = if cfg!(debug_assertions) {

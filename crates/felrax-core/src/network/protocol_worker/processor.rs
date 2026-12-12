@@ -1,13 +1,9 @@
 //! Protocol message processing for the network protocol worker.
 
-#[cfg(not(target_arch = "wasm32"))]
-use super::predecode::{InboundJob, predecode};
 use super::{
     GroupMessageWorkerResult, GroupWorkerJob, GroupWorkerMetrics, RuntimeWaker,
-    inbound::InboundOutcome, inbound_independent::Predecoded,
+    inbound::{InboundOutcome, Predecoded},
 };
-#[cfg(test)]
-use crate::group::discovery::DiscoveryService;
 use crate::{
     envelope::ReplayGuard,
     felrax_message::Envelope,
@@ -21,6 +17,12 @@ use std::{
     sync::{Arc, atomic::Ordering},
 };
 use web_time::{Duration, Instant};
+
+#[cfg(not(target_arch = "wasm32"))]
+use super::predecode::{InboundJob, predecode};
+
+#[cfg(test)]
+use crate::group::discovery::DiscoveryService;
 
 const INBOUND_DEDUP_CAPACITY: usize = 16_384;
 const PERSIST_INTERVAL: Duration = Duration::from_millis(250);
@@ -205,7 +207,7 @@ pub(super) fn wake(runtime_waker: &RuntimeWaker) {
 
 #[cfg(test)]
 mod tests {
-    use super::super::independent::encode_group_envelope;
+    use super::super::group_payload_codec::encode_group_envelope;
     use super::*;
     use crate::{
         felrax_message::{ApplicationContent, envelope::Body},

@@ -1,8 +1,6 @@
 //! Menu toolbar handling for reusable UI widgets.
 
 use crate::ui::components::ButtonSpec;
-use felrax_core::group::discovery::pending_inbound_invite_count;
-
 use crate::ui::components::tokens::*;
 use crate::ui::{
     components::{ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, UiIcon, UiTheme},
@@ -14,6 +12,7 @@ use eframe::egui::{
     self, Align2, Area, Color32, CornerRadius, Frame, Id, Margin, Popup, Rect, RectAlign, Sense,
     Stroke, Ui, pos2, vec2,
 };
+use felrax_core::group::discovery::pending_inbound_invite_count;
 use felrax_core::ui_profile;
 use felrax_core::{group::display_group_id, map::MapStateHandle, profile::ProfileStoreHandle};
 

@@ -1,8 +1,7 @@
 //! Layer visibility and object management controls.
 
-use felrax_core::felrax_message::drawing::Kind;
-
 use super::*;
+use felrax_core::felrax_message::drawing::Kind;
 
 pub(super) struct ObjectLayerActions<'a> {
     pub(super) map_state: &'a mut EguiMapState,

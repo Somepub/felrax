@@ -1,10 +1,5 @@
 //! Feature handling for the map model.
 
-#[cfg(feature = "milgraphics")]
-use crate::{
-    bbox::BBox,
-    milgraphics::{Cp, MilGraphic, MilGraphicOptions},
-};
 use crate::{
     envelope::{EnvelopeBuilder, EnvelopeError},
     felrax_message::{
@@ -25,16 +20,24 @@ use galileo_types::{
     geometry::Geom,
     impls::{ClosedContour, Contour, Polygon},
 };
-#[cfg(target_arch = "wasm32")]
-use std::cell::RefCell;
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::OnceLock;
 use std::{
     collections::{HashMap, VecDeque, hash_map::DefaultHasher},
     hash::{Hash, Hasher},
     sync::Arc,
 };
 use thiserror::Error;
+
+#[cfg(feature = "milgraphics")]
+use crate::{
+    bbox::BBox,
+    milgraphics::{Cp, MilGraphic, MilGraphicOptions},
+};
+
+#[cfg(target_arch = "wasm32")]
+use std::cell::RefCell;
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::OnceLock;
 
 #[derive(Debug, Error)]
 pub enum FeatureError {

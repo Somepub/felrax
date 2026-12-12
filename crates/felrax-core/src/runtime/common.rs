@@ -21,10 +21,11 @@ use crate::{
 };
 use galileo::SharedMap;
 use std::collections::{HashMap, HashSet};
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::atomic::Ordering;
 use web_time::Duration;
 use web_time::Instant;
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::Ordering;
 
 #[cfg(not(target_arch = "wasm32"))]
 const NETWORK_DRAIN_BUDGET: usize = 512;

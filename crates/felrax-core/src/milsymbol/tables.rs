@@ -1,11 +1,9 @@
 //! Tables handling for the military symbol renderer.
 
-use std::{io::Read, sync::OnceLock};
-
+use super::{Affiliation, Dimension};
 use flate2::read::GzDecoder;
 use serde::Deserialize;
-
-use super::{Affiliation, Dimension};
+use std::{io::Read, sync::OnceLock};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct MainIconRow {

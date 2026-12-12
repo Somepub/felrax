@@ -13,18 +13,20 @@ mod render;
 mod tables;
 mod text;
 
+#[cfg(test)]
+mod tests;
+
 pub use colors::ColorMode;
+use geo::*;
 pub(crate) use legacy::{letter_sidc_to_number, number_sidc_to_letter};
 pub use meta::SymbolMetadata;
-pub use tables::*;
-
+use meta::*;
+use render::*;
 use std::{
     collections::{BTreeMap, HashMap},
     fmt::Write as _,
 };
-
-use geo::*;
-use meta::*;
+pub use tables::*;
 
 pub(crate) const LEGACY_TAK_MILSYMBOL_FIELD: &str = "__felrax_legacy_tak_milsymbol";
 
@@ -128,7 +130,6 @@ pub(crate) fn lookup_icon(
 ) -> Option<&'static str> {
     tables::lookup_icon(number_sidc, symbol_set, code6)
 }
-use render::*;
 
 #[derive(Debug, Clone, Default)]
 pub struct TextFields {
@@ -795,6 +796,3 @@ impl MilSymbol {
         self.svg = svg;
     }
 }
-
-#[cfg(test)]
-mod tests;

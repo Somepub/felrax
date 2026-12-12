@@ -1,36 +1,29 @@
 //! Local IPC framing and platform client or host implementations.
 
+pub mod frame;
+
+#[cfg(target_os = "android")]
+pub mod android;
+#[cfg(any(target_os = "windows", target_os = "linux"))]
+mod host_common;
+#[cfg(target_os = "linux")]
+pub mod linux_client;
+#[cfg(target_os = "linux")]
+pub mod linux_host;
+#[cfg(target_os = "linux")]
+pub mod linux_socket;
+#[cfg(target_os = "windows")]
+pub mod win_client;
+#[cfg(target_os = "windows")]
+pub mod win_host;
+#[cfg(target_os = "windows")]
+pub mod win_pipe;
+
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use std::sync::Arc;
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 use crate::plugin::PluginHost;
-
-pub mod frame;
-
-#[cfg(any(target_os = "windows", target_os = "linux"))]
-mod host_common;
-
-#[cfg(target_os = "windows")]
-pub mod win_pipe;
-
-#[cfg(target_os = "windows")]
-pub mod win_host;
-
-#[cfg(target_os = "windows")]
-pub mod win_client;
-
-#[cfg(target_os = "linux")]
-pub mod linux_socket;
-
-#[cfg(target_os = "linux")]
-pub mod linux_client;
-
-#[cfg(target_os = "linux")]
-pub mod linux_host;
-
-#[cfg(target_os = "android")]
-pub mod android;
 
 pub const DEFAULT_IPC_NAMESPACE: &str = "default";
 

@@ -1,10 +1,9 @@
 //! Group panel controls for group application panels.
 
-use crate::ui::components::ButtonSpec;
-use felrax_core::text::ellipsize;
-
 use super::*;
+use crate::ui::components::ButtonSpec;
 use felrax_core::group::GroupId;
+use felrax_core::text::ellipsize;
 
 pub(super) fn create_group_button(ui: &mut Ui, theme: UiTheme, enabled: bool) -> bool {
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 40.0));

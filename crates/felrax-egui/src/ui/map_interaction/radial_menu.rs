@@ -1,9 +1,5 @@
 //! Radial menu interaction for map interaction.
 
-use felrax_core::tak::tak_server_contact_chat_id;
-
-use felrax_core::felrax_message::feature::Geom;
-
 use crate::ui::app::AddMapFlow;
 use crate::ui::app::FelraxUi;
 use crate::ui::platform::margin::safe_rect;
@@ -13,6 +9,8 @@ use crate::ui::widgets::{
     marker_radial_items,
 };
 use eframe::egui::{Id, Ui, pos2, vec2};
+use felrax_core::felrax_message::feature::Geom;
+use felrax_core::tak::tak_server_contact_chat_id;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     group::GroupId,

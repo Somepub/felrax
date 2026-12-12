@@ -1,31 +1,34 @@
 //! Shared location models, provider policy, and platform-specific adapters.
 
-#[cfg(target_os = "android")]
-mod android;
 mod cache;
 mod coordinator;
-#[cfg(target_os = "linux")]
-mod linux;
 pub mod model;
-#[cfg(not(target_arch = "wasm32"))]
-mod nmea;
 mod provider;
 mod providers;
 mod service;
 mod settings;
+
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(not(target_arch = "wasm32"))]
+mod nmea;
 #[cfg(target_arch = "wasm32")]
 mod wasm;
 #[cfg(target_os = "windows")]
 mod windows;
 
+use crate::profile::{LocationMode, NativeLocationPlatform, Settings};
 pub use cache::LastKnownLocationStore;
 pub use coordinator::{LocationCoordinator, ProviderAction, ProviderChannel, ProviderPreference};
 pub use model::*;
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) use provider::LocationProviderWorker;
 pub use provider::{LocationEndpoints, LocationProvider};
 pub use service::LocationService;
 pub use settings::LocationSettings;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use provider::LocationProviderWorker;
 
 #[cfg(target_os = "android")]
 pub use android::AndroidLocationManager;
@@ -109,8 +112,6 @@ impl LocationProvider for UnavailableLocationProvider {
         Ok(())
     }
 }
-
-use crate::profile::{LocationMode, NativeLocationPlatform, Settings};
 
 pub fn searching_status(mode: LocationMode) -> LocationStatus {
     searching_status_for(mode, NativeLocationPlatform::default())

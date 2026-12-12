@@ -1,14 +1,13 @@
 //! Runtime lifecycle and access for the desktop SDK.
 
-use felrax_core::platform::{activity_state, battery_percent};
-use felrax_core::time::now_ts;
-
 use crate::{
     DesktopTransport, DesktopTransportStatus, FELRAX_ERR, FELRAX_NO_MSG, FELRAX_OK, HostTransport,
     HostTransportHandle, transport::DesktopTransportBinding,
 };
 use crossbeam_channel::Receiver;
 use felrax_core::network::monitor::NetworkIngressSource;
+use felrax_core::platform::{activity_state, battery_percent};
+use felrax_core::time::now_ts;
 use felrax_core::{
     group::GroupProtocol,
     notifications::NotificationEvent,

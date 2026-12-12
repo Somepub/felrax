@@ -18,8 +18,6 @@ use crate::{
 use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
 use parking_lot::{Mutex, RwLock};
 use prost::Message;
-#[cfg(not(target_arch = "wasm32"))]
-use std::sync::atomic::AtomicUsize;
 use std::{
     collections::{HashMap, VecDeque},
     sync::{
@@ -27,6 +25,9 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::AtomicUsize;
 
 const INBOUND_CAPACITY: usize = 4_096;
 const CONTROL_INBOUND_CAPACITY: usize = 512;

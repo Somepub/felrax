@@ -1,9 +1,12 @@
 //! Tiles handling for platform-specific UI adapters.
 
+use crate::map::{LocalTileFormat, LocalTileSource};
+
 #[cfg(target_os = "android")]
 use felrax_core::platform::invite_io::{
     open_local_tile_file, open_xyz_tile_directory, poll_local_tile_selection,
 };
+
 #[cfg(target_arch = "wasm32")]
 use felrax_core::platform::web_store::{
     delete_record, delete_tile_archive, save_checked, save_tile_archive,
@@ -14,7 +17,7 @@ use crate::map::{
     BrowserTileArchiveDescriptor, MAX_BROWSER_MBTILES_BYTES, MAX_BROWSER_PMTILES_BYTES,
     validate_browser_pmtiles_header, validate_browser_tile_archive,
 };
-use crate::map::{LocalTileFormat, LocalTileSource};
+
 #[cfg(target_arch = "wasm32")]
 use std::{cell::RefCell, future::Future, pin::Pin};
 

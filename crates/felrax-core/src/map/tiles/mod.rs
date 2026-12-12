@@ -1,15 +1,13 @@
 //! Tiles handling for map rendering.
 
 mod session;
-pub use session::{
-    ActiveTileSelection, apply_tile_cache_limit, restore_active_tile, select_local_tile,
-    select_online_tile,
-};
 
-#[cfg(target_os = "android")]
-use crate::platform::invite_io::{read_xyz_tile, read_xyz_tile_metadata};
 #[cfg(target_arch = "wasm32")]
-use crate::platform::web_store::load;
+mod browser_archive;
+#[cfg(not(target_arch = "wasm32"))]
+mod http;
+#[cfg(not(target_arch = "wasm32"))]
+mod vector_archive;
 
 pub use crate::profile::{LocalTileFormat, LocalTileSource};
 use crate::profile::{OnlineMapSource, TileCacheLimit};
@@ -18,8 +16,6 @@ use galileo::Color;
 use galileo::Messenger;
 use galileo::error::GalileoError;
 use galileo::layer::RasterTileLayer;
-#[cfg(not(target_arch = "wasm32"))]
-use galileo::layer::data_provider::PersistentCacheController;
 use galileo::layer::raster_tile_layer::RasterTileLayerBuilder;
 use galileo::layer::raster_tile_layer::RasterTileLoader;
 use galileo::layer::vector_tile_layer::VectorTileLayer;
@@ -32,15 +28,32 @@ use galileo::platform::PlatformService;
 use galileo::render::text::{FontStyle, FontWeight, HorizontalAlignment, VerticalAlignment};
 use galileo::tile_schema::TileIndex;
 use galileo::tile_schema::TileSchemaBuilder;
+use serde::{Deserialize, Serialize};
+pub use session::{
+    ActiveTileSelection, apply_tile_cache_limit, restore_active_tile, select_local_tile,
+    select_online_tile,
+};
+use std::fmt;
+use std::path::Path;
+
+#[cfg(target_os = "android")]
+use crate::platform::invite_io::{read_xyz_tile, read_xyz_tile_metadata};
+
+#[cfg(target_arch = "wasm32")]
+use crate::platform::web_store::load;
+
+#[cfg(not(target_arch = "wasm32"))]
+use galileo::layer::data_provider::PersistentCacheController;
+
 #[cfg(not(target_arch = "wasm32"))]
 use galileo_types::cartesian::Rect;
-use serde::{Deserialize, Serialize};
-use std::fmt;
+
 #[cfg(target_arch = "wasm32")]
 use std::io::Read;
-use std::path::Path;
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::PathBuf;
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
     collections::HashMap,
@@ -51,6 +64,9 @@ use std::{
     },
     time::SystemTime,
 };
+
+#[cfg(not(target_arch = "wasm32"))]
+use vector_archive::LocalVectorLoader;
 
 const MAX_TILE_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
 pub const MAX_BROWSER_MBTILES_BYTES: u64 = 128 * 1024 * 1024;
@@ -286,17 +302,6 @@ impl BaseTile {
         }
     }
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-mod vector_archive;
-#[cfg(not(target_arch = "wasm32"))]
-use vector_archive::LocalVectorLoader;
-
-#[cfg(target_arch = "wasm32")]
-mod browser_archive;
-
-#[cfg(not(target_arch = "wasm32"))]
-mod http;
 
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy, Debug, Default)]

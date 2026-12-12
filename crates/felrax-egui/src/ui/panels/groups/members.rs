@@ -1,15 +1,13 @@
 //! Group member list and membership actions.
 
+use super::*;
 use crate::ui::components::ButtonSpec;
+use felrax_core::group::discovery::NearbyDevice;
 use felrax_core::group::discovery::{invite_workflow_snapshot, visible};
+use felrax_core::group::{Group, GroupAuditAction};
+use felrax_core::group::{MemberRole, MemberStatus, presence::PRESENCE_OFFLINE_AFTER_SECS};
 use felrax_core::text::ellipsize;
 use felrax_core::time::{format_device_last_report, now_ts};
-
-use felrax_core::group::discovery::NearbyDevice;
-use felrax_core::group::{Group, GroupAuditAction};
-
-use super::*;
-use felrax_core::group::{MemberRole, MemberStatus, presence::PRESENCE_OFFLINE_AFTER_SECS};
 
 pub(super) enum MemberViewAction {
     None,

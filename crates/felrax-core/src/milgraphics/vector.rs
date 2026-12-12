@@ -1,10 +1,9 @@
 //! Vector handling for the military graphics renderer.
 
+use crate::{bbox::BBox, text::usvg_fontdb};
 use resvg::usvg::{self, Node, Paint, Tree};
 use std::fmt::Write as _;
 use tiny_skia::PathSegment;
-
-use crate::{bbox::BBox, text::usvg_fontdb};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VectorRgba {

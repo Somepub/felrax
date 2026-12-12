@@ -1,9 +1,9 @@
 //! Plugin integration for Tauri window integration.
 
+use crate::egui_plugin::renderer::{RenderWorker, Renderer};
+use crate::egui_plugin::{get_id_from_tao_id, get_label_from_tao_id};
 use anyhow::Error;
 use std::collections::HashMap;
-#[cfg(target_os = "linux")]
-use std::hash::{Hash, Hasher};
 use std::sync::{
     Arc, Mutex, TryLockError,
     atomic::{AtomicBool, Ordering},
@@ -20,8 +20,8 @@ use tauri_runtime_wry::tao::keyboard::{Key, KeyCode};
 use tauri_runtime_wry::{Context, PluginBuilder, WindowMessage};
 use tauri_runtime_wry::{EventLoopIterationContext, Message, Plugin, WebContextStore};
 
-use crate::egui_plugin::renderer::{RenderWorker, Renderer};
-use crate::egui_plugin::{get_id_from_tao_id, get_label_from_tao_id};
+#[cfg(target_os = "linux")]
+use std::hash::{Hash, Hasher};
 
 type EguiWindowMap = Arc<Mutex<HashMap<String, EguiWindow>>>;
 pub(crate) type EguiInitializeFn = Box<dyn FnOnce(&egui::Context, &egui_wgpu::RenderState)>;

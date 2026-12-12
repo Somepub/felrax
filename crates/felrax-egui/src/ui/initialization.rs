@@ -1,14 +1,6 @@
 //! Application initialization for the Felrax UI.
 
-use felrax_core::platform::try_get_platform_context;
-
-use felrax_core::map::{MaintenanceInput, MapCameraStartup};
-
 use super::app::{AddMapFlow, FelraxUi};
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-use crate::desktop_notifications::start_desktop_notifications;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::ui::panels::PowerProfilerPanel;
 use crate::ui_runtime::UiRuntime;
 use crate::{
     map::{LocalTileSource, restore_active_tile},
@@ -29,13 +21,27 @@ use eframe::{
     CreationContext,
     egui::{self, Align2, Id, Rect, pos2},
 };
+use felrax_core::map::{MaintenanceInput, MapCameraStartup};
 use felrax_core::platform::plugins::PluginManager;
+use felrax_core::platform::try_get_platform_context;
 use felrax_core::ui_profile;
 use galileo::Map;
 use galileo_egui::EguiMapState;
 use parking_lot::RwLock;
 use std::{path::PathBuf, sync::Arc};
 use web_time::Instant;
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+use crate::desktop_notifications::start_desktop_notifications;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::panels::PowerProfilerPanel;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::panels::CameraFeedPanel;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::panels::NotificationsPanel;
 
 struct UiInitialization<'a> {
     map_state: EguiMapState,
@@ -47,11 +53,6 @@ struct UiInitialization<'a> {
     embedded_host: bool,
     embedded_layout: bool,
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-use crate::ui::panels::CameraFeedPanel;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::ui::panels::NotificationsPanel;
 
 impl FelraxUi {
     /// Prepare the initial map and create its shared panel state.

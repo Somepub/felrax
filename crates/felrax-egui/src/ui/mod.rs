@@ -2,8 +2,6 @@
 
 mod app;
 mod camera_persistence;
-#[cfg(not(target_arch = "wasm32"))]
-mod camera_polling;
 mod components;
 mod format;
 mod initialization;
@@ -14,11 +12,6 @@ mod map_widgets;
 mod panel_host;
 mod panels;
 mod platform;
-pub use platform::keyboard::{
-    KeyboardHost, KeyboardState, clear_keyboard_host, install_keyboard_host,
-    keyboard_editing_active, keyboard_host, keyboard_inset_bottom_px, platform_safe_insets_px,
-    set_platform_safe_insets_px,
-};
 mod state;
 mod tiles;
 mod toast;
@@ -26,8 +19,16 @@ mod widget_margin;
 mod widgets;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use panels::CameraFeedPanel;
+mod camera_polling;
 
 pub use app::FelraxUi;
+pub use platform::keyboard::{
+    KeyboardHost, KeyboardState, clear_keyboard_host, install_keyboard_host,
+    keyboard_editing_active, keyboard_host, keyboard_inset_bottom_px, platform_safe_insets_px,
+    set_platform_safe_insets_px,
+};
 pub use platform::margin::get_main_frame;
 pub use state::{UiState, UiStateHandle};
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use panels::CameraFeedPanel;

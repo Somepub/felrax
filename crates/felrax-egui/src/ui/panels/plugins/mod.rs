@@ -1,9 +1,5 @@
 //! Platform plugin host implementations.
 
-use felrax_core::text::ellipsize;
-
-use felrax_core::tak::TakServerImport;
-
 use super::servers::servers_tabs;
 use crate::ui::components::tokens::*;
 use crate::ui::{
@@ -25,7 +21,10 @@ use felrax_core::plugin::{
     PluginCommand, PluginManagedPlugin, PluginManagedState, RegisteredPlugin, capability,
 };
 use felrax_core::profile::TakServerProtocol;
+use felrax_core::tak::TakServerImport;
+use felrax_core::text::ellipsize;
 use std::cell::Cell;
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::Receiver;
 

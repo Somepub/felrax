@@ -1,15 +1,13 @@
 //! Feature preview display for feature tool application panels.
 
+use super::*;
 use crate::ui::components::paint_contrast_outlined_galley;
 use crate::ui::panels::map_objects;
-use felrax_core::map::{rasterize_symbol_rgba_with_outline, vehicle_model_svg};
-use felrax_core::text::ellipsize;
-
 use felrax_core::felrax_message::MilSymbol as WireMilSymbol;
 use felrax_core::map::{MarkerLabelSize, VehicleModelIdentity};
+use felrax_core::map::{rasterize_symbol_rgba_with_outline, vehicle_model_svg};
 use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
-
-use super::*;
+use felrax_core::text::ellipsize;
 
 pub(super) fn style_row(
     ui: &mut Ui,

@@ -2,9 +2,6 @@
 //! Roster snapshots and deltas, lifecycle notifications, and invite decisions meet
 //! here. A valid discovery signature alone does not grant membership-management rights.
 
-use super::*;
-use crate::{network::monitor::NetworkIngressSource, notifications, platform, profile};
-
 mod announcement;
 mod group_event;
 mod invite;
@@ -12,6 +9,8 @@ mod invite_decision;
 mod presence;
 mod roster;
 
+use super::*;
+use crate::{network::monitor::NetworkIngressSource, notifications, platform, profile};
 use roster::merge_group_roster;
 
 impl MapController {

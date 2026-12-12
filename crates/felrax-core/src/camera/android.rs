@@ -1,32 +1,38 @@
 //! Android handling for Felrax core camera.
 
-#[cfg(target_os = "android")]
-use super::iroh::camera_endpoint;
-#[cfg(target_os = "android")]
-use super::{av1::SequenceHeader, vp8::Vp8Frame};
-
-#[cfg(target_os = "android")]
-use crate::platform::ipc::android::publish_camera_offer;
 use crate::platform::try_get_platform_context;
 use crate::{
     camera::{VideoCodec, push_preview_nal},
     group::{GroupId, MemberStatus},
     platform::jni::{find_app_class, with_activity, with_env, with_unowned_env},
 };
-#[cfg(target_os = "android")]
-use base64::Engine as _;
-#[cfg(target_os = "android")]
-use libsrtp::SendSession;
 use std::sync::OnceLock;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
+
+#[cfg(target_os = "android")]
+use super::iroh::camera_endpoint;
+
+#[cfg(target_os = "android")]
+use super::{av1::SequenceHeader, vp8::Vp8Frame};
+
+#[cfg(target_os = "android")]
+use crate::platform::ipc::android::publish_camera_offer;
+
+#[cfg(target_os = "android")]
+use base64::Engine as _;
+
+#[cfg(target_os = "android")]
+use libsrtp::SendSession;
+
 #[cfg(target_os = "android")]
 use zeroize::Zeroize;
 
 #[cfg(target_os = "android")]
 use iroh::Watcher as _;
+
 #[cfg(target_os = "android")]
 use jni::{
     EnvUnowned,

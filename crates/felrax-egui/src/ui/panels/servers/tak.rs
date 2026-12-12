@@ -1,19 +1,6 @@
 //! TAK server controls.
 
 use crate::ui::components::{ActionButtonSpec, ButtonSpec, ComponentRows};
-#[cfg(target_arch = "wasm32")]
-use crate::ui::platform::browser_file::pick_file;
-#[cfg(target_os = "android")]
-use felrax_core::platform::invite_io::{open_tak_file, poll_tak_file_selection};
-use felrax_core::tak::import_tak_file;
-use felrax_core::time::now_ts;
-
-#[cfg(target_arch = "wasm32")]
-use crate::ui::panels::BrowserTakImportReceiver;
-use felrax_core::dispatcher::DispatcherEvent;
-use felrax_core::profile::TakServerConnectionState;
-use felrax_core::tak::TakServerImport;
-
 use crate::ui::panels::plugins::{PluginsPanel, PluginsPanelTab, plugin_section_label};
 use crate::ui::{
     components::{
@@ -26,11 +13,25 @@ use crate::ui_runtime::UiRuntime;
 use eframe::egui::{
     Align, Frame, Id, Layout, Margin, RichText, Sense, Stroke, StrokeKind, Ui, vec2,
 };
+use felrax_core::dispatcher::DispatcherEvent;
+use felrax_core::profile::TakServerConnectionState;
+use felrax_core::tak::TakServerImport;
+use felrax_core::tak::import_tak_file;
+use felrax_core::time::now_ts;
 use felrax_core::{
     platform::try_get_platform_context,
     profile::{ProfileStoreHandle, TakServer, TakServerProtocol, TakServerStatus},
 };
 use std::cell::Cell;
+
+#[cfg(target_arch = "wasm32")]
+use crate::ui::platform::browser_file::pick_file;
+
+#[cfg(target_os = "android")]
+use felrax_core::platform::invite_io::{open_tak_file, poll_tak_file_selection};
+
+#[cfg(target_arch = "wasm32")]
+use crate::ui::panels::BrowserTakImportReceiver;
 
 impl PluginsPanel {
     pub(crate) fn show_tak_servers(

@@ -1,5 +1,9 @@
 //! Message delivery and network status for the runtime.
 
+pub mod bus;
+pub mod monitor;
+pub mod protocol_worker;
+
 use crate::{
     envelope::{EnvelopeBuilder, EnvelopeError},
     felrax_message::{Command, Envelope},
@@ -8,9 +12,6 @@ use crate::{
     platform::try_get_platform_context,
     profile::ProfileStoreHandle,
 };
-pub mod bus;
-pub mod monitor;
-pub mod protocol_worker;
 
 #[derive(Debug, thiserror::Error)]
 pub enum NetworkError {

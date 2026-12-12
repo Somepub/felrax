@@ -2,12 +2,8 @@
 
 #[cfg(target_os = "android")]
 pub mod android;
-
 #[cfg(not(target_os = "android"))]
 mod desktop;
-
-#[cfg(not(target_os = "android"))]
-pub(crate) use desktop::{DesktopPluginRegistry, DesktopPluginRegistryHandle};
 
 use crate::{
     platform::try_get_platform_context,
@@ -15,6 +11,9 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use web_time::Duration;
+
+#[cfg(not(target_os = "android"))]
+pub(crate) use desktop::{DesktopPluginRegistry, DesktopPluginRegistryHandle};
 
 const PLUGIN_START_GRACE: Duration = Duration::from_secs(15);
 

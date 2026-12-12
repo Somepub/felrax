@@ -1,21 +1,26 @@
 //! Decode handling for Felrax core camera.
 
-#[cfg(target_os = "android")]
-use super::av1::SequenceHeader;
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-use super::vp8::IvfStream;
 use super::vp8::Vp8Frame;
 use crate::camera::{RgbaFrame, VideoCodec};
 use crossbeam_channel::{Receiver, Sender};
-#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
-use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use web_time::Instant;
+
+#[cfg(target_os = "android")]
+use super::av1::SequenceHeader;
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use super::vp8::IvfStream;
+
+#[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
+use std::collections::HashMap;
+
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 use std::sync::{Mutex, OnceLock};
+
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 use web_time::Duration;
-use web_time::Instant;
 
 const MAX_DECODE_WIDTH: usize = 1920;
 const MAX_DECODE_HEIGHT: usize = 1080;

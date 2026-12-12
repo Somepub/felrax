@@ -1,13 +1,11 @@
 //! Detail rows and metadata shown for the selected map object.
 
+use super::*;
 use crate::ui::components::{ActionButtonSpec, ButtonSpec};
 use felrax_core::coordinates::format_coordinates;
-use felrax_core::text::ellipsize;
-
 use felrax_core::map::VehicleModelIdentity;
 use felrax_core::profile::CoordinateFormat;
-
-use super::*;
+use felrax_core::text::ellipsize;
 
 pub(super) fn detail_row(
     ui: &mut Ui,

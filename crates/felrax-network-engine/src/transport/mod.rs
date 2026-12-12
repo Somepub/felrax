@@ -2,13 +2,14 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
-#[cfg(not(target_arch = "wasm32"))]
-pub use native::*;
+#[cfg(target_arch = "wasm32")]
+mod wasm;
 
 use crate::proto::message::{FetchPage, ReplayCache};
 
-#[cfg(target_arch = "wasm32")]
-mod wasm;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::*;
+
 #[cfg(target_arch = "wasm32")]
 pub use wasm::*;
 

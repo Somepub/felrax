@@ -1,18 +1,16 @@
 //! Map tile sources, loaders, and cache setup.
 
-#[cfg(not(target_arch = "wasm32"))]
-use crate::map;
-use crate::ui::components::ButtonSpec;
-use crate::ui::components::tokens::*;
-
 mod form;
-#[cfg(not(target_arch = "wasm32"))]
-mod import;
 mod local;
 mod online;
+
+#[cfg(not(target_arch = "wasm32"))]
+mod import;
 #[cfg(not(target_arch = "wasm32"))]
 mod server_maps;
 
+use crate::ui::components::ButtonSpec;
+use crate::ui::components::tokens::*;
 use crate::{
     map::{BaseTile, BrowserTileArchiveDescriptor, LocalTileFormat, LocalTileSource},
     ui::{
@@ -32,6 +30,9 @@ use felrax_core::profile::ProfileStoreHandle;
 use form::*;
 use local::*;
 use online::*;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::map;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum TileSource {

@@ -1,7 +1,5 @@
 //! Persistence encoding and decoding for the map model.
 
-#[cfg(target_arch = "wasm32")]
-use crate::map::persistence::LoadedCache;
 use crate::{
     felrax_message::{LocalMapBatch, LocalMapObject, TakDeliveryDestination, local_map_object},
     group::{decode_group_id, encode_group_id},
@@ -10,6 +8,9 @@ use crate::{
 };
 use prost::Message as _;
 use sha2::{Digest, Sha256};
+
+#[cfg(target_arch = "wasm32")]
+use crate::map::persistence::LoadedCache;
 
 pub(crate) const CACHE_VERSION: u32 = 1;
 

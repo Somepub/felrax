@@ -1,14 +1,12 @@
 //! Render handling for the military symbol renderer.
 
-use std::fmt::Write as _;
-
-use crate::bbox::BBox;
-
 use super::MilSymbolOptions;
 use super::geo::{BaseGeom, Shape};
 use super::meta::SymbolMetadata;
 use super::modifiers::ModifierCtx;
 use super::{Affiliation, Context, Dimension, Echelon};
+use crate::bbox::BBox;
+use std::fmt::Write as _;
 
 pub struct Elem {
     pub tag: Tag,

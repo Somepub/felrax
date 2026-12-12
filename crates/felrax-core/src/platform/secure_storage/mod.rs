@@ -2,13 +2,10 @@
 
 #[cfg(target_os = "android")]
 mod android;
-
 #[cfg(target_os = "linux")]
 mod linux;
-
 #[cfg(not(any(target_os = "android", target_os = "linux", target_os = "windows")))]
 mod unsupported;
-
 #[cfg(target_os = "windows")]
 mod windows;
 
