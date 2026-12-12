@@ -71,9 +71,9 @@ second independently persisted identity for the same UI session.
 
 - [Platform context and initialization](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/platform/runtime.rs)
 - [Identity generation and UID mapping](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/profile/identity.rs)
-- [Profile model](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/profile/mod.rs)
+- [Profile model](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/profile.rs)
 - [Profile store, sequence reservations and recovery](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/profile/storage.rs)
-- [Native profile protection](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/platform/secure_storage/mod.rs)
+- [Native profile protection](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/platform/secure_storage.rs)
 - [Android Keystore protection](https://github.com/Somepub/felrax/blob/develop/android/runtime/src/main/java/ee/felrax/runtime/ProfileProtection.kt)
 - [Android embedded surface lifecycle](https://github.com/Somepub/felrax/blob/develop/android/rust/src/embedded_view.rs)
 - [Desktop SDK runtime and buffers](https://github.com/Somepub/felrax/blob/develop/crates/felrax-desktop-sdk/src/runtime.rs)

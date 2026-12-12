@@ -55,7 +55,7 @@ not bundled by Felrax.
 
 ## Source
 
-- [Camera service](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/camera/mod.rs)
+- [Camera service](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/camera.rs)
 - [SRTP-protected RTP receiver](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/camera/rtp.rs)
 - [Iroh stream receive path](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/camera/iroh.rs)
 - [Camera commands and signals](https://github.com/Somepub/felrax/blob/develop/proto/felrax_command.proto)

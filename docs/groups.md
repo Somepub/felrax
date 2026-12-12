@@ -66,7 +66,7 @@ server-enforced audit ledger.
 
 ## Source
 
-- [Role checks and membership mutation](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/group/mod.rs)
+- [Role checks and membership mutation](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/group.rs)
 - [Invites and roster publication](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/group/discovery/invites.rs)
 - [Lifecycle event signing/validation](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/group/discovery/group_events.rs)
 - [Roster revision tracking](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/group/discovery/service.rs)

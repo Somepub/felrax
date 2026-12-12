@@ -74,7 +74,7 @@ all raw pointer uses as automatically protected by `TransportContext`.
 ## Source
 
 - [Runtime startup and worker loop](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/runtime/host.rs)
-- [Stop/wake handle](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/runtime/mod.rs)
+- [Stop/wake handle](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/runtime.rs)
 - [Runtime pass and map critical section](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/runtime/common.rs)
 - [UI frame and DPI check](https://github.com/Somepub/felrax/blob/develop/crates/felrax-egui/src/ui/app.rs)
 - [Android surface commands and teardown](https://github.com/Somepub/felrax/blob/develop/android/rust/src/embedded_view.rs)

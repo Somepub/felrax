@@ -65,7 +65,7 @@ The current boundaries do not all use the same numeric values:
 This is an existing integration inconsistency. Use the mapping for the called
 API; do not pass a core/protobuf enum number directly into the desktop SDK's C
 configuration function. The matching implementations are in
-[core protocol](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/group/protocol/mod.rs),
+[core protocol](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/group/protocol.rs),
 [desktop runtime](https://github.com/Somepub/felrax/blob/develop/crates/felrax-desktop-sdk/src/runtime.rs), and
 [Tauri setup](https://github.com/Somepub/felrax/blob/develop/crates/felrax-tauri-plugin/src/lib.rs).
 
