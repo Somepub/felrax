@@ -272,8 +272,9 @@ pub fn apply_profile_settings(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{
+        GpsLocation, GpsOrigin, LocationProviderKind, MAX_ACCURACY_METERS, MAX_ALTITUDE_METERS,
+    };
     fn fix() -> GpsLocation {
         GpsLocation {
             latitude: 59.437,

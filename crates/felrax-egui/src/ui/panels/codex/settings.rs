@@ -1,6 +1,5 @@
 //! Application settings panel for Codex application panels.
-
-use super::*;
+use super::{CodexPanel, Panel, Ui, UiIcon, UiTheme, bullet, callout, codex_link, heading};
 
 impl CodexPanel {
     pub(super) fn show_settings(&self, ui: &mut Ui, theme: UiTheme) {
@@ -92,7 +91,8 @@ impl CodexPanel {
             bullet(
                 ui,
                 theme,
-                "Launching Felrax again brings its existing window forward. If the app is still running in the tray, open it there; use Exit in the tray menu to quit completely.",
+                "Launching Felrax again brings its existing window forward. If the app is still running in the tray, open it there;
+    use Exit in the tray menu to quit completely.",
             );
         }
         heading(ui, theme, "Find connection problems");

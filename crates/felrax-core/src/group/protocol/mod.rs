@@ -78,8 +78,7 @@ impl GroupProtocol {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::GroupProtocol;
     #[test]
     fn protocol_codes_and_masks_are_stable() {
         assert_eq!(

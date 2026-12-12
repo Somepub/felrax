@@ -266,7 +266,7 @@ fn toast_palette(kind: ToastKind) -> ToastPalette {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{MAX_VISIBLE_TOASTS, Toast, Toasts};
 
     #[test]
     fn duplicate_toasts_are_coalesced_and_overflow_waits() {

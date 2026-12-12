@@ -1573,7 +1573,7 @@ fn page_range(total: usize, page: usize) -> (usize, usize, usize) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{format_exact_size, page_range};
 
     #[test]
     fn monitor_pages_remain_full_when_the_oldest_remainder_is_small() {

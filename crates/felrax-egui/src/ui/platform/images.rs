@@ -221,7 +221,9 @@ pub fn prepare_rgba_image(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
+    use super::prepare_rgba_image;
+    use super::{decode_feature_image, prepare_image_feature};
     use felrax_core::map::MAX_IMAGE_FEATURE_BYTES;
     use image::ImageEncoder;
     use std::io::Cursor;
@@ -270,6 +272,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn captured_camera_frame_is_stored_as_avif() {
         let feature =
             prepare_rgba_image("Camera photo".to_owned(), 32, 18, vec![80; 32 * 18 * 4]).unwrap();

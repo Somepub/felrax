@@ -613,8 +613,7 @@ mod native_runtime {
 
     #[cfg(test)]
     mod tests {
-        use super::*;
-
+        use super::{Arc, DeliverySource, Envelope, RuntimeSink, State, VecDeque, flush_live};
         struct RejectingSink;
 
         impl RuntimeSink for RejectingSink {

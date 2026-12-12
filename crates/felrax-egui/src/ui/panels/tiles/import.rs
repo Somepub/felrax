@@ -1,7 +1,9 @@
 //! Map tile source import panel.
 
 use super::server_maps::{action, field};
-use super::*;
+use super::{
+    BaseTile, ComponentLayout, FS, Id, LocalTileSource, RichText, TileSwitch, Ui, UiTheme,
+};
 use crate::map::source_import::{
     MAX_IMPORT_BYTES, MapImportReport, download_sources, import_map_sources,
 };

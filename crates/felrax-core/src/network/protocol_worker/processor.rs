@@ -208,7 +208,11 @@ pub(super) fn wake(runtime_waker: &RuntimeWaker) {
 #[cfg(test)]
 mod tests {
     use super::super::group_payload_codec::encode_group_envelope;
-    use super::*;
+    use super::{
+        Arc, Duration, GroupMessageProcessor, GroupMessageWorkerResult, GroupWorkerJob,
+        GroupWorkerMetrics, Instant, NetworkBus, NetworkIngressSource, Ordering, PERSIST_INTERVAL,
+        RuntimeWaker,
+    };
     use crate::{
         felrax_message::{ApplicationContent, envelope::Body},
         group::GroupProtocol,

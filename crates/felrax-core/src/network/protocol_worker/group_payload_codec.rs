@@ -199,8 +199,12 @@ pub(super) fn decode_group_application(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ApplicationContent, GroupProtocol, Identity, InboundProtocol, PublishPolicy,
+        decode_group_application, encode_group_envelope,
+    };
     use crate::group::Group;
+    use prost::Message as _;
 
     #[test]
     fn static_group_key_messages_decode_out_of_order() {

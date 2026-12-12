@@ -135,8 +135,7 @@ pub(crate) fn wire_device_id_from_public_key(public_key: &[u8; 32]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::Identity;
     #[test]
     fn missing_sequence_reservation_migrates_above_zero() {
         let identity = Identity::generate();

@@ -1,7 +1,7 @@
 //! Military symbol modifiers for the military symbol renderer.
 
 use super::render::Elem;
-use super::*;
+use super::{Condition, Echelon, Mobility};
 use crate::bbox::BBox;
 
 pub struct ModifierCtx<'a> {

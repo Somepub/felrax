@@ -167,7 +167,10 @@ impl VectorTileLoader for LocalVectorLoader {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        LocalVectorLoader, MAX_TILE_PAYLOAD_BYTES, MbtilesLoader, PmtilesLoader, TileIndex,
+        TileSchemaBuilder, VectorTileLoader,
+    };
     use std::io::Write;
 
     const WATER_TILE: &[u8] = &[

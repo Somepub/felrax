@@ -34,7 +34,7 @@ use crate::{
         MapObjectPayload,
         chat::ChatHistoryStore,
         pli::{PLI_REMOVE_AFTER_SECS, PliFreshness, PliLocationUpdate},
-        renderer::{FeatureSource, RenderEvent, RenderReceiver as _, RendererHandle},
+        renderer::{FeatureSource, RenderEvent, RendererHandle},
         state::{MapSelectionHandles, MapStateHandle},
     },
     network::{
@@ -58,7 +58,6 @@ use helpers::{command_log_summary, command_object_id, prepare_local_restore};
 pub use input::{FeatureInput, InputEvent, InputReceiver, InteractionInput, MaintenanceInput};
 pub use network::GroupApplicationReceiver;
 pub(crate) use persistence::RestoredMapObject;
-use prost::Message as _;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 

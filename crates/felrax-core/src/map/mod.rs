@@ -159,8 +159,10 @@ pub fn map_tiles_loading() -> bool {
 
 #[cfg(test)]
 mod zoom_resolution_tests {
-    use super::*;
-
+    use super::{
+        MIN_MAP_ZOOM, WEB_MERCATOR_ZOOM_0_RESOLUTION, web_mercator_resolution_for_zoom,
+        web_mercator_zoom_for_resolution,
+    };
     #[test]
     fn zoom_and_resolution_are_inverse_at_any_dpi() {
         for dpi in [1.0, 1.5, 2.0, 3.0] {

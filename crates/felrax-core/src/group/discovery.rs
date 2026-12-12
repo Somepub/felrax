@@ -31,7 +31,7 @@ use crate::{
     profile::{Groups, Identity, ProfileStoreHandle, uid_for_public_key},
     time,
 };
-use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
+use ed25519_dalek::{Signature, VerifyingKey};
 pub use invites::*;
 pub(crate) use models::PendingOutboundInvite;
 pub use models::*;
@@ -40,7 +40,6 @@ pub(crate) use presence::{
     decode_presence_group_ids, group_presence_packets, member_fingerprint,
     observe_remote_announcement, verify_group_presence,
 };
-use prost::Message;
 pub use registry::DiscoveryRegistry;
 pub(crate) use registry::{
     capability_flags, device_from_announcement, uuid_bytes, uuid_string, valid_display_name,

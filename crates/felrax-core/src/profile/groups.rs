@@ -230,8 +230,7 @@ fn hash_group_replay_state(hasher: &mut Sha256, group: &Group) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{GROUP_NAME_MAX_CHARS, Groups, Identity};
     #[test]
     fn default_has_no_plaintext_public_group() {
         assert!(Groups::default().entries.is_empty());

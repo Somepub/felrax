@@ -553,8 +553,7 @@ impl ChatState {
 
 #[cfg(test)]
 mod order_tests {
-    use super::*;
-
+    use super::{ChatMessage, ChatState};
     fn message(uid: &str, ts: u64) -> ChatMessage {
         ChatMessage {
             uid: uid.to_owned(),

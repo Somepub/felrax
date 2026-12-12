@@ -1898,8 +1898,10 @@ fn scan_xyz_tile_coverage(root: &str, zoom: u32) -> Option<XyzTileCoverage> {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod local_tests {
-    use super::*;
-
+    use super::{
+        BaseTile, BoundedTileCache, Bytes, DirectoryLoader, MAX_TILE_PAYLOAD_BYTES, MbtilesLoader,
+        PersistentCacheController, PmtilesLoader, TileIndex, fs,
+    };
     #[test]
     fn tile_cache_expires_without_losing_offline_copy() {
         let root = temp_path("cache");

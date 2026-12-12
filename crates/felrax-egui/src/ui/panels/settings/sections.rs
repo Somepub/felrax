@@ -1,10 +1,26 @@
 //! Settings section definitions and navigation behavior.
 
-use super::*;
+#[cfg(target_os = "android")]
+use super::SECTION_DISPLAY;
+use super::{
+    Align, Align2, BUTTON_H, Button, ChoiceChip, ComponentButtons, ComponentInputs,
+    ComponentLayout, ComponentRows, ComponentSelect, ComponentSelection, CoordinateFormat,
+    DispatcherEvent, DragValue, FM, FS, FontId, GpsLocation, GpsOrigin, GpsStateHandle, Icon, Id,
+    LocationFixState, LocationMode, LocationPowerMode, LocationProviderKind, MaintenanceInput,
+    ManualIntervalUnit, MapStateHandle, MilSymbolBuilder, OnceLock, PliSymbolStyle, PluginCommand,
+    R8, Rect, ReportingRate, RichText, S4, S6, S8, S10, S12, S16, S18, SECTION_DEVICE,
+    SECTION_LOCATION, SECTION_MAP, SECTION_NOTIFICATIONS, SECTION_STORAGE, SW, ScrollArea, Sense,
+    SettingsPanel, Stroke, StrokeKind, TextInputSpec, TileCacheLimit, Ui, UiIcon, UiTheme,
+    VehicleModelCategory, VehicleModelIdentity, collapsible_card, collapsible_subsection,
+    format_device_last_report, paint_named_phosphor_icon, pos2, vec2,
+};
 use crate::ui::panels::paint_pli_symbol_preview;
 use felrax_core::group::discovery::publish_group_roster;
 use felrax_core::profile::{NativeLocationPlatform, PliSymbolSettings, Settings};
 use felrax_core::time::now_ts;
+
+#[cfg(target_os = "android")]
+use felrax_core::{platform::orientation::set_orientation, profile::ScreenOrientation};
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 use crate::ui::components::InputWidth;

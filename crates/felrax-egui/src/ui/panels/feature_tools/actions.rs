@@ -1,9 +1,22 @@
 //! Feature tool actions for feature tool application panels.
 
+#[cfg(feature = "milgraphics")]
+use super::TOOL_CHIP_H;
 use super::preview::FeaturePreviewChip;
-use super::*;
+#[cfg(feature = "milgraphics")]
+use super::preview::graphic_icon;
+use super::{
+    AddMapAction, AddMapDrawing, Align, ComponentLayout, DrawMode, FeatureToolsPanel, FeatureType,
+    GraphicMode, InteractionInput, MarkerMode, Rect, S10, Ui, UiIcon, UiTheme,
+    feature_preview_chip, vec2,
+};
+#[cfg(feature = "milgraphics")]
+use eframe::egui::Sense;
 use felrax_core::map::{MapSymbolSize, VehicleModelIdentity};
 use felrax_core::ui_profile;
+
+#[cfg(feature = "milgraphics")]
+use felrax_core::milgraphics::GraphicSidc;
 
 #[cfg(target_arch = "wasm32")]
 use crate::ui::platform::images::begin_browser_image_selection;

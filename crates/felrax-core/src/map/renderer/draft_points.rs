@@ -196,8 +196,10 @@ fn build_draft_milgraphic(map: &Map, points: &[Point2], sidc: &str) -> Option<Sh
 
 #[cfg(all(test, feature = "milgraphics"))]
 mod tests {
-    use super::*;
+    use super::build_draft_milgraphic;
+    use crate::map::renderer::ShapeStyle;
     use galileo::MapBuilder;
+    use galileo_types::cartesian::Point2;
 
     #[test]
     fn frontal_attack_draft_stays_with_its_map_control_points() {

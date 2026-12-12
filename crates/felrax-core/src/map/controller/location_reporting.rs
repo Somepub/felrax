@@ -1,7 +1,9 @@
 //! Location reporting for map controller.
 
-use super::*;
-
+use super::{
+    GpsLocation, GpsOrigin, GroupId, MapController, MemberStatus, PRESENCE_LIVE_WINDOW_SECS,
+    display_group_id, distance_meters, now_ts,
+};
 impl MapController {
     pub(super) fn same_pli_fix(left: &GpsLocation, right: &GpsLocation) -> bool {
         left.origin == right.origin

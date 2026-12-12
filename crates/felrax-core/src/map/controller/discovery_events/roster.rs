@@ -1,7 +1,6 @@
 //! Roster merging for invites and roster syncs.
 
-use super::*;
-
+use super::group;
 pub(super) fn merge_group_roster<'a>(
     existing: &mut group::Group,
     members: impl Iterator<Item = &'a group::GroupMember>,
@@ -42,7 +41,7 @@ pub(super) fn merge_group_roster<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{group, merge_group_roster};
     use crate::profile::Identity;
 
     #[test]

@@ -1,6 +1,12 @@
 //! Favorite object navigation rail.
 
-use super::*;
+use super::{
+    AddMapAction, Align2, Area, ButtonContent, ButtonVariant, Color32, ComponentButtons,
+    ComponentIcons, ComponentMedia, FXL, FontId, Frame, Id, MAX_FAVORITES, MapWidget,
+    MilSymbolDragPayload, Order, R8, R10, R12, Rect, S4, S6, SW, Sense, SidebarEdge, SmartSidebar,
+    SmartSidebarItem, SmartSidebarSelection, SmartSidebarSettings, Spinner, Stroke, StrokeKind, Ui,
+    UiIcon, UiTheme, paint_sidebar_action_preview, pos2, safe_insets, sidebar_thumb, vec2,
+};
 use crate::ui::components::ButtonSpec;
 
 struct SidebarHandleState<'a> {

@@ -1209,11 +1209,16 @@ fn queue_error_name<T>(error: &TrySendError<T>) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Ack, Arc, Envelope, NetworkBus, NetworkIngressSource, PublishDisposition, PublishObserver,
+        PublishPolicy, PublishUpdateKind, TRANSPORT_CAPACITY, TransportStatus, UNSET,
+        encode_group_id, envelope, now_ts,
+    };
     use crate::{
         felrax_discovery::{DiscoveryPacket, GroupPresence, discovery_packet},
         felrax_message::{DiscoveryPayload, StaticGroupPayload, Version},
     };
+    use prost::Message as _;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn group_message(uid: &str, marker: u8) -> Envelope {

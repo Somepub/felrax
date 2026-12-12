@@ -1313,12 +1313,16 @@ fn group_filtered_request<T>(value: T, config: &TransportConfig) -> Result<Reque
 
 #[cfg(test)]
 mod tests {
+    use prost::Message as _;
     #[test]
     fn https_endpoint_has_an_explicit_tls_provider() {
         assert!(super::configured_endpoint("https://example.org:443".into()).is_ok());
     }
 
-    use super::*;
+    use super::{
+        DiscoveryPacket, Envelope, REPLAY_CACHE_SCHEMA_VERSION, ReplayCache, ReplayCacheStore,
+        SystemTime, UNIX_EPOCH, compact_discovery, discovery_packet, envelope, unix_seconds,
+    };
     use crate::proto::{
         discovery::{DeviceAnnouncement, GroupPresence},
         message::{DiscoveryPayload, Version},

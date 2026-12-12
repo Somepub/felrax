@@ -1,6 +1,5 @@
 //! Codex overview panel for Codex application panels.
-
-use super::*;
+use super::{CodexPanel, Panel, Ui, UiIcon, UiTheme, bullet, codex_link, step};
 
 impl CodexPanel {
     pub(super) fn show_overview(&self, ui: &mut Ui, theme: UiTheme) {

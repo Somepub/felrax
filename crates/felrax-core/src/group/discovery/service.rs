@@ -1,7 +1,15 @@
 //! Service handling for group discovery.
 
-use super::*;
+use super::{
+    ANNOUNCEMENT_INTERVAL_SECONDS, Arc, BTreeMap, BTreeSet, DiscoveryPacket, DiscoveryPayload,
+    DiscoveryRegistry, Envelope, Group, GroupId, GroupMember, Groups, INVITE_DECISION_TTL_SECONDS,
+    Identity, InviteDecision, MemberStatus, Mutex, NearbyDevice, NearbyInviteRequest, NetworkBus,
+    OUTBOUND_INVITE_MANUAL_RETRY_AFTER_SECONDS, OUTBOUND_INVITE_TTL_SECONDS,
+    PRESENCE_REFRESH_INTERVAL_SECS, PendingOutboundInvite, PublishDisposition, SealedDiscovery,
+    Version, discovery_packet, envelope, group, random_message_id, short_binary_id,
+};
 use crate::platform;
+use prost::Message as _;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ResolvedInvite {

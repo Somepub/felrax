@@ -35,15 +35,6 @@ use std::{
     collections::HashSet,
 };
 
-#[cfg(feature = "milgraphics")]
-use felrax_core::map::lat_lon_to_web_mercator;
-
-#[cfg(feature = "milgraphics")]
-use felrax_core::milgraphics::{Cp, MilGraphic as RenderMilGraphic, MilGraphicOptions};
-
-#[cfg(feature = "milgraphics")]
-use galileo_types::cartesian::CartesianPoint2d as _;
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Visibility {
     pli: bool,

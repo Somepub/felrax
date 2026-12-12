@@ -1,5 +1,5 @@
 use super::super::ComponentIcons;
-use super::*;
+use super::{PanelShell, Rect, ResponsivePanel, Ui, UiTheme, pos2, vec2};
 use eframe::egui::{Context, RawInput, ViewportId};
 
 fn input(viewport: Rect, density: f32) -> RawInput {

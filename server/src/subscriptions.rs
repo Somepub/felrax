@@ -217,8 +217,12 @@ fn decode_hex(value: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ClientFilter, DEVICE_AUTH_DOMAIN, DiscoveryPacket, Envelope, MAX_DEVICE_AUTH_SECONDS,
+        SubscriptionAccess, discovery_packet, envelope,
+    };
     use ed25519_dalek::{Signer, SigningKey};
+    use prost::Message as _;
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|byte| format!("{byte:02x}")).collect()

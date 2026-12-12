@@ -1,4 +1,7 @@
-use super::*;
+use super::{
+    CodexPanel, Panel, Ui, UiIcon, UiTheme, bullet, callout, codex_link, flow_diagram, heading,
+    step,
+};
 
 impl CodexPanel {
     pub(super) fn show_overview(&self, ui: &mut Ui, theme: UiTheme) {

@@ -257,12 +257,16 @@ impl Drop for DesktopTransportBinding {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Arc, AtomicBool, DesktopTransport, DesktopTransportBinding, DesktopTransportSession,
+        DesktopTransportStatus, NetworkBus, NetworkIngressSource, Ordering, thread,
+    };
     use felrax_core::{
         felrax_message::{Envelope, StaticGroupPayload, Version, envelope},
         group::encode_group_id,
     };
     use parking_lot::Mutex;
+    use prost::Message as _;
     use std::time::{Duration, Instant};
 
     #[derive(Default)]

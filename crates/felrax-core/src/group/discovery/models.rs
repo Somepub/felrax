@@ -1,7 +1,15 @@
 //! Models handling for group discovery.
 
-use super::*;
+use super::{
+    BTreeMap, BTreeSet, Deserialize, DeviceAnnouncement, GroupInvite, GroupMember, GroupMemberRole,
+    GroupMemberSnapshot, GroupMemberStatus, INVITE_CLOCK_SKEW_SECONDS, Identity, MemberRole,
+    MemberStatus, OUTBOUND_INVITE_TTL_SECONDS, Serialize, Signature, StaticGroupKeyPackage,
+    VerifyingKey, WireGroupProtocol, capability_flags, group, time, uid_for_public_key, uuid_bytes,
+    valid_display_name,
+};
 use crate::felrax_message;
+use ed25519_dalek::Verifier as _;
+use prost::Message as _;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

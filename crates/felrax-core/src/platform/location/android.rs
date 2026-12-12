@@ -355,7 +355,7 @@ fn distance_meters(a_lat: f64, a_lon: f64, b_lat: f64, b_lon: f64) -> f64 {
 }
 
 mod android_api {
-    use super::*;
+    use super::{ProviderChannel, android_gnss, android_network};
     use crate::platform::{self, location::apply_profile_settings};
     use jni::{
         EnvUnowned,

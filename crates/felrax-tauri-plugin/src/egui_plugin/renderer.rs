@@ -760,7 +760,7 @@ struct GpuParts {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Instant, RenderJob, RenderMailbox, TextureUpdates};
 
     fn job_with_texture_free(id: u64) -> RenderJob {
         let mut delta = egui::TexturesDelta::default();

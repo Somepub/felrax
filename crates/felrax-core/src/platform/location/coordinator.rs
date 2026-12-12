@@ -311,8 +311,9 @@ impl Default for LocationCoordinator {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{
+        Duration, Instant, LocationCoordinator, ProviderAction, ProviderChannel, ProviderPreference,
+    };
     #[test]
     fn auto_falls_back_quickly_and_recovers_when_satellite_signal_returns() {
         let start = Instant::now();

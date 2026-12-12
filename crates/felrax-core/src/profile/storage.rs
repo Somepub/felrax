@@ -581,7 +581,7 @@ pub async fn load_profile_store_wasm(
 
 #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
 mod recovery_tests {
-    use super::*;
+    use super::{ProfileStore, fs, load_profile_file};
     use uuid::Uuid;
 
     #[test]
@@ -616,7 +616,7 @@ mod recovery_tests {
 
 #[cfg(all(test, target_os = "android"))]
 mod android_recovery_tests {
-    use super::*;
+    use super::{archive_unreadable_profile_files, fs};
     use uuid::Uuid;
 
     #[test]
@@ -640,7 +640,7 @@ mod android_recovery_tests {
 
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
-    use super::*;
+    use super::{ProfileStore, SEQUENCE_BLOCK_SIZE, fs};
     use uuid::Uuid;
 
     #[test]

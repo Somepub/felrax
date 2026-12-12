@@ -1,6 +1,7 @@
 //! Troubleshooting guidance for Codex application panels.
-
-use super::*;
+use super::{
+    CodexPanel, Panel, Ui, UiIcon, UiTheme, bullet, codex_link, external_codex_link, heading,
+};
 
 impl CodexPanel {
     pub(super) fn show_troubleshooting(&self, ui: &mut Ui, theme: UiTheme) {

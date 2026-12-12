@@ -1,6 +1,11 @@
 //! Preview rendering for map objects in the layer panel.
 
-use super::*;
+use super::{
+    Align2, Color32, ComponentIcons, ComponentMedia, FeatureMilSymbol, FontId, Geom, Id,
+    MapObjectInfo, MapObjectPayload, MilSymbol, MilSymbolOptions, Pos2, Rect, Shape, Stroke,
+    TextFields, TextureHandle, TextureOptions, Ui, UiIcon, UiTheme, paint_named_phosphor_icon,
+    pos2, rasterize_symbol_rgba, rasterize_symbol_rgba_with_outline, vec2,
+};
 use felrax_core::felrax_message::Feature;
 use felrax_core::felrax_message::drawing::Kind;
 use felrax_core::map::vehicle_model_svg;
@@ -9,6 +14,12 @@ use felrax_core::profile::PliSymbolStyle;
 
 #[cfg(feature = "milgraphics")]
 use felrax_core::felrax_message::MilGraphic;
+#[cfg(feature = "milgraphics")]
+use felrax_core::map::lat_lon_to_web_mercator;
+#[cfg(feature = "milgraphics")]
+use felrax_core::milgraphics::{Cp, MilGraphic as RenderMilGraphic, MilGraphicOptions};
+#[cfg(feature = "milgraphics")]
+use galileo_types::cartesian::CartesianPoint2d as _;
 
 pub(crate) fn paint_pli_symbol_preview(
     ui: &mut Ui,

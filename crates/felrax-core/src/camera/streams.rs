@@ -935,8 +935,10 @@ impl Drop for CameraStreamManager {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{
+        CameraStreamManager, Duration, GroupId, Instant, STREAM_ANNOUNCE_STALE_AFTER,
+        StreamAnnounce, now_ts,
+    };
     fn announcement(active: bool) -> StreamAnnounce {
         StreamAnnounce {
             stream_uid: "camera".to_owned(),

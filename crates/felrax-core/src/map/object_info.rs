@@ -514,7 +514,7 @@ impl MapObjectInfoStore {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Feature, Geom, MapObjectInfo, MapObjectInfoStore, Pli};
     use crate::felrax_message::PhosphorIcon;
 
     #[test]

@@ -1000,9 +1000,13 @@ fn current_timestamp() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Connection, DiscoveryPacket, Envelope, FetchPage, FetchRequest, Instant, MessageStore,
+        Path, current_timestamp, discovery_packet, envelope, fs,
+    };
     use crate::subscriptions::SubscriptionAccess;
     use felrax_network_engine::proto::message::{StaticGroupPayload, Version};
+    use prost::Message as _;
     use std::collections::HashSet;
 
     fn state_envelope(uid: u8, key: &[u8], version: u64, expires_at: u64) -> Envelope {

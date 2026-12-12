@@ -43,15 +43,6 @@ use crate::ui::platform::images::{import_selected_image, poll_image_selection};
 #[cfg(target_os = "android")]
 use crate::ui as ui_module;
 
-#[cfg(feature = "milgraphics")]
-use eframe::egui::Shape;
-
-#[cfg(feature = "milgraphics")]
-use felrax_core::milgraphics::GraphicSidc;
-
-#[cfg(feature = "milgraphics")]
-use preview::graphic_icon;
-
 const TOOL_CHIP_H: f32 = 48.0;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]

@@ -1,6 +1,5 @@
 //! Video settings panel for Codex application panels.
-
-use super::*;
+use super::{CodexPanel, Panel, Ui, UiIcon, UiTheme, bullet, callout, codex_link, heading, step};
 
 impl CodexPanel {
     pub(super) fn show_video(&self, ui: &mut Ui, theme: UiTheme) {

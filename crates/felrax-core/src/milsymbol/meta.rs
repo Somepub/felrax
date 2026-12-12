@@ -1,8 +1,7 @@
 //! Meta handling for the military symbol renderer.
 
 use super::MilSymbolOptions;
-use super::*;
-
+use super::{Affiliation, Condition, Context, Dimension, Echelon, Leadership, Mobility, tables};
 #[derive(Debug, Clone)]
 pub struct SymbolMetadata {
     pub affiliation: Affiliation,

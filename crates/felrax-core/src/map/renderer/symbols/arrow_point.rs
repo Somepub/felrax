@@ -162,8 +162,9 @@ pub fn heading_rad_to_idx(heading_rad: f64) -> u16 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{STEPS, heading_rad_to_idx, precompute_contours};
+    use galileo_types::cartesian::CartesianPoint2d as _;
+    use galileo_types::contour::ClosedContour as _;
     #[test]
     fn compass_headings_draw_arrow_tip_in_correct_shader_direction() {
         let contours = precompute_contours(STEPS);

@@ -1,6 +1,5 @@
 //! Plugin management panel for Codex application panels.
-
-use super::*;
+use super::{CodexPanel, Panel, Ui, UiIcon, UiTheme, callout, codex_link, heading, step};
 
 impl CodexPanel {
     pub(super) fn show_plugins(&self, ui: &mut Ui, theme: UiTheme) {

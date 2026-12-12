@@ -1074,7 +1074,12 @@ fn load_records(path: &Path) -> CacheLoad {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        CACHE_VERSION, LocalMapBatch, LocalMapStore, MapObjectInfo, decode_object, encode_object,
+        valid_integrity, with_integrity,
+    };
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    use super::{COMPACT_MAX_RECORDS, PersistedCache, append_record, compact, load_records};
     use crate::felrax_message::{Dot, Feature, Point, feature};
 
     #[test]

@@ -1032,8 +1032,10 @@ pub(crate) fn default_location_api_url() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{
+        LocationMode, LocationPowerMode, ManualIntervalUnit, NotificationKind,
+        NotificationSettings, ReportingRate, Settings, TileCacheLimit,
+    };
     #[test]
     fn location_modes_map_to_one_acquisition_path() {
         assert_eq!(LocationMode::Auto.native_source(), Some(0));

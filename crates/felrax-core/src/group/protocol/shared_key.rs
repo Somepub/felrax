@@ -370,7 +370,9 @@ fn wrapping_key(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        Identity, KEY_ID_LEN, STATE_KEY_LEN, SharedGroupKey, StateMetadata, StaticGroupPayload,
+    };
     use prost::Message;
 
     #[test]

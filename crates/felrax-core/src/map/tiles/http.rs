@@ -334,7 +334,10 @@ impl VectorTileLoader for HttpTileLoader {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        BaseTile, DecodedImage, HttpTileLoader, RasterTileLoader, Size, TileCacheLimit, TileIndex,
+        VectorTileLoader, reproject_geographic_tile,
+    };
     use crate::map::tiles::openfreemap_style;
     use crate::text::init_fonts;
 

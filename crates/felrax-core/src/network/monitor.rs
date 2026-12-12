@@ -1190,7 +1190,11 @@ fn now_millis() -> u64 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ApplicationContent, DiscoveryPacket, EVENT_CAPACITY, Envelope, NetworkEventStatus,
+        NetworkIngressSource, NetworkMonitor, UNSET, application_protobuf_detail, discovery_packet,
+        message_metadata,
+    };
     use crate::{
         envelope::EnvelopeBuilder,
         felrax_discovery::{GroupInvite, GroupPresence},
@@ -1200,6 +1204,7 @@ mod tests {
         },
         group::encode_group_id,
     };
+    use prost::Message as _;
 
     #[test]
     fn monitor_is_bounded_but_totals_cover_all_events() {

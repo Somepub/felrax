@@ -1,5 +1,7 @@
-use super::*;
-
+use super::{
+    Cp, GraphicKind, GraphicSidc, MilGraphic, MilGraphicOptions, PlacementKind, PlacementSpec,
+    VectorMilGraphic, upstream,
+};
 fn two_pts() -> Vec<Cp> {
     vec![Cp::new(0.0, 0.0), Cp::new(100.0, 0.0)]
 }

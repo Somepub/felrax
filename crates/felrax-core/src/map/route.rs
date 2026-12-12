@@ -1015,8 +1015,7 @@ fn distance_meters(a: RoutePoint, b: RoutePoint) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{PliLocationUpdate, RoutePointSource, RouteState};
     fn update(ts: u64, lat: f64, lon: f64) -> PliLocationUpdate {
         PliLocationUpdate {
             uid: "device".to_owned(),

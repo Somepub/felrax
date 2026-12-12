@@ -1,6 +1,10 @@
 //! Feature preview display for feature tool application panels.
 
-use super::*;
+use super::{
+    AddMapAction, AddMapDrawing, Affiliation, Align, Align2, Color32, ComponentIcons,
+    ComponentMedia, FontId, Id, Layout, MilSymbol, Rect, RichText, Sense, Stroke, TOOL_CHIP_H, Ui,
+    UiBuilder, UiIcon, UiTheme, egui, paint_named_phosphor_icon, pos2, vec2,
+};
 use crate::ui::components::paint_contrast_outlined_galley;
 use crate::ui::panels::map_objects;
 use felrax_core::felrax_message::MilSymbol as WireMilSymbol;
@@ -8,6 +12,11 @@ use felrax_core::map::{MarkerLabelSize, VehicleModelIdentity};
 use felrax_core::map::{rasterize_symbol_rgba_with_outline, vehicle_model_svg};
 use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
 use felrax_core::text::ellipsize;
+
+#[cfg(feature = "milgraphics")]
+use eframe::egui::Shape;
+#[cfg(feature = "milgraphics")]
+use felrax_core::milgraphics::GraphicSidc;
 
 pub(super) fn style_row(
     ui: &mut Ui,
@@ -679,7 +688,8 @@ fn is_convex(points: &[(f64, f64)]) -> bool {
 
 #[cfg(all(test, feature = "milgraphics"))]
 mod tests {
-    use super::*;
+    use super::build_tool_graphic_preview;
+    use felrax_core::milgraphics::GraphicSidc;
 
     #[test]
     fn every_milgraphic_preview_is_finite_centered_and_inset() {

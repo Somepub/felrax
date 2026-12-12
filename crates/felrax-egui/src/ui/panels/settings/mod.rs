@@ -37,12 +37,6 @@ use felrax_core::profile::{
 use felrax_core::time::format_device_last_report;
 use std::sync::{Arc, OnceLock};
 
-#[cfg(target_os = "android")]
-use felrax_core::profile::ScreenOrientation;
-
-#[cfg(target_os = "android")]
-use felrax_core::platform::orientation::set_orientation;
-
 const SECTION_DEVICE: u8 = 1 << 0;
 const SECTION_LOCATION: u8 = 1 << 1;
 const SECTION_MAP: u8 = 1 << 2;

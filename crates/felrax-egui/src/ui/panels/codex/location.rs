@@ -1,6 +1,10 @@
 //! Location settings panel for Codex application panels.
-
-use super::*;
+#[cfg(target_os = "android")]
+use super::external_codex_link;
+use super::{
+    CodexPanel, Panel, Ui, UiIcon, UiTheme, bullet, callout, codex_link, flow_diagram, heading,
+    step,
+};
 
 impl CodexPanel {
     pub(super) fn show_location(&self, ui: &mut Ui, theme: UiTheme) {

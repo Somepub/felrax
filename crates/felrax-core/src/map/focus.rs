@@ -136,10 +136,14 @@ fn visible_map_dimensions(width: f64, height: f64, viewport: MapFocusViewport) -
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        DESKTOP_PANEL_WIDTH, GeoPoint2d, MapFocusViewport, MapObjectInfo, Size, focus_map_object,
+    };
     use crate::felrax_message::{Pli, Point};
     use galileo::MapBuilder;
+    use galileo_types::cartesian::CartesianPoint2d as _;
     use galileo_types::geo::GeoPoint;
+    use galileo_types::geo::NewGeoPoint as _;
 
     fn pli(uid: &str, callsign: &str, lat: f64, lon: f64) -> MapObjectInfo {
         MapObjectInfo::pli(

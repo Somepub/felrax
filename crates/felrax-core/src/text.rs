@@ -72,7 +72,7 @@ pub fn usvg_fontdb() -> Arc<Database> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{FEATURE_TEXT_MAX_CHARS, ellipsize, normalize_feature_text};
     use crate::felrax_message::{Feature, Text, feature::Geom};
 
     #[test]

@@ -1,6 +1,13 @@
 //! Outbound message processing for map controller.
 
-use super::*;
+use super::{
+    ApplicationContent, BTreeSet, ChatMessage, ControllerResult, EnvelopeBuilder, Feature,
+    GpsLocation, GpsOrigin, GpsReceiver, GroupId, Identity, Map, MapController, MapError,
+    MapStateHandle, OutboundGroupMessage, OutboundObjectUpdate, PLI_GROUP_SPACING, Pli,
+    PliFreshness, PublishObserver, PublishUpdateKind, RenderEvent, StreamAnnounce, StreamTransport,
+    command_log_summary, command_object_id, command_publish_policy, display_group_id, now_ts,
+};
+use crate::map::renderer::RenderReceiver as _;
 use crate::{
     camera::{STREAM_ANNOUNCE_INTERVAL, VideoCodec},
     felrax_message,

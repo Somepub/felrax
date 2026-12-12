@@ -815,7 +815,8 @@ impl RenderReceiver for MapRenderer {
 
 #[cfg(test)]
 mod display_scale_tests {
-    use super::*;
+    use super::RenderReceiver as _;
+    use super::{Arc, DisplayScale, MapRenderer, RenderEvent, RwLock};
     use crate::map::state::MapState;
     use galileo::MapBuilder;
 

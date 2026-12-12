@@ -1,7 +1,12 @@
 //! Map feature input handling for map controller.
 
-use super::*;
+use super::{
+    ControllerResult, EnvelopeBuilder, Feature, FeatureInput, FeatureReceiver, GroupId, Map,
+    MapController, MapError, MapObjectInfo, MapObjectPayload, PublishObserver, PublishUpdateKind,
+    RenderEvent, feature_kind, now_ts, short_id,
+};
 use crate::map::TakDeliveryDestination;
+use crate::map::renderer::RenderReceiver as _;
 use crate::tak::{self, TAK_BROADCAST_GROUP};
 use crate::text::{self, normalize_feature_text};
 

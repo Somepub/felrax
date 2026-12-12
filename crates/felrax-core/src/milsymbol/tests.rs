@@ -1,5 +1,4 @@
-use super::*;
-
+use super::{Affiliation, Dimension, Echelon, MilSymbol, MilSymbolOptions, TextFields};
 #[test]
 fn friendly_ground() {
     let s = MilSymbol::new("SFGP------*****");

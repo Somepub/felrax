@@ -574,7 +574,7 @@ fn send_video_unit(tx: &Sender<Vec<u8>>, unit: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{parse_rtp_packet, submit_nal};
     use crossbeam_channel::bounded;
 
     #[test]

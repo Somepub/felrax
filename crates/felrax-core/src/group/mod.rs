@@ -407,8 +407,9 @@ pub mod group_id_serde {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{
+        Group, GroupAuditAction, GroupMember, Identity, MemberRole, MemberStatus, MembershipError,
+    };
     #[test]
     fn group_member_accepts_persisted_snake_case_fields() {
         let identity = Identity::generate();
