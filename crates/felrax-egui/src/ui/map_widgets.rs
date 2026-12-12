@@ -522,7 +522,7 @@ impl FelraxUi {
         });
         record_startup_stage!("fps_credits_keyboard", stage_started);
         if !startup_stages.is_empty() {
-            log::warn!("Felrax map-widget startup stages: {startup_stages:?}");
+            log::trace!("Felrax map-widget startup stages: {startup_stages:?}");
         }
     }
 

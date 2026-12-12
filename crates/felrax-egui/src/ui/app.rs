@@ -364,7 +364,7 @@ impl FelraxUi {
         #[cfg(target_arch = "wasm32")]
         let detailed_timing = false;
         let startup_detailed_timing = self.startup_started_at.elapsed() < Duration::from_secs(10);
-        if total_ms >= 50
+        if total_ms >= 150
             && (detailed_timing
                 || startup_detailed_timing
                 || self.last_ui_perf_log_at.elapsed() >= Duration::from_secs(5))
