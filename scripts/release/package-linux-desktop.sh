@@ -71,23 +71,30 @@ Description: Felrax field map and position sharing
 EOF
 
 mkdir -p "${output}"
-dpkg-deb --build --root-owner-group "${install_root}" \
-    "${output}/felrax-${version}-linux-${arch}.deb" >/dev/null
+output="$(cd "${output}" && pwd)"
 
-rpm_version="${version%%-*}"
-rpm_release="1"
-if [[ "${version}" == *-* ]]; then
-    rpm_release="${version#*-}"
-    rpm_release="${rpm_release//-/.}"
-    rpm_release="0.${rpm_release}.1"
+if command -v dpkg-deb >/dev/null 2>&1; then
+    dpkg-deb --build --root-owner-group "${install_root}" \
+        "${output}/felrax-${version}-linux-${arch}.deb" >/dev/null
+else
+    echo "Skipping .deb: dpkg-deb is not installed."
 fi
 
-rpm_root="${work_dir}/rpm"
-mkdir -p "${rpm_root}/BUILD" "${rpm_root}/RPMS/${rpm_arch}" "${rpm_root}/SOURCES" \
-    "${rpm_root}/SPECS" "${rpm_root}/SRPMS"
-tar -C "${work_dir}" -czf "${rpm_root}/SOURCES/felrax.tar.gz" "felrax-${version}"
+if command -v rpmbuild >/dev/null 2>&1; then
+    rpm_version="${version%%-*}"
+    rpm_release="1"
+    if [[ "${version}" == *-* ]]; then
+        rpm_release="${version#*-}"
+        rpm_release="${rpm_release//-/.}"
+        rpm_release="0.${rpm_release}.1"
+    fi
 
-cat > "${rpm_root}/SPECS/felrax.spec" <<EOF
+    rpm_root="${work_dir}/rpm"
+    mkdir -p "${rpm_root}/BUILD" "${rpm_root}/RPMS/${rpm_arch}" "${rpm_root}/SOURCES" \
+        "${rpm_root}/SPECS" "${rpm_root}/SRPMS"
+    tar -C "${work_dir}" -czf "${rpm_root}/SOURCES/felrax.tar.gz" "felrax-${version}"
+
+    cat > "${rpm_root}/SPECS/felrax.spec" <<EOF
 Name: felrax
 Version: ${rpm_version}
 Release: ${rpm_release}%{?dist}
@@ -129,10 +136,70 @@ install -m 0644 usr/share/doc/felrax/third_party_licenses/* %{buildroot}/usr/sha
 %doc /usr/share/doc/felrax/third_party_licenses/*
 EOF
 
-rpmbuild --define "_topdir ${rpm_root}" --target "${rpm_arch}" -bb "${rpm_root}/SPECS/felrax.spec" >/dev/null
-rpm_path="$(find "${rpm_root}/RPMS" -type f -name '*.rpm' -print -quit)"
-[[ -n "${rpm_path}" ]] || { echo "rpmbuild produced no RPM" >&2; exit 1; }
-cp "${rpm_path}" "${output}/felrax-${version}-linux-${arch}.rpm"
+    rpmbuild --define "_topdir ${rpm_root}" --target "${rpm_arch}" -bb "${rpm_root}/SPECS/felrax.spec" >/dev/null
+    rpm_path="$(find "${rpm_root}/RPMS" -type f -name '*.rpm' -print -quit)"
+    [[ -n "${rpm_path}" ]] || { echo "rpmbuild produced no RPM" >&2; exit 1; }
+    cp "${rpm_path}" "${output}/felrax-${version}-linux-${arch}.rpm"
+else
+    echo "Skipping .rpm: rpmbuild is not installed."
+fi
+
+if command -v makepkg >/dev/null 2>&1; then
+    if (( EUID == 0 )); then
+        echo "makepkg must run as an unprivileged user; rerun this script without sudo." >&2
+        exit 1
+    fi
+
+    arch_pkgver="${version//-/_}"
+    arch_root="${work_dir}/arch"
+    mkdir -p "${arch_root}"
+    tar -C "${install_root}" --exclude=./DEBIAN -czf "${arch_root}/felrax.tar.gz" .
+    source_checksum="$(sha256sum "${arch_root}/felrax.tar.gz" | cut -d ' ' -f 1)"
+
+    cat > "${arch_root}/PKGBUILD" <<EOF
+pkgname=felrax
+pkgver=${arch_pkgver}
+pkgrel=1
+pkgdesc='Field map and position sharing'
+arch=('${arch}')
+url='https://felrax.app'
+depends=('fontconfig' 'vulkan-icd-loader' 'dbus')
+source=('felrax.tar.gz')
+sha256sums=('${source_checksum}')
+
+package() {
+    cd "\$srcdir"
+    install -Dm755 ./usr/bin/felrax "\$pkgdir/usr/bin/felrax"
+    install -Dm644 ./usr/share/applications/felrax.desktop \\
+        "\$pkgdir/usr/share/applications/felrax.desktop"
+    install -Dm644 ./usr/share/icons/hicolor/512x512/apps/app.felrax.Felrax.png \\
+        "\$pkgdir/usr/share/icons/hicolor/512x512/apps/app.felrax.Felrax.png"
+    install -Dm644 ./usr/share/metainfo/app.felrax.Felrax.metainfo.xml \\
+        "\$pkgdir/usr/share/metainfo/app.felrax.Felrax.metainfo.xml"
+    install -Dm644 ./usr/share/doc/felrax/LICENSE \\
+        "\$pkgdir/usr/share/licenses/felrax/LICENSE"
+    install -Dm644 ./usr/share/doc/felrax/THIRD_PARTY_NOTICES.md \\
+        "\$pkgdir/usr/share/doc/felrax/THIRD_PARTY_NOTICES.md"
+    install -d "\$pkgdir/usr/share/doc/felrax/third_party_licenses"
+    install -m644 ./usr/share/doc/felrax/third_party_licenses/* \\
+        "\$pkgdir/usr/share/doc/felrax/third_party_licenses/"
+}
+EOF
+
+    (
+        cd "${arch_root}"
+        PKGDEST="${output}" makepkg --noconfirm --nodeps
+    )
+    arch_package="${output}/felrax-${arch_pkgver}-1-${arch}.pkg.tar.zst"
+    [[ -f "${arch_package}" ]] || {
+        echo "makepkg did not produce ${arch_package}" >&2
+        exit 1
+    }
+    cp "${arch_package}" "${output}/felrax-${version}-linux-${arch}.pkg.tar.zst"
+    rm -f "${arch_package}"
+else
+    echo "Skipping Arch package: makepkg is not installed."
+fi
 
 tar_root="${work_dir}/felrax-${version}-linux-${arch}"
 mkdir -p "${tar_root}"
@@ -155,4 +222,4 @@ EOF
 tar -C "${work_dir}" -czf "${output}/felrax-${version}-linux-${arch}.tar.gz" \
     "felrax-${version}-linux-${arch}"
 
-echo "Created Linux Felrax products in ${output}"
+echo "Created available Linux Felrax products in ${output}"

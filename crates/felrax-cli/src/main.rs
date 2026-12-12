@@ -268,7 +268,7 @@ struct DesktopProductsBuildArgs {
     #[arg(
         long,
         conflicts_with = "windows",
-        help = "Build Linux .deb, .rpm, and .tar.gz products (run on Linux)"
+        help = "Build Linux .deb, .rpm, Arch package, and .tar.gz products (run on Linux)"
     )]
     linux: bool,
     #[arg(
@@ -589,30 +589,65 @@ fn start_web(workspace: &Path) -> Result<()> {
     if !project.join("node_modules/.modules.yaml").is_file() {
         run_step(
             "Installing Felrax Web dependencies",
-            Command::new(pnpm_command())
-                .args(["install", "--frozen-lockfile"])
-                .current_dir(&project),
+            &mut pnpm_command(&["install", "--frozen-lockfile"]),
         )?;
     }
 
     println!("Starting Felrax Web dev server; press Ctrl+C to stop.");
-    let mut command = Command::new(pnpm_command());
+    let mut command = pnpm_command(&["dev", "--host", "0.0.0.0", "--port", "7090"]);
     command
-        .args(["dev", "--host", "0.0.0.0", "--port", "7090"])
         .env("FELRAX_WORKSPACE", workspace)
         .current_dir(project);
     configure_development_environment(&mut command);
     run_checked(&mut command).context("Felrax Web dev server stopped")
 }
 
-#[cfg(windows)]
-fn pnpm_command() -> &'static str {
-    "pnpm.cmd"
+fn pnpm_command(args: &[&str]) -> Command {
+    #[cfg(windows)]
+    let mut command = Command::new("pnpm.cmd");
+
+    #[cfg(unix)]
+    let mut command = {
+        if let Some(pnpm_path) = find_on_path("pnpm").filter(|path| is_shebangless_script(path)) {
+            let mut command = Command::new("sh");
+            command.arg(pnpm_path);
+            command
+        } else {
+            Command::new("pnpm")
+        }
+    };
+
+    #[cfg(not(any(windows, unix)))]
+    let mut command = Command::new("pnpm");
+
+    command.args(args);
+    command
 }
 
-#[cfg(not(windows))]
-fn pnpm_command() -> &'static str {
-    "pnpm"
+#[cfg(unix)]
+fn find_on_path(program: &str) -> Option<PathBuf> {
+    let current_dir = env::current_dir().ok()?;
+    env::split_paths(&env::var_os("PATH")?)
+        .map(|directory| {
+            let candidate = directory.join(program);
+            if candidate.is_absolute() {
+                candidate
+            } else {
+                current_dir.join(candidate)
+            }
+        })
+        .find(|candidate| candidate.is_file())
+}
+
+#[cfg(unix)]
+fn is_shebangless_script(path: &Path) -> bool {
+    let Ok(mut file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut prefix = [0; 2];
+    std::io::Read::read_exact(&mut file, &mut prefix).is_ok()
+        && prefix[0] == b'#'
+        && prefix[1] != b'!'
 }
 
 #[cfg(windows)]
@@ -1033,15 +1068,16 @@ fn package_linux_desktop(
         .current_dir(workspace);
     run_step("Building Felrax Linux products", &mut package)?;
 
-    for suffix in ["deb", "rpm", "tar.gz"] {
+    for suffix in ["deb", "rpm", "pkg.tar.zst", "tar.gz"] {
         let product = output.join(format!("felrax-{version}-linux-{arch}.{suffix}"));
-        if !product.is_file() {
+        if product.is_file() {
+            println!("Felrax Linux product: {}", product.display());
+        } else if suffix == "tar.gz" {
             bail!(
                 "Linux packaging succeeded but no product was produced at {}",
                 product.display()
             );
         }
-        println!("Felrax Linux product: {}", product.display());
     }
     Ok(())
 }

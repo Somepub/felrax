@@ -216,6 +216,39 @@ jobs:
             --arch x86_64 \
             --output target/desktop-products
 
+      - name: Package Arch Linux product
+        env:
+          FELRAX_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir /workspace \
+            --env FELRAX_VERSION \
+            archlinux:base-devel \
+            bash -euc '
+              pacman -Syu --noconfirm --needed base-devel
+              host_uid="$(stat -c %u /workspace)"
+              host_gid="$(stat -c %g /workspace)"
+              if ! getent group "$host_gid" >/dev/null; then
+                groupadd --gid "$host_gid" felrax-builder
+              fi
+              if getent passwd "$host_uid" >/dev/null; then
+                builder="$(getent passwd "$host_uid" | cut -d: -f1)"
+              else
+                builder=felrax-builder
+                useradd --uid "$host_uid" --gid "$host_gid" \
+                  --home-dir /tmp/felrax-builder --create-home "$builder"
+              fi
+              mkdir -p /tmp/felrax-builder
+              chown "$host_uid:$host_gid" /tmp/felrax-builder
+              runuser --user "$builder" -- env HOME=/tmp/felrax-builder \
+                bash scripts/release/package-linux-desktop.sh \
+                  --binary /workspace/target/release/felrax-desktop \
+                  --version "$FELRAX_VERSION" \
+                  --arch x86_64 \
+                  --output /workspace/target/desktop-products
+            '
+
       - name: Sign Linux release products
         id: linux-signing
         shell: bash

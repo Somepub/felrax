@@ -37,6 +37,24 @@ jobs:
       - name: Validate desktop entry
         run: desktop-file-validate desktop/packaging/linux/felrax.desktop
 
+  dependency-audit:
+    name: Audit Rust dependencies
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Install Rust 1.100.1
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Check advisories and yanked dependencies
+        run: cargo audit --deny yanked
+
   linux:
     name: Felrax Linux checks
     runs-on: ubuntu-24.04
@@ -151,12 +169,6 @@ jobs:
       - name: Run Linux tests
         if: github.event_name != 'pull_request'
         run: cargo run --locked --no-default-features --package felrax -- test --platform linux
-
-      - name: Audit Rust dependencies
-        if: github.event_name != 'pull_request'
-        run: |
-          cargo install cargo-audit --locked
-          cargo audit
 
   windows:
     name: Felrax Windows checks
