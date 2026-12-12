@@ -104,10 +104,9 @@ fn device_auth_valid(device_key: &[u8], auth_header: Option<&str>, now: u64) -> 
 }
 
 impl SubscriptionAccess {
-    /// Check envelope consistency with the client's declared groups and device key.
-    ///
-    /// Static payloads additionally verify a sender signature. Transport-only
-    /// payloads have no equivalent signature check in this implementation.
+    /// Check envelope consistency with the client's declared groups and device key. Static payloads
+    /// additionally verify a sender signature. Transport-only payloads have no equivalent signature
+    /// check in this implementation.
     pub fn allows_outbound(&self, envelope: &Envelope) -> bool {
         if envelope.group_id.is_empty() {
             return true;

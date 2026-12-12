@@ -17,9 +17,9 @@ import android.os.Looper
 import android.os.Process
 import android.util.Log
 import android.view.WindowManager
+import android.provider.Settings
 import android.provider.OpenableColumns
 import android.provider.MediaStore
-import android.provider.Settings
 import androidx.core.content.FileProvider
 import androidx.documentfile.provider.DocumentFile
 import androidx.core.content.ContextCompat
@@ -44,6 +44,7 @@ open class FelraxActivity : NativeActivity() {
         const val REQ_OPEN_IMAGE = 1008
         const val REQ_CAPTURE_IMAGE = 1009
         const val REQ_CAPTURE_IMAGE_CAMERA_PERMISSION = 1010
+        const val REQ_BACKGROUND_LOCATION = 1011
         const val MAX_IMAGE_IMPORT_BYTES = 32L * 1024L * 1024L
         const val STARTUP_TIMEOUT_MS = 15_000L
         val REDRAW_DELAYS_MS = longArrayOf(0L, 50L, 200L, 500L)
@@ -67,6 +68,7 @@ open class FelraxActivity : NativeActivity() {
 
     private var notificationPermissionRequested = false
     private var notificationPermissionRequestPending = false
+    private var backgroundLocationPromptShown = false
     @Volatile private var qrScanResult: String? = null
     @Volatile private var encfxImportResult: String? = null
     @Volatile private var encfxExportResult: String? = null
@@ -714,7 +716,7 @@ open class FelraxActivity : NativeActivity() {
     }
 
     private fun requestBackgroundLocationAccess() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || !activityResumed) return
 
         val preferences = getSharedPreferences("felrax_location_permission", MODE_PRIVATE)
         val backgroundPermissionGranted = ContextCompat.checkSelfPermission(
@@ -722,27 +724,60 @@ open class FelraxActivity : NativeActivity() {
             Manifest.permission.ACCESS_BACKGROUND_LOCATION,
         ) == PackageManager.PERMISSION_GRANTED
         if (backgroundPermissionGranted) {
-            preferences.edit().putBoolean("background_prompt_shown", false).apply()
+            preferences.edit()
+                .putBoolean("background_location_prompt_shown", false)
+                .apply()
             return
         }
 
-        if (preferences.getBoolean("background_prompt_shown", false)) return
-        preferences.edit().putBoolean("background_prompt_shown", true).apply()
+
+        val requestFlowShown = preferences.getBoolean(
+            "background_location_prompt_shown",
+            false,
+        )
+        if (requestFlowShown || backgroundLocationPromptShown) return
+        backgroundLocationPromptShown = true
+
+        val optionLabel = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            packageManager.getBackgroundPermissionOptionLabel().toString()
+        } else {
+            "Allow all the time"
+        }
+        val settingsGrantRequired = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+        val message = if (settingsGrantRequired) {
+            "To let Felrax resume location sharing if Android restarts its service in the background, open App info → Permissions → Location and select ‘$optionLabel’."
+        } else {
+            "Allow background location so Felrax can resume sharing if Android restarts its service while the app is in the background."
+        }
 
         AlertDialog.Builder(this)
             .setTitle("Allow background location")
-            .setMessage("Android's Location permission for Felrax is not set to ‘Allow all the time’. This permission is separate from OnePlus's ‘Allow background activity’ battery setting. Enable ‘Allow all the time’ if location sharing should resume after Android restarts Felrax.")
-            .setPositiveButton("Open app settings") { _, _ ->
-                runCatching {
-                    startActivity(
-                        Intent(
-                            Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                            android.net.Uri.fromParts("package", packageName, null),
-                        ),
+            .setMessage(message)
+            .setPositiveButton(if (settingsGrantRequired) "Open settings" else "Continue") { _, _ ->
+                if (settingsGrantRequired) {
+                    val settingsIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                        data = "package:$packageName".toUri()
+                    }
+                    try {
+                        startActivity(settingsIntent)
+                        preferences.edit()
+                            .putBoolean("background_location_prompt_shown", true)
+                            .apply()
+                    } catch (error: ActivityNotFoundException) {
+                        Log.w(TAG, "Unable to open app location settings", error)
+                    }
+                } else {
+                    requestPermissions(
+                        arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
+                        REQ_BACKGROUND_LOCATION,
                     )
-                }.onFailure { Log.e(TAG, "Unable to open Felrax app settings", it) }
+                }
             }
-            .setNegativeButton("Not now", null)
+            .setNegativeButton("Not now") { _, _ ->
+                preferences.edit()
+                    .putBoolean("background_location_prompt_shown", true)
+                    .apply()
+            }
             .show()
     }
 
@@ -785,6 +820,18 @@ open class FelraxActivity : NativeActivity() {
                 if (granted) {
                     ensureLocationPermissionAndStartService()
                 }
+            }
+
+            REQ_BACKGROUND_LOCATION -> {
+                val granted = ContextCompat.checkSelfPermission(
+                    this,
+                    Manifest.permission.ACCESS_BACKGROUND_LOCATION,
+                ) == PackageManager.PERMISSION_GRANTED
+                getSharedPreferences("felrax_location_permission", MODE_PRIVATE)
+                    .edit()
+                    .putBoolean("background_location_prompt_shown", !granted)
+                    .apply()
+                Log.i(TAG, "Background location permission granted=$granted")
             }
         }
     }

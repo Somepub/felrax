@@ -269,6 +269,7 @@ fn run_strict_clippy(workspace: &Path, target: &CheckTarget) -> Result<()> {
         workspace_clippy.arg("--all-targets");
     }
     workspace_clippy.args(["--no-deps", "--", "-D", "warnings"]);
+    workspace_clippy.env("CARGO_BUILD_WARNINGS", "deny");
     run_step(
         &format!(
             "Checking {} Clippy and compiler warnings",
@@ -925,7 +926,9 @@ fn append_clippy_packages(command: &mut Command, target: &CheckTarget) {
         }
     } else {
         for package in WORKSPACE_PACKAGES {
-            if target.platform == Platform::Windows && *package == "felrax-android" {
+            if matches!(target.platform, Platform::Linux | Platform::Windows)
+                && matches!(*package, "felrax-android" | "felrax-wasm-sdk")
+            {
                 continue;
             }
             command.args(["--package", package]);

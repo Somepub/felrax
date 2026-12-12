@@ -125,10 +125,9 @@ impl SharedGroupKey {
         Ok(payload)
     }
 
-    /// Derive an opaque retained-state slot identifier, not an encryption key.
-    ///
-    /// The group ID and domain label separate identical application labels across
-    /// groups and uses. Truncation keeps the outer routing metadata compact.
+    /// Derive an opaque retained-state slot identifier, not an encryption key. The group ID and
+    /// domain label separate identical application labels across groups and uses. Truncation keeps
+    /// the outer routing metadata compact.
     pub fn state_key(&self, group_id: GroupId, label: &[u8]) -> anyhow::Result<Vec<u8>> {
         let mut mac = <Hmac<Sha256> as hmac::KeyInit>::new_from_slice(self.as_bytes())
             .map_err(|_| anyhow::anyhow!("invalid state-key HMAC key"))?;
@@ -155,9 +154,8 @@ impl SharedGroupKey {
     }
 
     /// Authenticate and decrypt the GCM payload after the caller verifies its sender signature.
-    ///
-    /// Successful GCM decryption proves possession of the shared key; it does
-    /// not identify which group member created the message.
+    /// Successful GCM decryption proves possession of the shared key; it does not identify which
+    /// group member created the message.
     pub fn decrypt(
         &self,
         group_id: GroupId,
@@ -249,11 +247,10 @@ impl SharedGroupKey {
         Ok(package)
     }
 
-    /// Unwrap the recipient's shared group key after invite/package authorization.
-    ///
-    /// This checks the recipient and GCM authentication, but does not call
-    /// `verify_key_package_signature`. The invite workflow verifies that signature
-    /// separately against its authorized sender before calling this method.
+    /// Unwrap the recipient's shared group key after invite/package authorization. This checks the
+    /// recipient and GCM authentication, but does not call `verify_key_package_signature`. The
+    /// invite workflow verifies that signature separately against its authorized sender before
+    /// calling this method.
     pub fn unwrap_from(
         identity: &Identity,
         group_id: GroupId,

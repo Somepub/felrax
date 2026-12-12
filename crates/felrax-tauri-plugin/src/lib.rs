@@ -176,9 +176,8 @@ impl Builder {
         self
     }
 
-    /// Start the Felrax runtime and install its UI into the Tauri application.
-    ///
-    /// Returns an error if the runtime, transport, or native UI cannot be started.
+    /// Start the Felrax runtime and install its UI into the Tauri application. Returns an error if
+    /// the runtime, transport, or native UI cannot be started.
     pub fn install(self, app: &mut App<Wry>) -> Result<FelraxHandle> {
         if app.try_state::<FelraxHandle>().is_some() {
             bail!("felrax-tauri-plugin is already installed");

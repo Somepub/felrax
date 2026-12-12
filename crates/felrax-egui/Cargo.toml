@@ -71,7 +71,6 @@ web-sys = { version = "0.3.0", features = [
 [target.'cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))'.dependencies]
 notify-rust = "4.19.0"
 rfd = "0.18.0"
-rqrr = "0.11.0"
 tray-icon = { version = "0.26.1", default-features = false, features = ["ksni"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

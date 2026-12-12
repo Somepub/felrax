@@ -22,11 +22,9 @@ pub struct TakServerImport {
     pub ca_certificate_pem: Option<String>,
 }
 
-/// Read a TAK data package, PKCS#12 identity, or PEM certificate material.
-///
-/// A data package can contain more than one configured TAK stream, so the
-/// result is a list. A standalone identity has no server address and leaves
-/// `host` unset for the user to fill in.
+/// Read a TAK data package, PKCS#12 identity, or PEM certificate material. A data package can
+/// contain more than one configured TAK stream, so the result is a list. A standalone identity has
+/// no server address and leaves `host` unset for the user to fill in.
 pub fn import_tak_file(
     bytes: &[u8],
     filename: &str,

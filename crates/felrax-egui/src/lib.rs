@@ -52,10 +52,9 @@ static SHOW_WINDOW_REQUESTED: AtomicBool = AtomicBool::new(false);
 ))]
 static WINDOW_WAKE: Condvar = Condvar::new();
 
-/// Ask the UI runtime to release cached memory and schedule a redraw.
-///
-/// Repeated requests are coalesced until the UI handles them. `aggressive` asks
-/// platform caches to release more data when memory pressure is high.
+/// Ask the UI runtime to release cached memory and schedule a redraw. Repeated requests are
+/// coalesced until the UI handles them. `aggressive` asks platform caches to release more data when
+/// memory pressure is high.
 pub fn request_memory_trim(aggressive: bool) {
     MEMORY_TRIM_REQUEST.fetch_max(if aggressive { 2 } else { 1 }, Ordering::AcqRel);
     request_repaint();

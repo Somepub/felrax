@@ -17,11 +17,10 @@ use web_time::Instant;
 
 const MAX_TRANSIENTS_PER_GROUP: usize = 256;
 
-/// Keep the latest replaceable update per group/slot while preserving distinct events.
-///
-/// Only messages with a coalesce key participate in replacement. The per-group
-/// transient bound applies only to keyed messages that are not persisted as state,
-/// so a burst of distinct map objects is never dropped.
+/// Keep the latest replaceable update per group/slot while preserving distinct events. Only
+/// messages with a coalesce key participate in replacement. The per-group transient bound applies
+/// only to keyed messages that are not persisted as state, so a burst of distinct map objects is
+/// never dropped.
 pub(super) fn coalesce_outbound(messages: Vec<OutboundGroupMessage>) -> Vec<OutboundGroupMessage> {
     let transient = |message: &OutboundGroupMessage| {
         message.policy.coalesce_key.is_some() && !message.policy.persist_state
