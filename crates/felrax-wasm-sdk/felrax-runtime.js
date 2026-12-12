@@ -179,6 +179,7 @@ export async function startFelraxStandaloneRuntime(options = {}) {
   }
 
   function syncConnections() {
+    // Serialize relay reconciliation when profile changes arrive during async setup.
     const pending = connectionSync.catch(() => {}).then(reconcileConnections);
     connectionSync = pending;
     return pending;

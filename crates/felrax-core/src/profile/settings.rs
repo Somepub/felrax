@@ -263,7 +263,8 @@ impl FelraxServer {
         format!("{}::subscription-{digest}", self.id)
     }
 
-    /// Scope a replay cursor to the relay, device and visible group state.
+    /// Scope the cursor to the relay, device and visible group state so newly visible history
+    /// can be fetched even when it predates the old cursor.
     pub fn replay_checkpoint_scope(
         &self,
         group_ids: &[Vec<u8>],

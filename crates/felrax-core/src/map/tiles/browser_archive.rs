@@ -319,6 +319,7 @@ impl AsyncRead for BrowserArchiveReader {
         let mut state_guard = state
             .lock()
             .map_err(|_| io::Error::other("PMTiles range state lock was poisoned"))?;
+        // A seek can change the offset while the browser is still reading the previous range.
         if let Some(result) = state_guard.result.take()
             && result.offset == offset
         {

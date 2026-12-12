@@ -554,6 +554,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
 }
 
 fn reserve_sequence_block(profile: &mut LocalProfile) -> SequenceState {
+    // Resume at the saved upper bound to skip sequence numbers the last process may have used.
     let next = profile.identity.sequence_reservation.max(1);
     let reserved_until = next.saturating_add(SEQUENCE_BLOCK_SIZE);
     if reserved_until == u64::MAX {

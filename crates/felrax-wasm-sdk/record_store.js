@@ -4,6 +4,7 @@ const RECORD_STORE = "records";
 const KEY_STORE = "keys";
 const KEY_ID = "profile-aes-gcm";
 const IV_BYTES = 12;
+// Changing this chunk size requires migrating existing archives.
 const TILE_CHUNK_BYTES = 8 * 1024 * 1024;
 const TILE_WRITE_BATCH_CHUNKS = 2;
 const MAX_TILE_ARCHIVE_BYTES = 4 * 1024 * 1024 * 1024;
@@ -295,6 +296,7 @@ export async function saveTileArchive(id, file) {
 
   try {
     const count = Math.ceil(size / TILE_CHUNK_BYTES);
+    // Encrypt each batch before opening its write transaction, which can auto-commit while idle.
     for (let first = 0; first < count; first += TILE_WRITE_BATCH_CHUNKS) {
       const writes = [];
       const end = Math.min(count, first + TILE_WRITE_BATCH_CHUNKS);

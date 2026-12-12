@@ -295,6 +295,7 @@ impl FelraxRuntime {
                 "incompatible Felrax native UI ABI: expected {NATIVE_UI_ABI_VERSION}, got {ui_version}"
             );
         }
+        // The SDK dereferences host egui/wgpu objects, so the Rust dependency graph must match.
         let ui_fingerprint = unsafe { ffi::felrax_native_ui_abi_fingerprint() };
         if ui_fingerprint.is_null() {
             bail!("Felrax SDK does not expose the native UI ABI fingerprint");

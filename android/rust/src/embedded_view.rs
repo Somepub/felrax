@@ -334,6 +334,7 @@ impl SurfaceRenderer {
     }
 
     fn prepare_for_render(&mut self) -> bool {
+        // Let reported surface sizes settle before drawing to avoid a blank first frame.
         if !self.surface_size_confirmed {
             return false;
         }
@@ -825,6 +826,7 @@ fn coalesce_commands(commands: Vec<Command>, diagnostics: &mut FrameDiagnostics)
                 repaint = Some(repaint.map_or(*at, |current: Instant| current.min(*at)));
             }
             _ => {
+                // Flush moves before presses, releases, or surface changes alter touch state.
                 output.extend(pending.drain().map(|(_, command)| command));
                 output.push(command);
             }

@@ -58,6 +58,7 @@ pub(crate) fn hide_on_close(ctx: &Context) -> bool {
 
     mark_window_hidden();
     if WAYLAND_WINDOW.load(Ordering::Acquire) {
+        // Let this window close so the tray can recreate it on Wayland.
         *CLOSE_STARTED.lock() = Some(Instant::now());
         crate::clear_window_context();
         ctx.send_viewport_cmd(ViewportCommand::Minimized(true));

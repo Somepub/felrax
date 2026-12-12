@@ -37,6 +37,7 @@ pub(super) fn show_group_chat(
                 .unwrap_or_default(),
         )
     };
+    // Queue one mark-as-read request while waiting for the unread count to clear.
     if unread == 0 {
         *pending_read = None;
     } else if *pending_read != Some(group_id)

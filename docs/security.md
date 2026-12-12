@@ -6,7 +6,9 @@ key.
 
 ## Static-key message path
 
-![A static-key message](diagrams/security-01.svg)
+[![A static-key message](./diagrams/security-01.svg)][security-diagram]
+
+[security-diagram]: https://github.com/Somepub/felrax/blob/develop/docs/diagrams/security-01.svg
 
 The relay carries ciphertext. The receiver uses the compact sender ID to find
 a unique roster entry, verifies the signature with that member's full signing

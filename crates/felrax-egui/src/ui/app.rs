@@ -183,6 +183,7 @@ impl FelraxUi {
         let map_state_handle = self.runtime.map_state();
         let profile = self.runtime.profile();
 
+        // Reuse cached UI values while the runtime holds a write lock so the frame can proceed.
         let (mut empty_map_click, mut add_menu_request) =
             if let Some(state) = map_state_handle.try_read() {
                 self.manual_location_placement = state.is_manual_location_mode();
@@ -210,6 +211,7 @@ impl FelraxUi {
             (self.cached_callsign.clone(), self.cached_show_map_grid)
         };
 
+        // Keep the destination across frames if the feature is locked when the user clicks.
         if self.pending_feature_move.is_some() && self.pending_feature_move_context.is_none() {
             self.pending_feature_move_context = add_menu_request.or(empty_map_click);
             if self.pending_feature_move_context.is_some() {
@@ -547,6 +549,7 @@ fn with_map_input(
 
     ctx.input_mut(|input| input.events = filtered);
     render(ui);
+    // The filter applies only to the map. UI drawn afterward still needs the original events.
     ctx.input_mut(|input| input.events = events);
 }
 

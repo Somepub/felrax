@@ -127,6 +127,7 @@ impl MapController {
         }
 
         let now = now_ts().seconds.max(0) as u64;
+        // Report the first fix after a manual/GPS switch without waiting for the interval.
         if self.last_pli_origin != Some(location.origin) {
             return true;
         }
@@ -137,6 +138,7 @@ impl MapController {
         if elapsed < interval {
             return false;
         }
+        // Keep peer markers fresh even when the device is stationary.
         if elapsed >= max_silence {
             return true;
         }

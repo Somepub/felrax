@@ -240,6 +240,7 @@ pub(crate) fn process_runtime_once(
     }
 
     let map_wait_started = Instant::now();
+    // Let the renderer finish its frame and retry queued map work on the next pass.
     let Some(mut map_guard) = map.try_write() else {
         record_route_samples(platform, route_samples);
         #[cfg(not(target_arch = "wasm32"))]
@@ -719,6 +720,7 @@ fn drain_group_results_into_dispatcher(
                 continue;
             }
         } else {
+            // Record route samples before coalescing or expiring map marker updates.
             collect_route_samples(application, &mut route_samples);
         }
         if application.source.is_route_history() {

@@ -112,6 +112,7 @@ impl LocalMapCheckpointStore {
     }
 
     pub fn load(&self, server_id: &str) -> Option<Vec<u8>> {
+        // A missing cursor is meaningful only after the local journal has been restored.
         if !self.persistent || !self.is_ready() {
             return None;
         }
@@ -585,6 +586,7 @@ fn spawn_web_loader(
         let mut restored = Vec::with_capacity(loaded.entries.len());
         {
             let mut state = state.write();
+            // Edits can arrive while IndexedDB is reading. Keep their upserts and removals.
             if !state.replace_file {
                 for (uid, info) in loaded.entries {
                     if !state.entries.contains_key(&uid) && !state.removed.contains(&uid) {

@@ -40,6 +40,7 @@ impl FelraxUi {
                     .filter(|snapshot| snapshot.hit_test_pending)
                     .and_then(|snapshot| snapshot.pending_position)
             });
+        // Hide the old highlight while the new hit test is pending.
         let info_uid = pending_hit_test
             .is_none()
             .then(|| self.object_info.active_uid().map(str::to_owned))
@@ -68,6 +69,7 @@ impl FelraxUi {
                     uids.iter()
                         .filter_map(|uid| {
                             let (info, revision) = objects.get_with_revision(uid)?;
+                            // Reuse unchanged snapshots to avoid cloning geometry each frame.
                             Some(
                                 cached
                                     .as_ref()

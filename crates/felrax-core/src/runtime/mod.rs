@@ -93,6 +93,7 @@ impl RuntimeHandle {
         }
     }
 
+    /// Queue work before waking the runtime. One wake can cover several queued items.
     pub fn wake(&self) {
         let _ = self.wake_tx.try_send(());
     }

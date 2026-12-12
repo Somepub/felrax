@@ -608,6 +608,7 @@ fn pnpm_command(args: &[&str]) -> Command {
 
     #[cfg(unix)]
     let mut command = {
+        // Some pnpm wrappers lack a shebang, so spawning them directly returns ENOEXEC.
         if let Some(pnpm_path) = find_on_path("pnpm").filter(|path| is_shebangless_script(path)) {
             let mut command = Command::new("sh");
             command.arg(pnpm_path);

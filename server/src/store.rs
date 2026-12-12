@@ -135,6 +135,7 @@ impl MessageStore {
                 |row| row.get::<_, String>(0),
             )
             .optional()?;
+        // A new epoch changes the store ID once so clients discard old cursors and replay.
         let store_id = match (previous_store_id, previous_cursor_epoch.as_deref()) {
             (Some(store_id), Some(HISTORY_CURSOR_EPOCH)) => store_id,
             _ => uuid::Uuid::new_v4().to_string(),
