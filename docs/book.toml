@@ -8,6 +8,10 @@ src = "."
 build-dir = "../target/felrax-docs"
 create-missing = false
 
+[preprocessor.diagram-paths]
+command = "python3 ../scripts/docs/mdbook-diagram-paths.py"
+renderers = ["html"]
+
 [output.html]
 default-theme = "light"
 preferred-dark-theme = "navy"

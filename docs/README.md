@@ -35,7 +35,7 @@ the implementation, not a guarantee that every delivery or write succeeds.
 
 ## Build the book
 
-Install mdBook, then from the repository root preview the guide:
+Install mdBook and Python 3, then from the repository root preview the guide:
 
 ```sh
 cargo install mdbook --locked
