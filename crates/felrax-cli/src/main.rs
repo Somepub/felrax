@@ -586,17 +586,17 @@ fn start_web(workspace: &Path) -> Result<()> {
 
     build_wasm(workspace, &["--fast".to_owned(), "--standalone".to_owned()])?;
 
-    if !project.join("node_modules").is_dir() {
+    if !project.join("node_modules/.modules.yaml").is_file() {
         run_step(
             "Installing Felrax Web dependencies",
-            Command::new(yarn_command())
+            Command::new(pnpm_command())
                 .args(["install", "--frozen-lockfile"])
                 .current_dir(&project),
         )?;
     }
 
     println!("Starting Felrax Web dev server; press Ctrl+C to stop.");
-    let mut command = Command::new(yarn_command());
+    let mut command = Command::new(pnpm_command());
     command
         .args(["dev", "--host", "0.0.0.0", "--port", "7090"])
         .env("FELRAX_WORKSPACE", workspace)
@@ -606,13 +606,13 @@ fn start_web(workspace: &Path) -> Result<()> {
 }
 
 #[cfg(windows)]
-fn yarn_command() -> &'static str {
-    "yarn.cmd"
+fn pnpm_command() -> &'static str {
+    "pnpm.cmd"
 }
 
 #[cfg(not(windows))]
-fn yarn_command() -> &'static str {
-    "yarn"
+fn pnpm_command() -> &'static str {
+    "pnpm"
 }
 
 #[cfg(windows)]

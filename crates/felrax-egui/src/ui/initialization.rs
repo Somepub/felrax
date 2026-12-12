@@ -323,6 +323,7 @@ impl FelraxUi {
             base_tile,
             active_local_tile,
             map_rect: Rect::NOTHING,
+            map_pointer_buttons: [None; eframe::egui::NUM_POINTER_BUTTONS],
             radial_menu_uid: None,
             pending_map_object_delete: None,
             pending_feature_move: None,

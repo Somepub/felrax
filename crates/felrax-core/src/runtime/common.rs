@@ -864,10 +864,7 @@ fn drain_group_results_into_dispatcher(
         );
         if platform.history_transients.is_empty() || can_flush_replay {
             let deferred_budget = GROUP_RESULT_DRAIN_BUDGET.saturating_sub(results.len());
-            let mut deferred = platform
-                .pending_transients
-                .drain()
-                .collect::<HashMap<_, _>>();
+            let mut deferred = std::mem::take(&mut platform.pending_transients);
             if can_flush_replay {
                 let history_transients = platform.history_transients.drain().collect::<Vec<_>>();
                 for (key, result) in history_transients {

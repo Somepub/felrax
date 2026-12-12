@@ -85,12 +85,12 @@ jobs:
             libxdo-dev \
             protobuf-compiler
 
-      - name: Install Rust 1.96 and Linux target
+      - name: Install Rust 1.100.1 and the WebAssembly target
         run: |
-          rustup toolchain install 1.96.0 --profile minimal
-          rustup component add rustfmt clippy --toolchain 1.96.0
-          rustup target add wasm32-unknown-unknown --toolchain 1.96.0
-          rustup default 1.96.0
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.100.1
+          rustup target add wasm32-unknown-unknown --toolchain 1.100.1
+          rustup default 1.100.1
 
       - name: Set up Node.js for WASM SDK tests
         uses: actions/setup-node@v6
@@ -186,12 +186,12 @@ jobs:
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install Rust 1.96
+      - name: Install Rust 1.100.1
         shell: bash
         run: |
-          rustup toolchain install 1.96.0 --profile minimal
-          rustup component add rustfmt clippy --toolchain 1.96.0
-          rustup default 1.96.0
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.100.1
+          rustup default 1.100.1
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -259,12 +259,12 @@ jobs:
             libxdo-dev \
             protobuf-compiler
 
-      - name: Install Rust 1.96 and Android target
+      - name: Install Rust 1.100.1 and Android target
         run: |
-          rustup toolchain install 1.96.0 --profile minimal
-          rustup component add rustfmt clippy --toolchain 1.96.0
-          rustup target add x86_64-linux-android --toolchain 1.96.0
-          rustup default 1.96.0
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.100.1
+          rustup target add x86_64-linux-android --toolchain 1.100.1
+          rustup default 1.100.1
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2

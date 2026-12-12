@@ -4,4 +4,4 @@ The browser uses the Felrax server list in its saved profile. The public relay i
 
 Serve the updated relay before serving this browser build. The relay's HTTP listener must receive WebSocket upgrades for `/v1/ws`. Add the web app's origin to the relay's `FELRAX_ALLOWED_ORIGINS` setting and allow its WebSocket URL in the site's `connect-src` policy if one is set. The site can be hosted on a static server without an API proxy.
 
-For local development, run `yarn dev` and add a local relay such as `http://localhost:8080` in the app. Set the relay's allowed origins to include `http://localhost:7090` when serving the app at that address.
+For local development, run `pnpm dev` and add a local relay such as `http://localhost:8080` in the app. Set the relay's allowed origins to include `http://localhost:7090` when serving the app at that address.

@@ -28,7 +28,7 @@ use crate::{
         },
     },
 };
-use eframe::egui::{CentralPanel, Rect, Ui};
+use eframe::egui::{CentralPanel, Event, NUM_POINTER_BUTTONS, Rect, Ui};
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::Point,
@@ -65,6 +65,7 @@ pub struct FelraxUi {
     pub(super) base_tile: map::BaseTile,
     pub(super) active_local_tile: Option<String>,
     pub(super) map_rect: Rect,
+    pub(super) map_pointer_buttons: [Option<PointerOwner>; NUM_POINTER_BUTTONS],
     pub(super) radial_menu_uid: Option<String>,
     pub(super) pending_map_object_delete: Option<String>,
     pub(super) pending_feature_move: Option<String>,
@@ -405,7 +406,9 @@ impl FelraxUi {
 
     fn show_map(&mut self, ui: &mut Ui) {
         self.map_rect = ui.available_rect_before_wrap();
-        EguiMap::new(&mut self.map_state).show_ui(ui);
+        with_map_input(ui, self.map_rect, &mut self.map_pointer_buttons, |ui| {
+            EguiMap::new(&mut self.map_state).show_ui(ui);
+        });
         let Some(view) = self.map_state.last_rendered_view() else {
             ui.ctx().request_repaint();
             return;
@@ -471,14 +474,226 @@ impl FelraxUi {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PointerOwner {
+    Map,
+    Overlay,
+}
+
+fn with_map_input(
+    ui: &mut Ui,
+    map_rect: Rect,
+    map_buttons: &mut [Option<PointerOwner>; NUM_POINTER_BUTTONS],
+    render: impl FnOnce(&mut Ui),
+) {
+    let ctx = ui.ctx().clone();
+    let map_layer = ui.layer_id();
+    let over_map =
+        |pos| map_rect.contains(pos) && ctx.layer_id_at(pos).is_none_or(|layer| layer == map_layer);
+    let events = ctx.input_mut(|input| std::mem::take(&mut input.events));
+    let mut pointer_pos = ctx.pointer_hover_pos();
+    // Walk the batch from its first known position. A move after a press must
+    // not change which surface owns that press.
+    let mut filtered = Vec::with_capacity(events.len());
+    for event in &events {
+        let forward = match *event {
+            Event::PointerMoved(pos) => {
+                pointer_pos = Some(pos);
+                map_buttons.contains(&Some(PointerOwner::Map))
+                    || !map_buttons.contains(&Some(PointerOwner::Overlay))
+            }
+            Event::PointerGone => {
+                pointer_pos = None;
+                true
+            }
+            Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                ..
+            } => {
+                pointer_pos = Some(pos);
+                let owned = &mut map_buttons[button as usize];
+                if pressed {
+                    let on_map = over_map(pos);
+                    *owned = Some(if on_map {
+                        PointerOwner::Map
+                    } else {
+                        PointerOwner::Overlay
+                    });
+                    on_map
+                } else {
+                    owned.take() == Some(PointerOwner::Map)
+                }
+            }
+            Event::MouseWheel { .. } => {
+                !map_buttons.contains(&Some(PointerOwner::Overlay))
+                    && pointer_pos.is_some_and(over_map)
+            }
+            Event::WindowFocused(false) => {
+                for owner in map_buttons.iter_mut() {
+                    if *owner == Some(PointerOwner::Overlay) {
+                        *owner = None;
+                    }
+                }
+                true
+            }
+            _ => true,
+        };
+        if forward {
+            filtered.push(event.clone());
+        }
+    }
+
+    ctx.input_mut(|input| input.events = filtered);
+    render(ui);
+    ctx.input_mut(|input| input.events = events);
+}
+
 fn display_scale_changed(previous: f32, current: f32) -> bool {
     (previous - current).abs() > DISPLAY_SCALE_EPSILON
 }
 
 #[cfg(test)]
 mod tests {
-    use super::display_scale_changed;
+    use super::{display_scale_changed, with_map_input};
     use crate::map::BaseTile;
+    use crate::ui::components::ResponsivePanel;
+    use eframe::egui::{
+        CentralPanel, Context, Event, Modifiers, MouseWheelSource, MouseWheelUnit, RawInput, Rect,
+        ScrollArea, TouchPhase, pos2, vec2,
+    };
+
+    #[test]
+    fn wheel_over_a_panel_scrolls_only_the_panel() {
+        let ctx = Context::default();
+        let mut panel_rect = Rect::NOTHING;
+        let mut map_buttons = [None; eframe::egui::NUM_POINTER_BUTTONS];
+
+        for pointer in [
+            None,
+            None,
+            Some(pos2(700.0, 300.0)),
+            Some(pos2(100.0, 300.0)),
+        ] {
+            let mut input = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
+                ..Default::default()
+            };
+            if let Some(pointer) = pointer {
+                input.events.extend([
+                    Event::PointerMoved(pointer),
+                    Event::MouseWheel {
+                        unit: MouseWheelUnit::Point,
+                        delta: vec2(0.0, -100.0),
+                        phase: TouchPhase::Move,
+                        source: MouseWheelSource::Wheel,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]);
+            }
+
+            let mut output = ctx.run_ui(input, |ui| {
+                let over_panel = pointer.is_some_and(|pointer| panel_rect.contains(pointer));
+                CentralPanel::default().show(ui, |ui| {
+                    let map_rect = ui.available_rect_before_wrap();
+                    with_map_input(ui, map_rect, &mut map_buttons, |ui| {
+                        ui.input(|input| {
+                            assert_eq!(
+                                input
+                                    .events
+                                    .iter()
+                                    .any(|e| matches!(e, Event::MouseWheel { .. })),
+                                pointer.is_some() && !over_panel,
+                            );
+                            if let Some(pointer) = pointer {
+                                assert!(input.events.contains(&Event::PointerMoved(pointer)));
+                            }
+                        });
+                    });
+                    ResponsivePanel::new("scroll_routing_panel").show(ui, |ui, panel| {
+                        panel_rect = panel.rect;
+                        let scroll =
+                            ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.allocate_space(vec2(1.0, 2000.0));
+                                });
+                        if over_panel {
+                            assert!(scroll.state.clamped_offset().y > 0.0);
+                        }
+                    });
+                });
+            });
+            output.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn scrollbar_drag_keeps_its_press_and_release_out_of_the_map() {
+        use eframe::egui::{PointerButton, scroll_area::ScrollBarVisibility};
+
+        let ctx = Context::default();
+        let mut map_buttons = [None; eframe::egui::NUM_POINTER_BUTTONS];
+        let mut scroll_id = None;
+        let mut offset = 0.0;
+        let mut map_rect = Rect::NOTHING;
+        let mut panel_rect = Rect::NOTHING;
+        let mut frame = |events, map_button_events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                CentralPanel::default().show(ui, |ui| {
+                    map_rect = ui.available_rect_before_wrap();
+                    with_map_input(ui, map_rect, &mut map_buttons, |ui| {
+                        assert_eq!(
+                            ui.input(|input| input
+                                .events
+                                .iter()
+                                .filter(|event| { matches!(event, Event::PointerButton { .. }) })
+                                .count()),
+                            map_button_events
+                        );
+                    });
+                    ResponsivePanel::new("scrollbar_drag_panel").show(ui, |ui, panel| {
+                        panel_rect = panel.rect;
+                        let scroll = ScrollArea::vertical()
+                            .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| ui.allocate_space(vec2(1.0, 2000.0)));
+                        scroll_id = Some(scroll.id);
+                        offset = scroll.state.clamped_offset().y;
+                    });
+                });
+            });
+            output.textures_delta.clear();
+            (scroll_id.unwrap(), offset, map_rect, panel_rect)
+        };
+
+        frame(vec![], 0);
+        let (id, _, map_area, panel_bounds) = frame(vec![], 0);
+        let bar = ctx.read_response(id.with(1_usize)).unwrap().interact_rect;
+        let start = pos2(bar.center().x, bar.top() + 30.0);
+        let end = pos2(start.x, start.y + 120.0);
+        let map = pos2(map_area.left() + 20.0, map_area.top() + 20.0);
+        assert!(map_area.contains(map));
+        assert!(!panel_bounds.contains(map));
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+
+        frame(vec![Event::PointerMoved(start), button(start, true)], 0);
+        assert!(frame(vec![Event::PointerMoved(end)], 0).1 > 0.0);
+        frame(vec![Event::PointerMoved(map), button(map, false)], 0);
+        frame(vec![button(map, true)], 1);
+        frame(vec![Event::PointerMoved(start), button(start, false)], 1);
+    }
 
     #[test]
     fn display_scale_refresh_ignores_jitter_but_detects_real_dpi_change() {

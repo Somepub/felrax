@@ -11,7 +11,7 @@ if [[ ! -d "${felrax_app_path}" ]]; then
 fi
 
 (cd "${repo_root}" && felrax build wasm --fast --standalone)
-(cd "${repo_root}/web/felrax-web" && yarn build)
+(cd "${repo_root}/web/felrax-web" && npm ci && npm run build)
 
 mkdir -p "${destination}"
 cp -a "${repo_root}/web/felrax-web/dist/." "${destination}/"

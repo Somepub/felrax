@@ -49,7 +49,7 @@ impl TemporalUnitBuffer {
             offset = offset.checked_add(length)?;
         }
         if eof && !self.bytes.is_empty() {
-            Some(self.bytes.drain(..).collect())
+            Some(std::mem::take(&mut self.bytes))
         } else {
             None
         }

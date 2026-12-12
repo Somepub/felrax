@@ -1,5 +1,6 @@
 //! Rust formatting, lint, and test commands shared with CI.
 
+use super::run_step;
 use anyhow::{Context as _, Result, bail};
 use clap::ValueEnum;
 use std::{
@@ -11,7 +12,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-const CI_TOOLCHAIN: &str = "1.96.0";
 const WINDOWS_GNU_TARGET: &str = "x86_64-pc-windows-gnu";
 const WINDOWS_MSVC_TARGET: &str = "x86_64-pc-windows-msvc";
 const ANDROID_ARM64_TARGET: &str = "aarch64-linux-android";
@@ -108,9 +108,9 @@ pub fn lint(workspace: &Path, platform: Platform) -> Result<()> {
         return Ok(());
     }
     check_format(workspace)?;
-    let targets = check_targets(platform, None)?;
+    let targets = check_targets(workspace, platform, None)?;
     for target in &targets {
-        ensure_target_installed(&target.triple)?;
+        ensure_target_installed(workspace, &target.triple)?;
         run_strict_clippy(workspace, target)?;
     }
     println!(
@@ -126,16 +126,16 @@ pub fn test(workspace: &Path, platform: Platform) -> Result<()> {
         return Ok(());
     }
     let android_runtime = if matches!(platform, Platform::Android | Platform::All) {
-        Some(AndroidTestRuntime::start()?)
+        Some(AndroidTestRuntime::start(workspace)?)
     } else {
         None
     };
     let android_serial = android_runtime
         .as_ref()
         .map(|runtime| runtime.serial.as_str());
-    let targets = check_targets(platform, android_serial)?;
+    let targets = check_targets(workspace, platform, android_serial)?;
     for target in &targets {
-        ensure_target_installed(&target.triple)?;
+        ensure_target_installed(workspace, &target.triple)?;
         if target.platform == Platform::Wasm {
             run_wasm_tests(workspace, target)?;
             continue;
@@ -165,9 +165,9 @@ pub fn clippy(workspace: &Path, platform: Platform, fix: bool) -> Result<()> {
     if platform == Platform::Linux && ran_linux_in_wsl {
         return Ok(());
     }
-    let targets = check_targets(platform, None)?;
+    let targets = check_targets(workspace, platform, None)?;
     for target in &targets {
-        ensure_target_installed(&target.triple)?;
+        ensure_target_installed(workspace, &target.triple)?;
         if fix {
             run_clippy_fix(workspace, target)?;
         }
@@ -203,7 +203,6 @@ fn run_linux_in_wsl(
     command.args(["--cd"]).arg(workspace).args([
         "--exec",
         "cargo",
-        &format!("+{CI_TOOLCHAIN}"),
         "run",
         "--locked",
         "--no-default-features",
@@ -279,8 +278,12 @@ fn run_strict_clippy(workspace: &Path, target: &CheckTarget) -> Result<()> {
     )
 }
 
-fn check_targets(platform: Platform, android_serial: Option<&str>) -> Result<Vec<CheckTarget>> {
-    let host = host_target()?;
+fn check_targets(
+    workspace: &Path,
+    platform: Platform,
+    android_serial: Option<&str>,
+) -> Result<Vec<CheckTarget>> {
+    let host = host_target(workspace)?;
     let platforms = match platform {
         Platform::Host if host.contains("linux") => vec![Platform::Linux],
         Platform::Host if host.contains("windows") => vec![Platform::Windows],
@@ -376,13 +379,14 @@ fn run_wasm_tests(workspace: &Path, target: &CheckTarget) -> Result<()> {
     )
 }
 
-fn host_target() -> Result<String> {
+fn host_target(workspace: &Path) -> Result<String> {
     let output = Command::new("rustc")
-        .args([format!("+{CI_TOOLCHAIN}"), "-vV".to_owned()])
+        .arg("-vV")
+        .current_dir(workspace)
         .output()
-        .context("failed to query the pinned Rust host target")?;
+        .context("failed to query the Rust host target")?;
     if !output.status.success() {
-        bail!("rustc +{CI_TOOLCHAIN} -vV failed");
+        bail!("rustc -vV failed");
     }
     String::from_utf8(output.stdout)
         .context("rustc -vV returned invalid UTF-8")?
@@ -391,18 +395,19 @@ fn host_target() -> Result<String> {
         .context("rustc -vV did not report a host target")
 }
 
-fn ensure_target_installed(target: &str) -> Result<()> {
+fn ensure_target_installed(workspace: &Path, target: &str) -> Result<()> {
     let output = Command::new("rustup")
-        .args(["target", "list", "--installed", "--toolchain", CI_TOOLCHAIN])
+        .args(["target", "list", "--installed"])
+        .current_dir(workspace)
         .output()
         .context("failed to query installed Rust targets")?;
     if !output.status.success() {
-        bail!("rustup could not list targets for Rust {CI_TOOLCHAIN}");
+        bail!("rustup could not list targets for the active Rust toolchain");
     }
     let installed = String::from_utf8_lossy(&output.stdout);
     if !installed.lines().any(|line| line == target) {
         bail!(
-            "Rust target {target} is not installed for {CI_TOOLCHAIN}; install it with `rustup target add {target} --toolchain {CI_TOOLCHAIN}`"
+            "Rust target {target} is missing from the active toolchain. Run `rustup target add {target}` in the workspace."
         );
     }
     Ok(())
@@ -611,7 +616,7 @@ struct AndroidTestRuntime {
 }
 
 impl AndroidTestRuntime {
-    fn start() -> Result<Self> {
+    fn start(workspace: &Path) -> Result<Self> {
         let adb = adb_path()?;
         if let Some(serial) = env::var_os("ANDROID_SERIAL") {
             let serial = serial.to_string_lossy().into_owned();
@@ -649,7 +654,7 @@ impl AndroidTestRuntime {
             .filter(|name| !name.is_empty())
             .map(str::to_owned)
             .collect::<Vec<_>>();
-        let avd = select_android_avd(&avds)?;
+        let avd = select_android_avd(workspace, &avds)?;
         let existing_serials = running_emulator_serials(&adb)?
             .into_iter()
             .collect::<HashSet<_>>();
@@ -817,7 +822,7 @@ fn android_boot_completed(adb: &Path, serial: &str) -> bool {
         .is_ok_and(|output| output.status.success() && output.stdout.trim_ascii() == b"1")
 }
 
-fn select_android_avd(names: &[String]) -> Result<String> {
+fn select_android_avd(workspace: &Path, names: &[String]) -> Result<String> {
     if names.is_empty() {
         bail!(
             "No Android AVD is installed. Create one in Android Studio Device Manager, or set ANDROID_SERIAL to explicitly select a connected device."
@@ -827,7 +832,7 @@ fn select_android_avd(names: &[String]) -> Result<String> {
         .map(PathBuf::from)
         .or_else(|| env::var_os("HOME").map(|home| PathBuf::from(home).join(".android/avd")))
         .context("Could not locate Android AVD configuration directory")?;
-    let installed = installed_android_targets()?;
+    let installed = installed_android_targets(workspace)?;
     let requested = env::var("FELRAX_ANDROID_TARGET").ok();
     let mut candidates = names
         .iter()
@@ -868,13 +873,14 @@ fn select_android_avd(names: &[String]) -> Result<String> {
         .context("No installed Android AVD matches a Rust Android target. Install the matching Rust target or configure FELRAX_ANDROID_TARGET.")
 }
 
-fn installed_android_targets() -> Result<HashSet<String>> {
+fn installed_android_targets(workspace: &Path) -> Result<HashSet<String>> {
     let output = Command::new("rustup")
-        .args(["target", "list", "--installed", "--toolchain", CI_TOOLCHAIN])
+        .args(["target", "list", "--installed"])
+        .current_dir(workspace)
         .output()
         .context("Could not query installed Android Rust targets")?;
     if !output.status.success() {
-        bail!("rustup could not list targets for Rust {CI_TOOLCHAIN}");
+        bail!("rustup could not list targets for the active Rust toolchain");
     }
     Ok(String::from_utf8_lossy(&output.stdout)
         .lines()
@@ -935,12 +941,6 @@ fn append_clippy_features(command: &mut Command, target: &CheckTarget) {
 
 fn cargo(workspace: &Path) -> Command {
     let mut command = Command::new("cargo");
+    command.current_dir(workspace);
     command
-        .arg(format!("+{CI_TOOLCHAIN}"))
-        .current_dir(workspace);
-    command
-}
-
-fn run_step(label: &str, command: &mut Command) -> Result<()> {
-    super::run_step(&format!("{label} (Rust {CI_TOOLCHAIN})"), command)
 }

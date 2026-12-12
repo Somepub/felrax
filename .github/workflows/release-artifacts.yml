@@ -194,10 +194,10 @@ jobs:
             libprotobuf-dev libssl-dev libsystemd-dev libudev-dev \
             libxkbcommon-dev pkg-config protobuf-compiler gnupg rpm
 
-      - name: Install Rust 1.96
+      - name: Install Rust 1.100.1
         run: |
-          rustup toolchain install 1.96.0 --profile minimal
-          rustup default 1.96.0
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -277,11 +277,11 @@ jobs:
         shell: powershell
         run: choco install protoc innosetup --yes --no-progress
 
-      - name: Install Rust 1.96
+      - name: Install Rust 1.100.1
         shell: powershell
         run: |
-          rustup toolchain install 1.96.0 --profile minimal
-          rustup default 1.96.0
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -427,8 +427,8 @@ jobs:
 
       - name: Set up Rust
         run: |
-          rustup toolchain install 1.96.0 --profile minimal
-          rustup default 1.96.0
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
           rustup target add \
             aarch64-linux-android \
             armv7-linux-androideabi \

@@ -3,7 +3,6 @@
   "private": true,
   "version": "1.0.0",
   "type": "module",
-  "packageManager": "yarn@1.22.22",
   "scripts": {
     "dev": "node scripts/prepare-wasm-dev.mjs && vite",
     "build": "vite build && node scripts/copy-wasm.mjs",
