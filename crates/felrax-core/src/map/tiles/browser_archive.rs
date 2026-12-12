@@ -1,8 +1,8 @@
 #![allow(clippy::arc_with_non_send_sync)]
 
 use super::{
-    BrowserTileArchiveDescriptor, MAX_TILE_PAYLOAD_BYTES, line_rule, openfreemap_style,
-    polygon_rule,
+    BrowserTileArchiveDescriptor, MAX_TILE_PAYLOAD_BYTES,
+    online::{line_rule, openfreemap_style, polygon_rule},
 };
 use crate::profile::{LocalTileFormat, LocalTileSource};
 use bytes::Bytes;

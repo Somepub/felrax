@@ -1,6 +1,6 @@
 //! Tile HTTP loading for map rendering.
 
-use super::{BaseTile, BoundedTileCache, MAX_TILE_PAYLOAD_BYTES};
+use super::{BaseTile, MAX_TILE_PAYLOAD_BYTES, cache::BoundedTileCache};
 use crate::map::vector_tiles::{TileWork, prepare_map_data, worker_permit};
 use crate::{
     map::source_import::set_source_error,
@@ -338,7 +338,7 @@ mod tests {
         BaseTile, DecodedImage, HttpTileLoader, RasterTileLoader, Size, TileCacheLimit, TileIndex,
         VectorTileLoader, reproject_geographic_tile,
     };
-    use crate::map::tiles::openfreemap_style;
+    use crate::map::tiles::online::openfreemap_style;
     use crate::text::init_fonts;
 
     #[test]

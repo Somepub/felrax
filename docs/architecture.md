@@ -54,5 +54,5 @@ mode uses the native companion through the plugin command/event interface.
 - [Runtime work processing](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/runtime/common.rs)
 - [Platform context and initialization](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/platform/runtime.rs)
 - [Map controller](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/map/controller.rs)
-- [Plugin command dispatch and permissions](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/plugin.rs)
+- [Plugin command dispatch](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/plugin/requests.rs)
 - [Desktop native UI boundary](https://github.com/Somepub/felrax/blob/develop/crates/felrax-desktop-sdk/src/native_ui.rs)

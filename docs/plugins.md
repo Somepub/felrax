@@ -72,7 +72,8 @@ disconnect. Polling and waiting refresh liveness as well as command handling.
 ## Source
 
 - [API version, capability names and JSON types](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/plugin/protocol.rs)
-- [Registration, connect, dispatch and disconnect](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/plugin.rs)
+- [Plugin registration and disconnect](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/plugin.rs)
+- [Connection and command dispatch](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/plugin/requests.rs)
 - [Session queues and wake generations](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/plugin/session.rs)
 - [Snapshot observation and overflow](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/plugin/observe.rs)
 - [Object authorization and publication](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/plugin/map_object_commands.rs)

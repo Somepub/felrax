@@ -6,7 +6,7 @@ use crate::map::{
     MapSymbolSize,
     pli::{PliLocationUpdate, PliRecord, display_callsign},
     renderer::{
-        distance_to_screen_polygon,
+        hit_test::distance_to_screen_polygon,
         layers::{LayerRegistry, PliLayer},
         symbols::pli_point::{PliArrowSymbol, PliArrowSymbolSizes, course_arrow_shape},
     },

@@ -1,7 +1,9 @@
 //! Native vector archives use the online map renderer, with fallback styles for custom layers.
 
 use super::{
-    DirectoryLoader, MAX_TILE_PAYLOAD_BYTES, MbtilesLoader, PmtilesLoader, openfreemap_style,
+    MAX_TILE_PAYLOAD_BYTES,
+    native_local::{DirectoryLoader, MbtilesLoader, PmtilesLoader},
+    online::{line_rule, openfreemap_style, polygon_rule},
 };
 use crate::map::vector_tiles::{MapTileProcessor, TileWork, prepare_map_data, worker_permit};
 use bytes::Bytes;
@@ -65,9 +67,9 @@ impl LocalVectorLoader {
 
     fn style() -> VectorTileStyle {
         let mut style = openfreemap_style(false);
-        let mut polygon = super::polygon_rule("", "#D8D4CD");
+        let mut polygon = polygon_rule("", "#D8D4CD");
         polygon.layer_name = None;
-        let mut line = super::line_rule("", "#777166", 1.5);
+        let mut line = line_rule("", "#777166", 1.5);
         line.layer_name = None;
         style.rules.extend([
             polygon,
