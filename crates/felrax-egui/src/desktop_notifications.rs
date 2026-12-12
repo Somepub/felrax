@@ -1,4 +1,4 @@
-//! Desktop notifications handling for Felrax UI.
+//! Deliver desktop notifications and reopen the window from notification actions.
 
 use felrax_core::platform::try_get_platform_context;
 

@@ -1,4 +1,4 @@
-//! Fps counter handling for reusable UI widgets.
+//! Frame rate display.
 
 use crate::ui::components::{UiTheme, landscape_panel_width, tokens::*};
 use crate::ui::widget_margin::MapWidget;

@@ -1,5 +1,4 @@
 //! Bounded inbound/transport queues, publication policies, and delivery status tracking.
-//!
 //! Replaceable state uses coalescing and retention keys; distinct events remain
 //! separate publications. Queue acceptance and transport acknowledgements are not
 //! confirmations that every remote member has applied an application command.

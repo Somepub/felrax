@@ -1,4 +1,4 @@
-//! Desktop tray handling for Felrax UI.
+//! Tray actions and desktop window lifecycle.
 
 use crate::desktop_notifications::mark_window_hidden;
 use eframe::egui::{Context, ViewportCommand};

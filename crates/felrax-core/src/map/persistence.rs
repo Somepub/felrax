@@ -1,5 +1,4 @@
 //! Background restore and protected append-only journal for map objects and replay checkpoints.
-//!
 //! Disk restoration merges beneath newer in-memory changes. Writer flushes drain
 //! dirty IDs under the state lock, perform protection/I/O outside it, and requeue
 //! changes on append failure. This local format is never a group wire message.

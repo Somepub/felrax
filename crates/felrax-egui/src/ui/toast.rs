@@ -1,4 +1,4 @@
-//! Toast handling for the Felrax UI.
+//! Transient UI notifications with optional actions.
 
 #![allow(dead_code)]
 

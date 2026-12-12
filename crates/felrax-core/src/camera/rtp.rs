@@ -1,7 +1,6 @@
-//! RTP multicast receive, codec frame assembly, and keyframe recovery.
-//!
+//! Receive RTP multicast packets and assemble video frames.
 //! Media is carried directly over UDP, outside the encrypted group envelope.
-//! Packet discontinuities invalidate queued dependent frames until a new IDR.
+//! After a packet discontinuity, decoding resumes at the next keyframe.
 
 use super::vp8::Vp8Frame;
 use super::{StreamReceiver, StreamTransportState, VideoCodec, viewer::set_transport_state};

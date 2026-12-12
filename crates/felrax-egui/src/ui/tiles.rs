@@ -1,4 +1,4 @@
-//! Tiles handling for the Felrax UI.
+//! Switch map tile sources and apply cache limits.
 
 use felrax_core::profile::TileCacheLimit;
 

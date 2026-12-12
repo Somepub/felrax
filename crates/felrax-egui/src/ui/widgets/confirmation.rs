@@ -1,4 +1,4 @@
-//! Confirmation handling for reusable UI widgets.
+//! Confirmation dialogs shared by UI panels.
 
 use crate::ui::components::{ComponentButtons, ComponentIcons, UiIcon, UiTheme, tokens::*};
 use eframe::egui::{

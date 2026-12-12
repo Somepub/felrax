@@ -1,4 +1,4 @@
-//! Observe handling for the plugin system.
+//! Publish plugin events for changes in groups, map objects, and publication status.
 
 use super::{
     MAX_SESSION_EVENTS, OwnedObject, PluginEvent, PluginEventContext, PluginEventEnvelope,

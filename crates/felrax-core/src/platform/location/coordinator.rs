@@ -1,5 +1,4 @@
 //! Select satellite/network provider channels using fix age and signal stability.
-//!
 //! Automatic fallback and recovery use local monotonic time. Explicit provider
 //! preferences do not inherit every automatic fallback transition.
 

@@ -1,8 +1,6 @@
-//! Stateless per-message codecs for static-key and transport-only group payloads.
-//!
-//! The static-key decoder verifies the roster member's signature before GCM
-//! decryption. Transport-only payloads are plaintext and carry no signature from
-//! this encoder, so sender trust must be supplied by the host transport.
+//! Encode and decode static-key and transport-only group payloads.
+//! Static-key decoding verifies the roster member's signature before decryption.
+//! Transport-only payloads use plaintext and rely on the host transport for sender trust.
 
 use crate::{
     envelope::EnvelopeBuilder,

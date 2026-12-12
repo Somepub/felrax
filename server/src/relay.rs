@@ -1,4 +1,4 @@
-//! Relay handling in the Felrax server.
+//! Subscription management and live envelope delivery.
 
 use crate::{
     ServerConfig,

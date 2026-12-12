@@ -1,5 +1,4 @@
 //! AES-128-GCM group payloads, Ed25519 signatures, and per-recipient key wrapping.
-//!
 //! Ciphertext authentication binds group, sender, sequence and key ID through
 //! GCM AAD. The separate sender signature also covers signed retention metadata.
 

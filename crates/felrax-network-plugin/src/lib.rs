@@ -1,5 +1,4 @@
 //! Adapters that connect Felrax network transports to a host runtime.
-//!
 //! History work is tagged with both host and stream generations so results
 //! from a disconnected transport cannot overwrite the active replay state. A
 //! replay cursor is persisted only after the host accepts the completed sync;

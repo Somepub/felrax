@@ -1,4 +1,4 @@
-//! Store handling in the Felrax server.
+//! SQLite storage for relay history, replay cursors, and retained state.
 
 use crate::subscriptions::SubscriptionAccess;
 use felrax_network_engine::proto::{

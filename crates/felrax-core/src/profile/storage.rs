@@ -1,8 +1,6 @@
 //! Protected profile persistence, backup recovery, and sender sequence reservations.
-//!
-//! Native loads recover from a validated backup; if both files are unreadable,
-//! the bad backup is archived and a fresh profile is saved. Sequence blocks reduce
-//! writes while skipping reserved values after restart.
+//! Native loads can recover from a validated backup. If both copies are unreadable,
+//! persistence stays disabled unless the old files can be archived.
 
 use super::{LocalProfile, PROFILE_FORMAT_VERSION, PROFILE_SCHEMA_VERSION};
 #[cfg(target_arch = "wasm32")]
