@@ -25,6 +25,19 @@ target is available. Supported targets are `x86_64-unknown-linux-gnu`,
 `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-gnu`,
 `x86_64-pc-windows-msvc`, and `aarch64-pc-windows-msvc`.
 
+On Arch Linux or CachyOS, build the local pacman package as your normal user:
+
+```bash
+felrax build desktop-products --linux
+sudo pacman -U target/desktop-products/felrax-*-linux-*.pkg.tar.zst
+```
+
+This requires `makepkg` from `base-devel`. The Linux product builder creates
+`.deb` and `.rpm` files when `dpkg-deb` and `rpmbuild` are installed, and always
+creates a standalone `.tar.gz`. The desktop SDK shared library is for embedding
+Felrax in another application; the standalone desktop package uses the
+`felrax-desktop` executable.
+
 ## Publish Maven artifacts
 
 Supply the hosted Maven repository explicitly. The command builds the local
@@ -66,15 +79,15 @@ which places the library under `assets/common/felrax/lib/<target>/`.
 
 ## GitHub Actions desktop and Android releases
 
-The `Felrax release artifacts` workflow builds Linux `.deb`, `.rpm`, and `.tar.gz`
-packages, a Windows installer, and a signed Android APK and AAB. Linux tagged
-releases include a GPG-signed checksum manifest, a public release key, and a
-GPG signature embedded in the RPM. Beta and RC Windows installers can be
-published unsigned while Windows signing is being set up; the workflow labels
-those installers as unsigned. Stable releases require Windows signing. The
-workflow does not build the SDK. Running it manually uploads products as
-workflow artifacts; creating a matching version tag publishes them to a
-GitHub Release. A manual dispatch can produce unsigned Linux artifacts when
+The `Felrax release artifacts` workflow builds Linux `.deb`, `.rpm`, Arch Linux
+`.pkg.tar.zst`, and `.tar.gz` products, a Windows installer, and a signed Android
+APK and AAB. Linux tagged releases include a GPG-signed checksum manifest, a
+public release key, and a GPG signature embedded in the RPM. Beta and RC Windows
+installers can be published unsigned while Windows signing is being set up; the
+workflow labels those installers as unsigned. Stable releases require Windows
+signing. The workflow does not build the SDK. Running it manually uploads
+products as workflow artifacts; creating a matching version tag publishes them
+to a GitHub Release. A manual dispatch can produce unsigned Linux artifacts when
 the GPG secrets are not configured; every version tag requires Linux signing.
 Beta and RC tags create GitHub prereleases. Product builds do not run on
 ordinary branch pushes.
