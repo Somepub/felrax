@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Set this checkout's VS Code rust-analyzer target or check targets."""
+"""Select a Rust Analyzer target for Gram or VS Code."""
 
 from __future__ import annotations
 
@@ -13,7 +13,6 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent.parent
-SETTINGS = ROOT / ".vscode" / "settings.json"
 TARGETS = {
     "linux": "x86_64-unknown-linux-gnu",
     "windows": "x86_64-pc-windows-msvc",
@@ -32,16 +31,17 @@ ANDROID_ENV_KEYS = {
 
 
 def parse_jsonc(source: str) -> dict:
-    """Parse VS Code's JSON-with-comments settings format."""
-    output: list[str] = []
+    """Parse JSONC settings with line comments, block comments, and trailing commas."""
+    uncommented: list[str] = []
     index = 0
     in_string = False
     escaped = False
+
     while index < len(source):
         char = source[index]
         next_char = source[index + 1] if index + 1 < len(source) else ""
         if in_string:
-            output.append(char)
+            uncommented.append(char)
             if escaped:
                 escaped = False
             elif char == "\\":
@@ -51,7 +51,7 @@ def parse_jsonc(source: str) -> dict:
             index += 1
         elif char == '"':
             in_string = True
-            output.append(char)
+            uncommented.append(char)
             index += 1
         elif char == "/" and next_char == "/":
             index += 2
@@ -61,22 +61,23 @@ def parse_jsonc(source: str) -> dict:
             index += 2
             while index + 1 < len(source) and source[index : index + 2] != "*/":
                 if source[index] in "\r\n":
-                    output.append(source[index])
+                    uncommented.append(source[index])
                 index += 1
             index += 2
         else:
-            output.append(char)
+            uncommented.append(char)
             index += 1
 
-    source = "".join(output)
-    output = []
+    source = "".join(uncommented)
+    without_trailing_commas: list[str] = []
     index = 0
     in_string = False
     escaped = False
+
     while index < len(source):
         char = source[index]
         if in_string:
-            output.append(char)
+            without_trailing_commas.append(char)
             if escaped:
                 escaped = False
             elif char == "\\":
@@ -86,23 +87,23 @@ def parse_jsonc(source: str) -> dict:
             index += 1
         elif char == '"':
             in_string = True
-            output.append(char)
+            without_trailing_commas.append(char)
             index += 1
         elif char == ",":
             next_index = index + 1
             while next_index < len(source) and source[next_index].isspace():
                 next_index += 1
             if next_index == len(source) or source[next_index] not in "]}":
-                output.append(char)
+                without_trailing_commas.append(char)
             index += 1
         else:
-            output.append(char)
+            without_trailing_commas.append(char)
             index += 1
 
-    value = json.loads("".join(output))
-    if not isinstance(value, dict):
-        raise ValueError("VS Code workspace settings must be a JSON object")
-    return value
+    settings = json.loads("".join(without_trailing_commas))
+    if not isinstance(settings, dict):
+        raise ValueError("Workspace settings must contain a JSON object")
+    return settings
 
 
 def find_android_ndk() -> tuple[Path, Path] | None:
@@ -129,20 +130,39 @@ def find_android_ndk() -> tuple[Path, Path] | None:
     for ndk in candidates:
         toolchain = ndk / "toolchains" / "llvm" / "prebuilt" / host_tag
         bin_dir = toolchain / "bin"
-        if (bin_dir / "aarch64-linux-android24-clang").is_file() and (bin_dir / "llvm-ar").is_file():
+        if (bin_dir / "aarch64-linux-android24-clang").is_file() and (
+            bin_dir / "llvm-ar"
+        ).is_file():
             version = tuple(int(part) for part in re.findall(r"\d+", ndk.name))
             valid.append((version, ndk, toolchain))
+
     if not valid:
         return None
     _, ndk, toolchain = max(valid, key=lambda item: item[0])
     return ndk, toolchain
 
 
-def write_settings(settings: dict) -> None:
+def android_environment(ndk: tuple[Path, Path]) -> dict[str, str]:
+    ndk_root, toolchain = ndk
+    bin_dir = toolchain / "bin"
+    linker = bin_dir / "aarch64-linux-android24-clang"
+    return {
+        "ANDROID_NDK_HOME": str(ndk_root),
+        "ANDROID_NDK_ROOT": str(ndk_root),
+        "CC_aarch64_linux_android": str(linker),
+        "CXX_aarch64_linux_android": str(bin_dir / "aarch64-linux-android24-clang++"),
+        "AR_aarch64_linux_android": str(bin_dir / "llvm-ar"),
+        "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER": str(linker),
+        "RUST_FONTCONFIG_DLOPEN": "1",
+    }
+
+
+def write_settings(path: Path, settings: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(
         mode="w",
         encoding="utf-8",
-        dir=SETTINGS.parent,
+        dir=path.parent,
         prefix="settings-",
         suffix=".tmp",
         delete=False,
@@ -150,73 +170,102 @@ def write_settings(settings: dict) -> None:
         json.dump(settings, temporary, indent=2)
         temporary.write("\n")
         temporary_path = Path(temporary.name)
-    temporary_path.replace(SETTINGS)
+    temporary_path.replace(path)
 
 
-def select(name: str) -> None:
-    settings = parse_jsonc(SETTINGS.read_text(encoding="utf-8")) if SETTINGS.exists() else {}
+def update_android_environment(
+    extra_env: dict, target: str, ndk: tuple[Path, Path] | None
+) -> None:
+    for key in ANDROID_ENV_KEYS:
+        extra_env.pop(key, None)
+    if target in {"android", "all"} and ndk:
+        extra_env.update(android_environment(ndk))
+
+
+def select_gram(target: str, settings_path: Path) -> None:
+    settings = parse_jsonc(settings_path.read_text(encoding="utf-8"))
+    rust_analyzer = settings.setdefault("lsp", {}).setdefault("rust-analyzer", {})
+    options = rust_analyzer.setdefault("initialization_options", {})
+    cargo = options.setdefault("cargo", {})
+    cargo["target"] = TARGETS[target]
+    cargo["allTargets"] = False
+    cargo.setdefault("buildScripts", {})["enable"] = True
+    options.setdefault("procMacro", {})["enable"] = True
+    options.setdefault("check", {})["workspace"] = False
+
+    extra_env = cargo.setdefault("extraEnv", {})
+    ndk = find_android_ndk() if target == "android" else None
+    update_android_environment(extra_env, target, ndk)
+
+    write_settings(settings_path, settings)
+    print(f"Felrax Gram Rust Analyzer target set to {target} ({TARGETS[target]}).")
+    print("Gram will reload Rust Analyzer using this project's .gram/settings.jsonc.")
+    if target == "android" and not ndk:
+        print("Android NDK not found; Rust Analyzer will use Android cfgs, but Cargo checks need an NDK.")
+    if target == "windows" and sys.platform.startswith("linux"):
+        print("Windows Cargo checks on Linux need the Windows SDK prepared with cargo-xwin; see README.md.")
+
+
+def select_vscode(target: str, settings_path: Path) -> None:
+    settings = (
+        parse_jsonc(settings_path.read_text(encoding="utf-8"))
+        if settings_path.exists()
+        else {}
+    )
     settings["rust-analyzer.cargo.allTargets"] = False
     settings["rust-analyzer.cargo.buildScripts.enable"] = True
     settings["rust-analyzer.procMacro.enable"] = True
     settings["rust-analyzer.check.workspace"] = False
     settings["rust-analyzer.restartServerOnConfigChange"] = True
 
-    if name == "all":
+    if target == "all":
         settings["rust-analyzer.check.targets"] = list(TARGETS.values())
     else:
-        settings["rust-analyzer.cargo.target"] = TARGETS[name]
+        settings["rust-analyzer.cargo.target"] = TARGETS[target]
         settings.pop("rust-analyzer.check.targets", None)
 
     env_key = "rust-analyzer.cargo.extraEnv"
     extra_env = settings.get(env_key, {})
     extra_env = extra_env.copy() if isinstance(extra_env, dict) else {}
-    for key in ANDROID_ENV_KEYS:
-        extra_env.pop(key, None)
-
-    needs_android = name in {"android", "all"}
-    ndk = find_android_ndk() if needs_android else None
-    if ndk:
-        ndk_root, toolchain = ndk
-        bin_dir = toolchain / "bin"
-        linker = bin_dir / "aarch64-linux-android24-clang"
-        extra_env.update(
-            {
-                "ANDROID_NDK_HOME": str(ndk_root),
-                "ANDROID_NDK_ROOT": str(ndk_root),
-                "CC_aarch64_linux_android": str(linker),
-                "CXX_aarch64_linux_android": str(
-                    bin_dir / "aarch64-linux-android24-clang++"
-                ),
-                "AR_aarch64_linux_android": str(bin_dir / "llvm-ar"),
-                "CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER": str(linker),
-                "RUST_FONTCONFIG_DLOPEN": "1",
-            }
-        )
-
+    ndk = find_android_ndk() if target in {"android", "all"} else None
+    update_android_environment(extra_env, target, ndk)
     if extra_env:
         settings[env_key] = extra_env
     else:
         settings.pop(env_key, None)
 
-    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
-    write_settings(settings)
-    if name == "all":
+    write_settings(settings_path, settings)
+    if target == "all":
         print("VS Code rust-analyzer will check Linux, Windows, Android ARM64, and WebAssembly.")
         print("The active #[cfg] and completion view stays on the currently selected Cargo target.")
     else:
-        print(f"VS Code rust-analyzer target set to {name} ({TARGETS[name]}).")
-    if needs_android and not ndk:
+        print(f"VS Code rust-analyzer target set to {target} ({TARGETS[target]}).")
+    if target in {"android", "all"} and not ndk:
         print("Android cfg is selected, but no Android NDK was found; Android Cargo checks need an NDK.")
-    if sys.platform.startswith("linux") and (name == "windows" or name == "all"):
+    if sys.platform.startswith("linux") and target in {"windows", "all"}:
         print("Windows Cargo checks on Linux need the Windows SDK prepared through cargo-xwin.")
 
 
 def main() -> int:
-    choices = [*TARGETS, "all"]
-    if len(sys.argv) != 2 or sys.argv[1] not in choices:
-        print(f"usage: {Path(sys.argv[0]).name} <{', '.join(choices)}>", file=sys.stderr)
+    if len(sys.argv) != 3 or sys.argv[1] not in {"gram", "vscode"}:
+        print(
+            f"usage: {Path(sys.argv[0]).name} <gram|vscode> <linux|windows|android|wasm|all>",
+            file=sys.stderr,
+        )
         return 2
-    select(sys.argv[1])
+
+    editor, target = sys.argv[1:]
+    valid_targets = set(TARGETS)
+    if editor == "vscode":
+        valid_targets.add("all")
+    if target not in valid_targets:
+        print(f"Unsupported {editor} target: {target}", file=sys.stderr)
+        return 2
+
+    if editor == "gram":
+        select_gram(target, ROOT / ".gram" / "settings.jsonc")
+    else:
+        select_vscode(target, ROOT / ".vscode" / "settings.json")
     return 0
 
 
