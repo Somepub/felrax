@@ -21,11 +21,14 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Bundle
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import android.view.Surface
 import android.view.Display
 import androidx.core.location.LocationListenerCompat
+import androidx.core.location.LocationManagerCompat
+import androidx.core.location.LocationRequestCompat
 import java.lang.ref.WeakReference
 
 object LocationProvider : LocationListenerCompat {
@@ -38,9 +41,10 @@ object LocationProvider : LocationListenerCompat {
     private var handlerThread: HandlerThread? = null
     private var handler: Handler? = null
     private var gnssCallback: GnssStatus.Callback? = null
-    private var gpsProbeRegistered = false
+    private var gpsProbeListener: LocationListenerCompat? = null
+    private var gpsProbeTask: Runnable? = null
+    private var gpsProbeBackoffMs = 0L
     private var lastGpsProbeFix: Location? = null
-    private var startupWarmupTimeout: Runnable? = null
     private var lifecycleCallbacks: Application.ActivityLifecycleCallbacks? = null
     private var providerStateReceiver: BroadcastReceiver? = null
     private var startedActivities = 0
@@ -84,14 +88,19 @@ object LocationProvider : LocationListenerCompat {
 
     @Volatile
     private var foregroundActive = false
+    private var screenInteractive = true
 
     private const val LOCATION_PERMISSION_REQUEST_CODE = 1001
     private const val GNSS_PROVIDER_ID = 1
     private const val NETWORK_PROVIDER_ID = 2
     private const val MAX_LAST_KNOWN_AGE_MS = 30_000L
-    private const val STARTUP_WARMUP_MS = 60_000L
-    private const val STARTUP_ACQUISITION_INTERVAL_MS = 1_000L
     private const val AUTO_GNSS_PROBE_INTERVAL_MS = 5_000L
+    private const val GNSS_PROBE_WINDOW_MS = 20_000L
+    private const val GNSS_PROBE_INTERACTIVE_RETRY_MS = 10_000L
+    private const val GNSS_PROBE_BACKGROUND_RETRY_MS = 60_000L
+    private const val GNSS_PROBE_MAX_RETRY_MS = 300_000L
+    private const val ADAPTIVE_BACKGROUND_MIN_INTERVAL_MS = 30_000L
+    private const val ADAPTIVE_BACKGROUND_MAX_INTERVAL_MS = 60_000L
     private const val MAX_GNSS_PROBE_AGE_MS = AUTO_GNSS_PROBE_INTERVAL_MS
     private const val FAST_LOCATION_INTERVAL_MS = 1_000L
     private const val BATTERY_SAVER_MIN_INTERVAL_MS = 30_000L
@@ -183,24 +192,31 @@ object LocationProvider : LocationListenerCompat {
     @Synchronized
     fun setForegroundActive(active: Boolean) {
         if (foregroundActive == active) return
+        val wasInteractive = isUiInteractive()
         foregroundActive = active
-        resetAdaptiveCadence(
-            if (active) FAST_LOCATION_INTERVAL_MS else ADAPTIVE_STATIONARY_INTERVAL_MS
-        )
-        if (active) {
+        if (wasInteractive != isUiInteractive()) applyVisibilityCadence()
+    }
+
+    private fun isUiInteractive(): Boolean = foregroundActive && screenInteractive
+
+    @Synchronized
+    private fun updateScreenInteractive(interactive: Boolean) {
+        val wasInteractive = isUiInteractive()
+        screenInteractive = interactive
+        if (wasInteractive != isUiInteractive()) applyVisibilityCadence()
+    }
+
+    private fun applyVisibilityCadence() {
+        resetAdaptiveCadence()
+        if (isUiInteractive()) {
             startOrientationSensor()
         } else {
             stopOrientationSensor()
         }
-        // UI visibility adjusts cadence and heading only. The enabled runtime owns the
-        // location session, so it keeps a continuous provider subscription in background.
-        if (enabled && locationManager != null && handlerThread != null) {
-            Log.i(
-                "app.felrax",
-                "Location UI visibility active=$active acquisitionInterval=${acquisitionIntervalMs()}ms",
-            )
-            restartSelectedProvider()
-        }
+        val provider = activeProviderName ?: return
+        if (!enabled || powerMode != POWER_MODE_ADAPTIVE) return
+        stopGpsRecovery()
+        reRegisterContinuousProvider(provider, requestGeneration)
     }
 
     @JvmStatic
@@ -308,7 +324,6 @@ object LocationProvider : LocationListenerCompat {
         hasGpsFix = false
         stopOrientationSensor()
         stopUpdates()
-        gpsProbeRegistered = false
         handler?.removeCallbacksAndMessages(null)
         providerStateReceiver?.let { receiver ->
             runCatching { appContext?.unregisterReceiver(receiver) }
@@ -365,11 +380,12 @@ object LocationProvider : LocationListenerCompat {
 
         if (locationManager != null && handlerThread != null) {
             Log.w("app.felrax", "startLocationInternal skipped (already running)")
-            if (foregroundActive) startOrientationSensor()
+            if (isUiInteractive()) startOrientationSensor()
             return
         }
 
         Log.i("app.felrax", "Start location internal")
+        screenInteractive = ctx.getSystemService(PowerManager::class.java)?.isInteractive ?: true
         observeForegroundState(ctx)
         locationManager = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         registerProviderStateReceiver(appContext ?: ctx.applicationContext)
@@ -419,7 +435,7 @@ object LocationProvider : LocationListenerCompat {
             dispatchNativeProviderStatus(GNSS_PROVIDER_ID, 0, 0, 0, false)
         }
 
-        if (foregroundActive) startOrientationSensor()
+        if (isUiInteractive()) startOrientationSensor()
         startSelectedProvider(fireLastKnown = true)
         reportProviderAvailability()
     }
@@ -442,12 +458,18 @@ object LocationProvider : LocationListenerCompat {
         if (providerStateReceiver != null) return
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                reportProviderAvailability()
+                when (intent?.action) {
+                    Intent.ACTION_SCREEN_ON -> updateScreenInteractive(true)
+                    Intent.ACTION_SCREEN_OFF -> updateScreenInteractive(false)
+                    else -> reportProviderAvailability()
+                }
             }
         }
         val filter = IntentFilter().apply {
             addAction(LocationManager.PROVIDERS_CHANGED_ACTION)
             addAction(LocationManager.MODE_CHANGED_ACTION)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
         }
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
             context.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
@@ -458,6 +480,7 @@ object LocationProvider : LocationListenerCompat {
         providerStateReceiver = receiver
     }
 
+    @Synchronized
     private fun reportProviderAvailability() {
         val manager = locationManager ?: return
         for ((provider, code) in listOf(
@@ -467,11 +490,11 @@ object LocationProvider : LocationListenerCompat {
             val available = runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
             dispatchNativeProviderStatus(code, 4, 0, 0, available)
         }
+        startGpsRecoveryIfNeeded()
     }
 
     @Synchronized
     private fun restartSelectedProvider() {
-        stopUpdates()
         startSelectedProvider(fireLastKnown = true)
     }
 
@@ -504,9 +527,8 @@ object LocationProvider : LocationListenerCompat {
                 dispatchNativeProviderStatus(providerCode, 0, 0, 0, false)
                 return
             }
-            requestProviderUpdates(provider, startupIntervalMs(), handlerThread!!.looper)
-            startGpsProbeIfNeeded(provider)
-            scheduleStartupWarmup(provider, requestGeneration)
+            requestProviderUpdates(provider, acquisitionIntervalMs(), handlerThread!!.looper)
+            startGpsRecoveryIfNeeded()
             dispatchNativeProviderStatus(providerCode, 1, 0, 0, true)
             if (fireLastKnown) {
                 locationManager
@@ -516,7 +538,7 @@ object LocationProvider : LocationListenerCompat {
             }
             Log.i(
                 "app.felrax",
-                "Using $provider provider, reportInterval=${intervalMs}ms acquisitionInterval=${acquisitionIntervalMs()}ms powerMode=$powerMode warmup=$startupWarmup"
+                "Using $provider provider, reportInterval=${intervalMs}ms acquisitionInterval=${acquisitionIntervalMs()}ms powerMode=$powerMode"
             )
         } catch (error: SecurityException) {
             usingGps = false
@@ -590,60 +612,10 @@ object LocationProvider : LocationListenerCompat {
 
     private fun stopUpdates() {
         requestGeneration++
-        startupWarmupTimeout?.let { handler?.removeCallbacks(it) }
-        startupWarmupTimeout = null
-        startupWarmup = false
         lastAcceptedLocation = null
-        gpsProbeRegistered = false
-        lastGpsProbeFix = null
+        stopGpsRecovery()
         resetAdaptiveCadence()
         try { locationManager?.removeUpdates(this) } catch (_: SecurityException) {}
-    }
-
-    @Volatile
-    private var startupWarmup = false
-
-    private fun startupIntervalMs(): Long {
-        startupWarmup = true
-        return STARTUP_ACQUISITION_INTERVAL_MS
-    }
-
-    private fun scheduleStartupWarmup(provider: String, generation: Long) {
-        if (!startupWarmup) return
-        val timeout = Runnable {
-            if (generation != requestGeneration || !startupWarmup || !enabled) return@Runnable
-            finishStartupWarmup(provider)
-        }
-        startupWarmupTimeout = timeout
-        handler?.postDelayed(timeout, STARTUP_WARMUP_MS)
-    }
-
-    private fun finishStartupWarmup(provider: String) {
-        if (!startupWarmup) return
-        if (!hasLocationPermission()) {
-            Log.w("app.felrax", "Unable to finish location warm-up; permission unavailable")
-            dispatchNativeProviderStatus(providerCode(provider), 0, 0, 0, false)
-            return
-        }
-        startupWarmup = false
-        startupWarmupTimeout?.let { handler?.removeCallbacks(it) }
-        startupWarmupTimeout = null
-        try { locationManager?.removeUpdates(this) } catch (_: SecurityException) {}
-        gpsProbeRegistered = false
-        val looper = handlerThread?.looper ?: return
-        try {
-            requestProviderUpdates(provider, acquisitionIntervalMs(), looper)
-            startGpsProbeIfNeeded(provider)
-            Log.d(
-                "app.felrax",
-                "Startup location warm-up complete provider=$provider reportInterval=${intervalMs}ms acquisitionInterval=${acquisitionIntervalMs()}ms"
-            )
-        } catch (error: SecurityException) {
-            Log.w("app.felrax", "Location permission unavailable while restoring normal cadence", error)
-            dispatchNativeProviderStatus(providerCode(provider), 0, 0, 0, false)
-        } catch (error: Exception) {
-            Log.w("app.felrax", "Unable to restore normal location cadence", error)
-        }
     }
 
     private fun requestProviderUpdates(provider: String, interval: Long, looper: Looper) {
@@ -658,28 +630,21 @@ object LocationProvider : LocationListenerCompat {
         powerMode == POWER_MODE_CONTINUOUS -> FAST_LOCATION_INTERVAL_MS
         powerMode == POWER_MODE_BATTERY_SAVER ->
             intervalMs.coerceAtLeast(BATTERY_SAVER_MIN_INTERVAL_MS)
+        !isUiInteractive() -> intervalMs.coerceIn(
+            ADAPTIVE_BACKGROUND_MIN_INTERVAL_MS,
+            ADAPTIVE_BACKGROUND_MAX_INTERVAL_MS,
+        )
         else -> adaptiveIntervalMs
     }
 
-    private fun resetAdaptiveCadence(
-        initialIntervalMs: Long = if (foregroundActive) {
-            FAST_LOCATION_INTERVAL_MS
-        } else {
-            ADAPTIVE_STATIONARY_INTERVAL_MS
-        },
-    ) {
-        adaptiveIntervalMs = initialIntervalMs
+    private fun resetAdaptiveCadence() {
+        adaptiveIntervalMs = FAST_LOCATION_INTERVAL_MS
         adaptiveReferenceLocation = null
         adaptiveStationarySinceMs = 0L
     }
 
     private fun updateAdaptiveCadence(location: Location) {
-        if (
-            powerMode != POWER_MODE_ADAPTIVE ||
-            startupWarmup
-        ) {
-            return
-        }
+        if (powerMode != POWER_MODE_ADAPTIVE || !isUiInteractive()) return
         val now = SystemClock.elapsedRealtime()
         val previous = adaptiveReferenceLocation
         if (previous == null) {
@@ -739,6 +704,7 @@ object LocationProvider : LocationListenerCompat {
         return distance <= movementBudget
     }
 
+    @Synchronized
     private fun reRegisterContinuousProvider(
         provider: String,
         generation: Long,
@@ -751,10 +717,8 @@ object LocationProvider : LocationListenerCompat {
         }
         try {
             locationManager?.removeUpdates(this)
-            gpsProbeRegistered = false
-            val interval = if (startupWarmup) STARTUP_ACQUISITION_INTERVAL_MS else acquisitionIntervalMs()
-            requestProviderUpdates(provider, interval, handlerThread!!.looper)
-            startGpsProbeIfNeeded(provider)
+            requestProviderUpdates(provider, acquisitionIntervalMs(), handlerThread!!.looper)
+            startGpsRecoveryIfNeeded()
             Log.i("app.felrax", "Location provider re-registered provider=$provider")
         } catch (error: SecurityException) {
             Log.w("app.felrax", "Location permission unavailable while re-registering provider=$provider", error)
@@ -766,7 +730,7 @@ object LocationProvider : LocationListenerCompat {
     }
 
     private fun startOrientationSensor() {
-        if (!foregroundActive || orientationListener != null) return
+        if (!isUiInteractive() || orientationListener != null) return
         val context = appContext ?: return
         val manager = context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
         val sensor = manager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
@@ -909,36 +873,101 @@ object LocationProvider : LocationListenerCompat {
     private fun providerCode(provider: String): Int =
         if (provider == LocationManager.GPS_PROVIDER) GNSS_PROVIDER_ID else NETWORK_PROVIDER_ID
 
-    private fun startGpsProbeIfNeeded(activeProvider: String) {
-        if (
-            !automaticProviderSelection ||
-            activeProvider != LocationManager.NETWORK_PROVIDER ||
-            gpsProbeRegistered
-        ) {
-            return
-        }
+    private fun startGpsRecoveryIfNeeded() {
+        if (!enabled || !automaticProviderSelection ||
+            activeProviderName != LocationManager.NETWORK_PROVIDER ||
+            gpsProbeListener != null || gpsProbeTask != null
+        ) return
         val manager = locationManager ?: return
-        if (!hasLocationPermission() || !manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-            return
-        }
         val looper = handlerThread?.looper ?: return
+        if (!hasLocationPermission() || !manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) return
+
+        // A separate listener lets the probe stop without interrupting network fixes.
+        val listener = object : LocationListenerCompat {
+            override fun onLocationChanged(location: Location) {
+                synchronized(LocationProvider) {
+                    if (gpsProbeListener === this) handleGpsProbeFix(location)
+                }
+            }
+
+            override fun onProviderDisabled(provider: String) {
+                synchronized(LocationProvider) {
+                    if (gpsProbeListener !== this) return
+                    stopGpsRecovery()
+                    dispatchNativeProviderStatus(GNSS_PROVIDER_ID, 4, 0, 0, false)
+                }
+            }
+        }
         try {
-            manager.requestLocationUpdates(
-                LocationManager.GPS_PROVIDER,
-                AUTO_GNSS_PROBE_INTERVAL_MS,
-                0f,
-                this,
-                looper,
+            val request = LocationRequestCompat.Builder(AUTO_GNSS_PROBE_INTERVAL_MS)
+                .setQuality(LocationRequestCompat.QUALITY_HIGH_ACCURACY)
+                .setDurationMillis(GNSS_PROBE_WINDOW_MS)
+                .build()
+            LocationManagerCompat.requestLocationUpdates(
+                manager, LocationManager.GPS_PROVIDER, request, listener, looper,
             )
-            gpsProbeRegistered = true
-            Log.i(
-                "app.felrax",
-                "GNSS recovery probe active while using network provider interval=${AUTO_GNSS_PROBE_INTERVAL_MS}ms",
-            )
-        } catch (error: SecurityException) {
-            Log.w("app.felrax", "GNSS recovery probe permission unavailable", error)
+            gpsProbeListener = listener
+            scheduleGpsProbeTask(GNSS_PROBE_WINDOW_MS) {
+                removeGpsProbeListener()
+                scheduleGpsProbeTask(nextGpsProbeDelay()) { startGpsRecoveryIfNeeded() }
+            }
         } catch (error: Exception) {
             Log.w("app.felrax", "Unable to start GNSS recovery probe", error)
+            scheduleGpsProbeTask(nextGpsProbeDelay()) { startGpsRecoveryIfNeeded() }
+        }
+    }
+
+    private fun scheduleGpsProbeTask(delayMs: Long, action: () -> Unit) {
+        val locationHandler = handler ?: return
+        val task = object : Runnable {
+            override fun run() {
+                synchronized(LocationProvider) {
+                    if (gpsProbeTask !== this) return
+                    gpsProbeTask = null
+                    action()
+                }
+            }
+        }
+        gpsProbeTask = task
+        locationHandler.postDelayed(task, delayMs)
+    }
+
+    private fun nextGpsProbeDelay(): Long {
+        if (powerMode == POWER_MODE_CONTINUOUS ||
+            (isUiInteractive() && powerMode == POWER_MODE_ADAPTIVE)
+        ) return GNSS_PROBE_INTERACTIVE_RETRY_MS
+        gpsProbeBackoffMs = if (gpsProbeBackoffMs == 0L) GNSS_PROBE_BACKGROUND_RETRY_MS
+            else (gpsProbeBackoffMs * 2).coerceAtMost(GNSS_PROBE_MAX_RETRY_MS)
+        return gpsProbeBackoffMs
+    }
+
+    private fun removeGpsProbeListener() {
+        val listener = gpsProbeListener ?: return
+        gpsProbeListener = null
+        runCatching { locationManager?.removeUpdates(listener) }
+            .onFailure { Log.w("app.felrax", "Unable to remove GNSS recovery probe", it) }
+    }
+
+    private fun stopGpsRecovery() {
+        gpsProbeTask?.let { handler?.removeCallbacks(it) }
+        gpsProbeTask = null
+        removeGpsProbeListener()
+        gpsProbeBackoffMs = 0L
+        lastGpsProbeFix = null
+    }
+
+    private fun handleGpsProbeFix(location: Location) {
+        if (!isFreshGpsProbeFix(location)) return
+        val previous = lastGpsProbeFix
+        val newer = when {
+            previous == null -> true
+            location.elapsedRealtimeNanos > 0L && previous.elapsedRealtimeNanos > 0L ->
+                location.elapsedRealtimeNanos > previous.elapsedRealtimeNanos
+            else -> location.time > previous.time
+        }
+        if (newer) {
+            lastGpsProbeFix = Location(location)
+            nativeOnGnssProbeFix()
         }
     }
 
@@ -989,26 +1018,6 @@ object LocationProvider : LocationListenerCompat {
     private fun handleLocation(location: Location) {
         val provider = location.provider ?: return
         val gpsFix = provider == LocationManager.GPS_PROVIDER
-        if (
-            gpsFix &&
-            activeProviderName == LocationManager.NETWORK_PROVIDER &&
-            automaticProviderSelection
-        ) {
-            if (isFreshGpsProbeFix(location)) {
-                val previous = lastGpsProbeFix
-                val newer = when {
-                    previous == null -> true
-                    location.elapsedRealtimeNanos > 0L && previous.elapsedRealtimeNanos > 0L ->
-                        location.elapsedRealtimeNanos > previous.elapsedRealtimeNanos
-                    else -> location.time > previous.time
-                }
-                if (newer) {
-                    lastGpsProbeFix = Location(location)
-                    nativeOnGnssProbeFix()
-                }
-            }
-            return
-        }
         if (provider != activeProviderName) {
             Log.d(
                 "app.felrax",
@@ -1039,9 +1048,6 @@ object LocationProvider : LocationListenerCompat {
         ).declination.toDouble()
         if (gpsFix) {
             hasGpsFix = true
-        }
-        if (startupWarmup) {
-            finishStartupWarmup(provider)
         }
         updateAdaptiveCadence(location)
         dispatchNativeLocationChanged(
@@ -1084,7 +1090,7 @@ object LocationProvider : LocationListenerCompat {
                 provider == LocationManager.GPS_PROVIDER &&
                 activeProviderName == LocationManager.NETWORK_PROVIDER
             ) {
-                startGpsProbeIfNeeded(LocationManager.NETWORK_PROVIDER)
+                startGpsRecoveryIfNeeded()
             }
         }
     }
@@ -1103,7 +1109,7 @@ object LocationProvider : LocationListenerCompat {
         }
         if (provider == LocationManager.GPS_PROVIDER) {
             hasGpsFix = false
-            gpsProbeRegistered = false
+            stopGpsRecovery()
         }
     }
 

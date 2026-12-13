@@ -17,7 +17,6 @@ import android.os.Binder
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.os.PowerManager
 import android.util.Log
 import org.json.JSONObject
 import androidx.core.app.NotificationCompat
@@ -43,17 +42,6 @@ class FelraxRuntimeService : Service() {
     private val serviceDestroyed = AtomicBoolean(false)
     private val exitRequested = AtomicBoolean(false)
     private val lifecycleHandler = Handler(Looper.getMainLooper())
-    private var runtimeWakeLock: PowerManager.WakeLock? = null
-    private val wakeLockRenewal = object : Runnable {
-        override fun run() {
-            val wakeLock = runtimeWakeLock
-            if (wakeLock != null) {
-                runCatching { wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS) }
-                    .onFailure { Log.w(TAG, "Unable to renew runtime wake lock", it) }
-                lifecycleHandler.postDelayed(this, WAKE_LOCK_RENEW_INTERVAL_MS)
-            }
-        }
-    }
     private val backgroundFallback = Runnable {
         if (visibleUiLeases.isEmpty()) {
             if (FelraxNative.isReady()) startNotificationPump()
@@ -177,7 +165,6 @@ class FelraxRuntimeService : Service() {
         ensureNotificationChannel()
         restoreRuntimeConfiguration()
         logPreviousProcessExit()
-        acquireRuntimeWakeLock()
         lifecycleHandler.postDelayed(runtimeHealthCheck, RUNTIME_HEALTH_INTERVAL_MS)
     }
 
@@ -268,7 +255,6 @@ class FelraxRuntimeService : Service() {
         subscriptions.clear()
         stopRuntime()
         runtimeExecutor.shutdownNow()
-        releaseRuntimeWakeLock()
         runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
         super.onDestroy()
     }
@@ -653,30 +639,6 @@ class FelraxRuntimeService : Service() {
         notificationThread = null
     }
 
-    private fun acquireRuntimeWakeLock() {
-        if (runtimeWakeLock?.isHeld == true) return
-        runtimeWakeLock = runCatching {
-            (getSystemService(Context.POWER_SERVICE) as? PowerManager)
-                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:felrax-runtime")
-                ?.apply {
-                    setReferenceCounted(false)
-                    acquire(WAKE_LOCK_TIMEOUT_MS)
-                }
-        }.onFailure { Log.w(TAG, "Unable to acquire runtime wake lock", it) }.getOrNull()
-        if (runtimeWakeLock != null) {
-            Log.i(TAG, "Runtime partial wake lock active")
-            lifecycleHandler.removeCallbacks(wakeLockRenewal)
-            lifecycleHandler.postDelayed(wakeLockRenewal, WAKE_LOCK_RENEW_INTERVAL_MS)
-        }
-    }
-
-    private fun releaseRuntimeWakeLock() {
-        lifecycleHandler.removeCallbacks(wakeLockRenewal)
-        runCatching { runtimeWakeLock?.takeIf(PowerManager.WakeLock::isHeld)?.release() }
-            .onFailure { Log.w(TAG, "Unable to release runtime wake lock", it) }
-        runtimeWakeLock = null
-    }
-
     private fun postEventNotification(event: JSONObject) {
         if (visibleUiLeases.isNotEmpty()) {
             Log.d(
@@ -771,7 +733,5 @@ class FelraxRuntimeService : Service() {
         private const val KEY_GROUP_PROTOCOL = "group_protocol"
         private const val KEY_GROUP_PROTOCOL_CONFIGURED = "group_protocol_configured"
         private val RETRY_DELAYS_MS = longArrayOf(5_000L, 15_000L, 30_000L, 60_000L)
-        private const val WAKE_LOCK_TIMEOUT_MS = 10L * 60L * 1000L
-        private const val WAKE_LOCK_RENEW_INTERVAL_MS = 5L * 60L * 1000L
     }
 }
