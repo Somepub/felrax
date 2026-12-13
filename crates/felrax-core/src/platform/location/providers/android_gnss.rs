@@ -77,10 +77,6 @@ pub(crate) fn dispatch_status(
     if !availability_only {
         manager.dispatch_status(status);
     }
-    manager
-        .coordinator
-        .lock()
-        .observe_signal(channel(), provider_enabled && state == 2);
     let action = {
         let mut coordinator = manager.coordinator.lock();
         let availability_action = if state == 3 {
@@ -137,6 +133,36 @@ pub extern "system" fn Java_ee_felrax_runtime_LocationProvider_nativeOnGnssLocat
         },
         web_time::Duration::from_secs(now.saturating_sub(observed_at)),
     );
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_runtime_LocationProvider_nativeOnGnssAcquisitionInterval(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+    interval_ms: jlong,
+) {
+    if let Some(context) = crate::platform::try_get_platform_context() {
+        let interval = web_time::Duration::from_millis(interval_ms.max(1) as u64);
+        context
+            .android_location_provider
+            .coordinator
+            .lock()
+            .set_satellite_acquisition(interval, web_time::Instant::now());
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_runtime_LocationProvider_nativeOnGnssProbeFix(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+) {
+    if let Some(context) = crate::platform::try_get_platform_context() {
+        context
+            .android_location_provider
+            .coordinator
+            .lock()
+            .observe_signal(channel(), true);
+    }
 }
 
 #[unsafe(no_mangle)]

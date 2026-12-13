@@ -1,10 +1,9 @@
-//! Select satellite/network provider channels using fix age and signal stability.
-//! Automatic fallback and recovery use local monotonic time. Explicit provider
-//! preferences do not inherit every automatic fallback transition.
+//! Select satellite and network providers using fix age and fresh recovery probes.
 
 use web_time::{Duration, Instant};
 
 const SATELLITE_RECOVERY_STABILITY: Duration = Duration::from_secs(2);
+const SATELLITE_PROBE_MAX_GAP: Duration = Duration::from_secs(8);
 const DEFAULT_SATELLITE_SIGNAL_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,8 +43,8 @@ pub struct LocationCoordinator {
     preference: ProviderPreference,
     active: Option<ProviderChannel>,
     satellite_available: bool,
-    satellite_signal: bool,
-    satellite_signal_since: Instant,
+    satellite_recovery: Option<(Instant, Instant)>,
+    satellite_acquisition: Option<(Duration, Instant)>,
     network_available: bool,
     active_since: Instant,
     last_fix: Option<Instant>,
@@ -60,8 +59,8 @@ impl LocationCoordinator {
             preference: ProviderPreference::Auto,
             active: None,
             satellite_available: true,
-            satellite_signal: false,
-            satellite_signal_since: now,
+            satellite_recovery: None,
+            satellite_acquisition: None,
             network_available: true,
             active_since: now,
             last_fix: None,
@@ -85,29 +84,26 @@ impl LocationCoordinator {
         preference: ProviderPreference,
         now: Instant,
     ) -> Option<ProviderAction> {
+        let keep_active = self.enabled && self.preference == preference && self.active.is_some();
         self.enabled = enabled;
         self.preference = preference;
-        let satellite_timeout = satellite_timeout_for(interval);
-        if self.active == Some(ProviderChannel::Satellite)
-            && self.satellite_timeout != satellite_timeout
-        {
-            self.satellite_signal = false;
-            self.satellite_signal_since = now;
-        }
-        self.satellite_timeout = satellite_timeout;
+        self.satellite_timeout = satellite_timeout_for(interval);
         if !enabled {
-            self.active = None;
-            self.last_fix = None;
+            self.stop();
             return Some(ProviderAction::Stop);
         }
-        let target = self.preferred_provider();
-        self.select_at(target, now)
+        if keep_active {
+            return None;
+        }
+        self.select_at(self.preferred_provider(), now)
     }
 
     pub fn stop(&mut self) {
         self.enabled = false;
         self.active = None;
         self.last_fix = None;
+        self.satellite_recovery = None;
+        self.satellite_acquisition = None;
     }
 
     pub fn observe_fix(&mut self, provider: ProviderChannel) {
@@ -116,32 +112,35 @@ impl LocationCoordinator {
 
     pub fn observe_fix_age(&mut self, provider: ProviderChannel, age: Duration) {
         let now = Instant::now();
-        self.set_available(provider, true);
-        if provider == ProviderChannel::Satellite {
-            self.satellite_signal = true;
-            self.satellite_signal_since = now;
-        }
-        if self.active.is_none() {
-            self.active = Some(provider);
-            self.active_since = now;
-        }
-        if self.active == Some(provider) {
-            self.last_fix = now.checked_sub(age);
-        }
+        self.observe_fix_with_age_at(provider, age, now);
     }
 
     pub fn observe_fix_at(&mut self, provider: ProviderChannel, now: Instant) {
+        self.observe_fix_with_age_at(provider, Duration::ZERO, now);
+    }
+
+    fn observe_fix_with_age_at(&mut self, provider: ProviderChannel, age: Duration, now: Instant) {
         self.set_available(provider, true);
-        if provider == ProviderChannel::Satellite {
-            self.satellite_signal = true;
-            self.satellite_signal_since = now;
-        }
         if self.active.is_none() {
             self.active = Some(provider);
             self.active_since = now;
         }
-        if self.active == Some(provider) {
-            self.last_fix = Some(now);
+        if self.active == Some(provider)
+            && let Some(fix_at) = now.checked_sub(age)
+            && self.last_fix.is_none_or(|last| fix_at > last)
+        {
+            self.last_fix = Some(fix_at);
+        }
+    }
+
+    #[cfg(any(target_os = "android", test))]
+    pub(super) fn set_satellite_acquisition(&mut self, interval: Duration, now: Instant) {
+        if self.active == Some(ProviderChannel::Satellite)
+            && self
+                .satellite_acquisition
+                .is_none_or(|(current, _)| current != interval)
+        {
+            self.satellite_acquisition = Some((interval, now));
         }
     }
 
@@ -176,12 +175,26 @@ impl LocationCoordinator {
         self.observe_signal_at(provider, available, Instant::now());
     }
 
+    /// Record a distinct satellite recovery fix, or clear recovery evidence on signal loss.
     pub fn observe_signal_at(&mut self, provider: ProviderChannel, available: bool, now: Instant) {
-        if provider != ProviderChannel::Satellite || self.satellite_signal == available {
+        if provider != ProviderChannel::Satellite {
             return;
         }
-        self.satellite_signal = available;
-        self.satellite_signal_since = now;
+        if !available {
+            self.satellite_recovery = None;
+        } else if self.enabled
+            && self.preference == ProviderPreference::Auto
+            && self.active == Some(ProviderChannel::Network)
+        {
+            let since = match self.satellite_recovery {
+                Some((since, latest)) if now.duration_since(latest) <= SATELLITE_PROBE_MAX_GAP => {
+                    since
+                }
+                _ => now,
+            };
+            self.satellite_recovery = Some((since, now));
+            self.satellite_available = true;
+        }
     }
 
     pub fn tick(&mut self) -> Option<ProviderAction> {
@@ -194,28 +207,38 @@ impl LocationCoordinator {
         }
         match self.active {
             Some(ProviderChannel::Satellite) => {
-                let fix_reference = self.last_fix.unwrap_or(self.active_since);
-                let fix_stale = now.duration_since(fix_reference) >= self.satellite_timeout;
-                let signal_missing = !self.satellite_signal
-                    && now.duration_since(self.satellite_signal_since) >= self.satellite_timeout;
-                if (signal_missing || (self.last_fix.is_some() && fix_stale))
-                    && self.network_available
-                {
+                let (timeout, cadence_since) = self.satellite_acquisition.map_or(
+                    (self.satellite_timeout, self.active_since),
+                    |(interval, since)| {
+                        (
+                            interval
+                                .saturating_mul(2)
+                                .max(DEFAULT_SATELLITE_SIGNAL_TIMEOUT),
+                            since,
+                        )
+                    },
+                );
+                // Allow a full interval after changing cadence, even if the previous fix is older.
+                let reference = self
+                    .last_fix
+                    .unwrap_or(self.active_since)
+                    .max(self.active_since)
+                    .max(cadence_since);
+                if self.network_available && now.duration_since(reference) >= timeout {
                     return self.select_at(Some(ProviderChannel::Network), now);
                 }
             }
             Some(ProviderChannel::Network)
                 if self.satellite_available
-                    && self.satellite_signal
-                    && now.duration_since(self.satellite_signal_since)
-                        >= SATELLITE_RECOVERY_STABILITY =>
+                    && self.satellite_recovery.is_some_and(|(first, latest)| {
+                        latest.duration_since(first) >= SATELLITE_RECOVERY_STABILITY
+                            && now.duration_since(latest) <= SATELLITE_PROBE_MAX_GAP
+                    }) =>
             {
-                // Require a stable satellite signal before switching back, so
-                // intermittent acquisition does not repeatedly restart providers.
                 return self.select_at(Some(ProviderChannel::Satellite), now);
             }
             None => return self.select_at(self.preferred_provider(), now),
-            _ => {}
+            Some(ProviderChannel::Network) => {}
         }
         None
     }
@@ -243,13 +266,8 @@ impl LocationCoordinator {
         self.active = provider;
         self.active_since = now;
         self.last_fix = None;
-        if matches!(
-            provider,
-            Some(ProviderChannel::Satellite | ProviderChannel::Network)
-        ) {
-            self.satellite_signal = false;
-            self.satellite_signal_since = now;
-        }
+        self.satellite_recovery = None;
+        self.satellite_acquisition = None;
         provider
             .map(ProviderAction::Select)
             .or_else(|| had_active.then_some(ProviderAction::Stop))
@@ -292,7 +310,12 @@ impl LocationCoordinator {
 
     fn set_available(&mut self, provider: ProviderChannel, available: bool) {
         match provider {
-            ProviderChannel::Satellite => self.satellite_available = available,
+            ProviderChannel::Satellite => {
+                self.satellite_available = available;
+                if !available {
+                    self.satellite_recovery = None;
+                }
+            }
             ProviderChannel::Network => self.network_available = available,
         }
     }
@@ -315,7 +338,7 @@ mod tests {
         Duration, Instant, LocationCoordinator, ProviderAction, ProviderChannel, ProviderPreference,
     };
     #[test]
-    fn auto_falls_back_quickly_and_recovers_when_satellite_signal_returns() {
+    fn auto_falls_back_and_requires_two_recovery_fixes() {
         let start = Instant::now();
         let mut coordinator = LocationCoordinator::new();
         assert_eq!(
@@ -338,11 +361,69 @@ mod tests {
             true,
             start + Duration::from_secs(10),
         );
-        assert_eq!(coordinator.tick_at(start + Duration::from_secs(11)), None);
+        assert_eq!(coordinator.tick_at(start + Duration::from_secs(12)), None);
+        coordinator.observe_signal_at(
+            ProviderChannel::Satellite,
+            true,
+            start + Duration::from_secs(15),
+        );
         assert_eq!(
-            coordinator.tick_at(start + Duration::from_secs(12)),
+            coordinator.tick_at(start + Duration::from_secs(15)),
             Some(ProviderAction::Select(ProviderChannel::Satellite))
         );
+    }
+
+    #[test]
+    fn auto_waits_for_android_acquisition_and_preserves_fallback_on_reconfigure() {
+        let start = Instant::now();
+        for interval in [15, 30] {
+            let at = |seconds| start + Duration::from_secs(seconds);
+            let mut coordinator = LocationCoordinator::new();
+            coordinator.configure_at(
+                true,
+                Duration::from_secs(1),
+                ProviderPreference::Auto,
+                start,
+            );
+            coordinator.observe_fix_at(ProviderChannel::Satellite, start);
+            coordinator.set_satellite_acquisition(Duration::from_secs(interval), start);
+            assert_eq!(coordinator.tick_at(at(interval)), None);
+            coordinator.observe_fix_at(ProviderChannel::Satellite, at(interval));
+            assert_eq!(coordinator.tick_at(at(interval * 3 - 1)), None);
+            assert_eq!(
+                coordinator.tick_at(at(interval * 3)),
+                Some(ProviderAction::Select(ProviderChannel::Network))
+            );
+            assert_eq!(
+                coordinator.configure_at(
+                    true,
+                    Duration::from_secs(1),
+                    ProviderPreference::Auto,
+                    at(interval * 3 + 1)
+                ),
+                None
+            );
+            assert_eq!(coordinator.active(), Some(ProviderChannel::Network));
+        }
+    }
+
+    #[test]
+    fn expired_recovery_evidence_does_not_switch_provider() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut coordinator = LocationCoordinator::new();
+        coordinator.configure_at(
+            true,
+            Duration::from_secs(1),
+            ProviderPreference::Auto,
+            start,
+        );
+        coordinator.tick_at(at(5));
+        coordinator.observe_signal_at(ProviderChannel::Satellite, true, at(6));
+        coordinator.observe_signal_at(ProviderChannel::Satellite, true, at(16));
+        assert_eq!(coordinator.tick_at(at(17)), None);
+        coordinator.observe_signal_at(ProviderChannel::Satellite, true, at(21));
+        assert_eq!(coordinator.tick_at(at(30)), None);
     }
 
     #[test]

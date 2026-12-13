@@ -39,6 +39,7 @@ object LocationProvider : LocationListenerCompat {
     private var handler: Handler? = null
     private var gnssCallback: GnssStatus.Callback? = null
     private var gpsProbeRegistered = false
+    private var lastGpsProbeFix: Location? = null
     private var startupWarmupTimeout: Runnable? = null
     private var lifecycleCallbacks: Application.ActivityLifecycleCallbacks? = null
     private var providerStateReceiver: BroadcastReceiver? = null
@@ -91,7 +92,7 @@ object LocationProvider : LocationListenerCompat {
     private const val STARTUP_WARMUP_MS = 60_000L
     private const val STARTUP_ACQUISITION_INTERVAL_MS = 1_000L
     private const val AUTO_GNSS_PROBE_INTERVAL_MS = 5_000L
-    private const val MAX_GNSS_PROBE_AGE_MS = 30_000L
+    private const val MAX_GNSS_PROBE_AGE_MS = AUTO_GNSS_PROBE_INTERVAL_MS
     private const val FAST_LOCATION_INTERVAL_MS = 1_000L
     private const val BATTERY_SAVER_MIN_INTERVAL_MS = 30_000L
     private const val ADAPTIVE_SETTLED_INTERVAL_MS = 5_000L
@@ -128,13 +129,13 @@ object LocationProvider : LocationListenerCompat {
         selectedProvider = provider
         powerMode = nextPowerMode
         automaticProviderSelection = automatic
-        resetAdaptiveCadence()
         if (!changed) {
             if (enabled && locationManager == null) {
                 appContext?.let { startLocationInternal(it) }
             }
             return
         }
+        resetAdaptiveCadence()
         Log.i(
             "app.felrax",
             "Location configured enabled=$value reportInterval=${intervalMs}ms provider=$provider powerMode=$powerMode"
@@ -503,13 +504,7 @@ object LocationProvider : LocationListenerCompat {
                 dispatchNativeProviderStatus(providerCode, 0, 0, 0, false)
                 return
             }
-            locationManager?.requestLocationUpdates(
-                provider,
-                startupIntervalMs(),
-                startupDistanceMeters(),
-                this,
-                handlerThread!!.looper
-            )
+            requestProviderUpdates(provider, startupIntervalMs(), handlerThread!!.looper)
             startGpsProbeIfNeeded(provider)
             scheduleStartupWarmup(provider, requestGeneration)
             dispatchNativeProviderStatus(providerCode, 1, 0, 0, true)
@@ -600,6 +595,7 @@ object LocationProvider : LocationListenerCompat {
         startupWarmup = false
         lastAcceptedLocation = null
         gpsProbeRegistered = false
+        lastGpsProbeFix = null
         resetAdaptiveCadence()
         try { locationManager?.removeUpdates(this) } catch (_: SecurityException) {}
     }
@@ -611,8 +607,6 @@ object LocationProvider : LocationListenerCompat {
         startupWarmup = true
         return STARTUP_ACQUISITION_INTERVAL_MS
     }
-
-    private fun startupDistanceMeters(): Float = 0f
 
     private fun scheduleStartupWarmup(provider: String, generation: Long) {
         if (!startupWarmup) return
@@ -638,13 +632,7 @@ object LocationProvider : LocationListenerCompat {
         gpsProbeRegistered = false
         val looper = handlerThread?.looper ?: return
         try {
-            locationManager?.requestLocationUpdates(
-                provider,
-                acquisitionIntervalMs(),
-                0f,
-                this,
-                looper
-            )
+            requestProviderUpdates(provider, acquisitionIntervalMs(), looper)
             startGpsProbeIfNeeded(provider)
             Log.d(
                 "app.felrax",
@@ -655,6 +643,14 @@ object LocationProvider : LocationListenerCompat {
             dispatchNativeProviderStatus(providerCode(provider), 0, 0, 0, false)
         } catch (error: Exception) {
             Log.w("app.felrax", "Unable to restore normal location cadence", error)
+        }
+    }
+
+    private fun requestProviderUpdates(provider: String, interval: Long, looper: Looper) {
+        val manager = locationManager ?: return
+        manager.requestLocationUpdates(provider, interval, 0f, this, looper)
+        if (provider == LocationManager.GPS_PROVIDER) {
+            nativeOnGnssAcquisitionInterval(interval)
         }
     }
 
@@ -756,13 +752,8 @@ object LocationProvider : LocationListenerCompat {
         try {
             locationManager?.removeUpdates(this)
             gpsProbeRegistered = false
-            locationManager?.requestLocationUpdates(
-                provider,
-                if (startupWarmup) STARTUP_ACQUISITION_INTERVAL_MS else acquisitionIntervalMs(),
-                0f,
-                this,
-                handlerThread!!.looper
-            )
+            val interval = if (startupWarmup) STARTUP_ACQUISITION_INTERVAL_MS else acquisitionIntervalMs()
+            requestProviderUpdates(provider, interval, handlerThread!!.looper)
             startGpsProbeIfNeeded(provider)
             Log.i("app.felrax", "Location provider re-registered provider=$provider")
         } catch (error: SecurityException) {
@@ -1004,27 +995,17 @@ object LocationProvider : LocationListenerCompat {
             automaticProviderSelection
         ) {
             if (isFreshGpsProbeFix(location)) {
-                hasGpsFix = true
-                Log.i(
-                    "app.felrax",
-                    "GNSS recovery probe received a fix accuracy=${location.accuracy}m; returning to GNSS",
-                )
-                dispatchNativeLocationChanged(
-                    location.latitude,
-                    location.longitude,
-                    location.accuracy.toDouble(),
-                    if (location.hasAltitude()) location.altitude else Double.NaN,
-                    if (location.hasSpeed()) location.speed.toDouble() else -1.0,
-                    if (orientationListener == null && location.hasBearing()) {
-                        location.bearing.toDouble()
-                    } else {
-                        -1.0
-                    },
-                    GNSS_PROVIDER_ID,
-                    location.time / 1000L,
-                    location.elapsedRealtimeNanos,
-                )
-                dispatchNativeProviderStatus(GNSS_PROVIDER_ID, 2, 0, 0, true)
+                val previous = lastGpsProbeFix
+                val newer = when {
+                    previous == null -> true
+                    location.elapsedRealtimeNanos > 0L && previous.elapsedRealtimeNanos > 0L ->
+                        location.elapsedRealtimeNanos > previous.elapsedRealtimeNanos
+                    else -> location.time > previous.time
+                }
+                if (newer) {
+                    lastGpsProbeFix = Location(location)
+                    nativeOnGnssProbeFix()
+                }
             }
             return
         }
@@ -1186,6 +1167,12 @@ object LocationProvider : LocationListenerCompat {
 
     @JvmStatic
     external fun nativeOnHeadingChanged(headingDeg: Double)
+
+    @JvmStatic
+    external fun nativeOnGnssAcquisitionInterval(intervalMs: Long)
+
+    @JvmStatic
+    external fun nativeOnGnssProbeFix()
 
     @JvmStatic
     external fun nativeOnGnssStatus(
