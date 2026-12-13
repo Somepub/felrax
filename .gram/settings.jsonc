@@ -5,13 +5,18 @@
         "cargo": {
           "allTargets": false,
           "buildScripts": {
-            "enable": true,
+            "enable": true
           },
+          "target": "x86_64-unknown-linux-gnu",
+          "extraEnv": {}
         },
         "procMacro": {
-          "enable": true,
+          "enable": true
         },
-      },
-    },
-  },
+        "check": {
+          "workspace": false
+        }
+      }
+    }
+  }
 }

@@ -201,7 +201,8 @@ export PATH="$ANDROID_HOME/platform-tools:$PATH"
 (
   set -e
   sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
-  if [ ! -x "$sdkmanager" ]; then
+  if [ ! -x "$sdkmanager" ]
+  then
     work_dir=$(mktemp -d)
     curl -fL "https://dl.google.com/android/repository/commandlinetools-linux-15859902_latest.zip" \
       -o "$work_dir/command-line-tools.zip"
@@ -316,7 +317,7 @@ npm --version
 
 `node --version` should report `v24.x`. Other Linux distributions can use nvm as shown above if their package repositories do not provide Node.js 24.
 
-`npm` runs the WebAssembly JavaScript tests and installs the browser package in CI and release builds from `package-lock.json`. For local browser development, use pnpm 11.25.0 or newer; the project does not pin an exact pnpm version. Install pnpm on Linux or macOS with:
+`npm` runs the WebAssembly JavaScript tests and installs the browser package in CI and release builds from `package-lock.json`. For local browser development, use pnpm 11.25.0 or newer. The project does not pin an exact pnpm version. Install pnpm on Linux or macOS with:
 
 ```sh
 curl -fsSL https://get.pnpm.io/install.sh | sh -
@@ -365,6 +366,22 @@ felrax test --platform wasm
 
 The WebAssembly test command runs the Rust tests, checks WebAssembly compilation, and runs the JavaScript tests with Node's built-in test runner. For browser deployment and browser-specific behavior, see the [browser guide](docs/browser.md).
 
+### Cross-target Rust analysis in IDEs
+
+Choose a target below to make Rust Analyzer analyze the code for that platform. Its `#[cfg]` branches, completions, and diagnostics will match that target. You can view one target at a time.
+
+#### Gram
+
+In the Command Palette, run `task: spawn` and choose **Felrax: IDE Target — Linux**, **Windows**, **Android (ARM64)**, or **WebAssembly**. The project task updates `.gram/settings.jsonc`, which is project-level and appears as a Git change when the selected target changes.
+
+#### VS Code
+
+Install the [official rust-analyzer extension](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer). From the Command Palette (`Ctrl+Shift+P`), run **Tasks: Run Task** and choose the matching **Felrax: IDE Target — ...** task. These VS Code tasks use `.vscode/select_target.py` and VS Code's workspace settings. The generated `.vscode/settings.json` is ignored by Git, so the selection stays local to your checkout.
+
+Rust Analyzer can also check several targets for compiler diagnostics. In VS Code, run **Felrax: IDE Diagnostics — All Platforms** to check the current package for Linux, Windows, Android ARM64, and WebAssembly. This does not change the active code view. Use an **IDE Target** task to change that view.
+
+Install the corresponding Rust targets before expecting Cargo diagnostics. Android checks need the NDK, which the target task locates in standard Android SDK locations. Windows cross-checks from Linux need the Windows SDK and prepared Felrax Desktop SDK. See [Linux cross-check prerequisites](#linux-debian-ubuntu-fedora-arch-and-cachyos).
+
 ### Build applications
 
 Build the native desktop app:
@@ -399,7 +416,7 @@ felrax build desktop-products --linux
 
 ### Build SDK artifacts
 
-These commands build SDK packages; they do not launch or package the Felrax app:
+These commands build SDK packages. They do not launch or package the Felrax app:
 
 ```sh
 felrax build wasm --fast
@@ -442,7 +459,7 @@ felrax test
 ```
 
 In Rust files, put file documentation and inner attributes first, followed by
-file module declarations (`mod name;` or `pub mod name;`) and imports. Within
+file module declarations with a terminating semicolon and imports. Within
 each section, put unconditional entries first. Keep ordinary imports together
 and separate imports carrying `#[cfg]` or `#[cfg_attr]` with a blank line.
 Inline modules stay with their implementation.
@@ -507,7 +524,7 @@ Use `aarch64-linux-android` for an ARM64 AVD or device.
 
 #### Windows
 
-Install the Windows host packages from [Prerequisites](#prerequisites), the Android SDK and Rust targets from [Run Felrax on Android](#run-felrax-on-android), and Node.js 24 with npm. `felrax build desktop` prepares the Windows Desktop SDK. The all-platform commands also run Linux checks through WSL; install the Linux host packages and Rust toolchain, including `rustfmt` and `clippy`, in the WSL distribution and make the repository available there. From the WSL checkout, prepare the Linux Desktop SDK with:
+Install the Windows host packages from [Prerequisites](#prerequisites), the Android SDK and Rust targets from [Run Felrax on Android](#run-felrax-on-android), and Node.js 24 with npm. `felrax build desktop` prepares the Windows Desktop SDK. The all-platform commands also run Linux checks through WSL. Install the Linux host packages and Rust toolchain, including `rustfmt` and `clippy`, in the WSL distribution and make the repository available there. From the WSL checkout, prepare the Linux Desktop SDK with:
 
 ```sh
 cargo run --locked --no-default-features --package felrax -- build desktop

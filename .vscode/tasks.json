@@ -1,0 +1,60 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Felrax: IDE Target — Linux",
+      "type": "process",
+      "command": "python3",
+      "args": [".vscode/select_target.py", "linux"],
+      "windows": {
+        "command": "py",
+        "args": ["-3", ".vscode/select_target.py", "linux"]
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Felrax: IDE Target — Windows",
+      "type": "process",
+      "command": "python3",
+      "args": [".vscode/select_target.py", "windows"],
+      "windows": {
+        "command": "py",
+        "args": ["-3", ".vscode/select_target.py", "windows"]
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Felrax: IDE Target — Android (ARM64)",
+      "type": "process",
+      "command": "python3",
+      "args": [".vscode/select_target.py", "android"],
+      "windows": {
+        "command": "py",
+        "args": ["-3", ".vscode/select_target.py", "android"]
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Felrax: IDE Target — WebAssembly",
+      "type": "process",
+      "command": "python3",
+      "args": [".vscode/select_target.py", "wasm"],
+      "windows": {
+        "command": "py",
+        "args": ["-3", ".vscode/select_target.py", "wasm"]
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Felrax: IDE Diagnostics — All Platforms",
+      "type": "process",
+      "command": "python3",
+      "args": [".vscode/select_target.py", "all"],
+      "windows": {
+        "command": "py",
+        "args": ["-3", ".vscode/select_target.py", "all"]
+      },
+      "problemMatcher": []
+    }
+  ]
+}

@@ -1,6 +1,7 @@
 target
 .tile_cache
 .idea
+.vscode/settings.json
 .kotlin
 .gradle
 .gradle-ci
