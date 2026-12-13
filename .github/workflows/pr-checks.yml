@@ -75,7 +75,6 @@ jobs:
           ref: ${{ steps.galileo-revision.outputs.sha }}
           path: galileo
           submodules: recursive
-          token: ${{ secrets.FELRAX_CI_TOKEN }}
 
       - name: Reclaim unused Linux runner disk space
         run: |
@@ -191,7 +190,6 @@ jobs:
           ref: ${{ steps.galileo-revision.outputs.sha }}
           path: galileo
           submodules: recursive
-          token: ${{ secrets.FELRAX_CI_TOKEN }}
 
       - name: Install Protocol Buffers compiler
         uses: arduino/setup-protoc@v3
@@ -244,7 +242,6 @@ jobs:
           ref: ${{ steps.galileo-revision.outputs.sha }}
           path: galileo
           submodules: recursive
-          token: ${{ secrets.FELRAX_CI_TOKEN }}
 
       - name: Reclaim unused Linux runner disk space
         run: |

@@ -184,7 +184,6 @@ jobs:
           ref: ${{ steps.galileo-revision.outputs.sha }}
           path: galileo
           submodules: recursive
-          token: ${{ secrets.FELRAX_CI_TOKEN }}
 
       - name: Install build dependencies
         run: |
@@ -304,7 +303,6 @@ jobs:
           ref: ${{ steps.galileo-revision.outputs.sha }}
           path: galileo
           submodules: recursive
-          token: ${{ secrets.FELRAX_CI_TOKEN }}
 
       - name: Install build tools
         shell: powershell
@@ -448,7 +446,6 @@ jobs:
           ref: ${{ steps.galileo-revision.outputs.sha }}
           path: galileo
           submodules: recursive
-          token: ${{ secrets.FELRAX_CI_TOKEN }}
 
       - name: Install native build dependencies
         run: |
@@ -628,8 +625,6 @@ jobs:
     steps:
       - name: Check out Felrax and its required source
         uses: actions/checkout@v7
-        with:
-          token: ${{ secrets.FELRAX_CI_TOKEN }}
 
       - name: Check for the manually maintained Flatpak manifest
         id: manifest

@@ -105,8 +105,7 @@ Configure these GitHub repository secrets for Android signing:
 - `ANDROID_KEY_PASSWORD`
 
 The Android signing key must remain the same for app updates. Store a secure
-backup outside GitHub. The Android build also needs `FELRAX_CI_TOKEN`, a
-read-only token with access to the private `Somepub/galileo` repository.
+backup outside GitHub.
 
 Configure these GitHub repository secrets for Linux release signing:
 
