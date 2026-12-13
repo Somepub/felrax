@@ -8,10 +8,19 @@ mod wasm;
 use crate::proto::message::{FetchPage, ReplayCache};
 
 #[cfg(not(target_arch = "wasm32"))]
-pub use native::*;
+pub use native::{
+    HistoryBatchSync, HistoryFilter, HistorySync, ReplayCacheStore, TransportClient,
+    TransportConfig, default_replay_cache_store, fetch_history_page, ordered_replay, sync_history,
+    sync_history_streaming_with_config, sync_history_with_config,
+    sync_map_state_streaming_with_config, sync_retained_state_history_streaming_with_config,
+};
 
 #[cfg(target_arch = "wasm32")]
-pub use wasm::*;
+pub use wasm::{
+    HistoryBatchSync, HistorySync, ReplayCacheStore, TransportClient, default_replay_cache_store,
+    fetch_history_page, ordered_replay, sync_history, sync_history_streaming,
+    sync_map_state_streaming,
+};
 
 /// Current local replay-checkpoint schema.
 pub const REPLAY_CACHE_SCHEMA_VERSION: u32 = 1;

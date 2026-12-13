@@ -1,7 +1,13 @@
 //! Map selection overlay rendering.
 
 use crate::ui::app::FelraxUi;
-use crate::ui::components::{UiTheme, tokens::*};
+use crate::ui::components::{
+    UiTheme,
+    tokens::{
+        MAP_POINT_SELECTION_HALO_W, MAP_POINT_SELECTION_STROKE_W, MAP_SELECTION_HALO_W,
+        MAP_SELECTION_STROKE_W,
+    },
+};
 use eframe::egui::{FontId, Rect, Shape, Stroke, Ui, pos2, vec2};
 use felrax_core::map::PliSymbolAppearance;
 use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;

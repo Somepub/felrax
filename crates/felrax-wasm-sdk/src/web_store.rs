@@ -2,7 +2,7 @@
 
 use felrax_core::platform::web_store::WebRecordStoreBackend;
 use js_sys::{Promise, Uint8Array};
-use wasm_bindgen::prelude::*;
+use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 
 #[cfg(target_arch = "wasm32")]
 use felrax_core::platform::web_store::install as install_web_store;

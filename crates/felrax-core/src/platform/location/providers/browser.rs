@@ -12,7 +12,7 @@ use std::{
     rc::Rc,
     sync::{Arc, Mutex},
 };
-use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
+use wasm_bindgen::{JsCast, closure::Closure, prelude::wasm_bindgen};
 
 thread_local! {
     static DISPATCHER: RefCell<Option<DispatcherHandle>> = const { RefCell::new(None) };

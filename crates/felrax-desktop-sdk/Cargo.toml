@@ -18,6 +18,7 @@ codec-h264 = ["felrax-core/codec-h264", "felrax-egui/codec-h264"]
 transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
 
 [dependencies]
+felrax-native-ui-abi = { workspace = true }
 felrax-core = { workspace = true, default-features = false }
 felrax-egui = { workspace = true, default-features = false }
 

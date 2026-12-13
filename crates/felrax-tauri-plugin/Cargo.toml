@@ -13,6 +13,7 @@ transport-only = []
 remote-sdk = []
 
 [dependencies]
+felrax-native-ui-abi = { workspace = true }
 egui = { workspace = true, features = ["default", "bytemuck", "default_fonts", "persistence", "experimental"] }
 egui-wgpu = { workspace = true, features = ["default", "winit", "capture", "x11", "wayland"] }
 wgpu = { workspace = true }

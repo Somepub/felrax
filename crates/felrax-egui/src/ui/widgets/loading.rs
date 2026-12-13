@@ -1,7 +1,10 @@
 //! Loading handling for reusable UI widgets.
 
 use crate::ui::{
-    components::{UiTheme, tokens::*},
+    components::{
+        UiTheme,
+        tokens::{R10, S4, S6, S10, S11, S14, SW},
+    },
     platform::margin::safe_insets,
     widget_margin::MapWidget,
 };

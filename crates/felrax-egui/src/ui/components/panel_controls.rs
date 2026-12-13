@@ -1,6 +1,6 @@
 //! Panel controls handling for reusable UI components.
 
-use super::tokens::*;
+use super::tokens::{F8, F11, HEADER_ICON, R8, SW};
 use super::{
     ButtonContent, ButtonVariant, ComponentButtons, ComponentDisplay, ComponentIcons, UiIcon,
     UiTheme,

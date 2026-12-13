@@ -60,7 +60,7 @@ impl GroupProtocol {
     pub const fn description(self) -> &'static str {
         match self {
             Self::StaticGroupKey => {
-                "Independent AES-GCM packets for unreliable or out-of-order networks"
+                "Per-message AES-GCM packets for unreliable or out-of-order networks"
             }
             Self::TransportOnly => {
                 "No Felrax encryption - use only when the transport already provides security"

@@ -563,8 +563,8 @@ fn display_scale_changed(previous: f32, current: f32) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::map::BaseTile;
     use super::{display_scale_changed, with_map_input};
-    use crate::map::BaseTile;
     use crate::ui::components::ResponsivePanel;
     use eframe::egui::{
         CentralPanel, Context, Event, Modifiers, MouseWheelSource, MouseWheelUnit, RawInput, Rect,

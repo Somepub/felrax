@@ -3,9 +3,13 @@
 use super::connection::{AndroidImeConnectionHandler, AndroidImeConnectionRegistry};
 use super::editable::AndroidImeEditableState;
 use super::manager::with_ime;
-use super::text::*;
+use super::text::{
+    delete_text_after_in_utf16_code_points, delete_text_after_in_utf16_code_units,
+    delete_text_before_in_utf16_code_points, delete_text_before_in_utf16_code_units,
+    get_slice_after, get_slice_before, utf16_range_to_byte_range,
+};
 use jni::errors::ThrowRuntimeExAndDefault;
-use jni::objects::*;
+use jni::objects::{JObject, JString};
 use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE};
 use jni::EnvUnowned;
 use parking_lot::RwLock;

@@ -2,7 +2,14 @@
 
 use crate::ui::app::FelraxUi;
 use crate::ui::{
-    components::{ComponentButtons, ComponentIcons, UiIcon, UiTheme, tokens::*},
+    components::{
+        ComponentButtons, ComponentIcons, UiIcon, UiTheme,
+        tokens::{
+            F9, F13, FM, MAP_CHOOSER_ADD_ROW_H, MAP_CHOOSER_BADGE_SIZE, MAP_CHOOSER_HEADER_H,
+            MAP_CHOOSER_MAX_W, MAP_CHOOSER_MIN_W, MAP_CHOOSER_PREVIEW_BORDER_W,
+            MAP_CHOOSER_PREVIEW_SIZE, MAP_CHOOSER_ROW_H, R11, R14, S11, S12, SW,
+        },
+    },
     format::short_object_id,
     platform::margin::safe_rect,
 };

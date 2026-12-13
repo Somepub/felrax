@@ -2,7 +2,10 @@
 
 use crate::ui::{
     app::{AddMapFlow, FelraxUi},
-    components::{UiTheme, tokens::*},
+    components::{
+        UiTheme,
+        tokens::{MAP_PLACEMENT_DOT_RADIUS, MAP_PLACEMENT_RING_RADIUS, SW},
+    },
     map_render::marker_preview::marker_cursor_texture,
     panels::{FeatureToolsPickerResult, add_map_action_color, paint_add_map_action_preview},
     platform::margin::safe_rect,

@@ -1,6 +1,6 @@
 //! Window layout rules for reusable UI components.
 
-use super::tokens::*;
+use super::tokens::FM;
 use eframe::egui::{Color32, Frame, Id, Margin, Pos2, Rect, RichText, Stroke, Ui, Vec2, Window};
 
 #[derive(Clone, Debug)]

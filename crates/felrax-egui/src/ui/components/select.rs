@@ -1,7 +1,7 @@
 //! Selection controls for reusable UI components.
 
 use super::UiTheme;
-use super::tokens::*;
+use super::tokens::{FM, S8, SW};
 use eframe::egui::{
     Align, Button, ComboBox, Id, Label, Layout, Popup, Rect, RichText, Sense, Stroke, Ui, vec2,
 };

@@ -3,7 +3,7 @@
 mod preview;
 mod rail;
 
-use crate::ui::components::tokens::*;
+use crate::ui::components::tokens::{FXL, R8, R10, R12, S4, S6, SW};
 use crate::ui::{
     components::{
         ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, ComponentMedia,
@@ -23,7 +23,7 @@ use felrax_core::{
     milsymbol::{MilSymbol, MilSymbolOptions, MilSymbolTextState},
 };
 use galileo_types::cartesian::Point2;
-use preview::*;
+use preview::{action_label, paint_sidebar_action_preview, sidebar_thumb};
 use serde::{Deserialize, Serialize};
 
 const MAX_FAVORITES: usize = 10;

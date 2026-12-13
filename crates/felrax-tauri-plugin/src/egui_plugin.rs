@@ -1,9 +1,13 @@
 //! Tauri window and renderer integration for the native Felrax UI.
 
+mod app_handle;
+mod keyboard;
 mod plugin;
 mod renderer;
+mod window;
 
-pub use plugin::{AppHandleExt, Builder};
+pub use app_handle::AppHandleExt;
+pub use plugin::Builder;
 pub(crate) use plugin::{EguiInitializeFn, EguiUiFn};
 use tauri_runtime::UserEvent;
 use tauri_runtime::window::WindowId;

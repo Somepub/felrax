@@ -1,7 +1,7 @@
 //! Preview rendering for map markers.
 
 use crate::ui::app::FelraxUi;
-use crate::ui::components::{ComponentIcons, UiIcon, UiTheme, tokens::*};
+use crate::ui::components::{ComponentIcons, UiIcon, UiTheme, tokens::MAP_PREVIEW_ALPHA};
 use crate::ui::components::{ComponentMedia, paint_contrast_outlined_galley};
 use crate::ui::components::{DEFAULT_PANEL_W, paint_named_phosphor_icon};
 use crate::ui::platform::images::{FeatureImagePreview, feature_image_preview};

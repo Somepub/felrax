@@ -1,6 +1,6 @@
 //! Reusable row components for reusable UI components.
 
-use super::tokens::*;
+use super::tokens::{FM, FS, R8, R10, SW};
 use super::{ComponentIcons, UiIcon, UiTheme};
 use eframe::egui::{
     Align, Align2, Color32, FontId, Frame, Id, Label, Layout, Margin, Rect, RichText, Sense,

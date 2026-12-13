@@ -4,22 +4,21 @@ mod controls;
 mod sections;
 
 use crate::request_shutdown;
-use crate::ui::components::tokens::*;
+use crate::ui::components::tokens::{BUTTON_H, FM, FS, R8, S4, S6, S8, S10, S12, S16, S18, SW};
 use crate::ui::{
     components::{
-        ChoiceChip, ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout,
-        ComponentRows, ComponentSelect, ComponentSelection, MilSymbolBuilder, PanelShell,
-        TextInputSpec, UiIcon, UiTheme, paint_named_phosphor_icon,
+        ComponentButtons, ComponentIcons, ComponentInputs, ComponentLayout, ComponentRows,
+        ComponentSelect, ComponentSelection, PanelShell, TextInputSpec, UiIcon, UiTheme,
+        paint_named_phosphor_icon,
     },
     state::UiStateHandle,
     widgets::{Confirmation, ConfirmationResult},
 };
-use controls::*;
+use controls::{collapsible_card, collapsible_subsection};
 use eframe::egui::{
-    Align, Align2, Button, DragValue, FontId, Id, Rect, RichText, ScrollArea, Sense, Stroke,
-    StrokeKind, Ui, pos2, vec2,
+    Align, Align2, Button, DragValue, FontId, Id, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
+    pos2, vec2,
 };
-use egui_phosphor_icons::Icon;
 use felrax_core::dispatcher::{DispatcherEvent, DispatcherHandle};
 use felrax_core::map::{
     MaintenanceInput, MapStateHandle, VehicleModelCategory, VehicleModelIdentity,
@@ -31,11 +30,11 @@ use felrax_core::platform::location::{
 use felrax_core::plugin::PluginCommand;
 use felrax_core::profile::Settings;
 use felrax_core::profile::{
-    CoordinateFormat, LocationMode, LocationPowerMode, ManualIntervalUnit, PliSymbolStyle,
-    ProfileStoreHandle, ReportingRate, TileCacheLimit,
+    CoordinateFormat, LocationMode, LocationPowerMode, ManualIntervalUnit, ProfileStoreHandle,
+    ReportingRate, TileCacheLimit,
 };
 use felrax_core::time::format_device_last_report;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 const SECTION_DEVICE: u8 = 1 << 0;
 const SECTION_LOCATION: u8 = 1 << 1;

@@ -1,7 +1,7 @@
 //! Menu toolbar handling for reusable UI widgets.
 
 use crate::ui::components::ButtonSpec;
-use crate::ui::components::tokens::*;
+use crate::ui::components::tokens::SW;
 use crate::ui::{
     components::{ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, UiIcon, UiTheme},
     platform::margin::safe_insets,

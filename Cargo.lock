@@ -3245,6 +3245,7 @@ dependencies = [
  "epaint 0.37.0",
  "felrax-core",
  "felrax-egui",
+ "felrax-native-ui-abi",
  "galileo",
  "galileo-egui",
  "log",
@@ -3308,6 +3309,10 @@ dependencies = [
  "web-time",
  "zeroize",
 ]
+
+[[package]]
+name = "felrax-native-ui-abi"
+version = "0.1.0-rc4"
 
 [[package]]
 name = "felrax-network-engine"
@@ -3385,6 +3390,7 @@ dependencies = [
  "arboard",
  "egui 0.37.0",
  "egui-wgpu",
+ "felrax-native-ui-abi",
  "gdkwayland-sys",
  "gdkx11",
  "gtk",

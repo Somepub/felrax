@@ -1,7 +1,7 @@
 //! Group chat panel.
 
 use crate::ui::components::ButtonSpec;
-use crate::ui::components::tokens::*;
+use crate::ui::components::tokens::{FM, FMONO, FS, R10, S6, S8, S10, SW};
 use crate::ui::components::{
     ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, UiIcon, UiTheme,
 };

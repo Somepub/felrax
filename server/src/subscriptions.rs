@@ -1,7 +1,7 @@
 //! Client-declared routing filters for live delivery, history, and discovery targets.
 //! Group headers select traffic; they are not proof of membership. Static payload
 //! signature checks prove possession of the declared sender key, not that an
-//! independent server roster authorized that key for the declared group.
+//! server-maintained roster authorized that key for the declared group.
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use felrax_network_engine::proto::{

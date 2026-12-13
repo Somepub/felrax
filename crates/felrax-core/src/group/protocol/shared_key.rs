@@ -376,7 +376,7 @@ mod tests {
     use prost::Message;
 
     #[test]
-    fn messages_are_independent_and_round_trip() {
+    fn messages_round_trip_out_of_order() {
         let identity = Identity::generate();
         let key = SharedGroupKey::generate();
         let first = key.encrypt_signed(&identity, 7, 1, b"one").unwrap();

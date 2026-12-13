@@ -1,6 +1,6 @@
 //! Map object selection for reusable UI components.
 
-use super::tokens::*;
+use super::tokens::{R8, SW};
 use super::{ButtonContent, ButtonVariant, ComponentButtons, UiIcon, UiTheme, phosphor_icon};
 use crate::ui::components::ButtonSpec;
 use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, Ui, pos2, vec2};

@@ -20,7 +20,7 @@ use felrax_core::{
     profile::{LocationMode, ProfileHandle, Settings},
 };
 use std::{cell::RefCell, collections::BTreeMap};
-use wasm_bindgen::prelude::*;
+use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 
 #[wasm_bindgen]
 extern "C" {

@@ -1,0 +1,377 @@
+use super::{
+    COMPACT_MAX_RECORDS, COMPACT_MIN_BYTES, CacheLoad, CacheState, LoadedCache, MAX_RECORD_BYTES,
+    PersistedCache,
+};
+use crate::{
+    felrax_message::{LocalMapBatch, LocalMapObject, LocalReplayCheckpoint},
+    map::persistence_metrics::CacheMetrics,
+};
+use parking_lot::RwLock;
+use prost::Message as _;
+use std::{path::Path, sync::atomic::Ordering};
+
+#[cfg(not(target_arch = "wasm32"))]
+use super::super::persistence_codec::{
+    CACHE_VERSION, decode_object, encode_object, valid_integrity, with_integrity,
+};
+#[cfg(target_arch = "wasm32")]
+use super::super::persistence_codec::{encode_object, with_integrity};
+use super::store::pending_count;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::platform::secure_storage;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn current_cache(state: &CacheState) -> PersistedCache {
+    PersistedCache {
+        entries: state.entries.values().filter_map(encode_object).collect(),
+        replay_checkpoints: state
+            .replay_checkpoints
+            .iter()
+            .map(|(server_id, replay_cache)| LocalReplayCheckpoint {
+                server_id: server_id.clone(),
+                replay_cache: replay_cache.clone(),
+            })
+            .collect(),
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn flush_changes(
+    path: &Path,
+    state: &RwLock<CacheState>,
+    metrics: &CacheMetrics,
+) -> Result<(), String> {
+    let started = web_time::Instant::now();
+    // Capture one flush under the lock, then release it before encryption and
+    // filesystem operations so map edits are not blocked by storage latency.
+    let (replace_file, batch, current) = {
+        let mut state = state.write();
+        if !state.replace_file
+            && state.dirty.is_empty()
+            && state.removed.is_empty()
+            && state.dirty_replay_checkpoints.is_empty()
+            && state.removed_replay_checkpoints.is_empty()
+        {
+            metrics.pending.store(0, Ordering::Relaxed);
+            return Ok(());
+        }
+        let replace_file = std::mem::take(&mut state.replace_file);
+        let dirty = state.dirty.drain().collect::<Vec<_>>();
+        let upserts = dirty
+            .into_iter()
+            .filter_map(|uid| state.entries.get(&uid).and_then(encode_object))
+            .collect();
+        let removed_ids = state.removed.drain().collect();
+        let dirty_replay_checkpoints = state.dirty_replay_checkpoints.drain().collect::<Vec<_>>();
+        let replay_checkpoints = dirty_replay_checkpoints
+            .into_iter()
+            .filter_map(|server_id| {
+                state
+                    .replay_checkpoints
+                    .get(&server_id)
+                    .map(|replay_cache| LocalReplayCheckpoint {
+                        server_id,
+                        replay_cache: replay_cache.clone(),
+                    })
+            })
+            .collect();
+        let removed_replay_checkpoint_ids = state.removed_replay_checkpoints.drain().collect();
+        let current = current_cache(&state);
+        (
+            replace_file,
+            with_integrity(LocalMapBatch {
+                version: CACHE_VERSION,
+                upserts,
+                removed_ids,
+                checksum: Vec::new(),
+                record_count: 0,
+                replay_checkpoints,
+                removed_replay_checkpoint_ids,
+            }),
+            current,
+        )
+    };
+
+    if replace_file {
+        if let Err(error) = compact(path, current) {
+            state.write().replace_file = true;
+            return Err(error);
+        }
+        metrics.journal_records.store(1, Ordering::Relaxed);
+        metrics.pending.store(0, Ordering::Relaxed);
+        metrics
+            .last_flush_ms
+            .store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
+        return Ok(());
+    }
+
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    if let Err(error) = append_record(path, &batch) {
+        // The batch left the dirty sets before I/O; restore its IDs so a failed
+        // append does not silently turn pending memory state into a clean store.
+        let mut state = state.write();
+        for object in &batch.upserts {
+            state.dirty.insert(object.object_id.clone());
+        }
+        for uid in &batch.removed_ids {
+            state.removed.insert(uid.clone());
+        }
+        for checkpoint in &batch.replay_checkpoints {
+            state
+                .dirty_replay_checkpoints
+                .insert(checkpoint.server_id.clone());
+        }
+        for server_id in &batch.removed_replay_checkpoint_ids {
+            state.removed_replay_checkpoints.insert(server_id.clone());
+        }
+        return Err(error);
+    }
+
+    let length = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
+    let estimated_current = current
+        .entries
+        .iter()
+        .map(LocalMapObject::encoded_len)
+        .sum::<usize>()
+        .saturating_add(
+            current
+                .replay_checkpoints
+                .iter()
+                .map(LocalReplayCheckpoint::encoded_len)
+                .sum::<usize>(),
+        ) as u64;
+    let journal_records = metrics.journal_records.fetch_add(1, Ordering::Relaxed) + 1;
+    if journal_records > COMPACT_MAX_RECORDS
+        || length > COMPACT_MIN_BYTES.max(estimated_current.saturating_mul(3))
+    {
+        compact(path, current)?;
+        metrics.journal_records.store(1, Ordering::Relaxed);
+    }
+    metrics
+        .pending
+        .store(pending_count(&state.read()), Ordering::Relaxed);
+    metrics
+        .last_flush_ms
+        .store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn append_record(path: &Path, batch: &LocalMapBatch) -> Result<(), String> {
+    use std::io::Write as _;
+
+    let protected = secure_storage::protect(&batch.encode_to_vec())
+        .map_err(|error| format!("unable to protect local map batch before writing: {error}"))?;
+    let length: u32 = protected
+        .len()
+        .try_into()
+        .map_err(|_| "local map batch is too large".to_owned())?;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .map_err(|error| error.to_string())?;
+    file.write_all(&length.to_le_bytes())
+        .and_then(|_| file.write_all(&protected))
+        .and_then(|_| file.sync_data())
+        .map_err(|error| error.to_string())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn compact(path: &Path, current: PersistedCache) -> Result<(), String> {
+    let temporary = path.with_extension("tmp");
+    let backup = path.with_extension("bak");
+    let batch = with_integrity(LocalMapBatch {
+        version: CACHE_VERSION,
+        upserts: current.entries,
+        removed_ids: Vec::new(),
+        checksum: Vec::new(),
+        record_count: 0,
+        replay_checkpoints: current.replay_checkpoints,
+        removed_replay_checkpoint_ids: Vec::new(),
+    });
+    if temporary.exists() {
+        let _ = std::fs::remove_file(&temporary);
+    }
+    append_record(&temporary, &batch)?;
+    if path.exists() {
+        if backup.exists() {
+            let _ = std::fs::remove_file(&backup);
+        }
+        std::fs::rename(path, &backup).map_err(|error| error.to_string())?;
+    }
+    if let Err(error) = std::fs::rename(&temporary, path) {
+        if backup.exists() {
+            let _ = std::fs::rename(&backup, path);
+        }
+        return Err(error.to_string());
+    }
+    Ok(())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn load_records(path: &Path) -> CacheLoad {
+    use std::io::Read as _;
+    let backup = path.with_extension("bak");
+    let read = |candidate: &Path| -> Option<(LoadedCache, bool, bool)> {
+        let mut file = match std::fs::File::open(candidate) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
+            Err(error) => {
+                log::warn!(
+                    "Unable to open local map cache {}: {error}",
+                    candidate.display()
+                );
+                return Some((LoadedCache::default(), false, false));
+            }
+        };
+        let mut loaded = LoadedCache::default();
+        loop {
+            let mut first = [0_u8; 1];
+            let bytes_read = match file.read(&mut first) {
+                Ok(bytes_read) => bytes_read,
+                Err(error) => {
+                    log::warn!(
+                        "Unable to read local map cache {}: {error}",
+                        candidate.display()
+                    );
+                    return Some((loaded, false, false));
+                }
+            };
+            if bytes_read == 0 {
+                return Some((loaded, true, false));
+            }
+            let mut length = [0_u8; 4];
+            length[0] = first[0];
+            if file.read_exact(&mut length[1..]).is_err() {
+                log::warn!(
+                    "Rejecting truncated local map cache record header {}",
+                    candidate.display()
+                );
+                return Some((loaded, false, false));
+            }
+            let length = u32::from_le_bytes(length) as usize;
+            if length == 0 || length > MAX_RECORD_BYTES {
+                log::warn!(
+                    "Rejecting corrupt local map cache record {} length={length}",
+                    candidate.display()
+                );
+                return Some((loaded, false, false));
+            }
+            let mut protected = vec![0_u8; length];
+            if file.read_exact(&mut protected).is_err() {
+                log::warn!(
+                    "Rejecting truncated local map cache record {}",
+                    candidate.display()
+                );
+                return Some((loaded, false, false));
+            }
+            let bytes = match secure_storage::unprotect(&protected) {
+                Ok(bytes) => bytes,
+                Err(error) => {
+                    log::warn!(
+                        "Unable to decrypt local map cache {}: {error}",
+                        candidate.display()
+                    );
+                    let unsupported_envelope =
+                        error.starts_with("Unsupported Linux profile version ");
+                    return Some((loaded, false, unsupported_envelope));
+                }
+            };
+            let batch = match LocalMapBatch::decode(bytes.as_slice()) {
+                Ok(batch) => batch,
+                Err(error) => {
+                    log::warn!(
+                        "Unable to decode local map cache {}: {error}",
+                        candidate.display()
+                    );
+                    return Some((loaded, false, false));
+                }
+            };
+            if batch.version != CACHE_VERSION || !valid_integrity(&batch) {
+                log::warn!(
+                    "Rejecting invalid local map cache {} version={} records={}",
+                    candidate.display(),
+                    batch.version,
+                    batch.record_count
+                );
+                return Some((loaded, false, false));
+            }
+            loaded.records += 1;
+            for uid in batch.removed_ids {
+                loaded.entries.remove(&uid);
+            }
+            for object in batch.upserts {
+                if let Some(info) = decode_object(object) {
+                    loaded.entries.insert(info.object_id.clone(), info);
+                }
+            }
+            for server_id in batch.removed_replay_checkpoint_ids {
+                loaded.replay_checkpoints.remove(&server_id);
+            }
+            for checkpoint in batch.replay_checkpoints {
+                if !checkpoint.server_id.is_empty() && !checkpoint.replay_cache.is_empty() {
+                    loaded
+                        .replay_checkpoints
+                        .insert(checkpoint.server_id, checkpoint.replay_cache);
+                }
+            }
+        }
+    };
+    let primary_unreadable = path.exists();
+    let primary_has_unsupported_envelope = match read(path) {
+        Some((cache, true, _)) => {
+            return CacheLoad {
+                cache,
+                replace_file: false,
+            };
+        }
+        Some((_, false, unsupported_envelope)) => unsupported_envelope,
+        None => false,
+    };
+    if primary_has_unsupported_envelope {
+        log::warn!(
+            "Local map cache uses an unsupported protection version; discarding this cache generation without loading its backup"
+        );
+        return CacheLoad {
+            cache: LoadedCache::default(),
+            replace_file: true,
+        };
+    }
+
+    if primary_unreadable {
+        log::warn!(
+            "Primary local map cache is unreadable or incompatible; attempting backup {}",
+            backup.display()
+        );
+    }
+
+    let backup_unreadable = backup.exists();
+    let backup_has_unsupported_envelope = match read(&backup) {
+        Some((cache, true, false)) => {
+            return CacheLoad {
+                cache,
+                replace_file: true,
+            };
+        }
+        Some((_, _, unsupported_envelope)) => unsupported_envelope,
+        None => false,
+    };
+    if backup_has_unsupported_envelope {
+        log::warn!(
+            "Local map cache backup uses an unsupported protection version; discarding this cache generation"
+        );
+    }
+    let replace_file = primary_unreadable || backup_unreadable;
+    if replace_file {
+        log::warn!(
+            "Local map cache and backup are unreadable or incompatible; starting with an empty cache and rebuilding the disk journal"
+        );
+    }
+    CacheLoad {
+        cache: LoadedCache::default(),
+        replace_file,
+    }
+}

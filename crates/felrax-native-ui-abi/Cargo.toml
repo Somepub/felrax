@@ -1,0 +1,10 @@
+[package]
+name = "felrax-native-ui-abi"
+authors.workspace = true
+version.workspace = true
+edition.workspace = true
+repository.workspace = true
+description = "Shared ABI contract for the Felrax native desktop UI"
+
+[lib]
+crate-type = ["rlib"]

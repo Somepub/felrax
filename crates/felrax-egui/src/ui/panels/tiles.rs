@@ -10,7 +10,9 @@ mod import;
 mod server_maps;
 
 use crate::ui::components::ButtonSpec;
-use crate::ui::components::tokens::*;
+use crate::ui::components::tokens::{
+    F9, F10, FM, FMONO, FS, R4, R7, R8, R12, S4, S6, S8, S10, S12, S14, SW,
+};
 use crate::{
     map::{BaseTile, BrowserTileArchiveDescriptor, LocalTileFormat, LocalTileSource},
     ui::{
@@ -27,9 +29,9 @@ use eframe::egui::{
     pos2, vec2,
 };
 use felrax_core::profile::ProfileStoreHandle;
-use form::*;
-use local::*;
-use online::*;
+use form::{add_local_form, default_local_tiles, size_label};
+use local::{LocalTileAction, add_local_button, local_tile_row};
+use online::{active_tile_info, local_empty_state, online_tile_card, short_path};
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::map;

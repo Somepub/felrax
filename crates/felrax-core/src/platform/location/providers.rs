@@ -15,7 +15,11 @@ mod serial;
 #[cfg(target_os = "windows")]
 mod windows_location;
 
-pub(super) use super::model::*;
+pub(super) use super::model::LocationProviderKind;
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+pub(super) use super::model::{GpsLocation, GpsOrigin};
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) use super::model::{LocationFixState, LocationStatus};
 
 #[cfg(any(target_os = "linux", target_os = "windows"))]
 pub(super) use super::settings::LocationSettings;

@@ -19,7 +19,11 @@ use galileo::{
 };
 use galileo_egui::InitBuilder;
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
-use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
+use wasm_bindgen::{
+    JsCast,
+    closure::Closure,
+    prelude::{JsValue, wasm_bindgen},
+};
 
 thread_local! {
     static RUNTIME_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };

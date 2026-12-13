@@ -9,14 +9,18 @@ use crate::ui::{
     components::{
         ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentDisplay,
         ComponentIcons, ComponentLayout, ComponentMedia, PanelShell, SectionHeader, TextureFit,
-        UiIcon, UiTheme, tokens::*,
+        UiIcon, UiTheme,
+        tokens::{F10, F11, F13, FS},
     },
     format::{format_sidc, short_object_id},
     state::{Panel, UiStateHandle},
 };
 use crate::ui_runtime::UiRuntime;
-use content::*;
-use details::*;
+use content::show_object_info;
+use details::{
+    badge, color_row, coordinate_actions, copy_row, copy_row_display, detail_row, format_bytes,
+    group_chips, object_type, resolve_sender_callsign, value_row, yes_no,
+};
 use eframe::egui::{
     Align, Align2, Button, Color32, FontFamily, FontId, Frame, Id, Key, Label, Layout, Margin,
     Modal, Modifiers, Rect, RichText, Sense, Stroke, TextureHandle, Ui, UiBuilder, Vec2, pos2,

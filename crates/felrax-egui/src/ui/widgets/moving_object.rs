@@ -3,7 +3,7 @@
 use crate::ui::components::ActionButtonSpec;
 use crate::ui::components::{
     ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentIcons, UiIcon, UiTheme,
-    tokens::*,
+    tokens::{F9, F10},
 };
 use crate::ui::widget_margin::MapWidget;
 use eframe::egui::{

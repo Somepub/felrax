@@ -1,6 +1,6 @@
 //! Display handling for reusable UI components.
 
-use super::tokens::*;
+use super::tokens::{FM, FS, R10, R12, S8, S14, S36, SW};
 use super::{UiIcon, UiTheme, phosphor_icon};
 use eframe::egui::{
     Align2, Color32, FontId, Frame, Id, Margin, Rect, Response, RichText, Sense, Stroke, Ui, vec2,

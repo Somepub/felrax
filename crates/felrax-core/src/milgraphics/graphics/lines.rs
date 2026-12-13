@@ -1,6 +1,9 @@
 //! Line drawing tools for military graphic geometry.
 
-use crate::milgraphics::draw::*;
+use crate::milgraphics::draw::{
+    emit_label, emit_path, emit_path_stroked, line_length, offset_polyline, point_along_line,
+    polygon_d, polyline_d,
+};
 use crate::milgraphics::{BBox, Cp, MilGraphicOptions};
 
 fn endpoint_labels(

@@ -3,7 +3,7 @@
 #[cfg(all(test, not(target_os = "android")))]
 mod tests;
 
-use super::tokens::*;
+use super::tokens::{F9, FHEADER, FS, HEADER_ICON, ICON_BOX, R8, S6, S8, S10, S12, S16, SW};
 use super::{ComponentButtons, UiIcon, UiTheme, phosphor_icon};
 use crate::ui::components::ButtonSpec;
 use crate::ui::platform::margin::panel_screen_geometry;

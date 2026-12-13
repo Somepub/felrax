@@ -1,7 +1,7 @@
 //! Group chat panel for reusable UI widgets.
 
 use crate::ui::components::ButtonSpec;
-use crate::ui::components::tokens::*;
+use crate::ui::components::tokens::{FM, FMONO, S6};
 use crate::ui::components::{
     ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, ComponentWindows,
     FloatingWindowSpec, UiIcon, UiTheme,

@@ -1,6 +1,27 @@
 //! JNI entry points for Android text input views.
 
-use super::callbacks::*;
+use super::callbacks::{
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeBeginBatchEdit,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeCommitText,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeConnectionClosed,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeDeleteSurroundingText,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeDeleteSurroundingTextInCodePoints,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeEndBatchEdit,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeFinishComposingText,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeGetCursorCapsMode,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeGetSelectedText,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeGetTextAfterCursor,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeGetTextBeforeCursor,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeHostReady,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativePerformContextMenuAction,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativePerformEditorAction,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeRequestCursorUpdates,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeSendKeyEvent,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeSetComposingRegion,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeSetComposingText,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeSetSelection,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeViewportChanged,
+};
 use jni::objects::{Global, JClass, JObject, JValue};
 use jni::{Env, JavaVM, NativeMethod};
 use parking_lot::Mutex;

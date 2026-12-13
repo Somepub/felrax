@@ -4,7 +4,8 @@ use crate::ui::components::{ActionButtonSpec, ButtonSpec};
 use crate::ui::{
     components::{
         ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentDisplay,
-        ComponentIcons, UiIcon, UiTheme, tokens::*,
+        ComponentIcons, UiIcon, UiTheme,
+        tokens::{F9, FM, FS, R4, R8, R10, R14, S4, S6, S8, S10, S12, S16, SW},
     },
     state::UiStateHandle,
 };

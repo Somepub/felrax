@@ -22,7 +22,13 @@ mod windows;
 use crate::profile::{LocationMode, NativeLocationPlatform, Settings};
 pub use cache::LastKnownLocationStore;
 pub use coordinator::{LocationCoordinator, ProviderAction, ProviderChannel, ProviderPreference};
-pub use model::*;
+pub use model::{
+    GpsLocation, GpsOrigin, GpsStateHandle, LocationFixState, LocationProviderKind,
+    LocationReportState, LocationReportStateHandle, LocationStatus, LocationStatusHandle,
+    MAX_ACCURACY_METERS, MAX_ALTITUDE_METERS, MAX_LATITUDE_DEGREES, MAX_LONGITUDE_DEGREES,
+    MAX_SPEED_METERS_PER_SECOND, MIN_ALTITUDE_METERS, MIN_LATITUDE_DEGREES, MIN_LONGITUDE_DEGREES,
+    MIN_SPEED_METERS_PER_SECOND, within,
+};
 pub use provider::{LocationEndpoints, LocationProvider};
 pub use service::LocationService;
 pub use settings::LocationSettings;

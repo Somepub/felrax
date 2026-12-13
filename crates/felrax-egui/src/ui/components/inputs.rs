@@ -2,7 +2,7 @@
 
 use super::ComponentSelect;
 use super::UiTheme;
-use super::tokens::*;
+use super::tokens::{FM, INPUT_H, R5, R7, SEGMENT_H, SW};
 use eframe::egui::{
     Align2, FontId, Frame, Id, Label, Margin, Rect, RichText, Slider, Stroke, TextEdit, TextStyle,
     Ui, pos2, vec2,

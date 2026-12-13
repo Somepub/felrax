@@ -1,6 +1,6 @@
 //! Receive handling for camera application panels.
 
-use crate::ui::components::tokens::*;
+use crate::ui::components::tokens::FMONO;
 use crate::ui::components::{
     ActionButtonSpec, ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentMedia,
     TextureFit, UiIcon, UiTheme,

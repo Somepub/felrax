@@ -427,7 +427,7 @@ mod tests {
     }
 
     #[test]
-    fn groups_with_same_name_still_have_independent_ids() {
+    fn groups_with_same_name_use_distinct_ids() {
         let identity = Identity::generate();
         let first = Group::new("Alpha", &identity);
         let second = Group::new("Alpha", &identity);

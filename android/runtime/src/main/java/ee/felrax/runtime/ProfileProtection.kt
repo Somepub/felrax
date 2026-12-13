@@ -60,6 +60,7 @@ object ProfileProtection {
         }
     }
 
+    // This non-exportable key is device-bound, so its ciphertext cannot be restored elsewhere.
     private const val KEY_ALIAS = "felrax.profile.v1"
     private const val NONCE_BYTES = 12
 }

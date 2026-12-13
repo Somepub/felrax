@@ -1,6 +1,12 @@
 //! Frame rate display.
 
-use crate::ui::components::{UiTheme, landscape_panel_width, tokens::*};
+use crate::ui::components::{
+    UiTheme, landscape_panel_width,
+    tokens::{
+        FPS_FONT_COMPACT, FPS_PADDING, FPS_PADDING_COMPACT, FPS_RADIUS, FPS_RADIUS_COMPACT,
+        FPS_WIDTH, FPS_WIDTH_COMPACT, FS,
+    },
+};
 use crate::ui::widget_margin::MapWidget;
 use eframe::egui::{
     Align, Align2, Area, Color32, CornerRadius, Frame, Id, Label, Margin, Order, RichText, Ui,
@@ -362,7 +368,7 @@ mod tests {
     use std::collections::VecDeque;
 
     #[test]
-    fn summarizes_ui_and_map_work_independently() {
+    fn summarizes_ui_and_map_work_separately() {
         let samples = (0..20)
             .map(|index| FrameSample {
                 ui_ms: if index >= 18 { 3.0 } else { 1.0 },

@@ -24,7 +24,7 @@ use std::{
     sync::{Arc, Mutex as StdMutex},
 };
 use tokio::sync::Notify;
-use wasm_bindgen::prelude::*;
+use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 
 thread_local! {
     static NEXT_TRANSPORT_ID: Cell<u64> = const { Cell::new(1) };

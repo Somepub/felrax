@@ -12,6 +12,7 @@ members = [
     "crates/felrax-network-plugin",
     "crates/felrax-cli",
     "crates/felrax-desktop-sdk",
+    "crates/felrax-native-ui-abi",
     "crates/felrax-tauri-plugin",
     "crates/felrax-wasm-sdk",
     "android/rust",
@@ -38,6 +39,7 @@ felrax-egui = { path = "crates/felrax-egui", version = "0.1.0-rc4", default-feat
 felrax-network-engine = { path = "crates/felrax-network-engine", version = "0.1.0-rc4" }
 felrax-network-plugin = { path = "crates/felrax-network-plugin", version = "0.1.0-rc4" }
 felrax-tauri-plugin = { path = "crates/felrax-tauri-plugin", version = "0.1.0-rc1" }
+felrax-native-ui-abi = { path = "crates/felrax-native-ui-abi", version = "0.1.0-rc4" }
 
 galileo = { path = "galileo/galileo", version = "0.2.1" }
 galileo-types = { path = "galileo/galileo-types", version = "0.2.1" }

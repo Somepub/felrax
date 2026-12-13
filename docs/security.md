@@ -59,6 +59,18 @@ The optional `transport-only` Cargo feature is off by default. In that mode,
 confidentiality and sender authentication depend on the transport and its access
 controls.
 
+## Android local data
+
+The Android runtime protects the local profile with a non-exportable Android
+Keystore key. Felrax excludes app-private data from cloud backup and device
+transfer because restored ciphertext cannot be decrypted with another device's
+key. Move profiles with an explicit export/import flow when one is available.
+
+Android's native manifests leave platform-managed cleartext networking disabled.
+Rust networking still permits user-configured HTTP sources. The WebView app also
+allows HTTP for LAN map sources. HTTP requests can expose source URLs and query
+credentials on the network, so use HTTPS when the source supports it.
+
 ## Source
 
 - [Encryption, signatures, wrapping and state keys](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/group/protocol/shared_key.rs)
