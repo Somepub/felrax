@@ -44,11 +44,40 @@ Try the web version at [felrax.app/webapp](https://felrax.app/webapp).
 
 ## Roadmap
 
-- Add full MIL-STD-2525 tactical graphics support.
-- Build iOS and macOS clients.
-- Expand plugin and embedding support.
-- Add a web interface for server administration.
-- Continue improving the interface and automated integration coverage.
+### Benchmarks
+
+- [ ] Felrax vs ATAK, Felrax vs other alternatives
+- [ ] Battery
+- [ ] Performance (Map, UI, app start)
+- [ ] Security (security audit vs others)
+
+### TAK
+
+- [ ] TAK server full support
+- [ ] ATAK GeoChat/Mesh support (?)
+
+### Full MIL-STD-2525
+
+- [ ] Add full MIL-STD-2525 tactical graphics support
+
+### iOS & macOS
+
+- [ ] Build iOS and macOS clients
+
+### Plugins
+
+- [ ] Felrax API - A endpoint to develop systems without needing an plugin (Video feed, relay, etc)
+- [ ] Finish overall plugin and embed support
+- [ ] Add UI plugin feature (?)
+
+### Felrax server
+
+- [ ] Felrax relay server vs federation server (?)
+- [ ] Add a web interface for server administration
+
+### UI
+
+- [ ] Redesign UI and overall UX
 
 ## Development
 
