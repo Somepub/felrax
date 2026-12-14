@@ -9,6 +9,8 @@ target
 .gitlab-ci-local
 .npm
 build
+build-dir/
+.flatpak-builder/
 node_modules
 web/*/dist
 web/felrax-web/public/wasm/
