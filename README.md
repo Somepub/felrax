@@ -449,6 +449,8 @@ felrax build desktop-products --windows
 felrax build desktop-products --linux
 ```
 
+For GitHub Actions submissions of Windows release builds to Microsoft Store, see the [Microsoft Store MSIX workflow setup](desktop/packaging/windows/msix/README.md).
+
 ### Build SDK artifacts
 
 These commands build SDK packages. They do not launch or package the Felrax app:
