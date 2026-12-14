@@ -6,6 +6,7 @@ use resvg::usvg::fontdb::Database;
 use std::sync::{Arc, OnceLock};
 
 static FONTDB: OnceLock<Arc<Database>> = OnceLock::new();
+static TEXT_SERVICE: OnceLock<()> = OnceLock::new();
 const NOTO_SANS: &[u8] = include_bytes!("../assets/fonts/NotoSans-Regular.ttf");
 const NOTO_SANS_BOLD: &[u8] = include_bytes!("../assets/fonts/NotoSans-Bold.ttf");
 const PHOSPHOR: &[u8] = include_bytes!("../assets/fonts/Phosphor.ttf");
@@ -47,13 +48,15 @@ pub fn normalize_feature_text(feature: &mut Feature) -> bool {
 }
 
 pub fn init_fonts() {
-    let rasterizer = RustybuzzRasterizer::default();
-    let service = TextService::initialize(rasterizer);
-    service.load_font(Arc::new(NOTO_SANS.to_vec()));
-    service.load_font(Arc::new(NOTO_SANS_BOLD.to_vec()));
-    service.load_font(Arc::new(PHOSPHOR.to_vec()));
+    TEXT_SERVICE.get_or_init(|| {
+        let rasterizer = RustybuzzRasterizer::default();
+        let service = TextService::initialize(rasterizer);
+        service.load_font(Arc::new(NOTO_SANS.to_vec()));
+        service.load_font(Arc::new(NOTO_SANS_BOLD.to_vec()));
+        service.load_font(Arc::new(PHOSPHOR.to_vec()));
 
-    let _ = usvg_fontdb();
+        let _ = usvg_fontdb();
+    });
 }
 
 pub fn usvg_fontdb() -> Arc<Database> {

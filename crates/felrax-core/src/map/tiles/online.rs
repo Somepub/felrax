@@ -76,6 +76,8 @@ fn build_openfreemap_layer(
     tile_cache_limit: TileCacheLimit,
     transparent_background: bool,
 ) -> Result<VectorTileLayer, GalileoError> {
+    crate::text::init_fonts();
+
     #[cfg(target_arch = "wasm32")]
     let _ = (tile_cache_dir, tile_cache_limit);
 
@@ -116,14 +118,14 @@ pub(super) fn openfreemap_style(transparent_background: bool) -> VectorTileStyle
 
     if !transparent_background {
         rules.extend([
-            polygon_rule("landcover", "#E5EBDD"),
-            polygon_rule("landuse", "#EFE9DC"),
-            polygon_rule("water", "#B9D7E8"),
-            polygon_rule("building", "#D8D4CD"),
-            line_rule("boundary", "#A8A49D", 1.0),
-            line_rule("waterway", "#8FBED8", 1.2),
-            line_rule("transportation", "#C4BBAA", 3.0),
-            line_rule("transportation", "#FFFDF8", 1.8),
+            polygon_rule("landcover", "#FFFFFF"),
+            polygon_rule("landuse", "#FFFFFF"),
+            polygon_rule("water", "#FBFCFE"),
+            polygon_rule("building", "#F1F3F6"),
+            line_rule("boundary", "#929BA6", 1.0),
+            line_rule("waterway", "#CDD5DE", 1.2),
+            line_rule("transportation", "#ABB4BF", 3.0),
+            line_rule("transportation", "#FFFFFF", 1.8),
         ]);
     } else {
         rules.extend([
@@ -143,7 +145,7 @@ pub(super) fn openfreemap_style(transparent_background: bool) -> VectorTileStyle
         background: if transparent_background {
             Color::TRANSPARENT.into()
         } else {
-            Color::from_hex("#F4F2ED").into()
+            Color::from_hex("#FFFFFF").into()
         },
     }
 }
