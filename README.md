@@ -17,9 +17,9 @@
 FELRAX is a field mapping and team coordination app for mobile, desktop, and web.
 Teams can share live positions, map objects, and messages. They can use online or offline maps, connect to Felrax or TAK servers, and add network integrations through plugins.
 
-Website: [felrax.app](https://felrax.app).
+Website: [felrax.app](https://felrax.app)
 
-Try the web version at [felrax.app/webapp](https://felrax.app/webapp).
+Try the web version at [felrax.app/webapp](https://felrax.app/webapp)
 
 <table>
   <tr><th align="center">Desktop</th></tr>
@@ -46,6 +46,12 @@ Try the web version at [felrax.app/webapp](https://felrax.app/webapp).
 
 ## Roadmap
 
+### Misc
+
+- [ ] Dark & light theme
+- [ ] A mesh networking solution similar to ATAK’s GeoChat, with additional features such as configurable multicast groups and network adapter selection.
+- [ ] Add full MIL-STD-2525 tactical graphics support
+
 ### Benchmarks
 
 - [ ] Felrax vs ATAK, Felrax vs other alternatives
@@ -57,10 +63,6 @@ Try the web version at [felrax.app/webapp](https://felrax.app/webapp).
 
 - [ ] TAK server full support
 - [ ] ATAK GeoChat/Mesh support (?)
-
-### Milgraphics & Milsymbols
-
-- [ ] Add full MIL-STD-2525 tactical graphics support
 
 ### iOS & macOS
 
@@ -83,7 +85,8 @@ Try the web version at [felrax.app/webapp](https://felrax.app/webapp).
 
 ### UI
 
-- [ ] Redesign UI and overall UX
+- [ ] Redesign overall UI
+- [ ] Better UX flow (adding markers, drawings, etc)
 
 ## Development
 
