@@ -287,6 +287,9 @@ jobs:
     name: Windows desktop installer
     needs: [version, quality]
     runs-on: windows-latest
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      CFLAGS_x86_64-pc-windows-msvc: -DHAVE_INTRIN_H
     steps:
       - name: Check out Felrax
         uses: actions/checkout@v7

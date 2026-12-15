@@ -142,6 +142,9 @@ pub(crate) fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> 
     let mut cargo = Command::new("cargo");
     if cross_windows_msvc {
         cargo.args(["xwin", "build"]);
+        if target_triple == "x86_64-pc-windows-msvc" {
+            super::configure_xwin_mozjpeg(&mut cargo);
+        }
     } else {
         cargo.arg("build");
     }

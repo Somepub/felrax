@@ -419,6 +419,7 @@ fn cargo_for_target(workspace: &Path, target: &CheckTarget, run_tests: bool) -> 
     let target_key = target.triple.replace('-', "_").to_ascii_uppercase();
     if target.use_xwin {
         command.arg("xwin");
+        super::configure_xwin_mozjpeg(&mut command);
         if run_tests {
             command.env(
                 format!("CARGO_TARGET_{target_key}_RUNNER"),

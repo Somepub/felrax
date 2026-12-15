@@ -174,6 +174,9 @@ jobs:
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      CFLAGS_x86_64-pc-windows-msvc: -DHAVE_INTRIN_H
     steps:
       - name: Check out Felrax
         uses: actions/checkout@v7

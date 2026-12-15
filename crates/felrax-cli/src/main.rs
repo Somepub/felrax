@@ -495,6 +495,11 @@ pub(crate) fn append_rustflag(command: &mut Command, flag: &str) {
     command.env("RUSTFLAGS", rustflags);
 }
 
+pub(crate) fn configure_xwin_mozjpeg(command: &mut Command) {
+    // mozjpeg-sys needs this header when compiling with clang-cl.
+    command.env("CFLAGS_x86_64-pc-windows-msvc", "-DHAVE_INTRIN_H");
+}
+
 pub(crate) fn run_step(label: &str, command: &mut Command) -> Result<()> {
     println!("{label}...");
     run_checked(command).with_context(|| format!("{label} failed"))?;
