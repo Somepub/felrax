@@ -15,10 +15,14 @@
   <a href="LICENSE"><img alt="GNU Affero General Public License v3.0 only" src="https://img.shields.io/badge/license-AGPL--3.0--only-315f52"></a>
 </p>
 
+<p align="center">
+  <a href="https://felrax.app">Website</a> ·
+  <a href="https://felrax.app/#downloads">Downloads</a> ·
+  <a href="https://github.com/Somepub/felrax/tree/develop/docs">Documentation</a>
+</p>
+
 FELRAX is a field mapping and team coordination app for mobile, desktop, and web.
 Teams can share live positions, map objects, and messages. They can use online or offline maps, connect to Felrax or TAK servers, and add network integrations through plugins.
-
-Website: [felrax.app](https://felrax.app)
 
 Try the web version at [felrax.app/webapp](https://felrax.app/webapp)
 
