@@ -35,6 +35,18 @@ Teams can share live positions, map objects, and messages. They can use online o
   <tr><td align="center"><img src="docs/images/felrax-android.jpg" alt="Felrax running on Android" width="40%"></td></tr>
 </table>
 
+## Install
+
+<!-- Once Google Play approves the listing, link the Android badge to https://play.google.com/store/apps/details?id=app.felrax and remove "In review". -->
+
+Choose a package under **Assets** on [GitHub Releases](https://github.com/Somepub/felrax/releases).
+
+| Platform | Store | Package |
+| --- | --- | --- |
+| Android | <img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Google Play" height="40"><br>In review | Download the **universal APK**. If you prefer a smaller download, choose the APK for your device’s architecture (`arm64-v8a`, `armeabi-v7a`, `x86_64` or `x86`). |
+| Windows | <a href="https://get.microsoft.com/installer/download/9MV5K54VKXC3"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="Download the Microsoft Store installer" height="40"></a> | Use the Microsoft Store badge to download the Store installer. The standalone `.exe` on GitHub Releases is **unsigned** and may show “Unknown publisher.” |
+| Linux | <img src="https://flathub.org/api/badge?locale=en" alt="Flathub" height="40"><br>Planned | Use `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.pkg.tar.zst` for Arch Linux when available. Otherwise, extract the `.tar.gz` archive. |
+
 ## Supported
 
 - **Clients:** Android, Windows, Linux, and browser/WASM.

@@ -46,7 +46,7 @@ If the user connects to a self-hosted Felrax server, that server's administrator
 
 The default online map uses OpenStreetMap. Other built-in sources include OpenFreeMap and NASA Global Imagery Browse Services. A hybrid map can contact more than one provider. Providers receive your IP address and requests identifying the area and zoom level you view. This can reveal your approximate location when the map follows you, even if group location sharing is off. Using only local map files avoids online tile requests.
 
-When you visit felrax.app, the web server receives your IP address and browser request details to serve the page. The homepage loads icons from Simple Icons and jsDelivr. Your browser sends these providers your IP address and request details. Hosting and network providers also process connection data to deliver the site and relay traffic.
+When you visit felrax.app, the web server receives your IP address and browser request details to serve the page. The homepage loads icons from Simple Icons and jsDelivr and store badges from Google Play, Microsoft and Flathub. Your browser sends these providers your IP address and request details. Hosting and network providers also process connection data to deliver the site and relay traffic.
 
 Native clients can connect to user-configured TAK servers, gateways, plugins, and other Felrax servers. Information sent to those destinations is available to their operators according to the selected protocol and configuration. A plain TCP connection does not provide application-level Felrax encryption. Check the destination's security and privacy practices before sending information.
 
