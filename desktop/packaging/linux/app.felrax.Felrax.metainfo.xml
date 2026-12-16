@@ -2,10 +2,11 @@
 <component type="desktop-application">
   <id>app.felrax.Felrax</id>
   <metadata_license>CC0-1.0</metadata_license>
+  <project_license>AGPL-3.0-only</project_license>
   <name>Felrax</name>
   <summary>Field mapping and team coordination</summary>
   <developer id="app.felrax">
-    <name>Mallor Kingsepp</name>
+    <name>Felrax contributors</name>
   </developer>
   <launchable type="desktop-id">app.felrax.Felrax.desktop</launchable>
   <description>

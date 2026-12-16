@@ -12,6 +12,7 @@
   <a href="https://github.com/Somepub/felrax/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/Somepub/felrax?include_prereleases=true&amp;label=latest%20release"></a>
   <a href="https://github.com/Somepub/felrax/releases"><img alt="GitHub downloads" src="https://img.shields.io/github/downloads/Somepub/felrax/total?label=downloads"></a>
   <a href="https://github.com/Somepub/felrax/actions/workflows/pr-checks.yml"><img alt="Quality checks" src="https://github.com/Somepub/felrax/actions/workflows/pr-checks.yml/badge.svg"></a>
+  <a href="LICENSE"><img alt="GNU Affero General Public License v3.0 only" src="https://img.shields.io/badge/license-AGPL--3.0--only-315f52"></a>
 </p>
 
 FELRAX is a field mapping and team coordination app for mobile, desktop, and web.
@@ -481,6 +482,8 @@ felrax release prepare 1.0.0 --dry-run
 
 Bug reports, feature requests, questions, and pull requests are welcome. Use the [bug report form](https://github.com/Somepub/felrax/issues/new?template=bug_report.yml) or [feature request form](https://github.com/Somepub/felrax/issues/new?template=feature_request.yml). Open application pull requests against `develop`.
 
+Read the [contributor grant](CONTRIBUTING.md#contributor-grant) before submitting code. You retain copyright and allow the project author to include your contribution in future public and commercial Felrax releases.
+
 Run the quality checks before pushing. They use the active Rust toolchain for the checkout. CI and release builds use Rust 1.100.1 for reproducibility. Install the Rust components and WebAssembly target used by the checks:
 
 ```sh
@@ -590,7 +593,14 @@ For the example `x86_64-linux-android` target, install the Android Emulator and 
 I used AI minimally at the beginning of the project, but later I used Codex more heavily. I came up with Felrax’s architecture and technical direction. I review the code and do my best to keep it in good shape.
 Some parts are fully vibe-coded, including the docs, tests, parts of UI design, and some core parts.
 
-## Third-party notices
+## License
 
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Copyright © 2026 Felrax contributors.
 
+Felrax first-party code and artwork are licensed under the [GNU Affero General Public License version 3 only](LICENSE) (AGPL-3.0-only).
+
+Commercial use is allowed. If you distribute binaries, provide the corresponding source as described in Section 6. If you modify Felrax and users interact with that version over a network, prominently offer those users the corresponding source at no charge under Section 13.
+
+For alternative commercial licensing or paid support, contact [info@felrax.app](mailto:info@felrax.app).
+
+Third-party components retain their own licenses. See [Third-party notices](THIRD_PARTY_NOTICES.md).

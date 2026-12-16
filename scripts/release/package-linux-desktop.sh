@@ -99,6 +99,7 @@ Name: felrax
 Version: ${rpm_version}
 Release: ${rpm_release}%{?dist}
 Summary: Felrax field map and position sharing
+License: AGPL-3.0-only
 BuildArch: ${rpm_arch}
 Source0: felrax.tar.gz
 Requires: fontconfig, dbus-libs, vulkan-loader
@@ -163,6 +164,7 @@ pkgrel=1
 pkgdesc='Field map and position sharing'
 arch=('${arch}')
 url='https://felrax.app'
+license=('AGPL-3.0-only')
 depends=('fontconfig' 'vulkan-icd-loader' 'dbus')
 source=('felrax.tar.gz')
 sha256sums=('${source_checksum}')

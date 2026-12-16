@@ -28,9 +28,10 @@ exclude = [
 ]
 
 [workspace.package]
-authors = ["Mallor Kingsepp <somepub@gmail.com>"]
+authors = ["Mallor Kingsepp <info@felrax.app>"]
 edition = "2024"
 version = "0.1.0-rc4"
+license = "AGPL-3.0-only"
 repository = "https://github.com/Somepub/felrax"
 
 [workspace.dependencies]

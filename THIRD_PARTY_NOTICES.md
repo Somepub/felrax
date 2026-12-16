@@ -1,10 +1,12 @@
 # Third-party notices
 
+Felrax first-party source and artwork are covered by the root [LICENSE](LICENSE).
 These notices identify bundled third-party components that retain separate
 license terms.
 
 | Component | Included content | License text |
 | --- | --- | --- |
+| Desktop and runtime | Earlier Apache-licensed contributions | [Apache 2.0](third_party_licenses/Joint_Military_Symbology_XML_Apache-2.0.txt) |
 | Iroh 1.4.1 | Peer-to-peer QUIC networking crate; Felrax uses its MIT license option | [`third_party_licenses/Iroh-MIT.txt`](third_party_licenses/Iroh-MIT.txt) |
 | Iroh-derived socket code | Socket code derived from Tailscale in Iroh's `src/socket/` | [`third_party_licenses/Iroh-derived-sockets-BSD3.txt`](third_party_licenses/Iroh-derived-sockets-BSD3.txt) |
 | libsrtp 0.1.0 | SRTP packet protection for local RTP camera streams | [`third_party_licenses/libsrtp-MIT.txt`](third_party_licenses/libsrtp-MIT.txt) |

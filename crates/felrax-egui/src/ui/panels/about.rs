@@ -53,6 +53,17 @@ impl AboutPanel {
                 });
                 ui.add_space(16.0);
 
+                license_notice(
+                    ui,
+                    theme,
+                    "Felrax",
+                    "GNU Affero General Public License v3.0 only",
+                    "Copyright © 2026 Felrax contributors. You may use, modify and redistribute Felrax under the AGPLv3. Felrax comes without warranty.",
+                    include_str!("../../../../../LICENSE"),
+                );
+                ui.hyperlink_to("Felrax source code", "https://github.com/Somepub/felrax");
+                ui.add_space(16.0);
+
                 ui.collapsing(RichText::new("Third-party notices").color(theme.text), |ui| {
                     license_notice(ui, theme, "Iroh 1.4.1", "MIT",
                         "Peer-to-peer QUIC networking. Felrax uses Iroh's MIT license option.",
@@ -89,7 +100,7 @@ impl AboutPanel {
                 ComponentLayout::section_title(ui, theme, "Author and contact");
                 ui.add_space(8.0);
                 ComponentLayout::card(ui, theme, |ui| {
-                    ui.label(RichText::new("Mallor Kingsepp").strong().color(theme.text));
+                    ui.label(RichText::new("Somepub").strong().color(theme.text));
                     ui.add_space(8.0);
                     contact_link(ui, theme, "Email", "info@felrax.app", "mailto:info@felrax.app");
                     contact_link(ui, theme, "Email", "somepub@gmail.com", "mailto:somepub@gmail.com");

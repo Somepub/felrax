@@ -3,6 +3,7 @@ name = "felrax-network-engine"
 authors.workspace = true
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 repository.workspace = true
 description = "Network transport engine for the Felrax SDK"
 

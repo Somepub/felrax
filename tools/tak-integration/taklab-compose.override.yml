@@ -29,9 +29,9 @@ services:
         install -o tak -g 0 -m 644 /config/CoreConfig.xml /opt/tak/CoreConfig.xml
         exec runuser -u tak -- /tmp/felrax-takserver-start.sh
     volumes: !override
-      - ${FELRAX_TAK_INTEGRATION_CORE_CONFIG:-/home/mkingsepp/dev/icp/icp-tak-gateway/tools/takserver/CoreConfig.xml}:/config/CoreConfig.xml:ro
+      - ${FELRAX_TAK_INTEGRATION_CORE_CONFIG:-${HOME}/dev/icp/icp-tak-gateway/tools/takserver/CoreConfig.xml}:/config/CoreConfig.xml:ro
       - tak-certs:/opt/tak/certs/files
-      - ${FELRAX_TAK_INTEGRATION_SCRIPT:-/home/mkingsepp/dev/felrax/tools/tak-integration/takserver-start.sh}:/tmp/felrax-takserver-start.sh:ro
+      - ${FELRAX_TAK_INTEGRATION_SCRIPT:-${HOME}/dev/felrax/tools/tak-integration/takserver-start.sh}:/tmp/felrax-takserver-start.sh:ro
     ports: !override
       - "18089:8089"
       - "18443:8443"

@@ -49,12 +49,12 @@ file, but gives the test server a unique Compose project, volumes, network,
 container names, and host ports (`18089` CoT and `8443`/`18443` Marti API).
 Port `8443` matches Felrax's default API port; `18443` remains available for
 the integration harness. It does not
-change the normal taklab `.env` or use the separate `/home/mkingsepp/dev/tak-server`
+change the normal taklab `.env` or use the separate `$HOME/dev/tak-server`
 instance. Keep the generated certificates outside the repository.
 
 ```sh
 python3 tools/tak-integration/setup-taklab.py \
-  --taklab /home/mkingsepp/dev/icp/icp-tak-gateway/tools/takserver \
+  --taklab $HOME/dev/icp/icp-tak-gateway/tools/takserver \
   --output /tmp/felrax-tak-integration
 ```
 
@@ -87,12 +87,12 @@ Run Compose with the same project and override file. This keeps its test
 database and certificates for the next run:
 
 ```sh
-cd /home/mkingsepp/dev/icp/icp-tak-gateway/tools/takserver
+cd $HOME/dev/icp/icp-tak-gateway/tools/takserver
 COMPOSE_PROJECT_NAME=felrax-tak-integration \
-COMPOSE_FILE="$PWD/docker-compose.yml:/home/mkingsepp/dev/felrax/tools/tak-integration/taklab-compose.override.yml" \
+COMPOSE_FILE="$PWD/docker-compose.yml:$HOME/dev/felrax/tools/tak-integration/taklab-compose.override.yml" \
 TAK_DIST_DIR="$PWD/dist/takserver-docker-hardened-5.8-RELEASE-75" \
 FELRAX_TAK_INTEGRATION_CORE_CONFIG="$PWD/CoreConfig.xml" \
-FELRAX_TAK_INTEGRATION_SCRIPT=/home/mkingsepp/dev/felrax/tools/tak-integration/takserver-start.sh \
+FELRAX_TAK_INTEGRATION_SCRIPT=$HOME/dev/felrax/tools/tak-integration/takserver-start.sh \
 docker compose down
 ```
 
