@@ -40,7 +40,7 @@ jobs:
         shell: bash
         run: |
           if [[ ! "$RELEASE_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(rc|beta)[0-9]+$ ]]; then
-            echo "Expected a prerelease tag such as 0.1.0-rc4." >&2
+            echo "Expected a prerelease tag such as 0.1.0-rc5." >&2
             exit 1
           fi
 
