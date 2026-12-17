@@ -28,8 +28,11 @@ env:
 jobs:
   wasm:
     name: Build and package WASM SDK
-    needs: version
-    if: ${{ !cancelled() && (needs.version.result == 'success' || inputs.npm_release_tag != '') }}
+    needs: [version, quality]
+    if: >-
+      ${{ !cancelled() &&
+      ((needs.version.result == 'success' && needs.quality.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && inputs.npm_release_tag != '')) }}
     env:
       RELEASE_TAG: ${{ inputs.npm_release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
     runs-on: ubuntu-24.04
