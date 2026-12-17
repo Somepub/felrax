@@ -1,10 +1,9 @@
 //! Military symbol label layout and text rendering.
 
-use crate::bbox::BBox;
-
 use super::modifiers::ModifierCtx;
 use super::render::Elem;
 use super::{MilSymbolOptions, TextFields};
+use crate::bbox::BBox;
 
 fn approx_text_width(text: &str, font_size: f64) -> f64 {
     if text.is_empty() {

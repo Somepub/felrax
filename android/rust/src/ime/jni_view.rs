@@ -1,6 +1,27 @@
 //! JNI entry points for Android text input views.
 
-use super::callbacks::*;
+use super::callbacks::{
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeBeginBatchEdit,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeCommitText,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeConnectionClosed,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeDeleteSurroundingText,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeDeleteSurroundingTextInCodePoints,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeEndBatchEdit,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeFinishComposingText,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeGetCursorCapsMode,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeGetSelectedText,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeGetTextAfterCursor,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeGetTextBeforeCursor,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeHostReady,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativePerformContextMenuAction,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativePerformEditorAction,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeRequestCursorUpdates,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeSendKeyEvent,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeSetComposingRegion,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeSetComposingText,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeSetSelection,
+    Java_ee_felrax_rust_ime_glue_ImeView_nativeViewportChanged,
+};
 use jni::objects::{Global, JClass, JObject, JValue};
 use jni::{Env, JavaVM, NativeMethod};
 use parking_lot::Mutex;
@@ -116,6 +137,49 @@ impl JImeView {
 
     pub fn ime_overlap_bottom_px(&self) -> anyhow::Result<u32> {
         self.ime_bottom_px(true)
+    }
+
+    pub fn safe_insets_px(&self) -> anyhow::Result<[u32; 4]> {
+        self.jni.java_vm.attach_current_thread(|env| {
+            let left = env
+                .call_method(
+                    self.object.as_obj(),
+                    jni::jni_str!("getSafeInsetLeft"),
+                    jni::jni_sig!("()I"),
+                    &[],
+                )?
+                .i()?;
+            let top = env
+                .call_method(
+                    self.object.as_obj(),
+                    jni::jni_str!("getSafeInsetTop"),
+                    jni::jni_sig!("()I"),
+                    &[],
+                )?
+                .i()?;
+            let right = env
+                .call_method(
+                    self.object.as_obj(),
+                    jni::jni_str!("getSafeInsetRight"),
+                    jni::jni_sig!("()I"),
+                    &[],
+                )?
+                .i()?;
+            let bottom = env
+                .call_method(
+                    self.object.as_obj(),
+                    jni::jni_str!("getSafeInsetBottom"),
+                    jni::jni_sig!("()I"),
+                    &[],
+                )?
+                .i()?;
+            Ok([
+                left.max(0) as u32,
+                top.max(0) as u32,
+                right.max(0) as u32,
+                bottom.max(0) as u32,
+            ])
+        })
     }
 
     fn ime_bottom_px(&self, overlap: bool) -> anyhow::Result<u32> {

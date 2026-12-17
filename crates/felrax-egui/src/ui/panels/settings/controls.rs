@@ -1,6 +1,8 @@
 //! Shared controls used by application settings panels.
-
-use super::*;
+use super::{
+    Align2, ComponentIcons, ComponentLayout, FS, FontId, S12, Sense, Ui, UiIcon, UiTheme, pos2,
+    vec2,
+};
 
 pub(super) fn collapsible_card(
     ui: &mut Ui,

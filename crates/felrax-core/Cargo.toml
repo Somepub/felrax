@@ -3,6 +3,7 @@ name = "felrax-core"
 authors.workspace = true
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 repository.workspace = true
 description = "Core runtime for the Felrax SDK"
 
@@ -14,7 +15,6 @@ codec-vp8 = []
 codec-h264 = []
 transport-only = []
 milgraphics = []
-stress-visual = []
 
 [dependencies]
 galileo = { workspace = true }
@@ -43,7 +43,6 @@ base64 = "0.23.0"
 image = { version = "0.25.0", default-features = false, features = ["avif", "jpeg", "png", "webp"] }
 chrono = { version = "0.4.45", features = ["serde"] }
 crossbeam-channel = "0.5.17"
-crossbeam-queue = { workspace = true }
 ed25519-dalek = { version = "3.0.0", features = ["rand_core"] }
 euclid = "0.22.14"
 geoconvert = "1.0.2"
@@ -70,7 +69,6 @@ ndk-context = "0.1.1"
 ndk-sys = "0.6.0"
 
 [target.'cfg(target_os = "windows")'.dependencies]
-named_pipe = "0.4.1"
 serialport = "4.10.1"
 windows = { version = "0.59.0", features = ["Devices_Geolocation", "Foundation", "Win32_Graphics_Dxgi"] }
 windows-sys = { version = "0.61.2", features = [
@@ -94,7 +92,7 @@ serialport = "4.10.1"
 [target.'cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))'.dependencies]
 ffmpeg-sidecar = "2.7.0"
 
-[target.'cfg(target_arch = "x86_64")'.dependencies]
+[target.'cfg(all(target_arch = "x86_64", not(target_os = "android")))'.dependencies]
 nokhwa = { version = "0.10.11", features = ["input-native"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -121,7 +119,6 @@ reqwest = { version = "0.13.5", default-features = false, features = ["blocking"
 roxmltree = "0.21.0"
 rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8.5"
-sha1 = "0.11.0"
 sha1_legacy = { package = "sha1", version = "0.10.0" }
 sha2_legacy = { package = "sha2", version = "0.10.0" }
 socket2 = "0.6.0"

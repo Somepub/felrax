@@ -52,13 +52,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let mut plugin = FelraxPlugin::new()
                 .window("main")
                 .top_inset(64.0)
-                .gps(true)
                 .default_protocol(GroupProtocol::StaticGroupKey);
             if let Some(data_dir) = std::env::var_os("FELRAX_DATA_DIR") {
                 plugin = plugin.data_dir(data_dir);
-            }
-            if let Ok(namespace) = std::env::var("FELRAX_IPC_NAMESPACE") {
-                plugin = plugin.namespace(namespace);
             }
             plugin.install(app).map_err(std::io::Error::other)?;
             app.manage(NativeDemoState {

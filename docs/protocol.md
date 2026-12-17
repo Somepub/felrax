@@ -59,13 +59,13 @@ The current boundaries do not all use the same numeric values:
 | Boundary | Static key | Transport-only |
 | --- | --- | --- |
 | Protobuf `felrax_message.GroupProtocol` | 1 | 2 |
-| Core `GroupProtocol::code` / `HostRuntimeSettings::from_code` | 1 | 2 |
+| Core `GroupProtocol::code` / `GroupProtocol::from_code` | 1 | 2 |
 | Desktop SDK `protocol_from_code` / Tauri `GroupProtocol::code` | 2 | 3 |
 
 This is an existing integration inconsistency. Use the mapping for the called
 API; do not pass a core/protobuf enum number directly into the desktop SDK's C
 configuration function. The matching implementations are in
-[core protocol](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/group/protocol/mod.rs),
+[core protocol](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/group/protocol.rs),
 [desktop runtime](https://github.com/Somepub/felrax/blob/develop/crates/felrax-desktop-sdk/src/runtime.rs), and
 [Tauri setup](https://github.com/Somepub/felrax/blob/develop/crates/felrax-tauri-plugin/src/lib.rs).
 
@@ -76,4 +76,4 @@ configuration function. The matching implementations are in
 - [Discovery schema](https://github.com/Somepub/felrax/blob/develop/proto/felrax_discovery.proto)
 - [Group enums](https://github.com/Somepub/felrax/blob/develop/proto/felrax_group.proto)
 - [Envelope construction](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/envelope/builder.rs)
-- [Group encode/decode implementations](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/network/protocol_worker/independent.rs)
+- [Group encode/decode implementations](https://github.com/Somepub/felrax/blob/develop/crates/felrax-core/src/network/protocol_worker/group_payload_codec.rs)

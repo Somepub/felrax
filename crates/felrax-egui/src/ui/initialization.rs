@@ -1,14 +1,6 @@
 //! Application initialization for the Felrax UI.
 
-use felrax_core::platform::try_get_platform_context;
-
-use felrax_core::map::{MaintenanceInput, MapCameraStartup};
-
 use super::app::{AddMapFlow, FelraxUi};
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-use crate::desktop_notifications::start_desktop_notifications;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::ui::panels::PowerProfilerPanel;
 use crate::ui_runtime::UiRuntime;
 use crate::{
     map::{LocalTileSource, restore_active_tile},
@@ -29,13 +21,27 @@ use eframe::{
     CreationContext,
     egui::{self, Align2, Id, Rect, pos2},
 };
+use felrax_core::map::{MaintenanceInput, MapCameraStartup};
 use felrax_core::platform::plugins::PluginManager;
+use felrax_core::platform::try_get_platform_context;
 use felrax_core::ui_profile;
 use galileo::Map;
 use galileo_egui::EguiMapState;
 use parking_lot::RwLock;
 use std::{path::PathBuf, sync::Arc};
 use web_time::Instant;
+
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+use crate::desktop_notifications::start_desktop_notifications;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::panels::PowerProfilerPanel;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::panels::CameraFeedPanel;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::panels::NotificationsPanel;
 
 struct UiInitialization<'a> {
     map_state: EguiMapState,
@@ -47,11 +53,6 @@ struct UiInitialization<'a> {
     embedded_host: bool,
     embedded_layout: bool,
 }
-
-#[cfg(not(target_arch = "wasm32"))]
-use crate::ui::panels::CameraFeedPanel;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::ui::panels::NotificationsPanel;
 
 impl FelraxUi {
     /// Prepare the initial map and create its shared panel state.
@@ -137,6 +138,11 @@ impl FelraxUi {
                 profile.identity.callsign.clone(),
                 profile.settings.show_map_grid,
             )
+        };
+        #[cfg(target_os = "android")]
+        let cached_edge_to_edge_map = {
+            let profile = profile_store.profile();
+            profile.read().settings.edge_to_edge_map
         };
         egui_ctx.data_mut(|data| {
             data.insert_temp(Id::unique(LOCAL_TILES_ID), local_tile_sources);
@@ -252,7 +258,7 @@ impl FelraxUi {
         let settings = SettingsPanel::new(SettingsPanelDependencies {
             menu_state: menu_state.clone(),
             profile_store: platform.profile_store.clone(),
-            gps: platform.gps.clone(),
+            location: platform.location.clone(),
             dispatcher: dispatcher.clone(),
             location_status,
             gps_state: current_gps.clone(),
@@ -318,6 +324,7 @@ impl FelraxUi {
             base_tile,
             active_local_tile,
             map_rect: Rect::NOTHING,
+            map_pointer_buttons: [None; eframe::egui::NUM_POINTER_BUTTONS],
             radial_menu_uid: None,
             pending_map_object_delete: None,
             pending_feature_move: None,
@@ -344,6 +351,8 @@ impl FelraxUi {
             cached_uid,
             cached_callsign,
             cached_show_map_grid,
+            #[cfg(target_os = "android")]
+            cached_edge_to_edge_map,
             cached_marker_meta: marker_meta.clone(),
             cached_current_gps: current_gps,
             feature_tools,

@@ -1,21 +1,35 @@
-# Add project specific ProGuard rules here.
-# You can control the set of applied configuration files using the
-# proguardFiles setting in build.gradle.
-#
-# For more details, see
-#   http://developer.android.com/guide/developing/tools/proguard.html
+# Rust calls these classes and members through JNI. Preserve their names and
+# signatures while allowing R8 to optimize their implementations.
+-keep,allowoptimization class app.felrax.FelraxActivity {
+    native <methods>;
+    void recoverNativeRecreation();
+    void markNativeUiReady();
+    boolean hasQrCamera();
+    void startQrScan();
+    void openEncfxFile();
+    void openTakFile();
+    void saveEncfxFile(java.lang.String,java.lang.String);
+    java.lang.String pollQrScanResult();
+    java.lang.String pollEncfxImportResult();
+    java.lang.String pollTakFileSelectionResult();
+    java.lang.String pollEncfxExportResult();
+}
+-keep,allowoptimization class app.felrax.FelraxMapView { native <methods>; }
+-keep,allowoptimization class ee.felrax.runtime.FelraxNative { native <methods>; }
+-keep,allowoptimization class ee.felrax.runtime.LocationProvider {
+    native <methods>;
+    *** startFromContext(...);
+    *** stop(...);
+    *** configure(...);
+    *** selectProvider(...);
+}
 
-# If your project uses WebView with JS, uncomment the following
-# and specify the fully qualified class name to the JavaScript interface
-# class:
-#-keepclassmembers class fqcn.of.javascript.interface.for.webview {
-#   public *;
-#}
-
-# Uncomment this to preserve the line number information for
-# debugging stack traces.
-#-keepattributes SourceFile,LineNumberTable
-
-# If you keep the line number information, uncomment this to
-# hide the original source file name.
-#-renamesourcefileattribute SourceFile
+# These classes are loaded by name and their methods are called from Rust.
+-keep,allowoptimization class app.felrax.CameraCapture { *; }
+-keep,allowoptimization class app.felrax.CameraSender { *; }
+-keep,allowoptimization class app.felrax.HardwareDecoder { *; }
+-keep,allowoptimization class app.felrax.FelraxImageCapture { *; }
+-keep,allowoptimization class app.felrax.FelraxLocalTilePicker { *; }
+-keep,allowoptimization class ee.felrax.runtime.ProfileProtection { *; }
+-keep,allowoptimization class ee.felrax.runtime.PluginDiscovery { *; }
+-keep,allowoptimization class ee.felrax.runtime.DiscoveredPlugin { *; }

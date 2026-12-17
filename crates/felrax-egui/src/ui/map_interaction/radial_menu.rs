@@ -1,17 +1,16 @@
 //! Radial menu interaction for map interaction.
 
-use felrax_core::tak::tak_server_contact_chat_id;
-
-use felrax_core::felrax_message::feature::Geom;
-
 use crate::ui::app::AddMapFlow;
 use crate::ui::app::FelraxUi;
+use crate::ui::platform::margin::safe_rect;
 use crate::ui::state::Panel;
 use crate::ui::widgets::{
     Confirmation, ConfirmationResult, RadialAction, RadialTarget, SelectObjectRadialMenu,
     marker_radial_items,
 };
 use eframe::egui::{Id, Ui, pos2, vec2};
+use felrax_core::felrax_message::feature::Geom;
+use felrax_core::tak::tak_server_contact_chat_id;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     group::GroupId,
@@ -313,7 +312,7 @@ impl FelraxUi {
         let radial_id = Id::unique(("map_radial_menu", uid.as_str()));
         let result = SelectObjectRadialMenu::new(
             radial_id,
-            self.map_rect,
+            safe_rect(ui.ctx().content_rect(), ui.ctx().pixels_per_point()),
             desired,
             &items,
             coordinates,

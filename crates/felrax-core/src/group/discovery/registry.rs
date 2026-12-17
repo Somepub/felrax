@@ -1,7 +1,9 @@
 //! Registry handling for group discovery.
 
-use super::*;
-
+use super::{
+    BTreeMap, CAPABILITY_NETWORK, CAPABILITY_PRESENCE, DeviceAnnouncement, MAX_DISPLAY_NAME_BYTES,
+    NearbyDevice, uid_for_public_key,
+};
 #[derive(Debug, Default)]
 pub struct DiscoveryRegistry {
     devices: BTreeMap<String, NearbyDevice>,

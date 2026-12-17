@@ -8,13 +8,14 @@ use crate::map::{
     },
 };
 use crate::{felrax_message::Feature, map::feature::ShapeFeatureBuilder};
+use galileo::{Color, Map, layer::FeatureId};
+use galileo_types::{cartesian::Point2, geometry::Geom, impls::Contour};
+
 #[cfg(feature = "milgraphics")]
 use crate::{
     felrax_message::{MilGraphic, Point, feature::Geom as FeatureGeom},
     map::web_mercator_to_lat_lon,
 };
-use galileo::{Color, Map, layer::FeatureId};
-use galileo_types::{cartesian::Point2, geometry::Geom, impls::Contour};
 
 #[derive(Default)]
 pub struct DraftPointRenderer {
@@ -195,8 +196,10 @@ fn build_draft_milgraphic(map: &Map, points: &[Point2], sidc: &str) -> Option<Sh
 
 #[cfg(all(test, feature = "milgraphics"))]
 mod tests {
-    use super::*;
+    use super::build_draft_milgraphic;
+    use crate::map::renderer::ShapeStyle;
     use galileo::MapBuilder;
+    use galileo_types::cartesian::Point2;
 
     #[test]
     fn frontal_attack_draft_stays_with_its_map_control_points() {

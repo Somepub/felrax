@@ -2,8 +2,6 @@
 
 use crate::ui::app::FelraxUi;
 use eframe::egui::Context;
-#[cfg(not(target_arch = "wasm32"))]
-use felrax_core::profile::ProfileStoreHandle;
 use felrax_core::{
     map::{
         CameraStartupAction, web_mercator_resolution_for_zoom, web_mercator_zoom_for_resolution,
@@ -12,6 +10,9 @@ use felrax_core::{
 };
 use galileo_types::geo::{GeoPoint as _, NewGeoPoint as _, impls::GeoPoint2d};
 use web_time::{Duration, Instant};
+
+#[cfg(not(target_arch = "wasm32"))]
+use felrax_core::profile::ProfileStoreHandle;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn spawn_camera_save_worker(

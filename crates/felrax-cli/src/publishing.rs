@@ -123,6 +123,8 @@ pub(crate) fn publish_cargo(workspace: &Path, args: &CargoPublishArgs) -> Result
             "felrax",
             "--config",
             &format!("registries.felrax.index=\"{index}\""),
+            "--config",
+            "registries.felrax.credential-provider=\"cargo:token\"",
         ])
         .env("CARGO_REGISTRIES_FELRAX_TOKEN", token)
         .env("FELRAX_DESKTOP_SDK_DIR", &sdk_dir)

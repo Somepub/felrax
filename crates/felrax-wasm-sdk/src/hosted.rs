@@ -1,18 +1,15 @@
 //! Hosted browser runtime setup for the WebAssembly SDK.
 
 use felrax_core::group::display_group_id;
-use felrax_core::platform::gps::searching_status_for;
-
 use felrax_core::group::{GroupAuditEntry, GroupMember};
 use felrax_core::plugin::PluginEventEnvelope;
-
 use felrax_core::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     felrax_message::{Pli, Point},
     group::{Group, GroupId, discovery},
     map::{FeatureInput, MapObjectInfo, MapStateHandle},
     platform::{
-        gps::{GpsLocation, LocationStatus, apply_profile_settings},
+        location::{GpsLocation, LocationStatus, apply_profile_settings, searching_status_for},
         try_get_platform_context,
     },
     plugin::{
@@ -23,7 +20,7 @@ use felrax_core::{
     profile::{LocationMode, ProfileHandle, Settings},
 };
 use std::{cell::RefCell, collections::BTreeMap};
-use wasm_bindgen::prelude::*;
+use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 
 #[wasm_bindgen]
 extern "C" {
@@ -423,15 +420,11 @@ fn apply_hosted_location_settings(state: &HostedState, settings: &Settings) {
         .borrow()
         .as_ref()
         .is_some_and(|applied| applied == settings);
-    if !already_applied {
-        if let Some(platform) = try_get_platform_context()
-            && let Some(gps) = &platform.gps
-        {
-            match apply_profile_settings(gps, settings) {
-                Ok(()) => *state.applied_location_settings.borrow_mut() = Some(settings.clone()),
-                Err(error) => {
-                    log::warn!("Unable to apply hosted browser location settings: {error}");
-                }
+    if !already_applied && let Some(platform) = try_get_platform_context() {
+        match apply_profile_settings(&platform.location, settings) {
+            Ok(()) => *state.applied_location_settings.borrow_mut() = Some(settings.clone()),
+            Err(error) => {
+                log::warn!("Unable to apply hosted browser location settings: {error}");
             }
         }
     }

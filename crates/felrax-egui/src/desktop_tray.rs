@@ -1,4 +1,4 @@
-//! Desktop tray handling for Felrax UI.
+//! Tray actions and desktop window lifecycle.
 
 use crate::desktop_notifications::mark_window_hidden;
 use eframe::egui::{Context, ViewportCommand};
@@ -14,7 +14,7 @@ use tray_icon::{
 
 const OPEN_ID: &str = "felrax.tray.open";
 const EXIT_ID: &str = "felrax.tray.exit";
-const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../desktop/assets/felrax-logo.png");
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../../felrax-core/assets/imgs/felrax-logo.png");
 
 static CLOSED_TO_TRAY: AtomicBool = AtomicBool::new(false);
 static WAYLAND_WINDOW: AtomicBool = AtomicBool::new(false);
@@ -58,6 +58,7 @@ pub(crate) fn hide_on_close(ctx: &Context) -> bool {
 
     mark_window_hidden();
     if WAYLAND_WINDOW.load(Ordering::Acquire) {
+        // Let this window close so the tray can recreate it on Wayland.
         *CLOSE_STARTED.lock() = Some(Instant::now());
         crate::clear_window_context();
         ctx.send_viewport_cmd(ViewportCommand::Minimized(true));

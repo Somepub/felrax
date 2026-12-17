@@ -10,6 +10,7 @@ use felrax_core::{
     runtime::RuntimeHandle,
 };
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
+use felrax_native_ui_abi::{NATIVE_UI_ABI_FINGERPRINT_C, NATIVE_UI_ABI_VERSION};
 use galileo::control::UserEventHandler;
 use galileo_egui::{EguiMapOptions, EguiMapState};
 use std::{
@@ -17,22 +18,16 @@ use std::{
     panic::AssertUnwindSafe,
     ptr,
 };
-#[cfg(any(target_os = "linux", windows))]
-use wgpu_core_deps_windows_linux_android as _;
 use {
     naga as _, naga_types as _, wgpu_core as _, wgpu_hal as _, wgpu_naga_bridge as _,
     wgpu_types as _,
 };
 
-const NATIVE_UI_ABI_VERSION: u32 = 1;
-const NATIVE_UI_ABI_FINGERPRINT: &[u8] = if cfg!(debug_assertions) {
-    b"felrax-native-ui-v1;assertions=on;egui=0.37.0;egui-features=bytemuck,default,default_fonts,experimental,persistence,ron,serde;egui-wgpu=0.37.0;egui-wgpu-features=default,winit,capture,x11,wayland;wgpu=30.0.1;wgpu-features=default,dx12,fragile-send-sync-non-atomic-wasm,gles,metal,parking_lot,std,vulkan,web,webgl,webgpu,wgpu-core,wgsl;wgpu-core=30.0.1;wgpu-core-deps-windows-linux-android=30.0.1;wgpu-hal=30.0.1;naga=30.0.1;naga-types=30.0.1;wgpu-naga-bridge=30.0.1;wgpu-types=30.0.1\0"
-} else {
-    b"felrax-native-ui-v1;assertions=off;egui=0.37.0;egui-features=bytemuck,default,default_fonts,experimental,persistence,ron,serde;egui-wgpu=0.37.0;egui-wgpu-features=default,winit,capture,x11,wayland;wgpu=30.0.1;wgpu-features=default,dx12,fragile-send-sync-non-atomic-wasm,gles,metal,parking_lot,std,vulkan,web,webgl,webgpu,wgpu-core,wgsl;wgpu-core=30.0.1;wgpu-core-deps-windows-linux-android=30.0.1;wgpu-hal=30.0.1;naga=30.0.1;naga-types=30.0.1;wgpu-naga-bridge=30.0.1;wgpu-types=30.0.1\0"
-};
+#[cfg(any(target_os = "linux", windows))]
+use wgpu_core_deps_windows_linux_android as _;
 
 /// Native egui view state owned by the host renderer.
-pub struct FelraxNativeUi {
+struct FelraxNativeUi {
     ui: FelraxUi,
     top_inset: f32,
 }
@@ -64,7 +59,7 @@ pub extern "C" fn felrax_native_ui_abi_version() -> u32 {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn felrax_native_ui_abi_fingerprint() -> *const c_char {
-    NATIVE_UI_ABI_FINGERPRINT.as_ptr().cast()
+    NATIVE_UI_ABI_FINGERPRINT_C.as_ptr().cast()
 }
 
 #[unsafe(no_mangle)]
@@ -73,7 +68,7 @@ pub unsafe extern "C" fn felrax_native_ui_create(
     egui_context: *const c_void,
     render_state: *const c_void,
     top_inset: f32,
-) -> *mut FelraxNativeUi {
+) -> *mut c_void {
     if runtime.is_null() || egui_context.is_null() || render_state.is_null() {
         set_last_error("native UI requires runtime, egui context, and render state");
         return ptr::null_mut();
@@ -105,7 +100,7 @@ pub unsafe extern "C" fn felrax_native_ui_create(
         }
     }));
     match result {
-        Ok(ui) => Box::into_raw(Box::new(ui)),
+        Ok(ui) => Box::into_raw(Box::new(ui)).cast(),
         Err(_) => {
             set_last_error("native UI initialization panicked");
             ptr::null_mut()
@@ -115,7 +110,7 @@ pub unsafe extern "C" fn felrax_native_ui_create(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn felrax_native_ui_render(
-    native_ui: *mut FelraxNativeUi,
+    native_ui: *mut c_void,
     egui_ui: *mut c_void,
 ) -> bool {
     if native_ui.is_null() || egui_ui.is_null() {
@@ -123,7 +118,7 @@ pub unsafe extern "C" fn felrax_native_ui_render(
         return false;
     }
     let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
-        let native_ui = unsafe { &mut *native_ui };
+        let native_ui = unsafe { &mut *native_ui.cast::<FelraxNativeUi>() };
         let egui_ui = unsafe { &mut *(egui_ui.cast::<egui::Ui>()) };
         native_ui
             .ui
@@ -137,8 +132,8 @@ pub unsafe extern "C" fn felrax_native_ui_render(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn felrax_native_ui_destroy(native_ui: *mut FelraxNativeUi) {
+pub unsafe extern "C" fn felrax_native_ui_destroy(native_ui: *mut c_void) {
     if !native_ui.is_null() {
-        drop(unsafe { Box::from_raw(native_ui) });
+        drop(unsafe { Box::from_raw(native_ui.cast::<FelraxNativeUi>()) });
     }
 }

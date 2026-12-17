@@ -1,7 +1,11 @@
 //! Presence handling for group discovery.
 
-use super::*;
-
+use super::{
+    DEFAULT_PRESENCE_TTL_SECS, GroupId, Identity, PRESENCE_GROUPS_PER_PACKET, Signature,
+    VerifyingKey, WireGroupPresence, active_service, discovery_packet, group,
+};
+use ed25519_dalek::Verifier as _;
+use prost::Message as _;
 pub(crate) fn group_presence_packets(
     identity: &Identity,
     group_ids: impl IntoIterator<Item = GroupId>,

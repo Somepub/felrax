@@ -1,7 +1,12 @@
 //! Map feature input handling for map controller.
 
-use super::*;
+use super::{
+    ControllerResult, EnvelopeBuilder, Feature, FeatureInput, FeatureReceiver, GroupId, Map,
+    MapController, MapError, MapObjectInfo, MapObjectPayload, PublishObserver, PublishUpdateKind,
+    RenderEvent, feature_kind, now_ts, short_id,
+};
 use crate::map::TakDeliveryDestination;
+use crate::map::renderer::RenderReceiver as _;
 use crate::tak::{self, TAK_BROADCAST_GROUP};
 use crate::text::{self, normalize_feature_text};
 
@@ -97,7 +102,7 @@ impl MapController {
                 self.map_state.read().object_info.write().upsert(info);
                 self.persist_object(&feature_uid);
                 log::trace!(
-                    "Map object created by stress source=local object={} groups=[{}] sharing={}",
+                    "Map object created source=local object={} groups=[{}] sharing={}",
                     short_id(&feature_uid),
                     group_names,
                     if valid_groups.is_empty() {

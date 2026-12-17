@@ -174,6 +174,7 @@ export function installBrowserNotifications() {
     };
     notificationToggleRequestsPermission = requestPermissionOnClick;
   };
+  // Ask for permission during the DOM click to preserve the browser's user activation.
   document.addEventListener("click", requestNotificationPermissionFromToggle, true);
 
   if ("serviceWorker" in navigator) {

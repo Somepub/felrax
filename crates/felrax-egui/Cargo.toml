@@ -3,6 +3,7 @@ name = "felrax-egui"
 authors.workspace = true
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 repository.workspace = true
 description = "egui integration for the Felrax SDK"
 
@@ -13,7 +14,6 @@ codec-av1 = ["felrax-core/codec-av1"]
 codec-vp8 = ["felrax-core/codec-vp8"]
 codec-h264 = ["felrax-core/codec-h264"]
 transport-only = ["felrax-core/transport-only"]
-hotreload = ["dep:dioxus-devtools", "dep:subsecond"]
 milgraphics = ["felrax-core/milgraphics"]
 desktop-tray = ["dep:tray-icon"]
 
@@ -42,7 +42,6 @@ crossbeam-channel = "0.5.0"
 chrono = { version = "0.4.45", default-features = false, features = ["std"] }
 egui_extras = { version = "0.37.0", features = ["svg"] }
 image = { version = "0.25.0", default-features = false, features = ["avif", "jpeg", "png", "webp"] }
-qrcode = "0.14.0"
 resvg = "0.49.0"
 short-uuid = "0.2.1"
 tiny-skia = "0.12.0"
@@ -71,11 +70,8 @@ web-sys = { version = "0.3.0", features = [
 ] }
 
 [target.'cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))'.dependencies]
-dioxus-devtools = { version = "0.8.0-alpha.3", optional = true }
 notify-rust = "4.19.0"
 rfd = "0.18.0"
-rqrr = "0.11.0"
-subsecond = { version = "0.8.0-alpha.3", optional = true }
 tray-icon = { version = "0.26.1", default-features = false, features = ["ksni"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]

@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    Arc, AtomicBool, GroupMessageWorkerHandle, GroupMessageWorkerResult, GroupWorkerJob,
+    GroupWorkerMetrics, LIVE_JOB_BURST, NetworkIngressSource, RwLock, take_next_job,
+};
+use super::{GroupMessageWorker, NetworkBus, OutboundGroupMessage, outbound::coalesce_outbound};
 use crate::{
     felrax_message::{ApplicationContent, Envelope, envelope::Body},
     group::GroupProtocol,
@@ -9,7 +13,6 @@ use crate::{group, profile};
 use prost::Message as _;
 use std::time::Duration;
 
-use super::{GroupMessageWorker, NetworkBus, OutboundGroupMessage, outbound::coalesce_outbound};
 fn message(sequence: u64, key: Option<&[u8]>) -> OutboundGroupMessage {
     OutboundGroupMessage {
         group_id: 7,
@@ -128,7 +131,7 @@ fn transient_pli_queue_coalescing_does_not_enable_server_state_replacement() {
         sent_at: 1,
         command: None,
     };
-    let envelope = super::independent::encode_group_envelope(
+    let envelope = super::group_payload_codec::encode_group_envelope(
         &identity,
         group.id,
         GroupProtocol::StaticGroupKey,

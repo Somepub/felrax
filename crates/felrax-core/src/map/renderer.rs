@@ -1,0 +1,628 @@
+//! Map layers and symbols drawn from runtime state.
+
+mod draft_points;
+mod events;
+mod hit_test;
+mod layers;
+mod pli;
+mod raster;
+mod registry;
+mod self_marker;
+mod shape;
+mod symbols;
+mod vehicle_model;
+
+use crate::ui_profile::{
+    embedded_map_render_scale, map_drawing_stroke_scale, map_render_target_scale,
+};
+use crate::{
+    felrax_message::{self, Feature as FeatureProto},
+    map::{
+        MapError, MapObjectPayload,
+        feature::{ShapeFeatureBuilder, feature_layer_kind},
+        pli::PliLocationUpdate,
+        state::MapStateHandle,
+    },
+    platform::location::GpsLocation,
+};
+pub use draft_points::DraftPointRenderer;
+pub use events::{FeatureSource, RenderEvent, RenderResult};
+use galileo::{Map, layer::FeatureId};
+pub use layers::LayerRegistry;
+use parking_lot::RwLock;
+pub use pli::PliRenderer;
+pub use raster::{
+    RasterizedMilSymbol, rasterize_milsymbol, rasterize_milsymbol_with_outline,
+    rasterize_milsymbol_with_outline_stale, rasterize_phosphor_icon,
+    rasterize_phosphor_icon_with_outline, rasterize_phosphor_unread_icon, rasterize_symbol_rgba,
+    rasterize_symbol_rgba_contained, rasterize_symbol_rgba_with_outline, rasterize_symbol_svg,
+    rasterize_vehicle_model_with_outline,
+};
+pub use registry::FeatureRegistry;
+pub use self_marker::SelfMarkerRenderer;
+pub use shape::{LayerType, ShapeFeature, ShapeStyle};
+use std::{
+    collections::{HashSet, VecDeque},
+    sync::Arc,
+};
+pub use vehicle_model::{
+    VEHICLE_MODEL_ASSET_PACK_BYTES, VehicleModelCategory, VehicleModelIdentity, vehicle_model_svg,
+};
+
+pub trait RenderReceiver {
+    fn render(
+        &mut self,
+        map: &mut Map,
+        overlay: &MapStateHandle,
+        event: RenderEvent,
+    ) -> Result<RenderResult, MapError>;
+}
+
+pub struct MapRenderer {
+    pub layers: LayerRegistry,
+    pub self_marker: SelfMarkerRenderer,
+    pub pli: PliRenderer,
+    pub registry: FeatureRegistry,
+    pub draft_points: DraftPointRenderer,
+    display_scale: Option<DisplayScale>,
+    display_scale_feature_uids: HashSet<String>,
+    display_scale_refresh_order: VecDeque<String>,
+    display_scale_refresh_pending: HashSet<String>,
+}
+
+#[derive(Clone, Copy)]
+struct DisplayScale {
+    dpi: f32,
+    embedded: f32,
+    target: f32,
+    stroke: f32,
+}
+
+impl DisplayScale {
+    fn current(map: &Map) -> Self {
+        Self {
+            dpi: map.view().dpi_scale_factor(),
+            embedded: embedded_map_render_scale(),
+            target: map_render_target_scale(),
+            stroke: map_drawing_stroke_scale(),
+        }
+    }
+
+    fn approximately_eq(self, other: Self) -> bool {
+        (self.dpi - other.dpi).abs() <= 0.01
+            && (self.embedded - other.embedded).abs() <= 0.01
+            && (self.target - other.target).abs() <= 0.01
+            && (self.stroke - other.stroke).abs() <= 0.01
+    }
+}
+
+fn feature_uses_display_scale(feature: &FeatureProto) -> bool {
+    match feature.geom.as_ref() {
+        Some(
+            felrax_message::feature::Geom::Dot(_)
+            | felrax_message::feature::Geom::Milsymbol(_)
+            | felrax_message::feature::Geom::PhosphorIcon(_),
+        ) => true,
+        Some(felrax_message::feature::Geom::Image(image)) => !image.show_on_map,
+        _ => false,
+    }
+}
+
+pub type RendererHandle = Arc<RwLock<MapRenderer>>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapObjectLayer {
+    Pli,
+    Markers,
+    Drawings,
+}
+
+impl Default for MapRenderer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MapRenderer {
+    pub fn new() -> Self {
+        Self {
+            layers: LayerRegistry::new(),
+            self_marker: SelfMarkerRenderer::new(),
+            pli: PliRenderer::new(),
+            registry: FeatureRegistry::new(),
+            draft_points: DraftPointRenderer::default(),
+            display_scale: None,
+            display_scale_feature_uids: HashSet::new(),
+            display_scale_refresh_order: VecDeque::new(),
+            display_scale_refresh_pending: HashSet::new(),
+        }
+    }
+
+    pub fn set_object_layer_visible(
+        &mut self,
+        map: &mut Map,
+        object_layer: MapObjectLayer,
+        visible: bool,
+    ) -> bool {
+        let layer_indices = self.object_layer_indices(map, object_layer);
+
+        let mut changed = false;
+        for index in layer_indices {
+            if map.layers().is_visible(index) != visible {
+                if visible {
+                    map.layers_mut().show(index);
+                } else {
+                    map.layers_mut().hide(index);
+                }
+                changed = true;
+            }
+        }
+
+        if changed {
+            map.redraw();
+        }
+        changed
+    }
+
+    fn object_layer_visible(&self, map: &Map, object_layer: MapObjectLayer) -> bool {
+        self.object_layer_indices(map, object_layer)
+            .into_iter()
+            .all(|index| map.layers().is_visible(index))
+    }
+
+    fn object_layer_indices(&self, map: &Map, object_layer: MapObjectLayer) -> Vec<usize> {
+        map.layers()
+            .iter()
+            .enumerate()
+            .filter_map(|(index, layer)| {
+                let matches = match object_layer {
+                    MapObjectLayer::Pli => {
+                        self.layers.get_pli_layer().is_some_and(|target| {
+                            layer
+                                .as_any()
+                                .downcast_ref::<layers::PliLayer>()
+                                .is_some_and(|candidate| Arc::ptr_eq(candidate, &target))
+                        }) || self.layers.get_self_marker_layer().is_some_and(|target| {
+                            layer
+                                .as_any()
+                                .downcast_ref::<layers::SelfMarkerLayer>()
+                                .is_some_and(|candidate| Arc::ptr_eq(candidate, &target))
+                        })
+                    }
+                    MapObjectLayer::Markers => {
+                        self.layers.get_marker_layer().is_some_and(|target| {
+                            layer
+                                .as_any()
+                                .downcast_ref::<layers::MarkerLayer>()
+                                .is_some_and(|candidate| Arc::ptr_eq(candidate, &target))
+                        }) || self
+                            .layers
+                            .get_background_image_layer()
+                            .is_some_and(|target| {
+                                layer
+                                    .as_any()
+                                    .downcast_ref::<layers::BackgroundImageLayer>()
+                                    .is_some_and(|candidate| Arc::ptr_eq(candidate, &target))
+                            })
+                    }
+                    MapObjectLayer::Drawings => {
+                        self.layers.get_draw_layer().is_some_and(|target| {
+                            layer
+                                .as_any()
+                                .downcast_ref::<layers::DrawLayer>()
+                                .is_some_and(|candidate| Arc::ptr_eq(candidate, &target))
+                        })
+                    }
+                };
+
+                matches.then_some(index)
+            })
+            .collect()
+    }
+
+    fn init_layers(&mut self, map: &mut Map) -> Result<RenderResult, MapError> {
+        let mut result = RenderResult::unchanged();
+
+        result.map_changed |= self.self_marker.init_layer(map, &self.layers);
+        result.map_changed |= self.pli.init_layer(map, &self.layers);
+
+        Ok(result)
+    }
+
+    fn refresh_display_scale(&mut self, map: &mut Map) -> Result<RenderResult, MapError> {
+        let mut changed = self.pli.refresh_display_scale(map);
+        changed |= self.self_marker.refresh_display_scale(map);
+        for uid in &self.display_scale_feature_uids {
+            if self.display_scale_refresh_pending.insert(uid.clone()) {
+                self.display_scale_refresh_order.push_back(uid.clone());
+            }
+        }
+
+        log::trace!(
+            "Feature display scale refresh queued dpi={:.2} features={}",
+            map.view().dpi_scale_factor(),
+            self.display_scale_refresh_pending.len()
+        );
+
+        self.display_scale = Some(DisplayScale::current(map));
+
+        Ok(RenderResult {
+            map_changed: changed,
+        })
+    }
+
+    pub fn has_pending_display_scale_refresh(&self) -> bool {
+        !self.display_scale_refresh_order.is_empty()
+    }
+
+    pub fn render_display_scale_refresh_step(
+        &mut self,
+        map: &mut Map,
+        map_state: &MapStateHandle,
+        limit: usize,
+    ) -> Result<RenderResult, MapError> {
+        let mut processed = 0;
+        let mut changed = false;
+        while processed < limit {
+            let Some(uid) = self.display_scale_refresh_order.pop_front() else {
+                break;
+            };
+            processed += 1;
+            if !self.display_scale_refresh_pending.remove(&uid)
+                || !self.display_scale_feature_uids.contains(&uid)
+            {
+                continue;
+            }
+            let feature = {
+                let Some(state) = map_state.try_read() else {
+                    self.display_scale_refresh_pending.insert(uid.clone());
+                    self.display_scale_refresh_order.push_front(uid);
+                    break;
+                };
+                let Some(object_info) = state.object_info.try_read() else {
+                    self.display_scale_refresh_pending.insert(uid.clone());
+                    self.display_scale_refresh_order.push_front(uid);
+                    break;
+                };
+                object_info.get(&uid).and_then(|info| match &info.payload {
+                    MapObjectPayload::Feature(feature) => Some(feature.clone()),
+                    MapObjectPayload::Pli(_) | MapObjectPayload::SelfMarker(_) => None,
+                })
+            };
+            let Some(feature) = feature else {
+                self.display_scale_feature_uids.remove(&uid);
+                continue;
+            };
+            changed |= self
+                .render_feature(map, feature, FeatureSource::Remote)?
+                .map_changed;
+        }
+        Ok(RenderResult {
+            map_changed: changed,
+        })
+    }
+
+    fn refresh_display_scale_if_needed(&mut self, map: &mut Map) -> Result<RenderResult, MapError> {
+        let current = DisplayScale::current(map);
+        let changed = self
+            .display_scale
+            .is_none_or(|previous| !previous.approximately_eq(current));
+
+        if changed {
+            self.refresh_display_scale(map)
+        } else {
+            Ok(RenderResult::unchanged())
+        }
+    }
+
+    fn render_self_location(
+        &mut self,
+        map: &Map,
+        gps: GpsLocation,
+    ) -> Result<RenderResult, MapError> {
+        log::trace!(
+            "render_self_location: lat={} lon={}",
+            gps.latitude,
+            gps.longitude
+        );
+
+        let marker_changed = self.self_marker.update_position(
+            map,
+            gps.latitude,
+            gps.longitude,
+            gps.heading_deg.map(f64::to_radians),
+        );
+        Ok(RenderResult {
+            map_changed: marker_changed,
+        })
+    }
+
+    fn render_feature(
+        &mut self,
+        map: &mut Map,
+        feature: FeatureProto,
+        _source: FeatureSource,
+    ) -> Result<RenderResult, MapError> {
+        let kind = feature_layer_kind(&feature)?;
+
+        let registry_kind = match &kind {
+            LayerType::Marker => LayerType::Marker,
+            LayerType::Draw => LayerType::Draw,
+            LayerType::BackgroundImage => LayerType::BackgroundImage,
+        };
+
+        let shape = ShapeFeatureBuilder::from_proto(feature.clone(), map)?;
+        if feature_uses_display_scale(&feature) {
+            self.display_scale_feature_uids.insert(feature.uid.clone());
+        } else {
+            self.display_scale_feature_uids.remove(&feature.uid);
+        }
+
+        if let Some(existing) = self.registry.remove(&feature.uid) {
+            self.remove_shape(map, existing.layer, existing.feature_id);
+        }
+
+        let id = self.add_shape(map, kind, shape);
+
+        self.registry.insert(feature.uid.clone(), registry_kind, id);
+
+        log::trace!("Rendered feature: {:?}", feature);
+
+        Ok(RenderResult::map_changed())
+    }
+
+    fn render_pli_location(
+        &mut self,
+        map: &Map,
+        overlay: &MapStateHandle,
+        update: PliLocationUpdate,
+    ) -> Result<RenderResult, MapError> {
+        let record = {
+            let overlay = overlay.read();
+            let mut pli = overlay.pli.write();
+
+            pli.upsert_location(&update)
+        };
+
+        overlay.read().record_route(&update);
+
+        let changed = self.pli.upsert_location(map, &update, &record);
+
+        Ok(RenderResult {
+            map_changed: changed,
+        })
+    }
+
+    fn set_pli_unread(
+        &mut self,
+        overlay: &MapStateHandle,
+        uid: String,
+        unread: bool,
+    ) -> Result<RenderResult, MapError> {
+        let state_changed = {
+            let overlay = overlay.read();
+            let mut pli = overlay.pli.write();
+
+            pli.set_unread(&uid, unread)
+        };
+
+        let render_changed = self.pli.set_unread(&uid, unread);
+
+        Ok(RenderResult {
+            map_changed: state_changed || render_changed,
+        })
+    }
+
+    fn tick_pli(&mut self, overlay: &MapStateHandle) -> Result<RenderResult, MapError> {
+        let tick = {
+            let overlay = overlay.read();
+            let mut pli = overlay.pli.write();
+
+            pli.tick()
+        };
+
+        let mut changed = false;
+
+        for (uid, stale) in tick.stale_changed {
+            changed |= self.pli.set_stale(&uid, stale);
+        }
+
+        for uid in tick.removed {
+            changed |= self.pli.remove(&uid);
+            overlay.read().object_info.write().remove(&uid);
+        }
+
+        Ok(RenderResult {
+            map_changed: changed,
+        })
+    }
+
+    fn remove_feature(&mut self, map: &mut Map, uid: String) -> Result<RenderResult, MapError> {
+        self.display_scale_feature_uids.remove(&uid);
+        let Some(feature) = self.registry.remove(&uid) else {
+            return Ok(RenderResult::unchanged());
+        };
+
+        let changed = self.remove_shape(map, feature.layer, feature.feature_id);
+
+        Ok(RenderResult {
+            map_changed: changed,
+        })
+    }
+
+    fn remove_pli(
+        &mut self,
+        overlay: &MapStateHandle,
+        uid: String,
+    ) -> Result<RenderResult, MapError> {
+        let state_changed = overlay.read().pli.write().remove(&uid);
+        let render_changed = self.pli.remove(&uid);
+
+        Ok(RenderResult {
+            map_changed: state_changed || render_changed,
+        })
+    }
+
+    pub fn add_shape(
+        &mut self,
+        map: &mut Map,
+        kind: LayerType,
+        feature: ShapeFeature,
+    ) -> FeatureId {
+        let layer = match kind {
+            LayerType::Marker => self.layers.ensure_marker_layer(map),
+            LayerType::Draw => self.layers.ensure_draw_layer(map),
+            LayerType::BackgroundImage => self.layers.ensure_background_image_layer(map),
+        };
+
+        let id = {
+            let mut layer = layer.write();
+
+            layer.features_mut().add(feature)
+        };
+
+        layer.read().update_feature(id);
+        map.redraw();
+
+        id
+    }
+
+    pub fn remove_shape(&mut self, map: &mut Map, kind: LayerType, id: FeatureId) -> bool {
+        let layer = match kind {
+            LayerType::Marker => self.layers.ensure_marker_layer(map),
+            LayerType::Draw => self.layers.ensure_draw_layer(map),
+            LayerType::BackgroundImage => self.layers.ensure_background_image_layer(map),
+        };
+
+        let mut layer = layer.write();
+
+        layer.features_mut().remove(id);
+        layer.update_feature(id);
+
+        map.redraw();
+
+        true
+    }
+}
+
+impl RenderReceiver for MapRenderer {
+    fn render(
+        &mut self,
+        map: &mut Map,
+        map_state: &MapStateHandle,
+        event: RenderEvent,
+    ) -> Result<RenderResult, MapError> {
+        let mut result = if matches!(&event, RenderEvent::RefreshDisplayScale) {
+            RenderResult::unchanged()
+        } else {
+            self.refresh_display_scale_if_needed(map)?
+        };
+
+        let current = match event {
+            RenderEvent::InitLayers => self.init_layers(map),
+
+            RenderEvent::RefreshDisplayScale => self.refresh_display_scale_if_needed(map),
+
+            RenderEvent::SelfLocation(gps) => self.render_self_location(map, gps),
+
+            RenderEvent::AddFeature { feature, source } => {
+                self.render_feature(map, feature, source)
+            }
+
+            RenderEvent::RemoveFeature { uid } => self.remove_feature(map, uid),
+
+            RenderEvent::RemovePli { uid } => self.remove_pli(map_state, uid),
+
+            RenderEvent::PliLocation(update) => self.render_pli_location(map, map_state, update),
+
+            RenderEvent::SetPliUnread { uid, unread } => {
+                self.set_pli_unread(map_state, uid, unread)
+            }
+
+            RenderEvent::TickPli => self.tick_pli(map_state),
+
+            RenderEvent::SetDraftPoints {
+                points,
+                connect_draft_points,
+                draft_graphic_sidc,
+                ..
+            } => {
+                let changed = self.draft_points.set_points(
+                    map,
+                    &mut self.layers,
+                    points,
+                    connect_draft_points,
+                    draft_graphic_sidc.as_deref(),
+                );
+
+                Ok(RenderResult {
+                    map_changed: changed,
+                })
+            }
+
+            RenderEvent::SetDraftPreview { feature } => {
+                let changed = self
+                    .draft_points
+                    .set_preview(map, &mut self.layers, feature);
+
+                Ok(RenderResult {
+                    map_changed: changed,
+                })
+            }
+
+            RenderEvent::ClearDraftPoints => {
+                let changed = self.draft_points.clear(map, &mut self.layers);
+
+                Ok(RenderResult {
+                    map_changed: changed,
+                })
+            }
+        }?;
+
+        result.map_changed |= current.map_changed;
+        Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod display_scale_tests {
+    use super::RenderReceiver as _;
+    use super::{Arc, DisplayScale, MapRenderer, RenderEvent, RwLock};
+    use crate::map::state::MapState;
+    use galileo::MapBuilder;
+
+    #[test]
+    fn repeated_scale_refresh_skips_work_but_dpi_change_updates_scale() {
+        let mut map = MapBuilder::default().build();
+        let state = Arc::new(RwLock::new(MapState::default()));
+        let mut renderer = MapRenderer::new();
+        renderer
+            .render(&mut map, &state, RenderEvent::InitLayers)
+            .unwrap();
+        let same_scale = renderer
+            .render(&mut map, &state, RenderEvent::RefreshDisplayScale)
+            .unwrap();
+        assert!(!same_scale.map_changed);
+        map.set_view(map.view().clone().with_dpi_scale_factor(2.0));
+        let changed_scale = renderer
+            .render(&mut map, &state, RenderEvent::RefreshDisplayScale)
+            .unwrap();
+        assert!(changed_scale.map_changed);
+        assert!(
+            renderer
+                .display_scale
+                .is_some_and(|scale| (scale.dpi - 2.0).abs() <= 0.01)
+        );
+    }
+
+    #[test]
+    fn display_scale_change_detects_embedded_host_scale() {
+        let map = MapBuilder::default().build();
+        let current = DisplayScale::current(&map);
+        let embedded_host_change = DisplayScale {
+            embedded: if current.embedded < 1.0 { 1.0 } else { 0.8 },
+            ..current
+        };
+        assert!(!current.approximately_eq(embedded_host_change));
+    }
+}

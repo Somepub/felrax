@@ -153,9 +153,6 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_dispatchExternalLocat
     let Some(context) = try_get_platform_context() else {
         return JNI_FALSE;
     };
-    let Some(gps) = context.gps.as_ref() else {
-        return JNI_FALSE;
-    };
     let timestamp = if timestamp > 0 {
         timestamp as u64
     } else {
@@ -165,14 +162,17 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_dispatchExternalLocat
             .as_secs()
     };
     let option = |value: f64| value.is_finite().then_some(value);
-    if gps.dispatch_external_location(
-        latitude,
-        longitude,
-        option(altitude),
-        option(speed),
-        option(heading_deg).filter(|value| (0.0..360.0).contains(value)),
-        timestamp,
-    ) {
+    if context
+        .android_location_provider
+        .dispatch_external_location(
+            latitude,
+            longitude,
+            option(altitude),
+            option(speed),
+            option(heading_deg).filter(|value| (0.0..360.0).contains(value)),
+            timestamp,
+        )
+    {
         JNI_TRUE
     } else {
         JNI_FALSE

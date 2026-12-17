@@ -1,19 +1,20 @@
 //! Preview rendering for map markers.
 
-use crate::ui::components::{DEFAULT_PANEL_W, paint_named_phosphor_icon};
-use felrax_core::map::{vehicle_model_svg, web_mercator_to_lat_lon};
-use felrax_core::text::ellipsize;
-
-use felrax_core::map::VehicleModelIdentity;
-use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
-
 use crate::ui::app::FelraxUi;
+use crate::ui::components::{ComponentIcons, UiIcon, UiTheme, tokens::MAP_PREVIEW_ALPHA};
 use crate::ui::components::{ComponentMedia, paint_contrast_outlined_galley};
+use crate::ui::components::{DEFAULT_PANEL_W, paint_named_phosphor_icon};
 use crate::ui::platform::images::{FeatureImagePreview, feature_image_preview};
+use eframe::egui::{Align2, FontId, Rect};
 use eframe::egui::{
     Color32, Id, Mesh, Shape, TextureHandle, TextureOptions, Ui, Vec2, epaint::Vertex, pos2, vec2,
 };
+use felrax_core::map::MarkerMode;
 use felrax_core::map::MarkerStateHandle;
+use felrax_core::map::VehicleModelIdentity;
+use felrax_core::map::{vehicle_model_svg, web_mercator_to_lat_lon};
+use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
+use felrax_core::text::ellipsize;
 use felrax_core::ui_profile;
 use felrax_core::{
     felrax_message::MilSymbol as FeatureMilSymbol,
@@ -23,13 +24,7 @@ use felrax_core::{
     },
     milsymbol::{MilSymbol, MilSymbolOptions, TextFields},
 };
-
-use crate::ui::components::{ComponentIcons, UiIcon, UiTheme, tokens::*};
-
-use eframe::egui::{Align2, FontId, Rect};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
-
-use felrax_core::map::MarkerMode;
 
 const MARKER_PREVIEW_PANEL_CACHE: &str = "marker_preview_panel_cache";
 

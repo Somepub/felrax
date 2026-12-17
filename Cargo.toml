@@ -12,6 +12,7 @@ members = [
     "crates/felrax-network-plugin",
     "crates/felrax-cli",
     "crates/felrax-desktop-sdk",
+    "crates/felrax-native-ui-abi",
     "crates/felrax-tauri-plugin",
     "crates/felrax-wasm-sdk",
     "android/rust",
@@ -27,17 +28,19 @@ exclude = [
 ]
 
 [workspace.package]
-authors = ["Mallor Kingsepp <info@felrax.app>", "Mallor Kingsepp <somepub@gmail.com>"]
+authors = ["Mallor Kingsepp <info@felrax.app>"]
 edition = "2024"
-version = "0.1.0-rc4"
+version = "0.1.0-rc5"
+license = "AGPL-3.0-only"
 repository = "https://github.com/Somepub/felrax"
 
 [workspace.dependencies]
-felrax-core = { path = "crates/felrax-core", version = "0.1.0-rc4", default-features = false }
-felrax-egui = { path = "crates/felrax-egui", version = "0.1.0-rc4", default-features = false }
-felrax-network-engine = { path = "crates/felrax-network-engine", version = "0.1.0-rc4" }
-felrax-network-plugin = { path = "crates/felrax-network-plugin", version = "0.1.0-rc4" }
-felrax-tauri-plugin = { path = "crates/felrax-tauri-plugin", version = "0.1.0-rc1" }
+felrax-core = { path = "crates/felrax-core", version = "0.1.0-rc5", default-features = false }
+felrax-egui = { path = "crates/felrax-egui", version = "0.1.0-rc5", default-features = false }
+felrax-network-engine = { path = "crates/felrax-network-engine", version = "0.1.0-rc5" }
+felrax-network-plugin = { path = "crates/felrax-network-plugin", version = "0.1.0-rc5" }
+felrax-tauri-plugin = { path = "crates/felrax-tauri-plugin", version = "0.1.0-rc5" }
+felrax-native-ui-abi = { path = "crates/felrax-native-ui-abi", version = "0.1.0-rc5" }
 
 galileo = { path = "galileo/galileo", version = "0.2.1" }
 galileo-types = { path = "galileo/galileo-types", version = "0.2.1" }
@@ -73,7 +76,6 @@ serde_json = "1.0.157"
 thiserror = "2.0.21"
 uuid = { version = "1.29.2", features = ["v4"] }
 tokio = { version = "1.54.1" }
-crossbeam-queue = "0.3.14"
 
 [profile.release]
 opt-level = 3

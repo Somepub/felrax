@@ -1,6 +1,13 @@
 use super::presence::presence_signing_bytes;
-use super::*;
+use super::{
+    BTreeMap, DiscoveryPacket, DiscoveryPayload, DiscoveryRegistry, DiscoveryService, Envelope,
+    GroupMember, Identity, InviteDecision, MemberRole, MemberStatus, NearbyDevice,
+    NearbyInviteRequest, RosterRevisionStatus, Version, WireGroupPresence, capability_flags,
+    decode_presence_group_ids, discovery_packet, envelope, group, group_presence_packets,
+    member_fingerprint, time, uuid_bytes, verify_group_presence,
+};
 use crate::network::bus::NetworkBus;
+use prost::Message as _;
 
 const DISCOVERY_A: &str = "00000000-0000-0000-0000-000000000001";
 const DISCOVERY_B: &str = "00000000-0000-0000-0000-000000000002";

@@ -1,15 +1,14 @@
 //! Reusable input components for reusable UI components.
 
-use felrax_core::text::truncate_chars;
-use felrax_core::ui_profile::compact_ui;
-
 use super::ComponentSelect;
 use super::UiTheme;
-use super::tokens::*;
+use super::tokens::{FM, INPUT_H, R5, R7, SEGMENT_H, SW};
 use eframe::egui::{
     Align2, FontId, Frame, Id, Label, Margin, Rect, RichText, Slider, Stroke, TextEdit, TextStyle,
     Ui, pos2, vec2,
 };
+use felrax_core::text::truncate_chars;
+use felrax_core::ui_profile::compact_ui;
 
 #[cfg(target_os = "android")]
 use crate::ui::platform::keyboard::{KeyboardState, keyboard_host, keyboard_inset_bottom_px};

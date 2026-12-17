@@ -12,7 +12,7 @@ use crate::{
         route::RouteHistoryStore,
         route::RouteStateHandle,
     },
-    platform::gps::{
+    platform::location::{
         GpsStateHandle, LocationReportState, LocationReportStateHandle, LocationStatusHandle,
     },
 };
@@ -120,8 +120,7 @@ impl CameraUiEventQueue {
 
 #[cfg(test)]
 mod camera_event_tests {
-    use super::*;
-
+    use super::{CameraUiEvent, MapState, StreamAnnounce};
     #[test]
     fn queued_stream_keeps_newest_announcement() {
         let state = MapState::default();

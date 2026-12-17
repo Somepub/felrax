@@ -95,24 +95,24 @@ val bindWasmCanvas = tasks.register<Exec>("bindWasmCanvas") {
     )
 }
 
-val yarnCommand =
+val npmCommand =
     if (System.getProperty("os.name").lowercase().contains("windows")) {
-        listOf("npx.cmd", "--yes", "yarn@1.22.22")
+        "npm.cmd"
     } else {
-        listOf("yarn")
+        "npm"
     }
 val installWebCanvasDeps = tasks.register<Exec>("installWebCanvasDeps") {
     workingDir = webProjectDir
-    commandLine(yarnCommand + listOf("install", "--non-interactive", "--frozen-lockfile"))
+    commandLine(npmCommand, "ci")
     inputs.files(webProjectDir.resolve("package.json"))
-    inputs.files(webProjectDir.resolve("yarn.lock"))
-    outputs.file(webProjectDir.resolve("node_modules/.yarn-integrity"))
+    inputs.files(webProjectDir.resolve("package-lock.json"))
+    outputs.file(webProjectDir.resolve("node_modules/.package-lock.json"))
 }
 
 val buildWebCanvas = tasks.register<Exec>("buildWebCanvas") {
     dependsOn(bindWasmCanvas, installWebCanvasDeps)
     workingDir = webProjectDir
-    commandLine(yarnCommand + listOf("run", "build:hosted"))
+    commandLine(npmCommand, "run", "build:hosted")
     inputs.dir(webProjectDir.resolve("src"))
     inputs.dir(webProjectDir.resolve("public"))
     inputs.files(

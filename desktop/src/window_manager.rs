@@ -3,9 +3,10 @@ use eframe::egui_wgpu::{WgpuSetup, WgpuSetupExisting};
 use felrax_core::runtime::RuntimeHandle;
 use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo_egui::{EguiMapOptions, EguiMapState};
+use std::{error::Error, path::PathBuf, time::Instant};
+
 #[cfg(target_os = "linux")]
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use std::{error::Error, path::PathBuf, time::Instant};
 
 pub(crate) struct DesktopWindowManager {
     runtime: RuntimeHandle,
@@ -33,6 +34,7 @@ impl DesktopWindowManager {
 
     pub(crate) fn run(mut self) -> Result<(), Box<dyn Error>> {
         let result = self.run_windows();
+        // The runtime worker must finish GPU cleanup before the process exits.
         self.runtime.shutdown();
         result
     }
@@ -49,6 +51,7 @@ impl DesktopWindowManager {
 
     fn run_window(&mut self) -> Result<(), Box<dyn Error>> {
         if let Some(gpu) = self.gpu.take() {
+            // The map survives tray close and can still hold resources from this device.
             self.native_options.wgpu_options.wgpu_setup = WgpuSetup::Existing(gpu);
         }
         let started = Instant::now();

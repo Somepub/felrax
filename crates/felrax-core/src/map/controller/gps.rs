@@ -9,7 +9,7 @@ use crate::{
         pli::PliLocationUpdate,
         renderer::{RenderEvent, RenderReceiver},
     },
-    platform::gps::{GpsLocation, GpsOrigin},
+    platform::location::{GpsLocation, GpsOrigin},
     time::now_ts,
 };
 use galileo::Map;

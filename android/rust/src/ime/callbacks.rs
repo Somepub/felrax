@@ -3,9 +3,13 @@
 use super::connection::{AndroidImeConnectionHandler, AndroidImeConnectionRegistry};
 use super::editable::AndroidImeEditableState;
 use super::manager::with_ime;
-use super::text::*;
+use super::text::{
+    delete_text_after_in_utf16_code_points, delete_text_after_in_utf16_code_units,
+    delete_text_before_in_utf16_code_points, delete_text_before_in_utf16_code_units,
+    get_slice_after, get_slice_before, utf16_range_to_byte_range,
+};
 use jni::errors::ThrowRuntimeExAndDefault;
-use jni::objects::*;
+use jni::objects::{JObject, JString};
 use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE};
 use jni::EnvUnowned;
 use parking_lot::RwLock;
@@ -290,6 +294,7 @@ pub extern "C" fn Java_ee_felrax_rust_ime_glue_ImeView_nativeViewportChanged<'a>
     _env: EnvUnowned<'a>,
     _object: JObject<'a>,
 ) {
+    super::manager::refresh_safe_insets();
     with_ime(|ime| ime.viewport_changed());
 }
 

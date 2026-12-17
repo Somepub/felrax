@@ -111,6 +111,13 @@ subprojects {
                     name.set(artifactTitle)
                     description.set("$artifactTitle binary component")
                     url.set("https://github.com/Somepub/felrax")
+                    licenses {
+                        license {
+                            name.set("GNU Affero General Public License v3.0 only")
+                            url.set("https://www.gnu.org/licenses/agpl-3.0.html")
+                            distribution.set("repo")
+                        }
+                    }
                     developers {
                         developer {
                             id.set("Somepub")
@@ -131,7 +138,7 @@ subprojects {
 
 allprojects {
     group = "ee.felrax"
-    version = "0.1.0-rc4"
+    version = "0.1.0-rc5"
 }
 
 tasks.register("publishAndroidPluginSdk") {

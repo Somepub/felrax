@@ -146,7 +146,7 @@ impl Drop for StreamViewer {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Arc, AtomicBool, Mutex, StreamTransportState, StreamViewer, bounded};
     use std::time::Duration;
 
     #[test]

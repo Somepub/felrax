@@ -1,9 +1,7 @@
 //! Native host runtime integration.
 
 use super::{RuntimeCommand, RuntimeHandle, RuntimeShared, RuntimeSnapshot};
-use crate::{
-    group::GroupProtocol, platform::PlatformRuntime, runtime::common::process_runtime_once,
-};
+use crate::{platform::PlatformRuntime, runtime::common::process_runtime_once};
 use crate::{servers, tak};
 use galileo::{Map, SharedMap};
 use parking_lot::{Mutex, RwLock};
@@ -22,47 +20,6 @@ use web_time::Instant;
 pub struct RuntimeOptions {
     pub thread_name: String,
     pub idle_tick: Duration,
-}
-
-#[derive(Debug, Clone, Copy)]
-pub struct HostRuntimeSettings {
-    pub gps: bool,
-    pub default_protocol: GroupProtocol,
-}
-
-impl HostRuntimeSettings {
-    pub const fn new(default_protocol: GroupProtocol) -> Self {
-        Self {
-            gps: true,
-            default_protocol,
-        }
-    }
-
-    pub fn from_code(protocol: u32) -> Result<Self, String> {
-        let protocol = GroupProtocol::from_code(protocol)
-            .ok_or_else(|| format!("unsupported Felrax group protocol code {protocol}"))?;
-        if !protocol.is_available() {
-            return Err(format!(
-                "Felrax group protocol {} is not compiled in",
-                protocol.label()
-            ));
-        }
-        Ok(Self::new(protocol))
-    }
-
-    pub fn from_environment(default_protocol: GroupProtocol) -> Result<Self, String> {
-        let mut settings = Self::from_code(default_protocol.code())?;
-        settings.gps = std::env::var("FELRAX_GPS")
-            .ok()
-            .map(|value| {
-                value
-                    .parse::<bool>()
-                    .map_err(|error| format!("invalid FELRAX_GPS: {error}"))
-            })
-            .transpose()?
-            .unwrap_or(true);
-        Ok(settings)
-    }
 }
 
 impl RuntimeOptions {

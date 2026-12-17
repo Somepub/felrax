@@ -1,13 +1,16 @@
 //! Detail rows and metadata shown for the selected map object.
 
+use super::{
+    Align2, ButtonContent, ButtonSize, ButtonVariant, Color32, ComponentButtons, ComponentDisplay,
+    F10, F11, F13, FS, FontFamily, FontId, Frame, GroupId, Id, Label, MapObjectInfo,
+    MapObjectInfoStore, MapObjectPayload, Margin, Rgba, RichText, Sense, Stroke, UNSET, Ui, UiIcon,
+    UiTheme, Vec2, vec2,
+};
 use crate::ui::components::{ActionButtonSpec, ButtonSpec};
 use felrax_core::coordinates::format_coordinates;
-use felrax_core::text::ellipsize;
-
 use felrax_core::map::VehicleModelIdentity;
 use felrax_core::profile::CoordinateFormat;
-
-use super::*;
+use felrax_core::text::ellipsize;
 
 pub(super) fn detail_row(
     ui: &mut Ui,

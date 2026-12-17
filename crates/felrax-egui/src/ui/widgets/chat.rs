@@ -1,11 +1,7 @@
 //! Group chat panel for reusable UI widgets.
 
 use crate::ui::components::ButtonSpec;
-use felrax_core::tak::{
-    is_tak_broadcast_chatroom, parse_tak_server_contact_chat_id, parse_tak_server_group_chat_id,
-};
-
-use crate::ui::components::tokens::*;
+use crate::ui::components::tokens::{FM, FMONO, S6};
 use crate::ui::components::{
     ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, ComponentWindows,
     FloatingWindowSpec, UiIcon, UiTheme,
@@ -13,6 +9,9 @@ use crate::ui::components::{
 use crate::ui_runtime::UiRuntime;
 use eframe::egui::{
     Align, Color32, Frame, Layout, Margin, RichText, ScrollArea, Ui, UiBuilder, Vec2, pos2,
+};
+use felrax_core::tak::{
+    is_tak_broadcast_chatroom, parse_tak_server_contact_chat_id, parse_tak_server_group_chat_id,
 };
 use felrax_core::{
     dispatcher::DispatcherHandle,

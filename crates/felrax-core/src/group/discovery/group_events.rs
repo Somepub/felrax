@@ -1,5 +1,4 @@
 //! Signed, expiring join, leave, removal, deletion, and roster-request packets.
-//!
 //! Packet verification establishes the signer and validates event fields. The
 //! receiving controller separately authorizes that signer against its local roster.
 

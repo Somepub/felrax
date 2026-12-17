@@ -344,8 +344,9 @@ fn replace_quoted_value_after(content: &str, marker: &str, replacement: &str) ->
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{
+        update_cargo_version, update_gradle_version, update_npm_version, validate_version,
+    };
     #[test]
     fn updates_each_manifest_without_reformatting_json_or_gradle() {
         let cargo = "[workspace.package]\nversion = \"0.1.0-beta1\"\nedition = \"2024\"\n";

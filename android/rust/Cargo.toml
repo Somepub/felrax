@@ -2,6 +2,7 @@
 name = "felrax-android"
 authors.workspace = true
 edition = "2021"
+license.workspace = true
 
 [lib]
 crate-type = ["cdylib"]
@@ -14,7 +15,6 @@ codec-vp8 = ["felrax-core/codec-vp8", "felrax-egui/codec-vp8"]
 codec-h264 = ["felrax-core/codec-h264", "felrax-egui/codec-h264"]
 transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
 milgraphics = ["felrax-core/milgraphics", "felrax-egui/milgraphics"]
-stress-visual = ["felrax-core/stress-visual"]
 
 [dependencies]
 felrax-core = { workspace = true, default-features = false }

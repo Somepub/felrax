@@ -8,9 +8,8 @@ mod store;
 mod subscriptions;
 mod validation;
 
-pub use config::ServerConfig;
-
 use anyhow::Result;
+pub use config::ServerConfig;
 use relay::Relay;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};

@@ -383,7 +383,7 @@ fn normalize_template_url(url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Cursor, RemoteTileRequest, import_map_sources, parse_xml, tilejson};
     const XYZ: &str = r#"<customMapSource><name>Test map</name><url>http://127.0.0.1:8080/{$z}/{$x}/{$y}.png?key=a&amp;b=c</url><minZoom>1</minZoom><maxZoom>18</maxZoom></customMapSource>"#;
 
     #[test]

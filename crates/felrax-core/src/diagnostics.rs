@@ -62,8 +62,7 @@ pub fn feature_kind(feature: &Feature) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{short_binary_id, short_id};
     #[test]
     fn ids_are_compact_and_not_debug_byte_arrays() {
         assert_eq!(short_id("short"), "short");

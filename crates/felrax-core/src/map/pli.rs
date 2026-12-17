@@ -325,8 +325,9 @@ impl PliState {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{
+        PLI_REMOVE_AFTER_SECS, PLI_STALE_AFTER_SECS, PliFreshness, PliLocationUpdate, PliState,
+    };
     fn update(ts: u64) -> PliLocationUpdate {
         PliLocationUpdate {
             uid: "peer".to_owned(),

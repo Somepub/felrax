@@ -1,13 +1,11 @@
 //! Group send handling for reusable UI widgets.
 
 use crate::ui::components::{ActionButtonSpec, ButtonSpec};
-use felrax_core::tak::{TAK_BROADCAST_GROUP, is_tak_broadcast_chatroom};
-use felrax_core::text::ellipsize;
-
 use crate::ui::{
     components::{
         ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentDisplay,
-        ComponentIcons, UiIcon, UiTheme, tokens::*,
+        ComponentIcons, UiIcon, UiTheme,
+        tokens::{F9, FM, FS, R4, R8, R10, R14, S4, S6, S8, S10, S12, S16, SW},
     },
     state::UiStateHandle,
 };
@@ -16,6 +14,8 @@ use eframe::egui::{
     Align, Align2, Area, Color32, Frame, Id, Layout, Order, RichText, Sense, Stroke, StrokeKind,
     Ui, vec2,
 };
+use felrax_core::tak::{TAK_BROADCAST_GROUP, is_tak_broadcast_chatroom};
+use felrax_core::text::ellipsize;
 use felrax_core::ui_profile;
 use felrax_core::{
     dispatcher::DispatcherHandle,

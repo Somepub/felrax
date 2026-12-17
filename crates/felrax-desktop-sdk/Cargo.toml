@@ -3,6 +3,7 @@ name = "felrax-desktop-sdk"
 authors.workspace = true
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 repository.workspace = true
 description = "Desktop SDK for Felrax applications"
 
@@ -18,6 +19,7 @@ codec-h264 = ["felrax-core/codec-h264", "felrax-egui/codec-h264"]
 transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
 
 [dependencies]
+felrax-native-ui-abi = { workspace = true }
 felrax-core = { workspace = true, default-features = false }
 felrax-egui = { workspace = true, default-features = false }
 
@@ -59,7 +61,6 @@ sysinfo = "0.40.0"
 [target.'cfg(windows)'.dependencies]
 winit = { workspace = true, features = ["rwh_06"] }
 
-named_pipe = "0.4.0"
 windows-sys = { version = "0.61.2", features = [
     "Win32_Foundation",
     "Win32_UI_WindowsAndMessaging",

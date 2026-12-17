@@ -1,4 +1,4 @@
-//! Relay handling in the Felrax server.
+//! Subscription management and live envelope delivery.
 
 use crate::{
     ServerConfig,
@@ -382,7 +382,7 @@ fn charge_queue_bytes(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{ClientFilter, Duration, Envelope, FetchRequest, Relay, ServerConfig};
     use felrax_network_engine::proto::message::{TransportPayload, Version, envelope};
     use std::time::Instant;
 

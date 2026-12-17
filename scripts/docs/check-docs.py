@@ -30,7 +30,11 @@ def inspect_page(page: Path) -> tuple[set[Path], list[str]]:
             url = urlsplit(target.strip().strip('<>'))
             if url.scheme or url.netloc or not url.path:
                 continue
-            path = (page.parent / unquote(url.path)).resolve()
+            local_path = unquote(url.path)
+            if local_path.startswith('/'):
+                path = (ROOT / local_path.lstrip('/')).resolve()
+            else:
+                path = (page.parent / local_path).resolve()
             if not path.exists():
                 errors.append(f'{page.relative_to(ROOT)}:{line_number}: missing {target}')
             if path.parent == ROOT/'docs/diagrams' and path.suffix == '.svg':

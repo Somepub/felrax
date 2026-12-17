@@ -70,7 +70,7 @@ class Sdk:
         self.library.felrax_runtime_set_transport_connected.restype = ctypes.c_bool
         self.library.felrax_runtime_stop.argtypes = [ctypes.POINTER(FelraxRuntime)]
         self.library.felrax_buffer_free.argtypes = [ctypes.POINTER(ctypes.c_ubyte), ctypes.c_size_t]
-        self.runtime = self.library.felrax_runtime_start(str(data_dir).encode(), b"python-webview", True)
+        self.runtime = self.library.felrax_runtime_start(str(data_dir).encode(), b"default", True)
         if not self.runtime:
             raise RuntimeError(self.last_error())
         if not self.library.felrax_runtime_attach_host_transport(self.runtime, b"python-websocket"):

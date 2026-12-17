@@ -1,4 +1,4 @@
-//! Time utilities for Felrax core.
+//! Protobuf timestamps and local time formatting.
 
 use chrono::{DateTime, Local};
 use prost_types::Timestamp;

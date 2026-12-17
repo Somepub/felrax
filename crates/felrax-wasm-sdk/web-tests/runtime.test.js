@@ -82,6 +82,8 @@ test("disabling during asynchronous startup prevents WebSocket creation", async 
   t.after(() => runtime.close());
   enabled = true;
   profileChanged();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(typeof resolveStart, "function");
   enabled = false;
   profileChanged();
   resolveStart({ stop() { stopped = true; } });

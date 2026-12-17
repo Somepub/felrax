@@ -4,12 +4,13 @@ set -eu
 test_binary=$1
 shift
 remote_binary="/data/local/tmp/felrax-test-$$"
+adb_bin=${ADB:-adb}
 
 adb_command() {
     if [ -n "${ANDROID_SERIAL:-}" ]; then
-        adb -s "$ANDROID_SERIAL" "$@"
+        "$adb_bin" -s "$ANDROID_SERIAL" "$@"
     else
-        adb "$@"
+        "$adb_bin" "$@"
     fi
 }
 

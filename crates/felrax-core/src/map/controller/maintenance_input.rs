@@ -1,7 +1,10 @@
 //! Periodic map maintenance for map controller.
 
-use super::*;
-
+use super::{
+    ControllerResult, FeatureReceiver, MaintenanceInput, Map, MapController, MapError,
+    MapObjectPayload, RenderEvent,
+};
+use crate::map::renderer::RenderReceiver as _;
 impl MapController {
     pub(super) fn handle_maintenance(
         &mut self,

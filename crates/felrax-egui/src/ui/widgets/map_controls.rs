@@ -14,7 +14,7 @@ use felrax_core::{
         MAX_MAP_ZOOM, MIN_MAP_ZOOM, MapFocusViewport, focus_map_position,
         web_mercator_resolution_for_zoom, web_mercator_zoom_for_resolution,
     },
-    platform::gps::GpsLocation,
+    platform::location::GpsLocation,
 };
 use galileo::Map;
 use web_time::Duration;
@@ -92,7 +92,7 @@ impl MapControls {
         let metrics = ControlMetrics::current();
         let compact = ui_profile::compact_ui();
         let margins = MapWidget::MapControls.margins(ui.ctx());
-        let (safe_top, _, safe_left, _) = safe_insets();
+        let (safe_top, _, safe_left, _) = safe_insets(ui.ctx().pixels_per_point());
         let can_zoom_in = snapshot.zoom < MAX_MAP_ZOOM - 0.01;
         let can_zoom_out = snapshot.zoom > MIN_MAP_ZOOM + 0.01;
         let mut action = None;

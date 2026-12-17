@@ -151,7 +151,7 @@ pub(super) fn prepare_map_data(tile: &mut MvtTile, zoom: u32) {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{MvtTile, MvtValue, prepare_map_data};
     #[test]
     fn zoomed_out_map_has_a_bounded_set_of_major_labels() {
         let feature = |class: &str| galileo_mvt::MvtFeature {

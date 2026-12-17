@@ -4,7 +4,7 @@ use crate::map;
 use crate::map::{
     MapSymbolSize,
     renderer::{
-        distance_to_screen_polygon,
+        hit_test::distance_to_screen_polygon,
         layers::{LayerRegistry, SelfMarkerLayer},
         symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx},
     },

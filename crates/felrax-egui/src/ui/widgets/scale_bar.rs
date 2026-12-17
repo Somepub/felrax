@@ -1,6 +1,6 @@
 //! Map scale display for reusable UI widgets.
 
-use crate::ui::components::tokens::*;
+use crate::ui::components::tokens::{FS, R6, S2, SW};
 use crate::ui::components::{UiTheme, default_portrait_height_fraction};
 use crate::ui::platform::margin::safe_insets;
 use crate::ui::widget_margin::MapWidget;
@@ -89,7 +89,7 @@ impl ScaleBar {
     }
 
     pub(crate) fn show_snapshot(ui: &mut Ui, snapshot: ScaleBarSnapshot, panel_open: bool) {
-        let (_, bottom, left, _) = safe_insets();
+        let (_, bottom, left, _) = safe_insets(ui.ctx().pixels_per_point());
         let margins = MapWidget::Scale.margins(ui.ctx());
         let theme = UiTheme::tactical_dark();
         let content = ui.ctx().content_rect();

@@ -1,8 +1,7 @@
 //! Client-declared routing filters for live delivery, history, and discovery targets.
-//!
 //! Group headers select traffic; they are not proof of membership. Static payload
 //! signature checks prove possession of the declared sender key, not that an
-//! independent server roster authorized that key for the declared group.
+//! server-maintained roster authorized that key for the declared group.
 
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
 use felrax_network_engine::proto::{
@@ -104,10 +103,9 @@ fn device_auth_valid(device_key: &[u8], auth_header: Option<&str>, now: u64) -> 
 }
 
 impl SubscriptionAccess {
-    /// Check envelope consistency with the client's declared groups and device key.
-    ///
-    /// Static payloads additionally verify a sender signature. Transport-only
-    /// payloads have no equivalent signature check in this implementation.
+    /// Check envelope consistency with the client's declared groups and device key. Static payloads
+    /// additionally verify a sender signature. Transport-only payloads have no equivalent signature
+    /// check in this implementation.
     pub fn allows_outbound(&self, envelope: &Envelope) -> bool {
         if envelope.group_id.is_empty() {
             return true;
@@ -219,8 +217,12 @@ fn decode_hex(value: &str) -> Option<Vec<u8>> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        ClientFilter, DEVICE_AUTH_DOMAIN, DiscoveryPacket, Envelope, MAX_DEVICE_AUTH_SECONDS,
+        SubscriptionAccess, discovery_packet, envelope,
+    };
     use ed25519_dalek::{Signer, SigningKey};
+    use prost::Message as _;
 
     fn hex(bytes: &[u8]) -> String {
         bytes.iter().map(|byte| format!("{byte:02x}")).collect()

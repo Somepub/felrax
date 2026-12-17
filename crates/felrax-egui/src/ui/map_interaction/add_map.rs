@@ -1,22 +1,20 @@
 //! Map source selection and insertion for map interaction.
 
-#[cfg(feature = "milgraphics")]
-use felrax_core::envelope::random_object_id;
-
-#[cfg(feature = "milgraphics")]
-use felrax_core::felrax_message::Feature as FeatureProto;
-use felrax_core::felrax_message::Text;
-use felrax_core::map::MapObjectPayload;
-
 use crate::ui::{
     app::{AddMapFlow, FelraxUi},
-    components::{UiTheme, tokens::*},
+    components::{
+        UiTheme,
+        tokens::{MAP_PLACEMENT_DOT_RADIUS, MAP_PLACEMENT_RING_RADIUS, SW},
+    },
     map_render::marker_preview::marker_cursor_texture,
     panels::{FeatureToolsPickerResult, add_map_action_color, paint_add_map_action_preview},
+    platform::margin::safe_rect,
     state::Panel,
     widgets::{AddMapAction, AddMapDrawing, AddObjectRadialChoice, AddObjectRadialMenu},
 };
 use eframe::egui::{Color32, Rect, Stroke, Ui, Vec2, pos2, vec2};
+use felrax_core::felrax_message::Text;
+use felrax_core::map::MapObjectPayload;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::{
@@ -29,13 +27,20 @@ use felrax_core::{
         quick_feature_style, quick_phosphor_icon_style,
     },
 };
+use galileo_types::cartesian::CartesianPoint2d as _;
+
+#[cfg(feature = "milgraphics")]
+use felrax_core::envelope::random_object_id;
+
+#[cfg(feature = "milgraphics")]
+use felrax_core::felrax_message::Feature as FeatureProto;
+
 #[cfg(feature = "milgraphics")]
 use felrax_core::{
     felrax_message::{MilGraphic as FeatureMilGraphic, Point as FeaturePoint},
     map::GraphicMode,
     milgraphics::GraphicSidc,
 };
-use galileo_types::cartesian::CartesianPoint2d as _;
 
 impl FelraxUi {
     pub(crate) fn apply_pending_map_focus(&mut self, ctx: &eframe::egui::Context) {
@@ -101,18 +106,19 @@ impl FelraxUi {
                 self.map_rect.top() + context.screen_position.y() as f32,
             )
         };
+        let safe_map_rect = safe_rect(ui.ctx().content_rect(), ui.ctx().pixels_per_point());
         let center = pos2(
             desired
                 .x
-                .clamp(self.map_rect.left() + 128.0, self.map_rect.right() - 128.0),
+                .clamp(safe_map_rect.left() + 128.0, safe_map_rect.right() - 128.0),
             desired
                 .y
-                .clamp(self.map_rect.top() + 128.0, self.map_rect.bottom() - 128.0),
+                .clamp(safe_map_rect.top() + 128.0, safe_map_rect.bottom() - 128.0),
         );
         let settings = self.profile_store.profile().read().settings.clone();
         let response = AddObjectRadialMenu::new(
             "add_map_radial",
-            self.map_rect,
+            safe_map_rect,
             center,
             context.latitude,
             context.longitude,

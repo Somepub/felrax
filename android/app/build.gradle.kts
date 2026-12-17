@@ -57,7 +57,7 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
             signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                     getDefaultProguardFile("proguard-android-optimize.txt"),
@@ -88,4 +88,7 @@ tasks.named("preBuild").configure {
 
 dependencies {
     implementation(project(":native-host"))
+    constraints {
+        implementation(libs.androidx.fragment)
+    }
 }

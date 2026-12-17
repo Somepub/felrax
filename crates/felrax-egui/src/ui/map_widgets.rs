@@ -1,10 +1,8 @@
 //! Map widgets handling for the Felrax UI.
 
-use felrax_core::ui_profile::compact_ui;
-
 use super::app::{AddMapFlow, FelraxUi};
 use crate::map::{BaseTile, map_tiles_loading};
-use crate::ui::platform::margin::safe_insets;
+use crate::ui::platform::margin::{safe_insets, safe_rect};
 use crate::ui::{
     format::short_object_id,
     state::Panel,
@@ -14,20 +12,23 @@ use crate::ui::{
     },
 };
 use eframe::egui::{Align, Color32, Id, Layout, Rect, RichText, Ui, UiBuilder, pos2, vec2};
+use felrax_core::ui_profile::compact_ui;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     map::{MapClickContext, MarkerStateHandle, web_mercator_to_lat_lon},
     network::bus::ServerConnectionState,
-    platform::gps::{GpsLocation, GpsStateHandle, LocationStatus},
+    platform::location::{GpsLocation, GpsStateHandle, LocationStatus},
     profile::CoordinateFormat,
 };
-#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
-use galileo_types::cartesian::Point2;
 use std::{collections::VecDeque, sync::Arc};
 use web_time::{Duration, Instant};
 
+#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+use galileo_types::cartesian::Point2;
+
 #[cfg(feature = "milgraphics")]
 use crate::ui::widgets::{MilGraphicPlacementAction, MilGraphicPlacementIndicator};
+
 #[cfg(feature = "milgraphics")]
 use felrax_core::map::{GraphicMode, InteractionInput, finish_graphic_placement};
 
@@ -522,7 +523,7 @@ impl FelraxUi {
         });
         record_startup_stage!("fps_credits_keyboard", stage_started);
         if !startup_stages.is_empty() {
-            log::warn!("Felrax map-widget startup stages: {startup_stages:?}");
+            log::trace!("Felrax map-widget startup stages: {startup_stages:?}");
         }
     }
 
@@ -531,13 +532,14 @@ impl FelraxUi {
         if credits.is_empty() {
             return;
         }
-        let (_, bottom_inset, _, right_inset) = safe_insets();
+        let (_, bottom_inset, _, right_inset) = safe_insets(ui.ctx().pixels_per_point());
+        let safe_map_rect = safe_rect(ui.ctx().content_rect(), ui.ctx().pixels_per_point());
         let bounds = Rect::from_min_max(
             pos2(
-                self.map_rect.left() + 6.0,
-                self.map_rect.bottom() - bottom_inset - 21.0,
+                safe_map_rect.left() + 6.0,
+                safe_map_rect.bottom() - bottom_inset - 21.0,
             ),
-            self.map_rect.right_bottom() - vec2(right_inset + 6.0, bottom_inset + 3.0),
+            safe_map_rect.right_bottom() - vec2(right_inset + 6.0, bottom_inset + 3.0),
         );
         ui.scope_builder(
             UiBuilder::new()

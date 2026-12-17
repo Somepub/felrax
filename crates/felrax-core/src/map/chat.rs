@@ -42,6 +42,7 @@ const MAX_MESSAGES_PER_CHAT: usize = 2_000;
 #[cfg(not(target_arch = "wasm32"))]
 const CHAT_HISTORY_SCHEMA_VERSION: u32 = 1;
 
+#[cfg_attr(target_arch = "wasm32", derive(Default))]
 pub struct ChatHistoryStore {
     #[cfg(not(target_arch = "wasm32"))]
     path: Option<PathBuf>,
@@ -155,7 +156,7 @@ impl ChatHistoryStore {
         #[cfg(target_arch = "wasm32")]
         {
             let _ = state;
-            return false;
+            false
         }
 
         #[cfg(not(target_arch = "wasm32"))]
@@ -498,13 +499,6 @@ fn write_chat_history(
     Ok(())
 }
 
-#[cfg(target_arch = "wasm32")]
-impl Default for ChatHistoryStore {
-    fn default() -> Self {
-        Self {}
-    }
-}
-
 impl ChatState {
     pub fn new() -> Self {
         Self::default()
@@ -559,8 +553,7 @@ impl ChatState {
 
 #[cfg(test)]
 mod order_tests {
-    use super::*;
-
+    use super::{ChatMessage, ChatState};
     fn message(uid: &str, ts: u64) -> ChatMessage {
         ChatMessage {
             uid: uid.to_owned(),

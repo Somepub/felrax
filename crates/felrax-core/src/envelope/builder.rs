@@ -16,7 +16,7 @@ use crate::{
         MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeatureStroke},
         PliSymbolAppearance,
     },
-    platform::gps::GpsLocation,
+    platform::location::GpsLocation,
     profile::{Identity, PliSymbolSettings},
     time::now_ts,
 };
@@ -414,7 +414,10 @@ pub(crate) fn coordinate_e7(value: f64) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        EnvelopeBuilder, Feature, Geom, Point, StaticGroupPayload, compact_feature,
+        encode_group_id, expand_feature,
+    };
     use crate::felrax_message::ImageFeature;
 
     #[test]

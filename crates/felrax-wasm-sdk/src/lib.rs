@@ -15,7 +15,9 @@ mod web_store;
 
 #[cfg(target_arch = "wasm32")]
 pub use map::start_hosted_map;
+
 #[cfg(target_arch = "wasm32")]
 pub use map::start_map;
+
 #[cfg(target_arch = "wasm32")]
 pub use network::start_network;

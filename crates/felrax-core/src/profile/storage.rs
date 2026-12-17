@@ -1,12 +1,8 @@
 //! Protected profile persistence, backup recovery, and sender sequence reservations.
-//!
-//! Native loads recover from a validated backup; if both files are unreadable,
-//! the bad backup is archived and a fresh profile is saved. Sequence blocks reduce
-//! writes while skipping reserved values after restart.
+//! Native loads can recover from a validated backup. If both copies are unreadable,
+//! persistence stays disabled unless the old files can be archived.
 
 use super::{LocalProfile, PROFILE_FORMAT_VERSION, PROFILE_SCHEMA_VERSION};
-#[cfg(target_arch = "wasm32")]
-use crate::platform;
 use crate::plugin::PluginCommand;
 use crate::profile::ProfileHandle;
 use parking_lot::{Mutex, RwLock};
@@ -14,6 +10,9 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+
+#[cfg(target_arch = "wasm32")]
+use crate::platform;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
@@ -36,18 +35,12 @@ thread_local! {
 }
 
 #[cfg(target_arch = "wasm32")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum WasmProfileStorage {
     Memory,
+    #[default]
     LocalStorage,
     SessionStorage,
-}
-
-#[cfg(target_arch = "wasm32")]
-impl Default for WasmProfileStorage {
-    fn default() -> Self {
-        Self::LocalStorage
-    }
 }
 
 pub struct ProfileStore {
@@ -295,9 +288,6 @@ impl ProfileStore {
     }
 
     /// Allocate a sender sequence, reserving another persisted block when needed.
-    ///
-    /// Persistence is attempted before consuming a new block. Since `save` logs
-    /// errors rather than returning them, failed storage weakens restart durability.
     pub fn next_sequence(&self) -> u64 {
         let mut state = self.sequence.lock();
         if state.next >= state.reserved_until {
@@ -563,6 +553,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
 }
 
 fn reserve_sequence_block(profile: &mut LocalProfile) -> SequenceState {
+    // Resume at the saved upper bound to skip sequence numbers the last process may have used.
     let next = profile.identity.sequence_reservation.max(1);
     let reserved_until = next.saturating_add(SEQUENCE_BLOCK_SIZE);
     if reserved_until == u64::MAX {
@@ -590,7 +581,7 @@ pub async fn load_profile_store_wasm(
 
 #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
 mod recovery_tests {
-    use super::*;
+    use super::{ProfileStore, fs, load_profile_file};
     use uuid::Uuid;
 
     #[test]
@@ -625,7 +616,7 @@ mod recovery_tests {
 
 #[cfg(all(test, target_os = "android"))]
 mod android_recovery_tests {
-    use super::*;
+    use super::{archive_unreadable_profile_files, fs};
     use uuid::Uuid;
 
     #[test]
@@ -649,7 +640,7 @@ mod android_recovery_tests {
 
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
-    use super::*;
+    use super::{ProfileStore, SEQUENCE_BLOCK_SIZE, fs};
     use uuid::Uuid;
 
     #[test]

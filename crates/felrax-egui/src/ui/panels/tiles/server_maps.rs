@@ -1,6 +1,10 @@
 //! Server maps handling for map tile application panels.
 
-use super::*;
+use super::{
+    BaseTile, ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, ComponentLayout, FS,
+    Id, InputWidth, LocalTileSource, OnlineTile, RichText, S8, TextInputSpec, TileSwitch, Ui,
+    UiTheme, online_tile_card,
+};
 use crate::map::source_import::source_error;
 use crate::ui::components::{ActionButtonSpec, ButtonSize};
 use crate::ui::platform::margin::safe_rect;
@@ -154,7 +158,7 @@ where
         if let Some(mut draft) = ui.ctx().data(|data| data.get_temp::<Draft>(draft_id)) {
             let mut close = false;
             let ctx = ui.ctx().clone();
-            let available = safe_rect(ctx.content_rect());
+            let available = safe_rect(ctx.content_rect(), ctx.pixels_per_point());
             let response = eframe::egui::Modal::new(draft_id).show(&ctx, |ui| {
                 ui.set_width((available.width() - 48.0).clamp(1.0, 440.0));
                 eframe::egui::ScrollArea::vertical()

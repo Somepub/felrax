@@ -1,10 +1,12 @@
 # Third-party notices
 
+Felrax first-party source and artwork are covered by the root [LICENSE](LICENSE).
 These notices identify bundled third-party components that retain separate
 license terms.
 
 | Component | Included content | License text |
 | --- | --- | --- |
+| Desktop and runtime | Earlier Apache-licensed contributions | [Apache 2.0](third_party_licenses/Joint_Military_Symbology_XML_Apache-2.0.txt) |
 | Iroh 1.4.1 | Peer-to-peer QUIC networking crate; Felrax uses its MIT license option | [`third_party_licenses/Iroh-MIT.txt`](third_party_licenses/Iroh-MIT.txt) |
 | Iroh-derived socket code | Socket code derived from Tailscale in Iroh's `src/socket/` | [`third_party_licenses/Iroh-derived-sockets-BSD3.txt`](third_party_licenses/Iroh-derived-sockets-BSD3.txt) |
 | libsrtp 0.1.0 | SRTP packet protection for local RTP camera streams | [`third_party_licenses/libsrtp-MIT.txt`](third_party_licenses/libsrtp-MIT.txt) |
@@ -13,6 +15,7 @@ license terms.
 | Phosphor Icons | `crates/felrax-core/assets/fonts/Phosphor.ttf` | [`third_party_licenses/Phosphor-MIT.txt`](third_party_licenses/Phosphor-MIT.txt) |
 | milsymbol 3.0.5 | SVG symbol artwork packed into `crates/felrax-core/assets/milsymbol/milsymbol.json.gz` from `scripts/milsymbol/tables.json` | [`third_party_licenses/milsymbol-3.0.5-MIT.txt`](third_party_licenses/milsymbol-3.0.5-MIT.txt) |
 | milstandard-e 0.2.14 | APP-06(E)(1) symbol and modifier tables in `scripts/milsymbol/tables.json` | [`third_party_licenses/milstandard-e-MIT.txt`](third_party_licenses/milstandard-e-MIT.txt) |
+| Esri joint-military-symbology-xml crosswalk | 2525C-to-2525D SIDC mapping data in `crates/felrax-core/assets/milsymbol/2525c_to_2525d.json.gz`, generated from `scripts/milsymbol/2525c_to_2525d.json` | Apache-2.0; see the [derived-data notice](third_party_licenses/Joint_Military_Symbology_XML.NOTICE.txt) and [license text](third_party_licenses/Joint_Military_Symbology_XML_Apache-2.0.txt) |
 
 Felrax distributes the Galileo fork under the MIT option of Galileo's upstream
 dual license. Galileo was originally developed by [The GeoRust Project

@@ -325,8 +325,7 @@ impl RemoteTileLayer {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{RemoteTileLayer, RemoteTileRequest, validate_map_url};
     fn layer(request: RemoteTileRequest) -> RemoteTileLayer {
         RemoteTileLayer {
             request,

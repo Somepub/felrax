@@ -12,7 +12,7 @@ use eframe::egui::{
 use felrax_core::ui_profile;
 use felrax_core::{
     coordinates::{format_coordinates, format_mgrs},
-    platform::gps::{
+    platform::location::{
         GpsLocation, GpsOrigin, LocationFixState, LocationProviderKind, LocationStatus,
         MAX_ALTITUDE_METERS, MAX_SPEED_METERS_PER_SECOND, MIN_ALTITUDE_METERS,
         MIN_SPEED_METERS_PER_SECOND, within,
@@ -110,7 +110,7 @@ impl Info {
         }
 
         let theme = UiTheme::tactical_dark();
-        let (_, bottom, _, right) = safe_insets();
+        let (_, bottom, _, right) = safe_insets(ui.ctx().pixels_per_point());
         let margins = MapWidget::Info.margins(ui.ctx());
         let content = ui.ctx().content_rect();
         let portrait = content.height() > content.width();

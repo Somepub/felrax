@@ -1,9 +1,9 @@
+#![allow(clippy::arc_with_non_send_sync)]
+
 use super::{
-    BrowserTileArchiveDescriptor, MAX_TILE_PAYLOAD_BYTES, line_rule, openfreemap_style,
-    polygon_rule,
+    BrowserTileArchiveDescriptor, MAX_TILE_PAYLOAD_BYTES,
+    online::{line_rule, openfreemap_style, polygon_rule},
 };
-#[cfg(target_arch = "wasm32")]
-use crate::platform::web_store::read_tile_archive_range;
 use crate::profile::{LocalTileFormat, LocalTileSource};
 use bytes::Bytes;
 use futures::io::{AsyncRead, AsyncSeek, SeekFrom};
@@ -36,9 +36,12 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
+#[cfg(target_arch = "wasm32")]
+use crate::platform::web_store::read_tile_archive_range;
+
 pub(super) enum BrowserPmtilesLayer {
     Raster(RasterTileLayer),
-    Vector(VectorTileLayer),
+    Vector(Box<VectorTileLayer>),
 }
 
 struct ArchiveDescriptor {
@@ -154,7 +157,7 @@ pub(super) fn build_layer(
     let schema = TileSchemaBuilder::web_mercator(descriptor.min_zoom..=descriptor.max_zoom)
         .rect_tile_size(tile_size)
         .build()
-        .map_err(|error| config_error(&error.to_string()))?;
+        .map_err(|error| config_error(error.to_string()))?;
 
     if descriptor.tile_type == pmtiles2::TileType::Mvt {
         let provider = VectorTileProvider::new(
@@ -186,7 +189,7 @@ pub(super) fn build_layer(
             .with_messenger(messenger)
             .with_fade_in_duration(web_time::Duration::ZERO)
             .build()?;
-        Ok(BrowserPmtilesLayer::Vector(layer))
+        Ok(BrowserPmtilesLayer::Vector(Box::new(layer)))
     } else {
         let mut layer =
             RasterTileLayerBuilder::new_with_loader(BrowserPmtilesRasterLoader { archive })
@@ -317,6 +320,7 @@ impl AsyncRead for BrowserArchiveReader {
         let mut state_guard = state
             .lock()
             .map_err(|_| io::Error::other("PMTiles range state lock was poisoned"))?;
+        // A seek can change the offset while the browser is still reading the previous range.
         if let Some(result) = state_guard.result.take()
             && result.offset == offset
         {
@@ -381,5 +385,5 @@ impl AsyncSeek for BrowserArchiveReader {
 }
 
 fn config_error(message: impl Into<String>) -> GalileoError {
-    galileo::error::GalileoError::Configuration(message.into()).into()
+    galileo::error::GalileoError::Configuration(message.into())
 }

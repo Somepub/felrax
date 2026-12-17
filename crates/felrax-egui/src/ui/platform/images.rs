@@ -1,21 +1,25 @@
 //! Images handling for platform-specific UI adapters.
 
-#[cfg(target_os = "android")]
-use felrax_core::platform::invite_io::{open_image_file, poll_image_file_selection};
-
 use eframe::egui::Id;
 use eframe::egui::{ColorImage, TextureHandle, TextureOptions, Ui};
-#[cfg(not(target_arch = "wasm32"))]
-use felrax_core::map::prepare_rgba_image_feature;
 use felrax_core::{
     felrax_message::ImageFeature,
     map::{MAX_IMAGE_IMPORT_BYTES, decode_image_feature, prepare_image_feature},
 };
+use std::hash::{Hash, Hasher};
+
+#[cfg(target_os = "android")]
+use felrax_core::platform::invite_io::{open_image_file, poll_image_file_selection};
+
+#[cfg(not(target_arch = "wasm32"))]
+use felrax_core::map::prepare_rgba_image_feature;
+
 #[cfg(target_arch = "wasm32")]
 use std::future::Future;
-use std::hash::{Hash, Hasher};
+
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
+
 #[cfg(target_os = "android")]
 use std::path::PathBuf;
 
@@ -103,20 +107,21 @@ pub fn feature_image_preview(ui: &Ui, image: &ImageFeature) -> FeatureImagePrevi
             .ctx()
             .data(|data| data.get_temp::<Result<TextureHandle, ()>>(cache_id))
         {
-            return cached.map_or(FeatureImagePreview::Failed, FeatureImagePreview::Ready);
+            cached.map_or(FeatureImagePreview::Failed, FeatureImagePreview::Ready)
+        } else {
+            let cached = decode_feature_image(image)
+                .map(|decoded| {
+                    ui.ctx()
+                        .load_texture("feature_image_preview", decoded, TextureOptions::LINEAR)
+                })
+                .map_err(|_| ());
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(cache_id, cached.clone()));
+            match cached {
+                Ok(texture) => FeatureImagePreview::Ready(texture),
+                Err(_) => FeatureImagePreview::Failed,
+            }
         }
-        let cached = decode_feature_image(image)
-            .map(|decoded| {
-                ui.ctx()
-                    .load_texture("feature_image_preview", decoded, TextureOptions::LINEAR)
-            })
-            .map_err(|_| ());
-        ui.ctx()
-            .data_mut(|data| data.insert_temp(cache_id, cached.clone()));
-        return match cached {
-            Ok(texture) => FeatureImagePreview::Ready(texture),
-            Err(_) => FeatureImagePreview::Failed,
-        };
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -216,7 +221,9 @@ pub fn prepare_rgba_image(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    #[cfg(not(target_arch = "wasm32"))]
+    use super::prepare_rgba_image;
+    use super::{decode_feature_image, prepare_image_feature};
     use felrax_core::map::MAX_IMAGE_FEATURE_BYTES;
     use image::ImageEncoder;
     use std::io::Cursor;
@@ -265,6 +272,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_arch = "wasm32"))]
     fn captured_camera_frame_is_stored_as_avif() {
         let feature =
             prepare_rgba_image("Camera photo".to_owned(), 32, 18, vec![80; 32 * 18 * 4]).unwrap();

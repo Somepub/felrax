@@ -34,6 +34,7 @@ pub trait KeyboardHost: Send + Sync + 'static {
 }
 
 static KEYBOARD_HOST: OnceLock<RwLock<Option<Arc<dyn KeyboardHost>>>> = OnceLock::new();
+static PLATFORM_SAFE_INSETS_PX: OnceLock<RwLock<[u32; 4]>> = OnceLock::new();
 
 fn host_cell() -> &'static RwLock<Option<Arc<dyn KeyboardHost>>> {
     KEYBOARD_HOST.get_or_init(|| RwLock::new(None))
@@ -47,6 +48,7 @@ pub fn install_keyboard_host(host: Arc<dyn KeyboardHost>) {
 /// Remove the installed platform keyboard callbacks.
 pub fn clear_keyboard_host() {
     *host_cell().write() = None;
+    set_platform_safe_insets_px([0; 4]);
 }
 
 /// Return the installed platform keyboard callbacks, if any.
@@ -59,6 +61,20 @@ pub fn keyboard_inset_bottom_px() -> u32 {
     keyboard_host()
         .map(|host| host.inset_bottom_px())
         .unwrap_or(0)
+}
+
+/// The array order is left, top, right, bottom.
+pub fn set_platform_safe_insets_px(insets: [u32; 4]) {
+    *PLATFORM_SAFE_INSETS_PX
+        .get_or_init(|| RwLock::new([0; 4]))
+        .write() = insets;
+}
+
+/// The array order is left, top, right, bottom.
+pub fn platform_safe_insets_px() -> [u32; 4] {
+    *PLATFORM_SAFE_INSETS_PX
+        .get_or_init(|| RwLock::new([0; 4]))
+        .read()
 }
 
 /// Return whether the native keyboard host reports an active editing session.

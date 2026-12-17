@@ -1,7 +1,7 @@
 //! Group chat panel.
 
 use crate::ui::components::ButtonSpec;
-use crate::ui::components::tokens::*;
+use crate::ui::components::tokens::{FM, FMONO, FS, R10, S6, S8, S10, SW};
 use crate::ui::components::{
     ButtonContent, ButtonVariant, ComponentButtons, ComponentInputs, UiIcon, UiTheme,
 };
@@ -37,6 +37,7 @@ pub(super) fn show_group_chat(
                 .unwrap_or_default(),
         )
     };
+    // Queue one mark-as-read request while waiting for the unread count to clear.
     if unread == 0 {
         *pending_read = None;
     } else if *pending_read != Some(group_id)

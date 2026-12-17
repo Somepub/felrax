@@ -15,6 +15,7 @@ use crate::{
     ui_profile::compact_ui,
 };
 use egui::Color32;
+use galileo::control::MouseButton;
 use galileo::{
     Map,
     control::{EventPropagation, UserEvent, UserEventHandler},
@@ -22,8 +23,6 @@ use galileo::{
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 use parking_lot::RwLock;
 use std::sync::Arc;
-
-use galileo::control::MouseButton;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DrawMode {

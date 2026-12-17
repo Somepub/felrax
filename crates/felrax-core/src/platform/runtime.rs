@@ -1,13 +1,10 @@
 //! Construct shared platform services and stage their inbound work for the runtime.
-//!
 //! `PlatformContext` exposes service handles, while `PlatformRuntime` owns mutable
 //! dispatcher/worker processing and deferred envelopes. This lets UI hosts share
 //! the same profile, discovery state, and network bus rather than initialize copies.
 
 use crate::map;
-#[cfg(not(target_os = "android"))]
-use crate::platform;
-use crate::platform::gps::{self, LastKnownLocationStore};
+use crate::platform::location::{self, LastKnownLocationStore};
 use crate::{
     dispatcher::Dispatcher,
     group::{self, GroupId, GroupProtocol},
@@ -20,6 +17,13 @@ use crate::{
     plugin::PluginHost,
     profile::{ProfileHandle, ProfileStoreHandle},
 };
+use parking_lot::RwLock;
+use std::collections::{HashMap, VecDeque};
+use std::sync::{Arc, OnceLock};
+use web_time::Instant;
+
+#[cfg(not(target_os = "android"))]
+use crate::platform;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::camera;
@@ -33,10 +37,8 @@ use crate::platform::ipc;
 #[cfg(target_arch = "wasm32")]
 use crate::profile::{WasmProfileStorage, load_profile_store_wasm};
 
-use parking_lot::RwLock;
-use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, OnceLock, atomic::AtomicBool};
-use web_time::Instant;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::AtomicBool;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::path::Path;
@@ -56,8 +58,9 @@ pub struct PlatformContext {
     pub protocol_worker: GroupMessageWorkerHandle,
     pub plugins: Arc<PluginHost>,
     pub notifications: NotificationCenterHandle,
-    pub gps: Option<Arc<gps::GpsManager>>,
-    pub ipc_namespace: String,
+    pub location: Arc<location::LocationService>,
+    #[cfg(target_os = "android")]
+    pub android_location_provider: Arc<location::AndroidLocationManager>,
     pub default_protocol: GroupProtocol,
 }
 
@@ -78,6 +81,7 @@ pub struct PlatformRuntime {
     pub(crate) cache_transient_watermarks: HashMap<(u8, GroupId, String), u64>,
     pub(crate) deferred_groups: VecDeque<DeferredGroupEnvelope>,
     pub(crate) observed_state_refresh_pending: bool,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) observed_state_refresh_running: Arc<AtomicBool>,
 }
 
@@ -101,7 +105,16 @@ pub fn try_get_platform_context() -> Option<PlatformContextHandle> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn init_platform(
+pub fn init_platform(profile_dir: impl AsRef<Path>) -> Result<PlatformRuntime, String> {
+    let profile_store = load_profile_store(profile_dir);
+    let last_known_location =
+        LastKnownLocationStore::open(profile_store.data_dir(), profile_store.is_persistent());
+
+    init_platform_with_store(profile_store, last_known_location)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn init_platform_with_protocol(
     profile_dir: impl AsRef<Path>,
     default_protocol: GroupProtocol,
 ) -> Result<PlatformRuntime, String> {
@@ -109,78 +122,59 @@ pub fn init_platform(
     let last_known_location =
         LastKnownLocationStore::open(profile_store.data_dir(), profile_store.is_persistent());
 
-    init_platform_with_store(
-        profile_store,
-        default_protocol,
-        last_known_location,
-        true,
-        "default".to_owned(),
-        true,
-    )
+    init_platform_with_protocol_and_store(profile_store, default_protocol, last_known_location)
 }
 
 #[cfg(target_arch = "wasm32")]
-pub async fn init_platform_wasm(
-    default_protocol: GroupProtocol,
-) -> Result<PlatformRuntime, String> {
-    init_platform_wasm_with_storage(default_protocol, WasmProfileStorage::LocalStorage, true).await
+pub async fn init_platform_wasm() -> Result<PlatformRuntime, String> {
+    init_platform_wasm_with_storage(WasmProfileStorage::LocalStorage).await
 }
 
 #[cfg(target_arch = "wasm32")]
-pub async fn init_hosted_platform_wasm(
-    default_protocol: GroupProtocol,
-) -> Result<PlatformRuntime, String> {
-    init_platform_wasm_with_storage(default_protocol, WasmProfileStorage::Memory, false).await
+pub async fn init_hosted_platform_wasm() -> Result<PlatformRuntime, String> {
+    let platform = init_platform_wasm_with_storage(WasmProfileStorage::Memory).await?;
+    platform.context.plugins.set_local_discovery(false);
+    Ok(platform)
 }
 
 #[cfg(target_arch = "wasm32")]
 async fn init_platform_wasm_with_storage(
-    default_protocol: GroupProtocol,
     storage: WasmProfileStorage,
-    discovery_enabled: bool,
 ) -> Result<PlatformRuntime, String> {
     let profile_store = load_profile_store_wasm("felrax.profile", storage).await?;
     let last_known_location =
         LastKnownLocationStore::open_wasm(!matches!(storage, WasmProfileStorage::Memory)).await;
 
-    init_platform_with_store(
-        profile_store,
-        default_protocol,
-        last_known_location,
-        true,
-        "default".to_owned(),
-        discovery_enabled,
-    )
+    init_platform_with_store(profile_store, last_known_location)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn init_platform_for_desktop_sdk(
     profile_dir: impl AsRef<Path>,
     default_protocol: GroupProtocol,
-    gps_enabled: bool,
-    ipc_namespace: String,
 ) -> Result<PlatformRuntime, String> {
     let profile_store = load_profile_store(profile_dir);
     let last_known_location =
         LastKnownLocationStore::open(profile_store.data_dir(), profile_store.is_persistent());
 
-    init_platform_with_store(
-        profile_store,
-        default_protocol,
-        last_known_location,
-        gps_enabled,
-        ipc_namespace,
-        true,
-    )
+    init_platform_with_protocol_and_store(profile_store, default_protocol, last_known_location)
 }
 
 fn init_platform_with_store(
     profile_store: ProfileStoreHandle,
+    last_known_location: LastKnownLocationStore,
+) -> Result<PlatformRuntime, String> {
+    init_platform_with_protocol_and_store(
+        profile_store,
+        GroupProtocol::StaticGroupKey,
+        last_known_location,
+    )
+}
+
+fn init_platform_with_protocol_and_store(
+    profile_store: ProfileStoreHandle,
     default_protocol: GroupProtocol,
     last_known_location: LastKnownLocationStore,
-    gps_enabled: bool,
-    ipc_namespace: String,
-    discovery_enabled: bool,
 ) -> Result<PlatformRuntime, String> {
     if !default_protocol.is_available() {
         return Err("selected Felrax group protocol is disabled".to_owned());
@@ -217,9 +211,9 @@ fn init_platform_with_store(
     );
     let notifications = plugins.notifications();
     plugins.set_default_group_protocol(default_protocol);
-    plugins.set_local_discovery(discovery_enabled);
+    plugins.set_local_discovery(true);
 
-    let gps = gps_enabled.then(|| Arc::new(gps::GpsManager::new(dispatcher.handle())));
+    let location_services = location::create_platform_location_services(dispatcher.handle());
 
     let context = Arc::new(PlatformContext {
         profile_store,
@@ -236,25 +230,26 @@ fn init_platform_with_store(
         protocol_worker: protocol_worker.handle(),
         plugins: plugins.clone(),
         notifications,
-        gps,
-        ipc_namespace: ipc_namespace.clone(),
+        location: location_services.location,
+        #[cfg(target_os = "android")]
+        android_location_provider: location_services.android_provider,
         default_protocol,
     });
 
     *platform_context_slot().write() = Some(context.clone());
     plugins.refresh();
 
-    if let Some(gps) = context.gps.as_ref() {
-        let settings = context.profile.read().settings.clone();
-        gps::apply_profile_settings(gps, &settings)?;
-        log::info!("GPS location updates started");
-    }
+    let settings = context.profile.read().settings.clone();
+    location::apply_profile_settings(&context.location, &settings)?;
+    log::info!("Location updates initialized");
 
     #[cfg(any(target_os = "windows", target_os = "linux"))]
-    std::thread::spawn(move || match ipc::run_host_ipc(plugins, &ipc_namespace) {
-        Ok(_) => log::info!("Host IPC started"),
-        Err(e) => log::error!("Failed to run host IPC: {}", e),
-    });
+    std::thread::spawn(
+        move || match ipc::run_host_ipc(plugins, ipc::DEFAULT_IPC_NAMESPACE) {
+            Ok(_) => log::info!("Host IPC started"),
+            Err(e) => log::error!("Failed to run host IPC: {}", e),
+        },
+    );
 
     Ok(PlatformRuntime {
         context,
@@ -265,6 +260,7 @@ fn init_platform_with_store(
         cache_transient_watermarks: HashMap::new(),
         deferred_groups: VecDeque::new(),
         observed_state_refresh_pending: false,
+        #[cfg(not(target_arch = "wasm32"))]
         observed_state_refresh_running: Arc::new(AtomicBool::new(false)),
     })
 }

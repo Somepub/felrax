@@ -105,8 +105,7 @@ fn space_mgrs(compact: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{CoordinateFormat, format_coordinates};
     #[test]
     fn formats_decimal_degrees() {
         assert_eq!(

@@ -1,6 +1,12 @@
 //! Favorite object navigation rail.
 
-use super::*;
+use super::{
+    AddMapAction, Align2, Area, ButtonContent, ButtonVariant, Color32, ComponentButtons,
+    ComponentIcons, ComponentMedia, FXL, FontId, Frame, Id, MAX_FAVORITES, MapWidget,
+    MilSymbolDragPayload, Order, R8, R10, R12, Rect, S4, S6, SW, Sense, SidebarEdge, SmartSidebar,
+    SmartSidebarItem, SmartSidebarSelection, SmartSidebarSettings, Spinner, Stroke, StrokeKind, Ui,
+    UiIcon, UiTheme, paint_sidebar_action_preview, pos2, safe_insets, sidebar_thumb, vec2,
+};
 use crate::ui::components::ButtonSpec;
 
 struct SidebarHandleState<'a> {
@@ -160,7 +166,7 @@ impl SmartSidebar {
             open,
             selection,
         } = state;
-        let edge_inset = self.edge_inset(settings.edge);
+        let edge_inset = self.edge_inset(settings.edge, ui.ctx().pixels_per_point());
 
         Area::new(self.id.with("handle"))
             .order(Order::Debug)
@@ -285,7 +291,7 @@ impl SmartSidebar {
             selection,
             selection_mode,
         } = state;
-        let edge_inset = self.edge_inset(settings.edge);
+        let edge_inset = self.edge_inset(settings.edge, ui.ctx().pixels_per_point());
 
         Area::new(self.id.with("rail"))
             .order(Order::Debug)
@@ -644,8 +650,8 @@ impl SmartSidebar {
         ui.ctx().request_repaint();
     }
 
-    fn edge_inset(&self, edge: SidebarEdge) -> f32 {
-        let (left, _, _, right) = safe_insets();
+    fn edge_inset(&self, edge: SidebarEdge, pixels_per_point: f32) -> f32 {
+        let (left, _, _, right) = safe_insets(pixels_per_point);
 
         match edge {
             SidebarEdge::Left => left,
@@ -655,6 +661,6 @@ impl SmartSidebar {
 }
 
 fn sidebar_top_offset(ctx: &eframe::egui::Context) -> f32 {
-    let (top, _, _, _) = safe_insets();
+    let (top, _, _, _) = safe_insets(ctx.pixels_per_point());
     top + MapWidget::Favorites.margins(ctx).top
 }

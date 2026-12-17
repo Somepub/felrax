@@ -19,6 +19,42 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
+  linux-app-metadata:
+    name: Linux app metadata
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Install AppStream and desktop file validators
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends appstream desktop-file-utils
+
+      - name: Validate AppStream metadata
+        run: appstreamcli validate --no-net --pedantic desktop/packaging/linux/app.felrax.Felrax.metainfo.xml
+
+      - name: Validate desktop entry
+        run: desktop-file-validate desktop/packaging/linux/felrax.desktop
+
+  dependency-audit:
+    name: Audit Rust dependencies
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Install Rust 1.100.1
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+
+      - name: Check advisories and yanked dependencies
+        run: cargo audit --deny yanked
+
   linux:
     name: Felrax Linux checks
     runs-on: ubuntu-24.04
@@ -39,7 +75,6 @@ jobs:
           ref: ${{ steps.galileo-revision.outputs.sha }}
           path: galileo
           submodules: recursive
-          token: ${{ secrets.FELRAX_CI_TOKEN }}
 
       - name: Reclaim unused Linux runner disk space
         run: |
@@ -67,11 +102,17 @@ jobs:
             libxdo-dev \
             protobuf-compiler
 
-      - name: Install Rust 1.96 and Linux target
+      - name: Install Rust 1.100.1 and the WebAssembly target
         run: |
-          rustup toolchain install 1.96.0 --profile minimal
-          rustup component add rustfmt clippy --toolchain 1.96.0
-          rustup default 1.96.0
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.100.1
+          rustup target add wasm32-unknown-unknown --toolchain 1.100.1
+          rustup default 1.100.1
+
+      - name: Set up Node.js for WASM SDK tests
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -110,6 +151,12 @@ jobs:
             --package felrax-desktop-sdk \
             --package felrax-desktop
 
+      - name: Run WASM lint
+        run: cargo run --locked --no-default-features --package felrax -- lint --platform wasm
+
+      - name: Run WASM tests
+        run: cargo run --locked --no-default-features --package felrax -- test --platform wasm
+
       - name: Build Linux Desktop SDK for plugin checks
         if: github.event_name != 'pull_request'
         run: cargo run --locked --no-default-features --package felrax -- build desktop
@@ -122,17 +169,14 @@ jobs:
         if: github.event_name != 'pull_request'
         run: cargo run --locked --no-default-features --package felrax -- test --platform linux
 
-      - name: Audit Rust dependencies
-        if: github.event_name != 'pull_request'
-        run: |
-          cargo install cargo-audit --locked
-          cargo audit
-
   windows:
     name: Felrax Windows checks
     if: github.event_name != 'pull_request'
     runs-on: windows-latest
     timeout-minutes: 45
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      CFLAGS_x86_64-pc-windows-msvc: -DHAVE_INTRIN_H
     steps:
       - name: Check out Felrax
         uses: actions/checkout@v7
@@ -149,19 +193,18 @@ jobs:
           ref: ${{ steps.galileo-revision.outputs.sha }}
           path: galileo
           submodules: recursive
-          token: ${{ secrets.FELRAX_CI_TOKEN }}
 
       - name: Install Protocol Buffers compiler
         uses: arduino/setup-protoc@v3
         with:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install Rust 1.96
+      - name: Install Rust 1.100.1
         shell: bash
         run: |
-          rustup toolchain install 1.96.0 --profile minimal
-          rustup component add rustfmt clippy --toolchain 1.96.0
-          rustup default 1.96.0
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.100.1
+          rustup default 1.100.1
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -202,7 +245,6 @@ jobs:
           ref: ${{ steps.galileo-revision.outputs.sha }}
           path: galileo
           submodules: recursive
-          token: ${{ secrets.FELRAX_CI_TOKEN }}
 
       - name: Reclaim unused Linux runner disk space
         run: |
@@ -229,12 +271,12 @@ jobs:
             libxdo-dev \
             protobuf-compiler
 
-      - name: Install Rust 1.96 and Android target
+      - name: Install Rust 1.100.1 and Android target
         run: |
-          rustup toolchain install 1.96.0 --profile minimal
-          rustup component add rustfmt clippy --toolchain 1.96.0
-          rustup target add x86_64-linux-android --toolchain 1.96.0
-          rustup default 1.96.0
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.100.1
+          rustup target add x86_64-linux-android --toolchain 1.100.1
+          rustup default 1.100.1
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2

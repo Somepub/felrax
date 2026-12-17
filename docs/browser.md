@@ -7,10 +7,10 @@ Build the browser-only WASM package and run the app locally with:
 ```sh
 felrax build wasm --fast --standalone
 cd web/felrax-web
-yarn dev --host 0.0.0.0 --port 7090
+pnpm dev --host 0.0.0.0 --port 7090
 ```
 
-The standalone build uses the Felrax Server WebSocket transport and does not bundle the native plugin bridge. `yarn build` creates the standalone browser deployment. `yarn build:hosted` builds the native-host WebView app and `<felrax-map>` element, which retain the host bridge.
+The standalone build uses the Felrax Server WebSocket transport and does not bundle the native plugin bridge. `pnpm build` creates the standalone browser deployment. `pnpm build:hosted` builds the native-host WebView app and `<felrax-map>` element, which retain the host bridge.
 
 ## Browser data and identity
 

@@ -1,17 +1,7 @@
 //! Shape handling for map renderer.
 
-#[cfg(feature = "milgraphics")]
-use crate::map::MapSymbolSize;
-#[cfg(feature = "milgraphics")]
-use crate::milgraphics::{VectorMilGraphic, VectorRgba};
 use crate::ui_profile::{
     embedded_map_render_scale, map_drawing_stroke_scale, map_render_target_scale,
-};
-#[cfg(feature = "milgraphics")]
-use galileo::render::PolygonPaint;
-#[cfg(feature = "milgraphics")]
-use galileo::render::text::{
-    FontStyle, FontWeight, HorizontalAlignment, TextStyle, VerticalAlignment,
 };
 use galileo::render::{ImagePaint, LineCap, LinePaint};
 use galileo::{
@@ -21,15 +11,31 @@ use galileo::{
     render::{point_paint::MarkerStyle, render_bundle::RenderBundle},
     symbol::{CirclePointSymbol, SimplePolygonSymbol, Symbol},
 };
-#[cfg(feature = "milgraphics")]
-use galileo_types::impls::{ClosedContour, Contour, Polygon};
 use galileo_types::{
     cartesian::{Point2, Point3, Size, Vector2},
     geometry::Geom,
 };
+use std::sync::Arc;
+
+#[cfg(feature = "milgraphics")]
+use crate::map::MapSymbolSize;
+
+#[cfg(feature = "milgraphics")]
+use crate::milgraphics::{VectorMilGraphic, VectorRgba};
+
+#[cfg(feature = "milgraphics")]
+use galileo::render::PolygonPaint;
+
+#[cfg(feature = "milgraphics")]
+use galileo::render::text::{
+    FontStyle, FontWeight, HorizontalAlignment, TextStyle, VerticalAlignment,
+};
+
+#[cfg(feature = "milgraphics")]
+use galileo_types::impls::{ClosedContour, Contour, Polygon};
+
 #[cfg(feature = "milgraphics")]
 use std::borrow::Cow;
-use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LayerType {

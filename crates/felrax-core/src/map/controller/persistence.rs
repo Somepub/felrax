@@ -1,7 +1,13 @@
 //! State persistence for map controller.
 
-use super::*;
+use super::{
+    ControllerResult, FeatureSource, GpsLocation, GroupId, LocalMapCheckpointStore,
+    LocalPersistenceSnapshot, Map, MapController, MapError, MapObjectInfo, MapObjectPayload,
+    PliFreshness, PliLocationUpdate, RenderEvent, feature_kind, now_ts, prepare_local_restore,
+    short_id,
+};
 use crate::map;
+use crate::map::renderer::RenderReceiver as _;
 
 #[derive(Debug, Clone)]
 pub(crate) struct RestoredMapObject {

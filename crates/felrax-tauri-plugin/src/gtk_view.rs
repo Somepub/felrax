@@ -1,7 +1,12 @@
 //! Gtk view handling for the Tauri plugin.
 
 use anyhow::{Result, anyhow};
-use gtk::{gdk, glib::translate::ToGlibPtr, prelude::*};
+use gtk::gdk::prelude::DisplayExtManual;
+use gtk::{
+    gdk,
+    glib::translate::ToGlibPtr,
+    prelude::{BinExt, Cast, ContainerExt, OverlayExt, WidgetExt, WidgetExtManual},
+};
 use std::{cell::RefCell, collections::HashMap, ffi::c_void, ptr::NonNull};
 use tauri::{Window, Wry};
 use wgpu::rwh::{

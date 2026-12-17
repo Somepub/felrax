@@ -7,7 +7,10 @@ use crate::ui::{
     toast::Toast,
 };
 use crate::ui::{
-    components::{ComponentButtons, ComponentIcons, UiIcon, UiTheme, tokens::*},
+    components::{
+        ComponentButtons, ComponentIcons, UiIcon, UiTheme,
+        tokens::{F10, F11, FM, R8, S4, S6, S8, S10, SECTION_ICON, SW},
+    },
     toast::Toasts,
 };
 use eframe::egui::{Align, Frame, Id, Layout, Margin, RichText, Sense, Stroke, Ui, vec2};

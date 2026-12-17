@@ -1,15 +1,14 @@
 //! Network event handling for map controller.
 
+mod metadata;
+mod notifications;
+
 use crate::map;
 use crate::{
     camera::stream_announcement_is_fresh,
     diagnostics::{feature_kind, short_binary_id, short_id},
     envelope::{EnvelopeError, builder},
-    felrax_message::{
-        ApplicationContent, Envelope, Feature, Pli, Point, UpdateFeature, command::Cmd,
-        envelope::Body,
-    },
-    group::GroupId,
+    felrax_message::{Envelope, Pli, Point, UpdateFeature, command::Cmd, envelope::Body},
     map::{
         MapError, MapObjectInfo, MapObjectPayload,
         controller::{
@@ -23,11 +22,15 @@ use crate::{
     network::protocol_worker::DecodedGroupApplication,
     notifications::{NotificationEvent, NotificationKind},
     platform,
-    profile::ProfileHandle,
     text::normalize_feature_text,
     time::now_ts,
 };
 use galileo::Map;
+use metadata::{body_kind, content_timestamp, network_feature_info};
+use notifications::{
+    group_member_callsign, map_feature_description, map_feature_notification,
+    notification_object_noun,
+};
 use std::collections::BTreeSet;
 
 const MAX_REMOVE_IDS_PER_COMMAND: usize = 3;
@@ -633,124 +636,6 @@ impl GroupApplicationReceiver for MapController {
     }
 }
 
-fn group_member_callsign(
-    profile: &ProfileHandle,
-    group_id: GroupId,
-    device_id: &str,
-) -> Option<String> {
-    profile.try_read().and_then(|profile| {
-        profile
-            .groups
-            .entries
-            .values()
-            .find(|group| group.id == group_id)
-            .and_then(|group| group.members.get(device_id))
-            .map(|member| member.display_name.trim().to_owned())
-            .filter(|callsign| !callsign.is_empty())
-    })
-}
-
-fn map_feature_notification(
-    message_id: &str,
-    action: &str,
-    feature: &Feature,
-    group_name: &str,
-    sender_callsign: &str,
-    created_at: u64,
-) -> NotificationEvent {
-    let (description, detail) = map_feature_description(feature);
-    let verb = action_lower(action);
-    let preposition = if action == "New" { "to" } else { "in" };
-    let mut object = notification_object_noun(&description);
-    if let Some(detail) = detail {
-        object.push(' ');
-        object.push_str(&detail);
-    }
-    NotificationEvent {
-        id: format!("map-object:{message_id}"),
-        kind: NotificationKind::MapObject,
-        title: format!("{action} {description}"),
-        body: format!("{sender_callsign} {verb} {object} {preposition} {group_name}"),
-        created_at,
-    }
-}
-
-fn notification_object_noun(description: &str) -> String {
-    let article = if matches!(description, "icon" | "image" | "ellipse") {
-        "an"
-    } else {
-        "a"
-    };
-    format!("{article} {description}")
-}
-
-fn action_lower(action: &str) -> &'static str {
-    match action {
-        "New" => "added",
-        "Updated" => "updated",
-        _ => "changed",
-    }
-}
-
-fn map_feature_description(feature: &Feature) -> (String, Option<String>) {
-    use crate::felrax_message::{drawing, feature::Geom};
-
-    match feature.geom.as_ref() {
-        Some(Geom::Dot(_)) => ("marker".to_owned(), None),
-        Some(Geom::Rectangle(_)) => ("rectangle".to_owned(), None),
-        Some(Geom::Circle(_)) => ("circle".to_owned(), None),
-        Some(Geom::Text(text)) => (
-            "text label".to_owned(),
-            nonempty_notification_detail(&text.value),
-        ),
-        Some(Geom::Milsymbol(symbol)) => (
-            "MIL symbol".to_owned(),
-            symbol
-                .text_fields
-                .get("unique_designation")
-                .and_then(|value| nonempty_notification_detail(value)),
-        ),
-        Some(Geom::Milgraphic(_)) => ("MIL graphic".to_owned(), None),
-        Some(Geom::PhosphorIcon(icon)) => (
-            "icon".to_owned(),
-            nonempty_notification_detail(if icon.label.trim().is_empty() {
-                &icon.name
-            } else {
-                &icon.label
-            }),
-        ),
-        Some(Geom::Image(image)) => (
-            "image".to_owned(),
-            nonempty_notification_detail(&image.title),
-        ),
-        Some(Geom::Drawing(drawing_feature)) => {
-            let kind = match drawing::Kind::try_from(drawing_feature.kind).ok() {
-                Some(drawing::Kind::Ellipse) => "ellipse",
-                Some(drawing::Kind::Shape) => "shape",
-                Some(drawing::Kind::Freehand) => "freehand drawing",
-                Some(drawing::Kind::Line) => "line",
-                _ => "drawing",
-            };
-            (kind.to_owned(), None)
-        }
-        None => ("map object".to_owned(), None),
-    }
-}
-
-fn nonempty_notification_detail(value: &str) -> Option<String> {
-    let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
-    if value.is_empty() {
-        return None;
-    }
-    let mut chars = value.chars();
-    let detail = chars.by_ref().take(100).collect::<String>();
-    Some(if chars.next().is_some() {
-        format!("\"{detail}...\"")
-    } else {
-        format!("\"{detail}\"")
-    })
-}
-
 impl MapController {
     pub(crate) fn receive_network_control(
         &mut self,
@@ -780,58 +665,4 @@ impl MapController {
         );
         Ok(ControllerResult::unchanged())
     }
-}
-
-fn body_kind(env: &Envelope) -> &'static str {
-    match env.body.as_ref() {
-        Some(Body::Ack(_)) => "ack",
-
-        Some(Body::ReplayStatus(_)) => "replay-status",
-        Some(Body::Discovery(_)) => "discovery",
-        Some(Body::StaticGroup(_)) => "static-group",
-        Some(Body::Transport(_)) => "transport",
-        None => "none",
-    }
-}
-
-impl MapController {
-    fn object_is_newer(&self, uid: &str, incoming_timestamp: u64) -> bool {
-        self.removed_object_timestamps
-            .get(uid)
-            .is_some_and(|timestamp| *timestamp >= incoming_timestamp)
-            || self
-                .selection
-                .object_info
-                .read()
-                .get(uid)
-                .is_some_and(|info| info.updated_at > incoming_timestamp)
-    }
-}
-
-fn network_feature_info(
-    feature: Feature,
-    content: &ApplicationContent,
-    group_id: GroupId,
-    own_uid: &str,
-    transport_size: usize,
-    sender_uid: &str,
-    sender_callsign: Option<&str>,
-) -> MapObjectInfo {
-    let mut info = MapObjectInfo::feature(
-        feature,
-        content_timestamp(content),
-        sender_uid.to_owned(),
-        vec![group_id],
-        sender_uid == own_uid,
-        transport_size,
-    );
-    info.sender_callsign = sender_callsign
-        .map(str::trim)
-        .filter(|callsign| !callsign.is_empty())
-        .map(str::to_owned);
-    info
-}
-
-fn content_timestamp(content: &ApplicationContent) -> u64 {
-    content.sent_at
 }

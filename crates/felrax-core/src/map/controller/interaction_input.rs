@@ -1,6 +1,7 @@
 //! Map interaction input handling for map controller.
 
-use super::*;
+use super::{ControllerResult, InteractionInput, Map, MapController, MapError, RenderEvent};
+use crate::map::renderer::RenderReceiver as _;
 use crate::map::{MapFocusViewport, focus_map_object, focus_map_position, map_focus_screen_center};
 
 impl MapController {

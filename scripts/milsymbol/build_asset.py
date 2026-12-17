@@ -8,6 +8,16 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "scripts/milsymbol/tables.json"
 OUTPUT = ROOT / "crates/felrax-core/assets/milsymbol/milsymbol.json.gz"
+LEGACY_SOURCE = ROOT / "scripts/milsymbol/2525c_to_2525d.json"
+LEGACY_OUTPUT = ROOT / "crates/felrax-core/assets/milsymbol/2525c_to_2525d.json.gz"
+LEGACY_FIELDS = {
+    "pattern",
+    "sidc",
+    "symbol_set",
+    "entity",
+    "modifier_1",
+    "modifier_2",
+}
 TOP_LEVEL_FIELDS = {
     "standard",
     "symbol_sets",
@@ -197,6 +207,22 @@ def validate(data):
         require(all(isinstance(color, str) and color.startswith("rgb(") and color.endswith(")") for color in palette.values()), f"palette {name} has an invalid color")
 
 
+def build_legacy_mapping():
+    mappings = json.loads(LEGACY_SOURCE.read_text(encoding="utf-8"))
+    require(isinstance(mappings, list) and mappings, "legacy mapping must be a nonempty array")
+    for index, mapping in enumerate(mappings):
+        require_fields(mapping, LEGACY_FIELDS, f"legacy mapping row {index}")
+        require(
+            all(isinstance(value, str) and value for value in mapping.values()),
+            f"legacy mapping row {index} must contain nonempty strings",
+        )
+
+    packed = json.dumps(mappings, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    LEGACY_OUTPUT.parent.mkdir(parents=True, exist_ok=True)
+    LEGACY_OUTPUT.write_bytes(gzip.compress(packed, compresslevel=9, mtime=0))
+    print(f"{LEGACY_OUTPUT} ({LEGACY_OUTPUT.stat().st_size} bytes)")
+
+
 def main():
     data = json.loads(SOURCE.read_text(encoding="utf-8"))
     validate(data)
@@ -204,6 +230,7 @@ def main():
     OUTPUT.parent.mkdir(parents=True, exist_ok=True)
     OUTPUT.write_bytes(gzip.compress(packed, compresslevel=9, mtime=0))
     print(f"{OUTPUT} ({OUTPUT.stat().st_size} bytes)")
+    build_legacy_mapping()
 
 
 if __name__ == "__main__":

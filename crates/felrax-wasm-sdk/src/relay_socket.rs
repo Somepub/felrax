@@ -9,7 +9,7 @@ use js_sys::{Function, Promise, Uint8Array};
 use prost::Message as _;
 use std::cell::RefCell;
 use tokio::sync::oneshot;
-use wasm_bindgen::prelude::*;
+use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 use wasm_bindgen_futures::future_to_promise;
 
 type Reply = Result<Vec<u8>, String>;

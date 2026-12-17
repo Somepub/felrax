@@ -75,11 +75,11 @@ fi
 
 mapfile -t release_files < <(
     find "$products_dir" -maxdepth 1 -type f \
-        \( -name '*.deb' -o -name '*.rpm' -o -name '*.tar.gz' \) \
+        \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.tar.gz' \) \
         -printf '%f\n' | sort
 )
 if (( ${#release_files[@]} == 0 )); then
-    echo "No .deb, .rpm, or .tar.gz products found in ${products_dir}." >&2
+    echo "No Linux release products found in ${products_dir}." >&2
     exit 1
 fi
 

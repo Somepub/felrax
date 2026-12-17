@@ -1,17 +1,18 @@
 //! Map tile source import panel.
 
-#[cfg(target_os = "android")]
-use felrax_core::platform::invite_io::{open_map_source_file, poll_map_source_selection};
-
-use felrax_core::profile::RemoteTileRequest;
-
 use super::server_maps::{action, field};
-use super::*;
+use super::{
+    BaseTile, ComponentLayout, FS, Id, LocalTileSource, RichText, TileSwitch, Ui, UiTheme,
+};
 use crate::map::source_import::{
     MAX_IMPORT_BYTES, MapImportReport, download_sources, import_map_sources,
 };
+use felrax_core::profile::RemoteTileRequest;
 use felrax_core::profile::validate_map_url;
 use std::io::Read;
+
+#[cfg(target_os = "android")]
+use felrax_core::platform::invite_io::{open_map_source_file, poll_map_source_selection};
 
 #[derive(Clone)]
 struct Preview {

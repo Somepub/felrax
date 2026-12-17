@@ -1,19 +1,17 @@
 //! Native desktop runtime and C ABI for embedding Felrax in desktop applications.
 
-pub use felrax_core::group::GroupProtocol;
-
 mod native_ui;
 mod plugin_sdk;
 mod runtime;
 mod transport;
 
+pub use felrax_core::group::GroupProtocol;
 pub use felrax_core::notifications::{NotificationEvent, NotificationKind};
-pub use native_ui::FelraxNativeUi;
 pub use plugin_sdk::{
     Client, FELRAX_ERR, FELRAX_ERR_DECODE, FELRAX_ERR_INVALID_ARGUMENT, FELRAX_ERR_PANIC,
     FELRAX_NO_MSG, FELRAX_OK, PluginSessionClient,
 };
-pub use runtime::{DesktopRuntime, DesktopRuntimeConfig, felrax_sdk_abi_version};
+pub use runtime::{DesktopRuntime, DesktopRuntimeConfig, FelraxBuffer, felrax_sdk_abi_version};
 use std::{ptr, slice, time::Duration};
 pub use transport::{
     DesktopTransport, DesktopTransportSession, DesktopTransportStatus, HostTransport,
@@ -27,10 +25,9 @@ pub extern "C" fn felrax_plugin_sdk_abi_version() -> u32 {
 }
 
 #[unsafe(no_mangle)]
-/// Create a plugin client connected to the local Felrax runtime.
-///
-/// The returned pointer must be released with [`felrax_client_close`]. A null
-/// pointer indicates failure; read the cause with [`felrax_plugin_last_error`].
+/// Create a plugin client connected to the local Felrax runtime. The returned pointer must be
+/// released with [`felrax_client_close`]. A null pointer indicates failure; read the cause with
+/// [`felrax_plugin_last_error`].
 pub extern "C" fn felrax_client_connect() -> *mut Client {
     match Client::connect() {
         Ok(client) => Box::into_raw(Box::new(client)),
@@ -42,10 +39,8 @@ pub extern "C" fn felrax_client_connect() -> *mut Client {
 }
 
 #[unsafe(no_mangle)]
-/// Send a JSON request through a plugin client and allocate its response buffer.
-///
-/// The caller must release a returned response with [`felrax_free`].
-///
+/// Send a JSON request through a plugin client and allocate its response buffer. The caller must
+/// release a returned response with [`felrax_free`].
 /// # Safety
 /// `client` must be a live pointer returned by [`felrax_client_connect`]. The
 /// input range must be readable for `in_len` bytes. `out_ptr` and `out_len`
@@ -79,11 +74,8 @@ pub unsafe extern "C" fn felrax_plugin_request(
 }
 
 #[unsafe(no_mangle)]
-/// Poll a plugin client for an event without waiting.
-///
-/// Returns [`FELRAX_NO_MSG`] when no event is ready. Event bytes must be released
-/// with [`felrax_free`].
-///
+/// Poll a plugin client for an event without waiting. Returns [`FELRAX_NO_MSG`] when no event is
+/// ready. Event bytes must be released with [`felrax_free`].
 /// # Safety
 /// `client` must be a live pointer returned by [`felrax_client_connect`].
 /// `out_ptr` and `out_len` must point to writable output locations.
@@ -96,11 +88,8 @@ pub unsafe extern "C" fn felrax_plugin_poll_event(
 }
 
 #[unsafe(no_mangle)]
-/// Wait up to `timeout_ms` for a plugin event.
-///
-/// Returns [`FELRAX_NO_MSG`] when the timeout expires. Event bytes must be
-/// released with [`felrax_free`].
-///
+/// Wait up to `timeout_ms` for a plugin event. Returns [`FELRAX_NO_MSG`] when the timeout expires.
+/// Event bytes must be released with [`felrax_free`].
 /// # Safety
 /// `client` must be a live pointer returned by [`felrax_client_connect`].
 /// `out_ptr` and `out_len` must point to writable output locations.
@@ -154,7 +143,6 @@ unsafe fn plugin_event(
 
 #[unsafe(no_mangle)]
 /// Decode an envelope and copy its group identifier into the caller's buffer.
-///
 /// # Safety
 /// `envelope` must be readable for `envelope_len` bytes. `out_len` must be
 /// writable. If the decoded identifier is nonempty, `out` must be writable for
@@ -191,16 +179,14 @@ pub unsafe extern "C" fn felrax_envelope_group_id(
 }
 
 #[unsafe(no_mangle)]
-/// Return the last error as a NUL-terminated string owned by the SDK.
-///
-/// The pointer remains valid until the next SDK call on the same thread.
+/// Return the last error as a NUL-terminated string owned by the SDK. The pointer remains valid
+/// until the next SDK call on the same thread.
 pub extern "C" fn felrax_plugin_last_error() -> *const std::ffi::c_char {
     plugin_sdk::last_error()
 }
 
 #[unsafe(no_mangle)]
 /// Release a client created by [`felrax_client_connect`].
-///
 /// # Safety
 /// A non-null `client` must be a live pointer returned by
 /// [`felrax_client_connect`] and must not have been closed already.
@@ -212,7 +198,6 @@ pub unsafe extern "C" fn felrax_client_close(client: *mut Client) {
 
 #[unsafe(no_mangle)]
 /// Release a byte buffer returned by another Felrax C ABI call.
-///
 /// # Safety
 /// `pointer` and `length` must be the exact pair returned by the SDK. Do not
 /// call this function for buffers allocated by another allocator.

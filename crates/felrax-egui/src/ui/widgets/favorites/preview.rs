@@ -1,8 +1,11 @@
 //! Favorite object preview.
 
+use super::{
+    AddMapAction, AddMapDrawing, Color32, ComponentIcons, ComponentMedia, Id, MilSymbol,
+    MilSymbolOptions, Rect, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, UiIcon, UiTheme,
+    paint_named_phosphor_icon, rasterize_symbol_rgba_contained,
+};
 use felrax_core::map::VehicleModelIdentity;
-
-use super::*;
 
 pub(super) fn action_label(action: &AddMapAction) -> &str {
     match action {

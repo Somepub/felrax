@@ -1,4 +1,4 @@
-//! Validation handling in the Felrax server.
+//! Request validation and relay rate limits.
 
 use felrax_network_engine::proto::{
     discovery::{DiscoveryPacket, discovery_packet},

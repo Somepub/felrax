@@ -1,9 +1,7 @@
 //! Menu toolbar handling for reusable UI widgets.
 
 use crate::ui::components::ButtonSpec;
-use felrax_core::group::discovery::pending_inbound_invite_count;
-
-use crate::ui::components::tokens::*;
+use crate::ui::components::tokens::SW;
 use crate::ui::{
     components::{ButtonContent, ButtonVariant, ComponentButtons, ComponentIcons, UiIcon, UiTheme},
     platform::margin::safe_insets,
@@ -14,6 +12,7 @@ use eframe::egui::{
     self, Align2, Area, Color32, CornerRadius, Frame, Id, Margin, Popup, Rect, RectAlign, Sense,
     Stroke, Ui, pos2, vec2,
 };
+use felrax_core::group::discovery::pending_inbound_invite_count;
 use felrax_core::ui_profile;
 use felrax_core::{group::display_group_id, map::MapStateHandle, profile::ProfileStoreHandle};
 
@@ -210,7 +209,7 @@ impl MenuToolbar {
         let theme = UiTheme::tactical_dark();
         let metrics = ToolbarMetrics::current();
         let margins = MapWidget::MenuToolbar.margins(&ctx);
-        let (safe_top, _, safe_left, _) = safe_insets();
+        let (safe_top, _, safe_left, _) = safe_insets(ctx.pixels_per_point());
 
         let mut clicked_panel = None;
 
@@ -464,7 +463,7 @@ impl MenuToolbar {
     pub fn map_rect(ctx: &egui::Context) -> Rect {
         let metrics = ToolbarMetrics::current();
         let margins = MapWidget::MenuToolbar.margins(ctx);
-        let (safe_top, _, safe_left, _) = safe_insets();
+        let (safe_top, _, safe_left, _) = safe_insets(ctx.pixels_per_point());
         let min = pos2(safe_left + margins.left, safe_top + margins.top);
         Rect::from_min_size(min, metrics.size())
     }

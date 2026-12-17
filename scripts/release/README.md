@@ -25,6 +25,19 @@ target is available. Supported targets are `x86_64-unknown-linux-gnu`,
 `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-gnu`,
 `x86_64-pc-windows-msvc`, and `aarch64-pc-windows-msvc`.
 
+On Arch Linux or CachyOS, build the local pacman package as your normal user:
+
+```bash
+felrax build desktop-products --linux
+sudo pacman -U target/desktop-products/felrax-*-linux-*.pkg.tar.zst
+```
+
+This requires `makepkg` from `base-devel`. The Linux product builder creates
+`.deb` and `.rpm` files when `dpkg-deb` and `rpmbuild` are installed, and always
+creates a standalone `.tar.gz`. The desktop SDK shared library is for embedding
+Felrax in another application; the standalone desktop package uses the
+`felrax-desktop` executable.
+
 ## Publish Maven artifacts
 
 Supply the hosted Maven repository explicitly. The command builds the local
@@ -66,15 +79,26 @@ which places the library under `assets/common/felrax/lib/<target>/`.
 
 ## GitHub Actions desktop and Android releases
 
-The `Felrax release artifacts` workflow builds Linux `.deb`, `.rpm`, and `.tar.gz`
-packages, a Windows installer, and a signed Android APK and AAB. Linux tagged
-releases include a GPG-signed checksum manifest, a public release key, and a
-GPG signature embedded in the RPM. Beta and RC Windows installers can be
-published unsigned while Windows signing is being set up; the workflow labels
-those installers as unsigned. Stable releases require Windows signing. The
-workflow does not build the SDK. Running it manually uploads products as
-workflow artifacts; creating a matching version tag publishes them to a
-GitHub Release. A manual dispatch can produce unsigned Linux artifacts when
+The `Felrax release artifacts` workflow builds Linux `.deb`, `.rpm`, Arch Linux
+`.pkg.tar.zst`, and `.tar.gz` products, a Windows installer, and a signed Android
+APK and AAB. Linux tagged releases include a GPG-signed checksum manifest, a
+public release key, and a GPG signature embedded in the RPM. Beta and RC Windows
+installers can be published unsigned while Windows signing is being set up; the
+workflow labels those installers as unsigned. Stable releases require Windows
+signing. The workflow also packages the WASM SDK as a ZIP with generated
+bindings, the compiled WASM module and its JavaScript API.
+After a successful GitHub release on tag push, the workflow uses npm trusted
+publishing for `@felrax/wasm-sdk-web`. Beta and RC tags publish to `next` and
+stable tags publish to `latest`. Existing npm versions are skipped. A manual
+run without inputs only builds artifacts. Use `npm_release_tag` to retry npm
+publishing for an existing prerelease without rebuilding the apps.
+
+Android, desktop and
+WebView SDKs are excluded from GitHub Releases.
+
+Running the workflow manually uploads
+products as workflow artifacts; creating a matching version tag publishes them
+to a GitHub Release. A manual dispatch can produce unsigned Linux artifacts when
 the GPG secrets are not configured; every version tag requires Linux signing.
 Beta and RC tags create GitHub prereleases. Product builds do not run on
 ordinary branch pushes.
@@ -92,8 +116,7 @@ Configure these GitHub repository secrets for Android signing:
 - `ANDROID_KEY_PASSWORD`
 
 The Android signing key must remain the same for app updates. Store a secure
-backup outside GitHub. The Android build also needs `FELRAX_CI_TOKEN`, a
-read-only token with access to the private `Somepub/galileo` repository.
+backup outside GitHub.
 
 Configure these GitHub repository secrets for Linux release signing:
 

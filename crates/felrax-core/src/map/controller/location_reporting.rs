@@ -1,7 +1,9 @@
 //! Location reporting for map controller.
 
-use super::*;
-
+use super::{
+    GpsLocation, GpsOrigin, GroupId, MapController, MemberStatus, PRESENCE_LIVE_WINDOW_SECS,
+    display_group_id, distance_meters, now_ts,
+};
 impl MapController {
     pub(super) fn same_pli_fix(left: &GpsLocation, right: &GpsLocation) -> bool {
         left.origin == right.origin
@@ -127,6 +129,7 @@ impl MapController {
         }
 
         let now = now_ts().seconds.max(0) as u64;
+        // Report the first fix after a manual/GPS switch without waiting for the interval.
         if self.last_pli_origin != Some(location.origin) {
             return true;
         }
@@ -137,6 +140,7 @@ impl MapController {
         if elapsed < interval {
             return false;
         }
+        // Keep peer markers fresh even when the device is stationary.
         if elapsed >= max_silence {
             return true;
         }

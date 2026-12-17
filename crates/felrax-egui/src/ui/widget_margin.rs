@@ -1,4 +1,4 @@
-//! Widget margin handling for the Felrax UI.
+//! Map widget spacing around panels and screen edges.
 
 use eframe::egui::Context;
 use felrax_core::ui_profile;

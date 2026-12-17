@@ -40,10 +40,8 @@ pub trait Transport: Send + Sync + 'static {
     fn id(&self) -> &str;
     /// Start the transport and retain the runtime context for callbacks.
     fn start(&self, context: TransportContext) -> TransportResult;
-    /// Send an encoded envelope to the remote transport endpoint.
-    ///
-    /// Retry scheduling may interleave other envelopes, so callers must not
-    /// assume strict FIFO ordering across failed sends.
+    /// Send an encoded envelope to the remote transport endpoint. Retry scheduling may interleave
+    /// other envelopes, so callers must not assume strict FIFO ordering across failed sends.
     fn send(&self, envelope: &[u8]) -> TransportResult;
 
     /// Decide whether a failed send should be retried. Defaults to `true`.
@@ -51,9 +49,8 @@ pub trait Transport: Send + Sync + 'static {
         true
     }
 
-    /// Stop the transport and release resources acquired by [`Transport::start`].
-    ///
-    /// Unblock active sends so the host can join its worker during shutdown.
+    /// Stop the transport and release resources acquired by [`Transport::start`]. Unblock active
+    /// sends so the host can join its worker during shutdown.
     fn stop(&self);
 }
 
@@ -220,10 +217,9 @@ impl RuntimeTransport {
         }
     }
 
-    /// Read the pointer without retaining its lock guard beyond this call.
-    ///
-    /// Callers must coordinate runtime teardown themselves. Prefer context
-    /// operations that retain the read guard for the duration of the SDK call.
+    /// Read the pointer without retaining its lock guard beyond this call. Callers must coordinate
+    /// runtime teardown themselves. Prefer context operations that retain the read guard for the
+    /// duration of the SDK call.
     pub(crate) fn raw(&self) -> Result<*mut c_void> {
         let guard = self
             .pointer

@@ -1,14 +1,18 @@
 //! Main content shown in the selected map object panel.
 
-use felrax_core::coordinates::format_coordinates;
-
+use super::{
+    ComponentIcons, ComponentLayout, F13, FS, Frame, Geom, GroupId, Label, MapObjectInfo,
+    MapObjectPayload, Margin, RichText, SectionHeader, Sense, Stroke, Style, Ui, UiIcon, UiTheme,
+    badge, color_row, coordinate_actions, copy_row, copy_row_display, detail_row, format_bytes,
+    format_device_last_report, format_sidc, format_timestamp_local, group_chips, object_type,
+    short_object_id, value_row, vec2, yes_no,
+};
 use crate::ui::panels::map_objects;
+use felrax_core::coordinates::format_coordinates;
 use felrax_core::felrax_message::Feature;
 use felrax_core::felrax_message::drawing::Kind;
 use felrax_core::map::VehicleModelIdentity;
 use felrax_core::profile::CoordinateFormat;
-
-use super::*;
 
 pub(super) fn show_object_info(
     ui: &mut Ui,

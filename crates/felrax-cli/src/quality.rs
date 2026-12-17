@@ -1,17 +1,20 @@
 //! Rust formatting, lint, and test commands shared with CI.
 
+mod android;
+
+use super::run_step;
+use android::{
+    AndroidTestRuntime, adb_path, android_device_abi, ensure_android_device, find_android_ndk,
+    ndk_host_tag,
+};
 use anyhow::{Context as _, Result, bail};
 use clap::ValueEnum;
-use std::{
-    env, fs,
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{env, path::Path, process::Command};
 
-const CI_TOOLCHAIN: &str = "1.96.0";
 const WINDOWS_GNU_TARGET: &str = "x86_64-pc-windows-gnu";
 const WINDOWS_MSVC_TARGET: &str = "x86_64-pc-windows-msvc";
 const ANDROID_ARM64_TARGET: &str = "aarch64-linux-android";
+const WASM_TARGET: &str = "wasm32-unknown-unknown";
 
 const WORKSPACE_PACKAGES: &[&str] = &[
     "felrax-egui",
@@ -51,6 +54,22 @@ const ANDROID_CLIPPY_PACKAGES: &[&str] = &[
     "felrax-android",
 ];
 
+const WASM_PACKAGES: &[&str] = &[
+    "felrax-core",
+    "felrax-egui",
+    "felrax-network-engine",
+    "felrax-network-plugin",
+    "felrax-wasm-sdk",
+];
+
+const WASM_TEST_PACKAGES: &[&str] = &[
+    "felrax-core",
+    "felrax-egui",
+    "felrax-network-engine",
+    "felrax-network-plugin",
+    "felrax-wasm-sdk",
+];
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum Platform {
     Host,
@@ -58,6 +77,7 @@ pub enum Platform {
     Linux,
     Windows,
     Android,
+    Wasm,
 }
 
 impl Platform {
@@ -68,6 +88,7 @@ impl Platform {
             Self::Linux => "Linux",
             Self::Windows => "Windows",
             Self::Android => "Android",
+            Self::Wasm => "WebAssembly",
         }
     }
 }
@@ -77,6 +98,7 @@ struct CheckTarget {
     platform: Platform,
     triple: String,
     use_xwin: bool,
+    android_serial: Option<String>,
 }
 
 pub fn lint(workspace: &Path, platform: Platform) -> Result<()> {
@@ -85,9 +107,9 @@ pub fn lint(workspace: &Path, platform: Platform) -> Result<()> {
         return Ok(());
     }
     check_format(workspace)?;
-    let targets = check_targets(platform, false)?;
+    let targets = check_targets(workspace, platform, None)?;
     for target in &targets {
-        ensure_target_installed(&target.triple)?;
+        ensure_target_installed(workspace, &target.triple)?;
         run_strict_clippy(workspace, target)?;
     }
     println!(
@@ -102,9 +124,21 @@ pub fn test(workspace: &Path, platform: Platform) -> Result<()> {
     if platform == Platform::Linux && ran_linux_in_wsl {
         return Ok(());
     }
-    let targets = check_targets(platform, true)?;
+    let android_runtime = if matches!(platform, Platform::Android | Platform::All) {
+        Some(AndroidTestRuntime::start(workspace)?)
+    } else {
+        None
+    };
+    let android_serial = android_runtime
+        .as_ref()
+        .map(|runtime| runtime.serial.as_str());
+    let targets = check_targets(workspace, platform, android_serial)?;
     for target in &targets {
-        ensure_target_installed(&target.triple)?;
+        ensure_target_installed(workspace, &target.triple)?;
+        if target.platform == Platform::Wasm {
+            run_wasm_tests(workspace, target)?;
+            continue;
+        }
         let packages = if target.platform == Platform::Android {
             ANDROID_TEST_PACKAGES
         } else {
@@ -130,9 +164,9 @@ pub fn clippy(workspace: &Path, platform: Platform, fix: bool) -> Result<()> {
     if platform == Platform::Linux && ran_linux_in_wsl {
         return Ok(());
     }
-    let targets = check_targets(platform, false)?;
+    let targets = check_targets(workspace, platform, None)?;
     for target in &targets {
-        ensure_target_installed(&target.triple)?;
+        ensure_target_installed(workspace, &target.triple)?;
         if fix {
             run_clippy_fix(workspace, target)?;
         }
@@ -168,7 +202,6 @@ fn run_linux_in_wsl(
     command.args(["--cd"]).arg(workspace).args([
         "--exec",
         "cargo",
-        &format!("+{CI_TOOLCHAIN}"),
         "run",
         "--locked",
         "--no-default-features",
@@ -228,14 +261,14 @@ fn run_strict_clippy(workspace: &Path, target: &CheckTarget) -> Result<()> {
     append_target(&mut workspace_clippy, target);
     append_clippy_packages(&mut workspace_clippy, target);
     append_clippy_features(&mut workspace_clippy, target);
-    workspace_clippy.args([
-        "--locked",
-        "--all-targets",
-        "--no-deps",
-        "--",
-        "-D",
-        "warnings",
-    ]);
+    workspace_clippy.args(["--locked"]);
+    if target.platform == Platform::Wasm {
+        workspace_clippy.arg("--lib");
+    } else {
+        workspace_clippy.arg("--all-targets");
+    }
+    workspace_clippy.args(["--no-deps", "--", "-D", "warnings"]);
+    workspace_clippy.env("CARGO_BUILD_WARNINGS", "deny");
     run_step(
         &format!(
             "Checking {} Clippy and compiler warnings",
@@ -245,16 +278,27 @@ fn run_strict_clippy(workspace: &Path, target: &CheckTarget) -> Result<()> {
     )
 }
 
-fn check_targets(platform: Platform, for_test: bool) -> Result<Vec<CheckTarget>> {
-    let host = host_target()?;
+fn check_targets(
+    workspace: &Path,
+    platform: Platform,
+    android_serial: Option<&str>,
+) -> Result<Vec<CheckTarget>> {
+    let host = host_target(workspace)?;
     let platforms = match platform {
         Platform::Host if host.contains("linux") => vec![Platform::Linux],
         Platform::Host if host.contains("windows") => vec![Platform::Windows],
         Platform::Host => bail!("host platform is not configured for quality checks: {host}"),
         Platform::All if host.contains("linux") => {
-            vec![Platform::Linux, Platform::Windows, Platform::Android]
+            vec![
+                Platform::Linux,
+                Platform::Windows,
+                Platform::Android,
+                Platform::Wasm,
+            ]
         }
-        Platform::All if host.contains("windows") => vec![Platform::Windows, Platform::Android],
+        Platform::All if host.contains("windows") => {
+            vec![Platform::Windows, Platform::Android, Platform::Wasm]
+        }
         Platform::All => vec![Platform::Linux],
         selected => vec![selected],
     };
@@ -275,7 +319,8 @@ fn check_targets(platform: Platform, for_test: bool) -> Result<Vec<CheckTarget>>
                 Platform::Windows => {
                     bail!("Windows cross-checks from this host are not configured")
                 }
-                Platform::Android => android_target(for_test)?,
+                Platform::Android => android_target(android_serial)?,
+                Platform::Wasm => WASM_TARGET.to_owned(),
             };
             let use_xwin = selected == Platform::Windows
                 && host.contains("linux")
@@ -284,17 +329,20 @@ fn check_targets(platform: Platform, for_test: bool) -> Result<Vec<CheckTarget>>
                 platform: selected,
                 triple,
                 use_xwin,
+                android_serial: (selected == Platform::Android)
+                    .then(|| android_serial.map(str::to_owned))
+                    .flatten(),
             })
         })
         .collect()
 }
 
-fn android_target(for_test: bool) -> Result<String> {
+fn android_target(serial: Option<&str>) -> Result<String> {
     if let Some(target) = env::var_os("FELRAX_ANDROID_TARGET") {
         return Ok(target.to_string_lossy().into_owned());
     }
-    if for_test {
-        let abi = android_device_abi()?;
+    if let Some(serial) = serial {
+        let abi = android_device_abi(Some(serial))?;
         return match abi.as_str() {
             "arm64-v8a" => Ok(ANDROID_ARM64_TARGET.to_owned()),
             "x86_64" => Ok("x86_64-linux-android".to_owned()),
@@ -306,13 +354,39 @@ fn android_target(for_test: bool) -> Result<String> {
     Ok(ANDROID_ARM64_TARGET.to_owned())
 }
 
-fn host_target() -> Result<String> {
+fn run_wasm_tests(workspace: &Path, target: &CheckTarget) -> Result<()> {
+    let mut rust_tests = cargo(workspace);
+    rust_tests.args(["test", "--locked"]);
+    for package in WASM_TEST_PACKAGES {
+        rust_tests.args(["--package", package]);
+    }
+    run_step("Running WebAssembly SDK Rust tests", &mut rust_tests)?;
+
+    let mut wasm_check = cargo_for_target(workspace, target, false)?;
+    wasm_check.args(["check", "--locked", "--lib"]);
+    for package in WASM_PACKAGES {
+        wasm_check.args(["--package", package]);
+    }
+    run_step("Checking WebAssembly library compilation", &mut wasm_check)?;
+
+    let mut javascript_tests = Command::new("npm");
+    javascript_tests
+        .current_dir(workspace)
+        .args(["--prefix", "crates/felrax-wasm-sdk", "test"]);
+    run_step(
+        "Running WebAssembly SDK JavaScript tests",
+        &mut javascript_tests,
+    )
+}
+
+fn host_target(workspace: &Path) -> Result<String> {
     let output = Command::new("rustc")
-        .args([format!("+{CI_TOOLCHAIN}"), "-vV".to_owned()])
+        .arg("-vV")
+        .current_dir(workspace)
         .output()
-        .context("failed to query the pinned Rust host target")?;
+        .context("failed to query the Rust host target")?;
     if !output.status.success() {
-        bail!("rustc +{CI_TOOLCHAIN} -vV failed");
+        bail!("rustc -vV failed");
     }
     String::from_utf8(output.stdout)
         .context("rustc -vV returned invalid UTF-8")?
@@ -321,18 +395,19 @@ fn host_target() -> Result<String> {
         .context("rustc -vV did not report a host target")
 }
 
-fn ensure_target_installed(target: &str) -> Result<()> {
+fn ensure_target_installed(workspace: &Path, target: &str) -> Result<()> {
     let output = Command::new("rustup")
-        .args(["target", "list", "--installed", "--toolchain", CI_TOOLCHAIN])
+        .args(["target", "list", "--installed"])
+        .current_dir(workspace)
         .output()
         .context("failed to query installed Rust targets")?;
     if !output.status.success() {
-        bail!("rustup could not list targets for Rust {CI_TOOLCHAIN}");
+        bail!("rustup could not list targets for the active Rust toolchain");
     }
     let installed = String::from_utf8_lossy(&output.stdout);
     if !installed.lines().any(|line| line == target) {
         bail!(
-            "Rust target {target} is not installed for {CI_TOOLCHAIN}; install it with `rustup target add {target} --toolchain {CI_TOOLCHAIN}`"
+            "Rust target {target} is missing from the active toolchain. Run `rustup target add {target}` in the workspace."
         );
     }
     Ok(())
@@ -344,6 +419,7 @@ fn cargo_for_target(workspace: &Path, target: &CheckTarget, run_tests: bool) -> 
     let target_key = target.triple.replace('-', "_").to_ascii_uppercase();
     if target.use_xwin {
         command.arg("xwin");
+        super::configure_xwin_mozjpeg(&mut command);
         if run_tests {
             command.env(
                 format!("CARGO_TARGET_{target_key}_RUNNER"),
@@ -367,9 +443,13 @@ fn cargo_for_target(workspace: &Path, target: &CheckTarget, run_tests: bool) -> 
                 command.env("WINEDEBUG", "-all");
             }
         }
-        Platform::Android => {
-            configure_android_target(&mut command, workspace, &target.triple, run_tests)?
-        }
+        Platform::Android => configure_android_target(
+            &mut command,
+            workspace,
+            &target.triple,
+            run_tests,
+            target.android_serial.as_deref(),
+        )?,
         _ => {}
     }
     Ok(command)
@@ -393,6 +473,7 @@ fn configure_android_target(
     workspace: &Path,
     target: &str,
     run_tests: bool,
+    android_serial: Option<&str>,
 ) -> Result<()> {
     let ndk = find_android_ndk()?;
     let host_tag = ndk_host_tag()?;
@@ -425,103 +506,16 @@ fn configure_android_target(
     command.env(format!("CXX_{target_key}"), &cxx);
     command.env(format!("AR_{target_key}"), &ar);
     if run_tests {
+        let serial = android_serial.context("Android test runtime was not selected")?;
         command.env(
             format!("CARGO_TARGET_{}_RUNNER", target_key.to_ascii_uppercase()),
             workspace.join("scripts/android-cargo-test-runner.sh"),
         );
-        ensure_android_device(target)?;
+        command.env("ANDROID_SERIAL", serial);
+        command.env("ADB", adb_path()?);
+        ensure_android_device(target, serial)?;
     }
     Ok(())
-}
-
-fn find_android_ndk() -> Result<PathBuf> {
-    let host_tag = ndk_host_tag()?;
-    let mut candidates = Vec::new();
-    for name in ["ANDROID_NDK_HOME", "ANDROID_NDK_ROOT"] {
-        if let Some(value) = env::var_os(name) {
-            candidates.push(PathBuf::from(value));
-        }
-    }
-    for name in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
-        if let Some(value) = env::var_os(name) {
-            candidates.extend(ndk_candidates(Path::new(&value))?);
-        }
-    }
-    if let Some(home) = env::var_os("HOME") {
-        candidates.extend(ndk_candidates(&PathBuf::from(home).join("Android/Sdk"))?);
-    }
-    candidates.retain(|candidate| {
-        candidate
-            .join("toolchains/llvm/prebuilt")
-            .join(host_tag)
-            .join("bin/llvm-ar")
-            .is_file()
-    });
-    candidates.sort();
-    candidates.dedup();
-    candidates
-        .pop()
-        .context("Android checks need an installed NDK; set ANDROID_NDK_HOME")
-}
-
-fn ndk_candidates(sdk: &Path) -> Result<Vec<PathBuf>> {
-    let mut candidates = Vec::new();
-    let ndk_root = sdk.join("ndk");
-    if ndk_root.is_dir() {
-        for entry in fs::read_dir(&ndk_root)
-            .with_context(|| format!("failed to read {}", ndk_root.display()))?
-        {
-            let path = entry?.path();
-            if path.is_dir() {
-                candidates.push(path);
-            }
-        }
-    }
-    let bundle = sdk.join("ndk-bundle");
-    if bundle.is_dir() {
-        candidates.push(bundle);
-    }
-    Ok(candidates)
-}
-
-fn ndk_host_tag() -> Result<&'static str> {
-    match (env::consts::OS, env::consts::ARCH) {
-        ("linux", "x86_64") => Ok("linux-x86_64"),
-        ("macos", "x86_64") => Ok("darwin-x86_64"),
-        ("macos", "aarch64") => Ok("darwin-arm64"),
-        ("windows", "x86_64") => Ok("windows-x86_64"),
-        _ => bail!("Android NDK checks are not configured for this host"),
-    }
-}
-
-fn ensure_android_device(target: &str) -> Result<()> {
-    let abi = android_device_abi()?;
-    let compatible = match target {
-        "aarch64-linux-android" => abi == "arm64-v8a",
-        "x86_64-linux-android" => abi == "x86_64",
-        "i686-linux-android" => abi == "x86",
-        "armv7-linux-androideabi" => abi == "armeabi-v7a",
-        _ => false,
-    };
-    if !compatible {
-        bail!("Android test target {target} does not match connected device ABI {abi:?}");
-    }
-    Ok(())
-}
-
-fn android_device_abi() -> Result<String> {
-    let mut adb = Command::new("adb");
-    if let Some(serial) = env::var_os("ANDROID_SERIAL") {
-        adb.args(["-s"]).arg(serial);
-    }
-    let output = adb
-        .args(["shell", "getprop", "ro.product.cpu.abi"])
-        .output()
-        .context("Android checks need adb and a connected device or emulator")?;
-    if !output.status.success() {
-        bail!("adb could not query the connected Android device ABI");
-    }
-    Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
 fn require_command(command: &str, description: &str) -> Result<()> {
@@ -541,13 +535,19 @@ fn append_target(command: &mut Command, target: &CheckTarget) {
 }
 
 fn append_clippy_packages(command: &mut Command, target: &CheckTarget) {
-    if target.platform == Platform::Android {
+    if target.platform == Platform::Wasm {
+        for package in WASM_PACKAGES {
+            command.args(["--package", package]);
+        }
+    } else if target.platform == Platform::Android {
         for package in ANDROID_CLIPPY_PACKAGES {
             command.args(["--package", package]);
         }
     } else {
         for package in WORKSPACE_PACKAGES {
-            if target.platform == Platform::Windows && *package == "felrax-android" {
+            if matches!(target.platform, Platform::Linux | Platform::Windows)
+                && matches!(*package, "felrax-android" | "felrax-wasm-sdk")
+            {
                 continue;
             }
             command.args(["--package", package]);
@@ -563,12 +563,6 @@ fn append_clippy_features(command: &mut Command, target: &CheckTarget) {
 
 fn cargo(workspace: &Path) -> Command {
     let mut command = Command::new("cargo");
+    command.current_dir(workspace);
     command
-        .arg(format!("+{CI_TOOLCHAIN}"))
-        .current_dir(workspace);
-    command
-}
-
-fn run_step(label: &str, command: &mut Command) -> Result<()> {
-    super::run_step(&format!("{label} (Rust {CI_TOOLCHAIN})"), command)
 }

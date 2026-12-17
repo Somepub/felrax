@@ -1,5 +1,7 @@
 //! HTTP routes for the WebSocket relay and health probe.
 
+mod ws;
+
 use crate::{ServerConfig, relay::RelayHandle};
 use axum::{
     Router,
@@ -9,8 +11,6 @@ use axum::{
 };
 use std::sync::Arc;
 use tokio::sync::Semaphore;
-
-mod ws;
 
 #[derive(Clone)]
 struct HttpState {

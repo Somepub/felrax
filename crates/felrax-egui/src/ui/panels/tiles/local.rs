@@ -1,6 +1,10 @@
 //! Local map source handling for map tile application panels.
 
-use super::*;
+use super::{
+    Align2, ButtonContent, ButtonVariant, Color32, ComponentButtons, FM, FMONO, FontId, Id,
+    LocalTileFormat, LocalTileSource, R7, R8, Rect, SW, Sense, Stroke, StrokeKind, Ui, UiIcon,
+    UiTheme, phosphor_icon, pos2, short_path, size_label, tile_card_width, vec2,
+};
 use crate::ui::components::ButtonSpec;
 
 pub(super) enum LocalTileAction {

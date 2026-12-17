@@ -1,9 +1,8 @@
 //! Map camera synchronization for the Felrax UI.
 
+use super::CameraFeedPanel;
 use eframe::egui::Context;
 use web_time::{Duration, Instant};
-
-use super::CameraFeedPanel;
 
 pub(super) fn poll_and_schedule(ctx: &Context, camera_feed: &mut CameraFeedPanel) {
     let camera_changed = poll_camera(ctx, camera_feed);

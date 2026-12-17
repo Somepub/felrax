@@ -192,7 +192,7 @@ fn sdk_directory(target: &str) -> PathBuf {
         .find(|candidate| candidate.join("VERSION").is_file())
         .unwrap_or_else(|| {
             panic!(
-                "Felrax Desktop SDK was not prepared for {target}. Set FELRAX_DESKTOP_SDK_DIR to the target SDK directory."
+                "Felrax Desktop SDK was not prepared for {target}. Run `felrax build desktop --target {target}` from the workspace root, or set FELRAX_DESKTOP_SDK_DIR to the target SDK directory."
             )
         })
 }

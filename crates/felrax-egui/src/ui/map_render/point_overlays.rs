@@ -1,15 +1,13 @@
 //! Point and coordinate overlay rendering.
 
-use felrax_core::text::ellipsize;
-
-use felrax_core::felrax_message::Rgba;
-use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
-
 use crate::ui::{
     app::FelraxUi,
     components::{UiTheme, paint_contrast_outlined_galley},
 };
 use eframe::egui::{Color32, FontId, Id, Pos2, Ui, vec2};
+use felrax_core::felrax_message::Rgba;
+use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
+use felrax_core::text::ellipsize;
 use felrax_core::{
     felrax_message::feature::Geom,
     map::{MapObjectPayload, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator},

@@ -196,11 +196,12 @@ impl SealedDiscovery {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{Body, Group, Groups, Identity, SealedDiscovery};
     use crate::{
         felrax_discovery::{GroupEvent, GroupEventType, GroupInvite, GroupPresence},
         group::{GroupProtocol, UNSET},
     };
+    use prost::Message as _;
 
     fn invite_for(target: &Identity) -> Body {
         Body::Invite(GroupInvite {

@@ -1,7 +1,6 @@
 //! C ABI client for communicating with registered Felrax plugins.
 
 use felrax_core::felrax_message::Envelope;
-
 use felrax_core::{
     platform::ipc::ClientInner,
     plugin::{

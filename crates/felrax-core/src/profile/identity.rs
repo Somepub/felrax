@@ -1,5 +1,4 @@
 //! Ed25519 signing and X25519 encryption identity stored with the local profile.
-//!
 //! The full signing public key determines the stable device UID. Callsigns are
 //! mutable display names; the 16-byte wire ID is only a compact roster lookup key.
 
@@ -136,8 +135,7 @@ pub(crate) fn wire_device_id_from_public_key(public_key: &[u8; 32]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::Identity;
     #[test]
     fn missing_sequence_reservation_migrates_above_zero() {
         let identity = Identity::generate();

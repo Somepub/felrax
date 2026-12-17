@@ -1,9 +1,8 @@
-//! Desktop notifications handling for Felrax UI.
-
-use felrax_core::platform::try_get_platform_context;
+//! Deliver desktop notifications and reopen the window from notification actions.
 
 use eframe::egui::{Context, ViewportCommand};
 use felrax_core::notifications::{NotificationCenterHandle, NotificationEvent};
+use felrax_core::platform::try_get_platform_context;
 use std::{
     sync::{
         Once,

@@ -13,7 +13,7 @@ use crate::{
         monitor::NetworkIngressSource,
         protocol_worker::{DecodedGroupApplication, OutboundObjectUpdate},
     },
-    platform::gps::{GpsLocation, LocationStatus},
+    platform::location::{GpsLocation, LocationStatus},
     plugin::PluginCommand,
     profile::{ProfileHandle, TakServerContact},
     tak::{TakCotObject, TakCotParser, TakOutboundMessage},
@@ -332,6 +332,7 @@ impl Dispatcher {
             + usize::from(self.profile_identity_refresh_pending)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn profile_identity_refresh_pending(&self) -> bool {
         self.profile_identity_refresh_pending
     }
@@ -480,7 +481,7 @@ impl Dispatcher {
             let event_started = web_time::Instant::now();
             let current = self.process(map, event)?;
             let elapsed = event_started.elapsed();
-            if elapsed >= web_time::Duration::from_millis(50) {
+            if elapsed >= web_time::Duration::from_millis(150) {
                 log::warn!(
                     "Slow dispatcher event kind={kind} elapsed_ms={}",
                     elapsed.as_millis()

@@ -3,6 +3,7 @@ name = "felrax-wasm-sdk"
 authors.workspace = true
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [lib]
 crate-type = ["cdylib", "rlib"]
@@ -36,7 +37,6 @@ web-time = { workspace = true }
 
 base64 = "0.23.0"
 console_error_panic_hook = "0.1.0"
-console_log = "1.1.0"
 crossbeam-channel = "0.5.0"
 getrandom = { version = "0.4.3", features = ["wasm_js"] }
 gloo-timers = { version = "0.4.0", features = ["futures"] }

@@ -1,6 +1,6 @@
 //! Device announcements.
 
-use super::*;
+use super::{ControllerResult, MapController, MapError, discovery};
 use crate::felrax_discovery::DeviceAnnouncement;
 
 impl MapController {

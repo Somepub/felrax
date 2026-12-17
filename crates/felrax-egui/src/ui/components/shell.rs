@@ -1,16 +1,20 @@
 //! Application shell layout for reusable UI components.
 
-use super::tokens::*;
+#[cfg(all(test, not(target_os = "android")))]
+mod tests;
+
+use super::tokens::{F9, FHEADER, FS, HEADER_ICON, ICON_BOX, R8, S6, S8, S10, S12, S16, SW};
 use super::{ComponentButtons, UiIcon, UiTheme, phosphor_icon};
 use crate::ui::components::ButtonSpec;
-#[cfg(target_os = "android")]
-use crate::ui::platform::keyboard::keyboard_inset_bottom_px;
 use crate::ui::platform::margin::panel_screen_geometry;
 use eframe::egui::{
     Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, ScrollArea,
     Stroke, Ui, UiBuilder, pos2, vec2,
 };
 use felrax_core::ui_profile;
+
+#[cfg(target_os = "android")]
+use crate::ui::platform::keyboard::keyboard_inset_bottom_px;
 
 pub const DEFAULT_PANEL_W: f32 = 572.0;
 pub const DEFAULT_LANDSCAPE_WIDTH_FRACTION: f32 = 0.55;
@@ -682,6 +686,3 @@ pub fn paint_portrait_handle(ui: &Ui, rect: Rect, theme: UiTheme) {
 
     ui.painter().rect_filled(handle, 2.0, theme.portrait_handle);
 }
-
-#[cfg(all(test, not(target_os = "android")))]
-mod tests;
