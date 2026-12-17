@@ -54,6 +54,24 @@ jobs:
           node-version: "24"
           package-manager-cache: false
 
+      - name: Check out Galileo for the WASM build
+        shell: bash
+        run: git submodule update --init --recursive
+
+      - name: Install WASM build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes protobuf-compiler
+          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+          rustup default 1.100.1
+
+      - name: Compile the WASM module and bindings
+        working-directory: crates/felrax-wasm-sdk
+        run: |
+          bash build-wasm.sh --no-bundle
+          test -s pkg/felrax_wasm_sdk_bg.wasm
+          test -s pkg/felrax_wasm_sdk.js
+
       - name: Smoke-test exports and pack the npm package
         working-directory: crates/felrax-wasm-sdk
         shell: bash
@@ -72,13 +90,21 @@ jobs:
           fs.writeFileSync('package.json', JSON.stringify(pkg, null, 2) + '\n');
           NODE
           node --input-type=module <<'NODE'
-          import { readFileSync } from 'node:fs';
+          import { readFileSync, existsSync } from 'node:fs';
+          import { fileURLToPath } from 'node:url';
           const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
           for (const key of Object.keys(pkg.exports)) {
-            await import(key === '.' ? pkg.name : pkg.name + key.slice(1));
+            const specifier = key === '.' ? pkg.name : pkg.name + key.slice(1);
+            if (key === './wasm-binary') {
+              if (!existsSync(fileURLToPath(import.meta.resolve(specifier)))) throw new Error('Missing WASM binary');
+            } else {
+              await import(specifier);
+            }
           }
           NODE
-          npm pack --pack-destination "$RUNNER_TEMP"
+          package=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
+          tar -tzf "$RUNNER_TEMP/$package" | grep -Fx 'package/pkg/felrax_wasm_sdk_bg.wasm'
+          tar -tzf "$RUNNER_TEMP/$package" | grep -Fx 'package/pkg/felrax_wasm_sdk.js'
 
       - uses: actions/upload-artifact@v7
         with:
@@ -225,7 +251,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/sdk-files"
           package=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
           tar -xzf "$RUNNER_TEMP/$package" --strip-components=1 -C "$RUNNER_TEMP/sdk-files"
-          cp -r pkg ../../THIRD_PARTY_NOTICES.md ../../third_party_licenses "$RUNNER_TEMP/sdk-files/"
+          cp -r ../../THIRD_PARTY_NOTICES.md ../../third_party_licenses "$RUNNER_TEMP/sdk-files/"
           cd "$RUNNER_TEMP/sdk-files"
           python3 -m zipfile -c "$RUNNER_TEMP/felrax-$VERSION-wasm-sdk.zip" *
 

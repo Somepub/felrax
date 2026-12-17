@@ -9,7 +9,9 @@
     "./plugin": "./felrax-plugin.js",
     "./host": "./felrax-host.js",
     "./runtime": "./felrax-runtime.js",
-    "./websocket-transport": "./felrax-websocket-transport.js"
+    "./websocket-transport": "./felrax-websocket-transport.js",
+    "./wasm": "./pkg/felrax_wasm_sdk.js",
+    "./wasm-binary": "./pkg/felrax_wasm_sdk_bg.wasm"
   },
   "types": "./felrax-plugin.d.ts",
   "files": [
@@ -18,9 +20,15 @@
     "felrax-plugin.d.ts",
     "felrax-host.js",
     "felrax-runtime.js",
-    "felrax-websocket-transport.js"
+    "felrax-websocket-transport.js",
+    "pkg/"
   ],
   "scripts": {
     "test": "node --test web-tests/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Somepub/felrax.git",
+    "directory": "crates/felrax-wasm-sdk"
   }
 }
