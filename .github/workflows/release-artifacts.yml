@@ -276,11 +276,12 @@ jobs:
           cache-workspace-crates: true
 
       - name: Build Felrax desktop
-        run: cargo build --locked --release -p felrax-desktop
+        run: cargo build --locked --release -p felrax-desktop -p felrax-desktop-sdk
 
       - name: Package Linux products
         run: |
           mkdir -p target/desktop-products
+          cp target/release/libfelrax_desktop_sdk.so crates/felrax-desktop-sdk/include/felrax_sdk.h target/desktop-products/
           bash scripts/release/package-linux-desktop.sh \
             --binary target/release/felrax-desktop \
             --version "${{ needs.version.outputs.version }}" \
@@ -396,7 +397,7 @@ jobs:
 
       - name: Build Felrax desktop
         shell: powershell
-        run: cargo build --locked --release -p felrax-desktop
+        run: cargo build --locked --release -p felrax-desktop -p felrax-desktop-sdk
 
       - name: Check Azure Artifact Signing configuration
         id: azure-signing
@@ -494,11 +495,19 @@ jobs:
           $path = Join-Path $env:GITHUB_WORKSPACE "target/desktop-products/felrax-$env:FELRAX_VERSION-windows-x86_64-installer.exe"
           Rename-Item -LiteralPath $path -NewName "felrax-$env:FELRAX_VERSION-windows-x86_64-installer-unsigned.exe"
 
-      - name: Upload Windows installer
+      - name: Stage Windows plugin and embed SDK
+        shell: pwsh
+        run: |
+          Copy-Item target/release/felrax_desktop_sdk.dll,target/release/felrax_desktop_sdk.dll.lib -Destination target/desktop-products/
+
+      - name: Upload Windows installer and SDK
         uses: actions/upload-artifact@v7
         with:
           name: felrax-desktop-windows-${{ needs.version.outputs.version }}
-          path: target/desktop-products/*.exe
+          path: |
+            target/desktop-products/*.exe
+            target/desktop-products/*.dll
+            target/desktop-products/*.dll.lib
           if-no-files-found: error
 
   android:
@@ -593,7 +602,7 @@ jobs:
           FELRAX_ANDROID_ABIS: arm64-v8a,armeabi-v7a,x86_64,x86
           FELRAX_CLEAN_ANDROID_CARGO_TARGET: "1"
         run: |
-          ./gradlew :app:assembleRelease :app:bundleRelease \
+          ./gradlew :app:assembleRelease :app:bundleRelease publishAndroidFullSdk \
             "-PfelraxVersion=${FELRAX_VERSION}" \
             "-PandroidVersionCode=${ANDROID_VERSION_CODE}"
 
@@ -677,6 +686,9 @@ jobs:
           mkdir -p target/android-products
           cp android/app/build/outputs/bundle/release/app-release.aab \
             "target/android-products/felrax-${FELRAX_VERSION}-android.aab"
+
+      - name: Stage Android plugin and embed SDKs
+        run: bash scripts/release/stage-android-sdk.sh
 
       - name: Upload Android products
         uses: actions/upload-artifact@v7
