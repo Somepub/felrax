@@ -55,6 +55,49 @@ jobs:
       - name: Check advisories and yanked dependencies
         run: cargo audit --deny yanked
 
+  wasm:
+    name: Felrax WASM checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out Felrax and Galileo
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install dependencies for WASM and native Rust tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential clang cmake libdbus-1-dev libfontconfig1-dev \
+            libprotobuf-dev libssl-dev libsystemd-dev libudev-dev \
+            libxkbcommon-dev pkg-config protobuf-compiler
+
+      - name: Install Rust 1.100.1 and the WebAssembly target
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.100.1
+          rustup target add wasm32-unknown-unknown --toolchain 1.100.1
+          rustup default 1.100.1
+
+      - name: Set up Node.js for WASM SDK tests
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+          cache-workspace-crates: true
+
+      - name: Run WASM lint
+        run: cargo run --locked --no-default-features --package felrax -- lint --platform wasm
+
+      - name: Run WASM tests
+        run: cargo run --locked --no-default-features --package felrax -- test --platform wasm
+
   linux:
     name: Felrax Linux checks
     runs-on: ubuntu-24.04
@@ -102,17 +145,10 @@ jobs:
             libxdo-dev \
             protobuf-compiler
 
-      - name: Install Rust 1.100.1 and the WebAssembly target
+      - name: Install Rust 1.100.1
         run: |
-          rustup toolchain install 1.100.1 --profile minimal
-          rustup component add rustfmt clippy --toolchain 1.100.1
-          rustup target add wasm32-unknown-unknown --toolchain 1.100.1
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
           rustup default 1.100.1
-
-      - name: Set up Node.js for WASM SDK tests
-        uses: actions/setup-node@v6
-        with:
-          node-version: "24"
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@v2
@@ -150,12 +186,6 @@ jobs:
             --package felrax-server \
             --package felrax-desktop-sdk \
             --package felrax-desktop
-
-      - name: Run WASM lint
-        run: cargo run --locked --no-default-features --package felrax -- lint --platform wasm
-
-      - name: Run WASM tests
-        run: cargo run --locked --no-default-features --package felrax -- test --platform wasm
 
       - name: Build Linux Desktop SDK for plugin checks
         if: github.event_name != 'pull_request'
