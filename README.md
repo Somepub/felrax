@@ -43,9 +43,9 @@ Choose a package under **Assets** on [GitHub Releases](https://github.com/Somepu
 
 | Platform | Store | Package |
 | --- | --- | --- |
-| Android | <img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Google Play" height="40"><br>In review | Download the **universal APK**. If you prefer a smaller download, choose the APK for your device’s architecture (`arm64-v8a`, `armeabi-v7a`, `x86_64` or `x86`). |
+| Android | <a><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Google Play" height="40"></a><br>In review | Download the **universal APK**. If you prefer a smaller download, choose the APK for your device’s architecture (`arm64-v8a`, `armeabi-v7a`, `x86_64` or `x86`). |
 | Windows | <a href="https://apps.microsoft.com/detail/9mv5k54vkxc3"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="View Felrax in the Microsoft Store" height="40"></a> | [GitHub Releases](https://github.com/Somepub/felrax/releases) also offers a standalone EXE. Installers ending in `-unsigned.exe` are unsigned and may trigger a Windows SmartScreen warning. |
-| Linux | <img src="https://flathub.org/api/badge?locale=en" alt="Flathub" height="40"><br>Planned | Use `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.pkg.tar.zst` for Arch Linux and CachyOS when available. Otherwise, extract the `.tar.gz` archive. |
+| Linux | <a><img src="https://flathub.org/api/badge?locale=en" alt="Flathub" height="40"></a><br>Planned | Use `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.pkg.tar.zst` for Arch Linux. Otherwise, extract the `.tar.gz` archive. |
 
 ## Supported
 
