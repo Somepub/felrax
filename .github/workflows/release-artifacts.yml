@@ -26,17 +26,18 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
-  npm-pack:
-    name: Pack WASM SDK
-    if: github.event_name == 'push' || inputs.npm_release_tag != ''
+  wasm:
+    name: Build and package WASM SDK
+    needs: version
+    if: ${{ !cancelled() && (needs.version.result == 'success' || inputs.npm_release_tag != '') }}
     env:
-      RELEASE_TAG: ${{ inputs.npm_release_tag || github.ref_name }}
+      RELEASE_TAG: ${{ inputs.npm_release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
       - name: Validate manual prerelease tag
-        if: github.event_name == 'workflow_dispatch'
+        if: inputs.npm_release_tag != ''
         shell: bash
         run: |
           if [[ ! "$RELEASE_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(rc|beta)[0-9]+$ ]]; then
@@ -46,7 +47,7 @@ jobs:
 
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event_name == 'push' && github.sha || format('refs/tags/{0}', inputs.npm_release_tag) }}
+          ref: ${{ inputs.npm_release_tag && format('refs/tags/{0}', inputs.npm_release_tag) || github.sha }}
           persist-credentials: false
 
       - uses: actions/setup-node@v6
@@ -65,6 +66,8 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
           rustup default 1.100.1
 
+      - uses: Swatinem/rust-cache@v2
+
       - name: Compile the WASM module and bindings
         working-directory: crates/felrax-wasm-sdk
         run: |
@@ -79,7 +82,7 @@ jobs:
           node --input-type=commonjs <<'NODE'
           const fs = require('node:fs');
           const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-          if (pkg.name !== '@felrax/wasm-sdk-web' || pkg.version !== process.env.RELEASE_TAG) {
+          if (pkg.name !== '@felrax/wasm-sdk-web' || (process.env.RELEASE_TAG && pkg.version !== process.env.RELEASE_TAG)) {
             throw new Error(`Unexpected package ${pkg.name}@${pkg.version} for tag ${process.env.RELEASE_TAG}`);
           }
           pkg.repository = {
@@ -103,6 +106,7 @@ jobs:
           }
           NODE
           package=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
+          echo "SDK_PACKAGE=$package" >> "$GITHUB_ENV"
           tar -tzf "$RUNNER_TEMP/$package" | grep -Fx 'package/pkg/felrax_wasm_sdk_bg.wasm'
           tar -tzf "$RUNNER_TEMP/$package" | grep -Fx 'package/pkg/felrax_wasm_sdk.js'
 
@@ -112,11 +116,29 @@ jobs:
           path: ${{ runner.temp }}/felrax-wasm-sdk-web-*.tgz
           if-no-files-found: error
 
+      - name: Create GitHub SDK ZIP from the npm tarball
+        if: inputs.npm_release_tag == ''
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdk-files"
+          tar -xzf "$RUNNER_TEMP/$SDK_PACKAGE" --strip-components=1 -C "$RUNNER_TEMP/sdk-files"
+          cp -r THIRD_PARTY_NOTICES.md third_party_licenses "$RUNNER_TEMP/sdk-files/"
+          cd "$RUNNER_TEMP/sdk-files"
+          python3 -m zipfile -c "$RUNNER_TEMP/felrax-$VERSION-wasm-sdk.zip" *
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.npm_release_tag == ''
+        with:
+          name: felrax-wasm-sdk
+          path: ${{ runner.temp }}/felrax-*-wasm-sdk.zip
+          if-no-files-found: error
+
   npm-publish:
     name: Publish WASM SDK to npm
-    needs: [npm-pack, release]
+    needs: [wasm, release]
     if: >-
-      ${{ !cancelled() && needs.npm-pack.result == 'success' &&
+      ${{ !cancelled() && needs.wasm.result == 'success' &&
       (needs.release.result == 'success' ||
       (github.event_name == 'workflow_dispatch' && inputs.npm_release_tag != '')) }}
     runs-on: ubuntu-24.04
@@ -210,56 +232,6 @@ jobs:
     needs: version
     uses: ./.github/workflows/pr-checks.yml
     secrets: inherit
-
-  wasm:
-    name: Build WASM SDK
-    needs: [version, quality]
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-          persist-credentials: false
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-          package-manager-cache: false
-
-      - name: Install WASM build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes protobuf-compiler
-          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
-          rustup default 1.100.1
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Build and package WASM SDK
-        working-directory: crates/felrax-wasm-sdk
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          bash build-wasm.sh --no-bundle
-          test -s pkg/felrax_wasm_sdk_bg.wasm
-          test -s pkg/felrax_wasm_sdk.js
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            test "$(node -p "require('./package.json').version")" = "$VERSION"
-          fi
-          mkdir -p "$RUNNER_TEMP/sdk-files"
-          package=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
-          tar -xzf "$RUNNER_TEMP/$package" --strip-components=1 -C "$RUNNER_TEMP/sdk-files"
-          cp -r ../../THIRD_PARTY_NOTICES.md ../../third_party_licenses "$RUNNER_TEMP/sdk-files/"
-          cd "$RUNNER_TEMP/sdk-files"
-          python3 -m zipfile -c "$RUNNER_TEMP/felrax-$VERSION-wasm-sdk.zip" *
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: felrax-wasm-sdk
-          path: ${{ runner.temp }}/felrax-*-wasm-sdk.zip
-          if-no-files-found: error
 
   linux:
     name: Linux desktop products
