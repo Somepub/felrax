@@ -39,7 +39,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
 
           if ($env:RELEASE_TAG -notmatch '^\d+\.\d+\.\d+(-(beta\d+|rc\d+))?$') {
-            throw "Unsupported release tag '$env:RELEASE_TAG'. Use a published Felrax tag such as 0.1.0-rc5."
+            throw "Unsupported release tag '$env:RELEASE_TAG'. Use a published Felrax tag such as 0.1.0-rc6."
           }
 
           if ($env:PACKAGE_VERSION -notmatch '^(?<major>\d+)\.(?<minor>\d+)\.(?<build>\d+)\.0$') {

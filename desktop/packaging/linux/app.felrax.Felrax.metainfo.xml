@@ -24,6 +24,12 @@
   <url type="vcs-browser">https://github.com/Somepub/felrax</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0-rc6" date="2026-12-17">
+      <url type="details">https://github.com/Somepub/felrax/releases/tag/0.1.0-rc6</url>
+      <description>
+        <p>Each platform now has a single SDK archive with its matching development files.</p>
+      </description>
+    </release>
     <release version="0.1.0-rc5" date="2026-12-17">
       <url type="details">https://github.com/Somepub/felrax/releases/tag/0.1.0-rc5</url>
       <description>

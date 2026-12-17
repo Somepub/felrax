@@ -1,4 +1,47 @@
-# Plugin commands, sessions, and observations
+# Build a plugin
+
+Choose this path when Felrax is already running and your code needs to read
+groups, publish objects or subscribe to events. If your application needs to
+start Felrax itself, see [Embed Felrax](embed.md). Both paths use the same
+[SDK download](https://github.com/Somepub/felrax/releases) for each platform.
+
+## Connect to a host
+
+| Platform | Plugin entry point |
+| --- | --- |
+| Android | Extract the Android SDK ZIP and add its `maven/` directory as a Gradle Maven repository. Use `ee.felrax:felrax-android-plugin-api:<version>` and `FelraxPluginClient`. |
+| Linux and Windows | Use the shared library and `felrax_sdk.h` from the desktop SDK ZIP. Send commands with `felrax_plugin_request` and read events with `felrax_plugin_poll_event` or `felrax_plugin_wait_event`. |
+| Web | Install `@felrax/wasm-sdk-web@next` and use the plugin client with a host bridge. |
+
+## List groups from a web plugin
+
+The host must register the plugin ID and allow `groups.read` before this
+example can list groups. Replace `example.group-list` with the registered ID.
+Run the code after the host has installed its bridge.
+
+```js
+import { FelraxPlugin } from "@felrax/wasm-sdk-web/plugin";
+import { detectFelraxHost } from "@felrax/wasm-sdk-web/host";
+
+const host = detectFelraxHost();
+if (!host) throw new Error("Open this plugin inside a Felrax host");
+
+const plugin = await FelraxPlugin.connect({
+  id: "example.group-list",
+  capabilities: ["groups.read"],
+}, host);
+
+try {
+  console.log(await plugin.listGroups());
+} finally {
+  plugin.close();
+}
+```
+
+For a long-running plugin, keep the session open while listening for events
+and call `plugin.close()` when the plugin unloads. The host owns the runtime.
+
+## Commands and events
 
 A plugin is a local client of `PluginHost`. It sends JSON commands and consumes
 JSON events. This API is separate from the protobuf application protocol carried

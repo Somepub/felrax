@@ -75,7 +75,7 @@ fi
 
 mapfile -t release_files < <(
     find "$products_dir" -maxdepth 1 -type f \
-        \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.tar.gz' -o -name '*.so' -o -name 'felrax_sdk.h' \) \
+        \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.tar.gz' -o -name '*-linux-sdk.zip' \) \
         -printf '%f\n' | sort
 )
 if (( ${#release_files[@]} == 0 )); then

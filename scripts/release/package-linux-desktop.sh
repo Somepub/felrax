@@ -165,6 +165,7 @@ pkgdesc='Field map and position sharing'
 arch=('${arch}')
 url='https://felrax.app'
 license=('AGPL-3.0-only')
+options=('!debug')
 depends=('fontconfig' 'vulkan-icd-loader' 'dbus')
 source=('felrax.tar.gz')
 sha256sums=('${source_checksum}')
@@ -190,9 +191,9 @@ EOF
 
     (
         cd "${arch_root}"
-        PKGDEST="${output}" makepkg --noconfirm --nodeps
+        PKGDEST="${arch_root}" makepkg --noconfirm --nodeps
     )
-    arch_package="${output}/felrax-${arch_pkgver}-1-${arch}.pkg.tar.zst"
+    arch_package="${arch_root}/felrax-${arch_pkgver}-1-${arch}.pkg.tar.zst"
     [[ -f "${arch_package}" ]] || {
         echo "makepkg did not produce ${arch_package}" >&2
         exit 1

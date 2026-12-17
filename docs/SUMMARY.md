@@ -25,7 +25,8 @@
 
 - [Server relay](server-relay.md)
 - [Browser support](browser.md)
-- [Plugin API](plugins.md)
+- [Build a plugin](plugins.md)
+- [Embed Felrax](embed.md)
 - [TAK interoperability](tak.md)
 - [Camera media](camera.md)
 - [Map sources](map-sources.md)

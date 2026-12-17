@@ -17,7 +17,8 @@ Read the source links alongside each flow when changing it.
 | [Platforms and profiles](platform-profile.md) | Android/desktop/browser integration, storage, identity |
 | [Server routing and trust](server-relay.md) | WebSocket/gRPC, subscription claims, limits and production retention |
 | [Browser support](browser.md) | Browser storage, file imports, local maps, location and CORS |
-| [Plugin API](plugins.md) | Capability grants, sessions, object ownership and overflow recovery |
+| [Build a plugin](plugins.md) | Connect to an existing host, request capabilities and handle events |
+| [Embed Felrax](embed.md) | Start a runtime or add a map to your own application |
 | [Persistence and recovery](persistence.md) | Journal loading, compaction and replay checkpoint barriers |
 | [Location and presence](location-presence.md) | Provider switching, per-group PLI, activity and track timestamps |
 | [Host lifetimes](host-lifecycle.md) | Runtime stop, surface recreation, FFI and custom transport shutdown |

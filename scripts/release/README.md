@@ -81,7 +81,10 @@ which places the library under `assets/common/felrax/lib/<target>/`.
 
 The `Felrax release artifacts` workflow builds Linux `.deb`, `.rpm`, Arch Linux
 `.pkg.tar.zst`, and `.tar.gz` products, a Windows installer, and a signed Android
-APK and AAB. Linux tagged releases include a GPG-signed checksum manifest, a
+APK and AAB. The signed AAB stays in the `felrax-google-play-<version>` Actions
+artifact for manual Google Play submission. The public release lists installers
+and SDKs in two download tables above the generated changelog. Reruns replace
+the tables and keep the text below them. Arch builds omit the separate debug package. Linux tagged releases include a GPG-signed checksum manifest, a
 public release key, and a GPG signature embedded in the RPM. Beta and RC Windows
 installers can be published unsigned while Windows signing is being set up; the
 workflow labels those installers as unsigned. Stable releases require Windows
@@ -93,17 +96,18 @@ stable tags publish to `latest`. Existing npm versions are skipped. A manual
 run without inputs only builds artifacts. Use `npm_release_tag` to retry npm
 publishing for an existing prerelease without rebuilding the apps.
 
-The Linux `libfelrax_desktop_sdk.so` and Windows `felrax_desktop_sdk.dll`
-each provide both plugin and embed APIs. Download `felrax_sdk.h` for the C
-interface and `felrax_desktop_sdk.dll.lib` for MSVC linking.
+GitHub Releases provide one SDK archive per platform. The desktop ZIPs
+(`felrax-<version>-linux-sdk.zip` and `felrax-<version>-windows-sdk.zip`)
+contain the plugin and embed library, matching C header, VERSION and licenses.
+The Windows archive also includes the MSVC import library.
 
-Android releases include individual AARs. For plugins use the plugin API AAR.
-For native embedding, unpack the Android SDK ZIP and add its `maven/` directory
-as a Gradle Maven repository. Depend on `ee.felrax:felrax-android-sdk:<version>`
-to resolve all six modules. The optional WebView SDK is excluded.
+Extract `felrax-<version>-android-sdk.zip` and add its `maven/` directory as a
+Gradle Maven repository. Use `ee.felrax:felrax-android-plugin-api:<version>`
+for plugins or `ee.felrax:felrax-android-sdk:<version>` for embedding. All six
+native SDK modules are included. The optional WebView SDK is excluded.
 
 Running the workflow manually uploads
-products as workflow artifacts; creating a matching version tag publishes them
+products as workflow artifacts; creating a matching version tag publishes the public assets
 to a GitHub Release. A manual dispatch can produce unsigned Linux artifacts when
 the GPG secrets are not configured; every version tag requires Linux signing.
 Beta and RC tags create GitHub prereleases. Product builds do not run on

@@ -1,5 +1,7 @@
 # Browser support
 
+For SDK examples, see [Build a plugin](plugins.md) for a host connection or [Embed Felrax](embed.md) for a standalone browser map.
+
 The browser build uses the same Felrax core and egui UI as the native builds. Browser capabilities are constrained by the browser security model; features that need raw sockets or operating-system file paths use browser storage or require a separate gateway.
 
 Build the browser-only WASM package and run the app locally with:

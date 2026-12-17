@@ -22,7 +22,6 @@ for module in plugin-api ime camera runtime native sdk; do
             done
         done
     fi
-    cp "$base.aar" "$out/"
     mkdir -p "$stage/maven/ee/felrax/$name"
     cp -r "$source_dir" "$stage/maven/ee/felrax/$name/"
 done

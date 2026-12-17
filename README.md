@@ -9,10 +9,15 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/Somepub/felrax/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/Somepub/felrax?include_prereleases=true&amp;label=latest%20release"></a>
-  <a href="https://github.com/Somepub/felrax/releases"><img alt="GitHub downloads" src="https://img.shields.io/github/downloads/Somepub/felrax/total?label=downloads"></a>
-  <a href="https://github.com/Somepub/felrax/actions/workflows/pr-checks.yml"><img alt="Quality checks" src="https://github.com/Somepub/felrax/actions/workflows/pr-checks.yml/badge.svg"></a>
+  <a href="https://github.com/Somepub/felrax/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/Somepub/felrax?include_prereleases&amp;label=release"></a>
   <a href="LICENSE"><img alt="GNU Affero General Public License v3.0 only" src="https://img.shields.io/badge/license-AGPL--3.0--only-315f52"></a>
+</p>
+
+<p align="center">
+  <a href="#android"><img alt="Android" src="https://img.shields.io/badge/Android-333333?logo=android&amp;logoColor=3DDC84"></a>
+  <a href="https://apps.microsoft.com/detail/9mv5k54vkxc3"><img alt="Windows" src="https://img.shields.io/badge/Windows-0078D6?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIj48cmVjdCB4PSIyIiB5PSIzIiB3aWR0aD0iMjAiIGhlaWdodD0iMTQiIHJ4PSIyIi8%2BPHBhdGggZD0iTTEyIDE3djRNNyAyMWgxMCIvPjwvc3ZnPg%3D%3D"></a>
+  <a href="#linux"><img alt="Linux" src="https://img.shields.io/badge/Linux-333333?logo=linux&amp;logoColor=FCC624"></a>
+  <a href="https://felrax.app/webapp"><img alt="Web" src="https://img.shields.io/badge/Web-333333?logo=webassembly&amp;logoColor=A89AFF"></a>
 </p>
 
 <p align="center">
@@ -23,7 +28,7 @@
 </p>
 
 FELRAX is a field mapping and team coordination app for mobile, desktop, and web.
-Teams can share live positions, map objects, and messages. They can use online or offline maps, connect to Felrax or TAK servers, and add network integrations through plugins.
+Teams can share live positions, map objects, and messages. They can use online or offline maps, connect to Felrax or TAK servers, and add network integrations through plugins.Windows
 
 <table>
   <tr><th align="center">Desktop</th></tr>
@@ -35,17 +40,13 @@ Teams can share live positions, map objects, and messages. They can use online o
   <tr><td align="center"><img src="docs/images/felrax-android.jpg" alt="Felrax running on Android" width="40%"></td></tr>
 </table>
 
-## Install
-
-<!-- Once Google Play approves the listing, link the Android badge to https://play.google.com/store/apps/details?id=app.felrax and remove "In review". -->
-
-Choose a package under **Assets** on [GitHub Releases](https://github.com/Somepub/felrax/releases).
+## Downloads
 
 | Platform | Store | Package |
 | --- | --- | --- |
-| Android | <a><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Google Play" height="40"></a><br>In review | [GitHub Releases](https://github.com/Somepub/felrax/releases) - Download the **universal APK**. If you prefer a smaller download, choose the APK for your device’s architecture (`arm64-v8a`, `armeabi-v7a`, `x86_64` or `x86`). |
+| <a name="android"></a>Android | <a><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Google Play" height="40"></a><br>In review | [GitHub Releases](https://github.com/Somepub/felrax/releases) - Download the **universal APK**. If you prefer a smaller download, choose the APK for your device’s architecture (`arm64-v8a`, `armeabi-v7a`, `x86_64` or `x86`). |
 | Windows | <a href="https://apps.microsoft.com/detail/9mv5k54vkxc3"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="View Felrax in the Microsoft Store" height="40"></a> | [Download signed EXE](https://get.microsoft.com/installer/download/9MV5K54VKXC3) · [GitHub Releases](https://github.com/Somepub/felrax/releases) (unsigned) |
-| Linux | <a><img src="https://flathub.org/api/badge?locale=en" alt="Flathub" height="40"></a><br>Planned | [GitHub Releases](https://github.com/Somepub/felrax/releases) - Use `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.pkg.tar.zst` for Arch Linux. Otherwise, extract the `.tar.gz` archive. |
+| <a name="linux"></a>Linux | <a><img src="https://flathub.org/api/badge?locale=en" alt="Flathub" height="40"></a><br>Planned | [GitHub Releases](https://github.com/Somepub/felrax/releases) - `.deb`, `.rpm`, `.pkg.tar.zst`. Otherwise, extract the `.tar.gz` archive. |
 
 ## Supported
 
@@ -55,7 +56,7 @@ Choose a package under **Assets** on [GitHub Releases](https://github.com/Somepu
 - **Felrax Server:** public or self-hosted server for relaying team messages and position updates, with live delivery and history retrieval. See [server behavior](docs/server-relay.md).
 - **TAK Server:** native apps connect to TAK servers, send and receive Cursor-on-Target (CoT) data, and access Marti APIs.
 - **Maps:** online map sources and offline MBTiles/PMTiles archives.
-- **Video streams:** native apps can stream and view video over Iroh or local-network RTP/SRTP.
+- **Video streams:** native apps can stream and view video over Iroh or local-network RTP/SRTP.Windows
 - **Notifications:** chat, group invites and changes, map objects, and video-stream events.
 - **Tracking:** live position reports, member tracks, and route history.
 - **Plugins:** connect to external networks and devices and handle incoming messages (not yet fully supported).
@@ -67,13 +68,14 @@ Choose a package under **Assets** on [GitHub Releases](https://github.com/Somepu
 - [ ] Dark & light theme
 - [ ] A mesh networking solution similar to ATAK’s GeoChat, with additional features such as configurable multicast groups and network adapter selection.
 - [ ] Add full MIL-STD-2525 tactical graphics support
+- [ ] Battery optimizations
+- [ ] Security audit
 
 ### Benchmarks
 
-- [ ] Felrax vs ATAK, Felrax vs other alternatives
-- [ ] Battery
-- [ ] Performance (Map, UI, app start)
-- [ ] Security (security audit vs others)
+- [ ] (Android, Windows, Linux(?)) Felrax vs ATAK, Felrax vs other alternatives
+- [ ] (Android, Laptop) Battery
+- [ ] (Android, Desktop, Laptop) Performance (Map, UI, app start)
 
 ### TAK & ATAK compatibility
 
