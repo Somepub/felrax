@@ -85,7 +85,18 @@ APK and AAB. Linux tagged releases include a GPG-signed checksum manifest, a
 public release key, and a GPG signature embedded in the RPM. Beta and RC Windows
 installers can be published unsigned while Windows signing is being set up; the
 workflow labels those installers as unsigned. Stable releases require Windows
-signing. The workflow does not build the SDK. Running it manually uploads
+signing. The workflow also packages the WASM SDK as a ZIP with generated
+bindings, the compiled WASM module and its JavaScript API.
+After a successful GitHub release on tag push, the workflow uses npm trusted
+publishing for `@felrax/wasm-sdk-web`. Beta and RC tags publish to `next` and
+stable tags publish to `latest`. Existing npm versions are skipped. A manual
+run without inputs only builds artifacts. Use `npm_release_tag` to retry npm
+publishing for an existing prerelease without rebuilding the apps.
+
+Android, desktop and
+WebView SDKs are excluded from GitHub Releases.
+
+Running the workflow manually uploads
 products as workflow artifacts; creating a matching version tag publishes them
 to a GitHub Release. A manual dispatch can produce unsigned Linux artifacts when
 the GPG secrets are not configured; every version tag requires Linux signing.

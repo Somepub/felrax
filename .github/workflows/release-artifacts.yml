@@ -28,14 +28,15 @@ env:
 jobs:
   npm-pack:
     name: Pack WASM SDK
-    if: github.event_name == 'workflow_dispatch' && inputs.npm_release_tag != ''
+    if: github.event_name == 'push' || inputs.npm_release_tag != ''
+    env:
+      RELEASE_TAG: ${{ inputs.npm_release_tag || github.ref_name }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
-      - name: Validate prerelease tag
-        env:
-          RELEASE_TAG: ${{ inputs.npm_release_tag }}
+      - name: Validate manual prerelease tag
+        if: github.event_name == 'workflow_dispatch'
         shell: bash
         run: |
           if [[ ! "$RELEASE_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(rc|beta)[0-9]+$ ]]; then
@@ -45,7 +46,7 @@ jobs:
 
       - uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ inputs.npm_release_tag }}
+          ref: ${{ github.event_name == 'push' && github.sha || format('refs/tags/{0}', inputs.npm_release_tag) }}
           persist-credentials: false
 
       - uses: actions/setup-node@v6
@@ -55,8 +56,6 @@ jobs:
 
       - name: Smoke-test exports and pack the npm package
         working-directory: crates/felrax-wasm-sdk
-        env:
-          RELEASE_TAG: ${{ inputs.npm_release_tag }}
         shell: bash
         run: |
           node --input-type=commonjs <<'NODE'
@@ -89,7 +88,11 @@ jobs:
 
   npm-publish:
     name: Publish WASM SDK to npm
-    needs: npm-pack
+    needs: [npm-pack, release]
+    if: >-
+      ${{ !cancelled() && needs.npm-pack.result == 'success' &&
+      (needs.release.result == 'success' ||
+      (github.event_name == 'workflow_dispatch' && inputs.npm_release_tag != '')) }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -105,12 +108,30 @@ jobs:
         with:
           name: npm-wasm-sdk
 
-      - name: Publish prerelease with npm trusted publishing
+      - name: Publish WASM SDK with npm trusted publishing
         env:
-          RELEASE_TAG: ${{ inputs.npm_release_tag }}
+          RELEASE_TAG: ${{ inputs.npm_release_tag || github.ref_name }}
         shell: bash
         run: |
-          npm publish "./felrax-wasm-sdk-web-${RELEASE_TAG}.tgz" --access public --tag next --ignore-scripts
+          package="./felrax-wasm-sdk-web-${RELEASE_TAG}.tgz"
+          status=$(curl -sS --retry 3 -o metadata.json -w '%{http_code}' \
+            "https://registry.npmjs.org/@felrax%2fwasm-sdk-web/${RELEASE_TAG}")
+          case "$status" in
+            200)
+              published=$(jq -er '.dist.integrity' metadata.json)
+              local_hash="sha512-$(openssl dgst -sha512 -binary "$package" | openssl base64 -A)"
+              if [[ "$published" != "$local_hash" ]]; then
+                echo "::warning::npm already has a different tarball for $RELEASE_TAG. Use a new version to publish changes."
+              fi
+              echo "Skipping already published $RELEASE_TAG"
+              exit 0
+              ;;
+            404) ;;
+            *) echo "npm registry returned HTTP $status" >&2; exit 1 ;;
+          esac
+          dist_tag=latest
+          if [[ "$RELEASE_TAG" == *-* ]]; then dist_tag=next; fi
+          npm publish "$package" --access public --tag "$dist_tag" --ignore-scripts
 
   version:
     name: Resolve release version
@@ -163,6 +184,56 @@ jobs:
     needs: version
     uses: ./.github/workflows/pr-checks.yml
     secrets: inherit
+
+  wasm:
+    name: Build WASM SDK
+    needs: [version, quality]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Install WASM build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes protobuf-compiler
+          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+          rustup default 1.100.1
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build and package WASM SDK
+        working-directory: crates/felrax-wasm-sdk
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          bash build-wasm.sh --no-bundle
+          test -s pkg/felrax_wasm_sdk_bg.wasm
+          test -s pkg/felrax_wasm_sdk.js
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$(node -p "require('./package.json').version")" = "$VERSION"
+          fi
+          mkdir -p "$RUNNER_TEMP/sdk-files"
+          package=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
+          tar -xzf "$RUNNER_TEMP/$package" --strip-components=1 -C "$RUNNER_TEMP/sdk-files"
+          cp -r pkg ../../THIRD_PARTY_NOTICES.md ../../third_party_licenses "$RUNNER_TEMP/sdk-files/"
+          cd "$RUNNER_TEMP/sdk-files"
+          python3 -m zipfile -c "$RUNNER_TEMP/felrax-$VERSION-wasm-sdk.zip" *
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: felrax-wasm-sdk
+          path: ${{ runner.temp }}/felrax-*-wasm-sdk.zip
+          if-no-files-found: error
 
   linux:
     name: Linux desktop products
@@ -657,8 +728,9 @@ jobs:
     if: >-
       ${{ always() && github.ref_type == 'tag' && needs.version.result == 'success' &&
       needs.linux.result == 'success' && needs.windows.result == 'success' &&
-      needs.android.result == 'success' && needs.flatpak.result == 'success' }}
-    needs: [version, linux, windows, android, flatpak]
+      needs.android.result == 'success' && needs.wasm.result == 'success' &&
+      needs.flatpak.result == 'success' }}
+    needs: [version, linux, windows, android, wasm, flatpak]
     runs-on: ubuntu-24.04
     steps:
       - name: Download Linux products
@@ -677,6 +749,12 @@ jobs:
         uses: actions/download-artifact@v7
         with:
           name: felrax-android-${{ needs.version.outputs.version }}
+          path: release-assets
+
+      - name: Download WASM SDK
+        uses: actions/download-artifact@v7
+        with:
+          name: felrax-wasm-sdk
           path: release-assets
 
       - name: Download Flatpak bundle
