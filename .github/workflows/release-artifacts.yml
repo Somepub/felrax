@@ -712,6 +712,9 @@ jobs:
     steps:
       - name: Check out Felrax and its required source
         uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
 
       - name: Check for the manually maintained Flatpak manifest
         id: manifest
@@ -723,10 +726,6 @@ jobs:
             echo "present=false" >> "${GITHUB_OUTPUT}"
             echo "::notice::Flatpak bundle skipped until the Flatpak manifest is added."
           fi
-
-      - name: Check out Galileo source
-        if: steps.manifest.outputs.present == 'true'
-        run: git submodule update --init --recursive
 
       - name: Build Flatpak bundle
         if: steps.manifest.outputs.present == 'true'
