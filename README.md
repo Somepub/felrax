@@ -43,9 +43,9 @@ Choose a package under **Assets** on [GitHub Releases](https://github.com/Somepu
 
 | Platform | Store | Package |
 | --- | --- | --- |
-| Android | <a><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Google Play" height="40"></a><br>In review | Download the **universal APK**. If you prefer a smaller download, choose the APK for your device’s architecture (`arm64-v8a`, `armeabi-v7a`, `x86_64` or `x86`). |
+| Android | <a><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Google Play" height="40"></a><br>In review | [GitHub Releases](https://github.com/Somepub/felrax/releases) - Download the **universal APK**. If you prefer a smaller download, choose the APK for your device’s architecture (`arm64-v8a`, `armeabi-v7a`, `x86_64` or `x86`). |
 | Windows | <a href="https://apps.microsoft.com/detail/9mv5k54vkxc3"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="View Felrax in the Microsoft Store" height="40"></a> | [Download signed EXE](https://get.microsoft.com/installer/download/9MV5K54VKXC3) · [GitHub Releases](https://github.com/Somepub/felrax/releases) (unsigned) |
-| Linux | <a><img src="https://flathub.org/api/badge?locale=en" alt="Flathub" height="40"></a><br>Planned | Use `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.pkg.tar.zst` for Arch Linux. Otherwise, extract the `.tar.gz` archive. |
+| Linux | <a><img src="https://flathub.org/api/badge?locale=en" alt="Flathub" height="40"></a><br>Planned | [GitHub Releases](https://github.com/Somepub/felrax/releases) - Use `.deb` for Debian or Ubuntu, `.rpm` for Fedora, or `.pkg.tar.zst` for Arch Linux. Otherwise, extract the `.tar.gz` archive. |
 
 ## Supported
 
@@ -426,13 +426,13 @@ Choose a target below to make Rust Analyzer analyze the code for that platform. 
 
 #### Gram
 
-In the Command Palette, run `task: spawn` and choose **Felrax: IDE Target — Linux**, **Windows**, **Android (ARM64)**, or **WebAssembly**. The project task updates `.gram/settings.jsonc`, which is project-level and appears as a Git change when the selected target changes.
+In the Command Palette, run `task: spawn` and choose **Felrax: IDE Target - Linux**, **Windows**, **Android (ARM64)**, or **WebAssembly**. The project task updates `.gram/settings.jsonc`, which is project-level and appears as a Git change when the selected target changes.
 
 #### VS Code
 
-Install the [official rust-analyzer extension](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer). From the Command Palette (`Ctrl+Shift+P`), run **Tasks: Run Task** and choose the matching **Felrax: IDE Target — ...** task. These VS Code tasks use `.vscode/select_target.py` and VS Code's workspace settings. The generated `.vscode/settings.json` is ignored by Git, so the selection stays local to your checkout.
+Install the [official rust-analyzer extension](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer). From the Command Palette (`Ctrl+Shift+P`), run **Tasks: Run Task** and choose the matching **Felrax: IDE Target - ...** task. These VS Code tasks use `.vscode/select_target.py` and VS Code's workspace settings. The generated `.vscode/settings.json` is ignored by Git, so the selection stays local to your checkout.
 
-Rust Analyzer can also check several targets for compiler diagnostics. In VS Code, run **Felrax: IDE Diagnostics — All Platforms** to check the current package for Linux, Windows, Android ARM64, and WebAssembly. This does not change the active code view. Use an **IDE Target** task to change that view.
+Rust Analyzer can also check several targets for compiler diagnostics. In VS Code, run **Felrax: IDE Diagnostics - All Platforms** to check the current package for Linux, Windows, Android ARM64, and WebAssembly. This does not change the active code view. Use an **IDE Target** task to change that view.
 
 Install the corresponding Rust targets before expecting Cargo diagnostics. Android checks need the NDK, which the target task locates in standard Android SDK locations. Windows cross-checks from Linux need the Windows SDK and prepared Felrax Desktop SDK. See [Linux cross-check prerequisites](#linux-debian-ubuntu-fedora-arch-and-cachyos).
 
