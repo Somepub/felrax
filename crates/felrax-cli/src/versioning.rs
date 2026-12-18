@@ -103,7 +103,30 @@ fn check_versions(workspace: &Path) -> Result<()> {
         );
     }
 
-    println!("Felrax version {expected}: all manifests match");
+    resolve_lockfile(workspace, true)?;
+    println!("Felrax version {expected}: manifests and Cargo.lock match");
+    Ok(())
+}
+
+fn resolve_lockfile(workspace: &Path, locked: bool) -> Result<()> {
+    // --no-deps skips dependency resolution and leaves workspace versions stale.
+    let mut cargo = Command::new("cargo");
+    cargo
+        .current_dir(workspace)
+        .args(["metadata", "--format-version", "1"]);
+    if locked {
+        cargo.arg("--locked");
+    }
+    let output = cargo
+        .stdout(std::process::Stdio::null())
+        .output()
+        .context("run cargo metadata")?;
+    if !output.status.success() {
+        bail!(
+            "Cargo.lock resolution failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
+    }
     Ok(())
 }
 
@@ -144,7 +167,7 @@ fn set_version(workspace: &Path, version: &str, dry_run: bool) -> Result<()> {
     if dry_run {
         println!("Felrax release version would be {version}");
         if changed.is_empty() {
-            println!("All versioned manifests already match.");
+            check_versions(workspace)?;
         } else {
             println!("Would update:");
             for path in changed {
@@ -155,33 +178,16 @@ fn set_version(workspace: &Path, version: &str, dry_run: bool) -> Result<()> {
         return Ok(());
     }
 
-    if changed.is_empty() {
-        check_versions(workspace)?;
-        return Ok(());
-    }
-
     let lock_path = workspace.join("Cargo.lock");
     let original_lock = fs::read(&lock_path).ok();
     for ((path, _), replacement) in originals.iter().zip(&updated) {
-        fs::write(workspace.join(path), replacement).with_context(|| format!("write {path}"))?;
+        if changed.contains(path) {
+            fs::write(workspace.join(path), replacement)
+                .with_context(|| format!("write {path}"))?;
+        }
     }
 
-    let refresh = Command::new("cargo")
-        .args(["metadata", "--no-deps", "--format-version", "1"])
-        .current_dir(workspace)
-        .output()
-        .context("start Cargo to refresh Cargo.lock");
-    if let Err(error) = refresh
-        .and_then(|output| {
-            output.status.success().then_some(()).with_context(|| {
-                format!(
-                    "Cargo could not refresh Cargo.lock: {}",
-                    String::from_utf8_lossy(&output.stderr).trim()
-                )
-            })
-        })
-        .and_then(|_| check_versions(workspace))
-    {
+    if let Err(error) = resolve_lockfile(workspace, false).and_then(|_| check_versions(workspace)) {
         for (path, original) in &originals {
             let _ = fs::write(workspace.join(path), original);
         }
