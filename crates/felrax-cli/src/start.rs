@@ -41,7 +41,7 @@ pub(super) fn find_workspace() -> Result<PathBuf> {
 
     if let Some(saved) = saved_workspace()? {
         return validate_workspace(saved).context(
-            "the saved Felrax workspace is no longer valid; run `felrax start` inside the checkout or set FELRAX_WORKSPACE",
+            "the saved Felrax workspace is no longer valid; run `felrax-cli start` inside the checkout or set FELRAX_WORKSPACE",
         );
     }
 
@@ -130,7 +130,7 @@ pub(super) fn start_desktop(workspace: &Path) -> Result<()> {
     let running = native_desktop_processes(workspace);
     if !running.is_empty() {
         println!(
-            "Felrax Desktop is already running (PID {}). Use `felrax restart` to rebuild and restart it.",
+            "Felrax Desktop is already running (PID {}). Close it before running `felrax-cli start` again.",
             display_pids(&running)
         );
         return Ok(());

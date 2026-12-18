@@ -107,7 +107,7 @@ def copy_desktop_sdk(
     if not platforms:
         raise SystemExit(
             f"No desktop SDK platforms found under {source_root}. "
-            "Run `felrax build desktop` first."
+            "Run `felrax-cli build desktop` first."
         )
 
     for platform in platforms:

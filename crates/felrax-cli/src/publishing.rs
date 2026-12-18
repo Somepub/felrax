@@ -106,7 +106,7 @@ pub(crate) fn publish_cargo(workspace: &Path, args: &CargoPublishArgs) -> Result
     let sdk_dir = workspace.join("target/felrax-dist/desktop").join(&target);
     if !sdk_dir.join("VERSION").is_file() {
         bail!(
-            "local Desktop SDK is missing at {}; run `felrax build desktop --release`",
+            "local Desktop SDK is missing at {}; run `felrax-cli build desktop --release`",
             sdk_dir.display()
         );
     }

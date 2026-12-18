@@ -6,8 +6,8 @@ registry configuration is stored in this source tree.
 ## Build locally
 
 ```bash
-felrax build android --release --full
-felrax build desktop --release
+felrax-cli build android --release --full
+felrax-cli build desktop --release
 ```
 
 Android artifacts are written to `android/build/repository`. Desktop artifacts
@@ -28,7 +28,7 @@ target is available. Supported targets are `x86_64-unknown-linux-gnu`,
 On Arch Linux or CachyOS, build the local pacman package as your normal user:
 
 ```bash
-felrax build desktop-products --linux
+felrax-cli build desktop-products --linux
 sudo pacman -U target/desktop-products/felrax-*-linux-*.pkg.tar.zst
 ```
 
@@ -45,7 +45,7 @@ Android and Desktop artifacts, assembles the release bundle, and uploads the
 Maven files plus the Desktop SDK ZIP:
 
 ```bash
-felrax release publish maven \
+felrax-cli release publish maven \
   --repository-url "$FELRAX_REPOSITORY_URL" \
   --username "$FELRAX_REPOSITORY_USERNAME" \
   --password "$FELRAX_REPOSITORY_PASSWORD"
@@ -63,7 +63,7 @@ list the exact uploads without sending them.
 Supply the Cargo registry index URL and a Cargo registry token separately:
 
 ```bash
-felrax release publish cargo \
+felrax-cli release publish cargo \
   --repository-url "$FELRAX_CARGO_INDEX_URL" \
   --token "$FELRAX_REPOSITORY_TOKEN"
 ```

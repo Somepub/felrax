@@ -52,6 +52,10 @@ install -m 0644 "${repo_root}"/third_party_licenses/* \
 install -m 0644 "${repo_root}/desktop/packaging/linux/felrax.desktop" \
     "${install_root}/usr/share/applications/felrax.desktop"
 
+sed -i -e 's|^Exec=felrax$|Exec=/usr/bin/felrax|' \
+    -e 's|^TryExec=felrax$|TryExec=/usr/bin/felrax|' \
+    "${install_root}/usr/share/applications/felrax.desktop"
+
 case "${arch}" in
     x86_64) deb_arch="amd64"; rpm_arch="x86_64" ;;
     aarch64) deb_arch="arm64"; rpm_arch="aarch64" ;;
@@ -207,7 +211,7 @@ fi
 tar_root="${work_dir}/felrax-${version}-linux-${arch}"
 mkdir -p "${tar_root}"
 cp "${install_root}/usr/bin/felrax" "${tar_root}/felrax"
-cp "${install_root}/usr/share/applications/felrax.desktop" "${tar_root}/felrax.desktop"
+cp "${repo_root}/desktop/packaging/linux/felrax.desktop" "${tar_root}/felrax.desktop"
 cp "${install_root}/usr/share/icons/hicolor/512x512/apps/app.felrax.Felrax.png" \
     "${tar_root}/app.felrax.Felrax.png"
 cp "${install_root}/usr/share/metainfo/app.felrax.Felrax.metainfo.xml" "${tar_root}/app.felrax.Felrax.metainfo.xml"

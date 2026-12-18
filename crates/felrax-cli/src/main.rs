@@ -45,7 +45,7 @@ impl AndroidProduct {
 
 #[derive(Debug, Parser)]
 #[command(
-    name = "felrax",
+    name = "felrax-cli",
     version,
     about = "Felrax development CLI",
     arg_required_else_help = true

@@ -7,7 +7,7 @@ The browser build uses the same Felrax core and egui UI as the native builds. Br
 Build the browser-only WASM package and run the app locally with:
 
 ```sh
-felrax build wasm --fast --standalone
+felrax-cli build wasm --fast --standalone
 cd web/felrax-web
 pnpm dev --host 0.0.0.0 --port 7090
 ```

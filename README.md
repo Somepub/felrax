@@ -44,9 +44,9 @@ Teams can share live positions, map objects, and messages. They can use online o
 
 | Platform | Store | Package |
 | --- | --- | --- |
-| <a name="android"></a>Android | <a><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" alt="Google Play" height="40"></a><br>In review | [GitHub Releases](https://github.com/Somepub/felrax/releases) - Download the **universal APK**. If you prefer a smaller download, choose the APK for your device’s architecture (`arm64-v8a`, `armeabi-v7a`, `x86_64` or `x86`). |
+| <a name="android"></a>Android | <a><img src="https://img.shields.io/badge/Google_Play-555555?logo=googleplay&amp;logoColor=aaaaaa&amp;style=for-the-badge" alt="Google Play (unavailable)" height="40"></a> | [GitHub Releases](https://github.com/Somepub/felrax/releases) - Download the **universal APK**. If you prefer a smaller download, choose the APK for your device’s architecture (`arm64-v8a`, `armeabi-v7a`, `x86_64` or `x86`). |
 | Windows | <a href="https://apps.microsoft.com/detail/9mv5k54vkxc3"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="View Felrax in the Microsoft Store" height="40"></a> | [Download signed EXE](https://get.microsoft.com/installer/download/9MV5K54VKXC3) · [GitHub Releases](https://github.com/Somepub/felrax/releases) (unsigned) |
-| <a name="linux"></a>Linux | <a><img src="https://flathub.org/api/badge?locale=en" alt="Flathub" height="40"></a><br>Planned | [GitHub Releases](https://github.com/Somepub/felrax/releases) - `.deb`, `.rpm`, `.pkg.tar.zst`. Otherwise, extract the `.tar.gz` archive. |
+| <a name="linux"></a>Linux | <a><img src="https://img.shields.io/badge/Flathub-555555?logo=flathub&amp;logoColor=aaaaaa&amp;style=for-the-badge" alt="Flathub (unavailable)" height="40"></a> | [GitHub Releases](https://github.com/Somepub/felrax/releases) - `.deb`, `.rpm`, `.pkg.tar.zst`. Otherwise, extract the `.tar.gz` archive. |
 
 ## Supported
 
@@ -180,12 +180,12 @@ cargo install --path crates/felrax-cli --locked --force
 
 ### Run Felrax
 
-Run these commands from the repository root. `felrax start` launches the native desktop app by default. Add a target to start Android or Web:
+Run these commands from the repository root. `felrax-cli start` launches the native desktop app by default. Add a target to start Android or Web:
 
 ```sh
-felrax start          # Desktop (default)
-felrax start android
-felrax start web
+felrax-cli start          # Desktop (default)
+felrax-cli start android
+felrax-cli start web
 ```
 
 See [Run Felrax on Android](#run-felrax-on-android) and [Run Felrax on Web](#run-felrax-on-web) for the corresponding toolchain setup.
@@ -193,7 +193,7 @@ See [Run Felrax on Android](#run-felrax-on-android) and [Run Felrax on Web](#run
 Start the local Felrax server separately (optional):
 
 ```sh
-felrax server
+felrax-cli server
 ```
 
 To run the desktop app directly from source without installing the CLI:
@@ -297,18 +297,18 @@ Start an emulator in Android Studio's Device Manager or connect a phone with USB
 
 ```sh
 adb devices
-felrax start android
+felrax-cli start android
 ```
 
 The default build targets `arm64-v8a`. For an `x86_64` emulator, select its ABI before launching.
 
 ```sh
-FELRAX_ANDROID_ABI=x86_64 felrax start android
+FELRAX_ANDROID_ABI=x86_64 felrax-cli start android
 ```
 
 ```powershell
 $env:FELRAX_ANDROID_ABI = "x86_64"
-felrax start android
+felrax-cli start android
 ```
 
 To install and launch without the CLI, run these commands from the repository root.
@@ -398,7 +398,7 @@ On Windows, install [Git for Windows](https://gitforwindows.org/) as well. Its G
 From the repository root, run:
 
 ```sh
-felrax start web
+felrax-cli start web
 ```
 
 This builds the standalone WebAssembly package, installs the browser dependencies on first start, and starts the Vite development server at [http://localhost:7090](http://localhost:7090). Press `Ctrl+C` to stop it.
@@ -406,7 +406,7 @@ This builds the standalone WebAssembly package, installs the browser dependencie
 To run the steps manually instead:
 
 ```sh
-felrax build wasm --fast --standalone
+felrax-cli build wasm --fast --standalone
 cd web/felrax-web
 pnpm install --frozen-lockfile
 pnpm dev --host 0.0.0.0 --port 7090
@@ -415,9 +415,9 @@ pnpm dev --host 0.0.0.0 --port 7090
 The WASM quality checks need the Rust target and Node.js/npm. Run these from the repository root:
 
 ```sh
-felrax lint --platform wasm
-felrax clippy --platform wasm
-felrax test --platform wasm
+felrax-cli lint --platform wasm
+felrax-cli clippy --platform wasm
+felrax-cli test --platform wasm
 ```
 
 The WebAssembly test command runs the Rust tests, checks WebAssembly compilation, and runs the JavaScript tests with Node's built-in test runner. For browser deployment and browser-specific behavior, see the [browser guide](docs/browser.md).
@@ -465,9 +465,9 @@ cargo build --locked --release -p felrax-server
 Build desktop installers on their target operating system:
 
 ```sh
-felrax build desktop-products
-felrax build desktop-products --windows
-felrax build desktop-products --linux
+felrax-cli build desktop-products
+felrax-cli build desktop-products --windows
+felrax-cli build desktop-products --linux
 ```
 
 For GitHub Actions submissions of Windows release builds to Microsoft Store, see the [Microsoft Store MSIX workflow setup](desktop/packaging/windows/msix/README.md).
@@ -477,22 +477,22 @@ For GitHub Actions submissions of Windows release builds to Microsoft Store, see
 These commands build SDK packages. They do not launch or package the Felrax app:
 
 ```sh
-felrax build wasm --fast
-felrax build npm --fast
-felrax build android --debug --full
-felrax build android --debug --plugin
-felrax build android --debug --all
-felrax build desktop --debug
-felrax build desktop --release
+felrax-cli build wasm --fast
+felrax-cli build npm --fast
+felrax-cli build android --debug --full
+felrax-cli build android --debug --plugin
+felrax-cli build android --debug --all
+felrax-cli build desktop --debug
+felrax-cli build desktop --release
 ```
 
 ### Version and release helpers
 
 ```sh
-felrax version show
-felrax version check
-felrax version set 1.0.0 --dry-run
-felrax release prepare 1.0.0 --dry-run
+felrax-cli version show
+felrax-cli version check
+felrax-cli version set 1.0.0 --dry-run
+felrax-cli release prepare 1.0.0 --dry-run
 ```
 
 ## Contributing
@@ -509,13 +509,13 @@ rustup component add rustfmt clippy
 
 Follow [Run Felrax on Web](#run-felrax-on-web) to install the `wasm32-unknown-unknown` target and Node.js 24 with npm.
 
-`felrax lint` checks formatting and strict Clippy for the host. `felrax clippy` runs strict Clippy, and `felrax test` runs the host Rust tests. Prepare the host Desktop SDK before linting:
+`felrax-cli lint` checks formatting and strict Clippy for the host. `felrax-cli clippy` runs strict Clippy, and `felrax-cli test` runs the host Rust tests. Prepare the host Desktop SDK before linting:
 
 ```sh
-felrax build desktop
-felrax lint
-felrax clippy
-felrax test
+felrax-cli build desktop
+felrax-cli lint
+felrax-cli clippy
+felrax-cli test
 ```
 
 In Rust files, put file documentation and inner attributes first, followed by
@@ -524,7 +524,7 @@ each section, put unconditional entries first. Keep ordinary imports together
 and separate imports carrying `#[cfg]` or `#[cfg_attr]` with a blank line.
 Inline modules stay with their implementation.
 
-`felrax lint --platform all`, `felrax clippy --platform all`, and `felrax test --platform all` check the supported platforms. On Linux they cover Linux, Windows, Android, and WebAssembly. On Windows they cover Windows, Android, and WebAssembly, and run Linux checks through WSL.
+`felrax-cli lint --platform all`, `felrax-cli clippy --platform all`, and `felrax-cli test --platform all` check the supported platforms. On Linux they cover Linux, Windows, Android, and WebAssembly. On Windows they cover Windows, Android, and WebAssembly, and run Linux checks through WSL.
 
 #### Linux: Debian, Ubuntu, Fedora, Arch, and CachyOS
 
@@ -556,8 +556,8 @@ Install the Windows target and cross-check tools, then prepare both Desktop SDKs
 rustup component add llvm-tools
 rustup target add x86_64-pc-windows-msvc
 cargo install --locked cargo-xwin
-felrax build desktop
-felrax build desktop --target x86_64-pc-windows-msvc
+felrax-cli build desktop
+felrax-cli build desktop --target x86_64-pc-windows-msvc
 ```
 
 Complete the [Android SDK and Rust target setup](#android-sdk-and-rust-targets), which installs the Android NDK and Rust targets. For `test --platform all`, install the Android Emulator and an x86_64 system image, then create an AVD:
@@ -575,16 +575,16 @@ Set the Android target to match that x86_64 AVD before running all-platform chec
 
 ```sh
 export FELRAX_ANDROID_TARGET=x86_64-linux-android
-felrax lint --platform all
-felrax clippy --platform all
-felrax test --platform all
+felrax-cli lint --platform all
+felrax-cli clippy --platform all
+felrax-cli test --platform all
 ```
 
 Use `aarch64-linux-android` for an ARM64 AVD or device.
 
 #### Windows
 
-Install the Windows host packages from [Prerequisites](#prerequisites), the Android SDK and Rust targets from [Run Felrax on Android](#run-felrax-on-android), and Node.js 24 with npm. `felrax build desktop` prepares the Windows Desktop SDK. The all-platform commands also run Linux checks through WSL. Install the Linux host packages and Rust toolchain, including `rustfmt` and `clippy`, in the WSL distribution and make the repository available there. From the WSL checkout, prepare the Linux Desktop SDK with:
+Install the Windows host packages from [Prerequisites](#prerequisites), the Android SDK and Rust targets from [Run Felrax on Android](#run-felrax-on-android), and Node.js 24 with npm. `felrax-cli build desktop` prepares the Windows Desktop SDK. The all-platform commands also run Linux checks through WSL. Install the Linux host packages and Rust toolchain, including `rustfmt` and `clippy`, in the WSL distribution and make the repository available there. From the WSL checkout, prepare the Linux Desktop SDK with:
 
 ```sh
 cargo run --locked --no-default-features --package felrax -- build desktop
@@ -597,10 +597,10 @@ $env:ADB = "$env:ANDROID_HOME\platform-tools\adb.exe"
 & $env:ADB devices
 $env:ANDROID_SERIAL = "emulator-5554" # Replace with the serial shown above.
 $env:FELRAX_ANDROID_TARGET = "x86_64-linux-android" # Use aarch64-linux-android for ARM64.
-felrax build desktop
-felrax lint --platform all
-felrax clippy --platform all
-felrax test --platform all
+felrax-cli build desktop
+felrax-cli lint --platform all
+felrax-cli clippy --platform all
+felrax-cli test --platform all
 ```
 
 For the example `x86_64-linux-android` target, install the Android Emulator and an x86_64 system image, then create an AVD in Android Studio Device Manager.

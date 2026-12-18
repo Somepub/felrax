@@ -15,7 +15,7 @@ try {
 } catch {
   throw new Error(
     `Built Felrax WASM files were not found in ${source}. Run ` +
-      "`felrax build wasm --fast --standalone` from the repository root first.",
+      "`felrax-cli build wasm --fast --standalone` from the repository root first.",
   );
 }
 

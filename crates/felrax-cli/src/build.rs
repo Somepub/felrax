@@ -132,7 +132,7 @@ pub(crate) fn build_desktop(workspace: &Path, options: &[String]) -> Result<()> 
             value if value.starts_with("--target=") => {
                 target = Some(value["--target=".len()..].to_owned());
             }
-            _ => bail!("usage: felrax build desktop [--debug|--release] [--target <triple>]"),
+            _ => bail!("usage: felrax-cli build desktop [--debug|--release] [--target <triple>]"),
         }
         index += 1;
     }
@@ -446,7 +446,9 @@ pub(crate) fn build_android(workspace: &Path, options: &[String]) -> Result<()> 
             "--plugin" => product = AndroidProduct::Plugin,
             "--full" => product = AndroidProduct::Full,
             "--all" => product = AndroidProduct::All,
-            _ => bail!("usage: felrax build android [--debug|--release] [--plugin|--full|--all]"),
+            _ => {
+                bail!("usage: felrax-cli build android [--debug|--release] [--plugin|--full|--all]")
+            }
         }
     }
 

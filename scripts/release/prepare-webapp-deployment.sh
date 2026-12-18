@@ -10,7 +10,7 @@ if [[ ! -d "${felrax_app_path}" ]]; then
   exit 1
 fi
 
-(cd "${repo_root}" && felrax build wasm --fast --standalone)
+(cd "${repo_root}" && felrax-cli build wasm --fast --standalone)
 (cd "${repo_root}/web/felrax-web" && npm ci && npm run build)
 
 mkdir -p "${destination}"

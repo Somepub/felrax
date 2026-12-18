@@ -4,10 +4,10 @@ authors.workspace = true
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-default-run = "felrax"
+default-run = "felrax-cli"
 
 [[bin]]
-name = "felrax"
+name = "felrax-cli"
 path = "src/main.rs"
 
 [dependencies]

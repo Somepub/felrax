@@ -31,7 +31,9 @@ pub fn run_version_command(workspace: &Path, options: &[String]) -> Result<()> {
         [command, version, flag] if command == "set" && flag == "--dry-run" => {
             set_version(workspace, version, true)
         }
-        _ => bail!("usage: felrax version [show|check] | felrax version set <version> [--dry-run]"),
+        _ => bail!(
+            "usage: felrax-cli version [show|check] | felrax-cli version set <version> [--dry-run]"
+        ),
     }
 }
 
@@ -43,7 +45,7 @@ pub fn run_release_command(workspace: &Path, options: &[String]) -> Result<()> {
         [prepare, version, flag] if prepare == "prepare" && flag == "--dry-run" => {
             (version.as_str(), true)
         }
-        _ => bail!("usage: felrax release [prepare] <version> [--dry-run]"),
+        _ => bail!("usage: felrax-cli release [prepare] <version> [--dry-run]"),
     };
 
     set_version(workspace, version, dry_run)?;
@@ -96,7 +98,7 @@ fn check_versions(workspace: &Path) -> Result<()> {
     }
     if !mismatches.is_empty() {
         bail!(
-            "Felrax versions do not match {CARGO_MANIFEST} ({expected}):\n  {}\nRun `felrax version set {expected}` to synchronize them.",
+            "Felrax versions do not match {CARGO_MANIFEST} ({expected}):\n  {}\nRun `felrax-cli version set {expected}` to synchronize them.",
             mismatches.join("\n  ")
         );
     }
