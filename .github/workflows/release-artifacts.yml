@@ -26,162 +26,6 @@ env:
   RUST_BACKTRACE: "1"
 
 jobs:
-  wasm:
-    name: Build and package WASM SDK
-    needs: [version, quality]
-    if: >-
-      ${{ !cancelled() &&
-      ((needs.version.result == 'success' && needs.quality.result == 'success') ||
-      (github.event_name == 'workflow_dispatch' && inputs.npm_release_tag != '')) }}
-    env:
-      RELEASE_TAG: ${{ inputs.npm_release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - name: Validate manual prerelease tag
-        if: inputs.npm_release_tag != ''
-        shell: bash
-        run: |
-          if [[ ! "$RELEASE_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(rc|beta)[0-9]+$ ]]; then
-            echo "Expected a prerelease tag such as 0.1.0-rc6." >&2
-            exit 1
-          fi
-
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ inputs.npm_release_tag && format('refs/tags/{0}', inputs.npm_release_tag) || github.sha }}
-          persist-credentials: false
-
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-          package-manager-cache: false
-
-      - name: Check out Galileo for the WASM build
-        shell: bash
-        run: git submodule update --init --recursive
-
-      - name: Install WASM build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes protobuf-compiler
-          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
-          rustup default 1.100.1
-
-      - uses: Swatinem/rust-cache@v2
-
-      - name: Compile the WASM module and bindings
-        working-directory: crates/felrax-wasm-sdk
-        run: |
-          bash build-wasm.sh --no-bundle
-          test -s pkg/felrax_wasm_sdk_bg.wasm
-          test -s pkg/felrax_wasm_sdk.js
-
-      - name: Smoke-test exports and pack the npm package
-        working-directory: crates/felrax-wasm-sdk
-        shell: bash
-        run: |
-          node --input-type=commonjs <<'NODE'
-          const fs = require('node:fs');
-          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
-          if (pkg.name !== '@felrax/wasm-sdk-web' || (process.env.RELEASE_TAG && pkg.version !== process.env.RELEASE_TAG)) {
-            throw new Error(`Unexpected package ${pkg.name}@${pkg.version} for tag ${process.env.RELEASE_TAG}`);
-          }
-          if (!pkg.description || !pkg.keywords?.length || !pkg.repository?.directory) {
-            throw new Error('Missing npm package metadata');
-          }
-          NODE
-          node --input-type=module <<'NODE'
-          import { readFileSync, existsSync } from 'node:fs';
-          import { fileURLToPath } from 'node:url';
-          const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
-          for (const key of Object.keys(pkg.exports)) {
-            const specifier = key === '.' ? pkg.name : pkg.name + key.slice(1);
-            if (key === './wasm-binary') {
-              if (!existsSync(fileURLToPath(import.meta.resolve(specifier)))) throw new Error('Missing WASM binary');
-            } else {
-              await import(specifier);
-            }
-          }
-          NODE
-          package=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
-          echo "SDK_PACKAGE=$package" >> "$GITHUB_ENV"
-          tar -xOzf "$RUNNER_TEMP/$package" package/README.md | grep -Fx '# @felrax/wasm-sdk-web'
-          tar -tzf "$RUNNER_TEMP/$package" | grep -Fx 'package/pkg/felrax_wasm_sdk_bg.wasm'
-          tar -tzf "$RUNNER_TEMP/$package" | grep -Fx 'package/pkg/felrax_wasm_sdk.js'
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: npm-wasm-sdk
-          path: ${{ runner.temp }}/felrax-wasm-sdk-web-*.tgz
-          if-no-files-found: error
-
-      - name: Create GitHub SDK ZIP from the npm tarball
-        if: inputs.npm_release_tag == ''
-        env:
-          VERSION: ${{ needs.version.outputs.version }}
-        run: |
-          mkdir -p "$RUNNER_TEMP/sdk-files"
-          tar -xzf "$RUNNER_TEMP/$SDK_PACKAGE" --strip-components=1 -C "$RUNNER_TEMP/sdk-files"
-          cp -r THIRD_PARTY_NOTICES.md third_party_licenses "$RUNNER_TEMP/sdk-files/"
-          cd "$RUNNER_TEMP/sdk-files"
-          python3 -m zipfile -c "$RUNNER_TEMP/felrax-$VERSION-wasm-sdk.zip" *
-
-      - uses: actions/upload-artifact@v7
-        if: inputs.npm_release_tag == ''
-        with:
-          name: felrax-wasm-sdk
-          path: ${{ runner.temp }}/felrax-*-wasm-sdk.zip
-          if-no-files-found: error
-
-  npm-publish:
-    name: Publish WASM SDK to npm
-    needs: [wasm, release]
-    if: >-
-      ${{ !cancelled() && needs.wasm.result == 'success' &&
-      (needs.release.result == 'success' ||
-      (github.event_name == 'workflow_dispatch' && inputs.npm_release_tag != '')) }}
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/setup-node@v6
-        with:
-          node-version: "24"
-          registry-url: https://registry.npmjs.org
-          package-manager-cache: false
-
-      - uses: actions/download-artifact@v7
-        with:
-          name: npm-wasm-sdk
-
-      - name: Publish WASM SDK with npm trusted publishing
-        env:
-          RELEASE_TAG: ${{ inputs.npm_release_tag || github.ref_name }}
-        shell: bash
-        run: |
-          package="./felrax-wasm-sdk-web-${RELEASE_TAG}.tgz"
-          status=$(curl -sS --retry 3 -o metadata.json -w '%{http_code}' \
-            "https://registry.npmjs.org/@felrax%2fwasm-sdk-web/${RELEASE_TAG}")
-          case "$status" in
-            200)
-              published=$(jq -er '.dist.integrity' metadata.json)
-              local_hash="sha512-$(openssl dgst -sha512 -binary "$package" | openssl base64 -A)"
-              if [[ "$published" != "$local_hash" ]]; then
-                echo "::warning::npm already has a different tarball for $RELEASE_TAG. Use a new version to publish changes."
-              fi
-              echo "Skipping already published $RELEASE_TAG"
-              exit 0
-              ;;
-            404) ;;
-            *) echo "npm registry returned HTTP $status" >&2; exit 1 ;;
-          esac
-          dist_tag=latest
-          if [[ "$RELEASE_TAG" == *-* ]]; then dist_tag=next; fi
-          npm publish "$package" --access public --tag "$dist_tag" --ignore-scripts
-
   version:
     name: Resolve release version
     if: github.event_name != 'workflow_dispatch' || inputs.npm_release_tag == ''
@@ -268,10 +112,7 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal
           rustup default 1.100.1
 
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          cache-workspace-crates: true
+      - uses: ./.github/actions/rust-cache
 
       - name: Build Felrax desktop
         run: cargo build --locked --release -p felrax-desktop -p felrax-desktop-sdk
@@ -388,10 +229,7 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal
           rustup default 1.100.1
 
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          cache-workspace-crates: true
+      - uses: ./.github/actions/rust-cache
 
       - name: Build Felrax desktop
         shell: powershell
@@ -505,8 +343,22 @@ jobs:
             target/desktop-products/*-windows-sdk.zip
           if-no-files-found: error
 
-  android:
-    name: Signed Android APK and App Bundle
+  android-native:
+    name: Android native libraries (${{ matrix.abi }})
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - abi: arm64-v8a
+            target: aarch64-linux-android
+          - abi: armeabi-v7a
+            target: armv7-linux-androideabi
+          - abi: x86_64
+            target: x86_64-linux-android
+          - abi: x86
+            target: i686-linux-android
     needs: [version, quality]
     runs-on: ubuntu-24.04
     steps:
@@ -538,11 +390,7 @@ jobs:
         run: |
           rustup toolchain install 1.100.1 --profile minimal
           rustup default 1.100.1
-          rustup target add \
-            aarch64-linux-android \
-            armv7-linux-androideabi \
-            x86_64-linux-android \
-            i686-linux-android
+          rustup target add "${{ matrix.target }}"
 
       - name: Set up Java
         uses: actions/setup-java@v6
@@ -551,10 +399,7 @@ jobs:
           java-version: "21"
           cache: gradle
 
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          cache-workspace-crates: true
+      - uses: ./.github/actions/rust-cache
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
@@ -564,6 +409,68 @@ jobs:
           sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0" "ndk;30.0.14904198"
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
           echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
+
+      - name: Build native libraries for one ABI
+        working-directory: android
+        env:
+          FELRAX_ANDROID_ABIS: ${{ matrix.abi }}
+          FELRAX_CLEAN_ANDROID_CARGO_TARGET: "1"
+        run: ./gradlew :runtime:buildRustRelease :runtime:buildEmbeddedNetworkEngineRelease
+
+      - name: Report disk usage after native compilation
+        if: always()
+        run: |
+          df -h /
+          du -sh target android/runtime/build ~/.cargo/registry ~/.gradle/caches 2>/dev/null || true
+
+      - name: Upload native libraries with their ABI directory
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-jni-${{ matrix.abi }}
+          path: android/runtime/build/generated/felrax-jni-libs/release/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  android:
+    name: Signed Android APK and App Bundle
+    needs: [version, android-native]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK and NDK
+        run: |
+          sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0" "ndk;30.0.14904198"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
+          echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
+
+      - name: Collect native libraries from all four runners
+        uses: actions/download-artifact@v7
+        with:
+          pattern: android-jni-*
+          merge-multiple: true
+          path: android/runtime/build/generated/felrax-jni-libs/release
+
+      - name: Verify native libraries before signing
+        working-directory: android/runtime/build/generated/felrax-jni-libs/release
+        run: |
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            for lib in libfelrax_android.so libfelrax_android_network_engine.so libc++_shared.so; do
+              test -s "$abi/$lib" || { echo "Missing $abi/$lib" >&2; exit 1; }
+            done
+          done
 
       - name: Configure Android signing key
         shell: bash
@@ -595,11 +502,18 @@ jobs:
           FELRAX_VERSION: ${{ needs.version.outputs.version }}
           ANDROID_VERSION_CODE: ${{ github.run_number }}
           FELRAX_ANDROID_ABIS: arm64-v8a,armeabi-v7a,x86_64,x86
-          FELRAX_CLEAN_ANDROID_CARGO_TARGET: "1"
         run: |
+          df -h /
           ./gradlew :app:assembleRelease :app:bundleRelease publishAndroidFullSdk \
+            -x :runtime:buildRustRelease -x :runtime:buildEmbeddedNetworkEngineRelease \
             "-PfelraxVersion=${FELRAX_VERSION}" \
             "-PandroidVersionCode=${ANDROID_VERSION_CODE}"
+
+      - name: Report disk usage after Android build
+        if: always()
+        run: |
+          df -h /
+          du -sh target android/*/build ~/.cargo/registry ~/.gradle/caches 2>/dev/null || true
 
       - name: Verify and stage Android APKs
         working-directory: android
@@ -739,6 +653,134 @@ jobs:
           bundle: felrax-${{ needs.version.outputs.version }}-linux-x86_64.flatpak
           artifact-name: felrax-flatpak
 
+  wasm:
+    name: Build and package WASM SDK
+    needs: [version, quality]
+    if: >-
+      ${{ !cancelled() &&
+      ((needs.version.result == 'success' && needs.quality.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && inputs.npm_release_tag != '')) }}
+    env:
+      RELEASE_TAG: ${{ inputs.npm_release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Validate manual prerelease tag
+        if: inputs.npm_release_tag != ''
+        shell: bash
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(rc|beta)[0-9]+$ ]]; then
+            echo "Expected a prerelease tag such as 0.1.0-rc6." >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.npm_release_tag && format('refs/tags/{0}', inputs.npm_release_tag) || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Check out Galileo for the WASM build
+        shell: bash
+        run: git submodule update --init --recursive
+
+      - name: Install WASM build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes protobuf-compiler
+          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+          rustup default 1.100.1
+
+      # Older tags checked out for npm-only publishing may lack the local action.
+      - uses: ./.github/actions/rust-cache
+        if: inputs.npm_release_tag == ''
+
+      - name: Read wasm-bindgen version from Cargo.lock
+        id: bindgen
+        run: |
+          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import tomllib
+          with open("Cargo.lock", "rb") as lock:
+              packages = tomllib.load(lock)["package"]
+          version, = {p["version"] for p in packages if p["name"] == "wasm-bindgen"}
+          print(f"version={version}")
+          PYTHON
+
+      - name: Install prebuilt wasm-bindgen CLI
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
+          fallback: none
+
+      - name: Compile the WASM module and bindings
+        working-directory: crates/felrax-wasm-sdk
+        run: |
+          bash build-wasm.sh --no-bundle
+          test -s pkg/felrax_wasm_sdk_bg.wasm
+          test -s pkg/felrax_wasm_sdk.js
+
+      - name: Smoke-test exports and pack the npm package
+        working-directory: crates/felrax-wasm-sdk
+        shell: bash
+        run: |
+          node --input-type=commonjs <<'NODE'
+          const fs = require('node:fs');
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          if (pkg.name !== '@felrax/wasm-sdk-web' || (process.env.RELEASE_TAG && pkg.version !== process.env.RELEASE_TAG)) {
+            throw new Error(`Unexpected package ${pkg.name}@${pkg.version} for tag ${process.env.RELEASE_TAG}`);
+          }
+          if (!pkg.description || !pkg.keywords?.length || !pkg.repository?.directory) {
+            throw new Error('Missing npm package metadata');
+          }
+          NODE
+          node --input-type=module <<'NODE'
+          import { readFileSync, existsSync } from 'node:fs';
+          import { fileURLToPath } from 'node:url';
+          const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+          for (const key of Object.keys(pkg.exports)) {
+            const specifier = key === '.' ? pkg.name : pkg.name + key.slice(1);
+            if (key === './wasm-binary') {
+              if (!existsSync(fileURLToPath(import.meta.resolve(specifier)))) throw new Error('Missing WASM binary');
+            } else {
+              await import(specifier);
+            }
+          }
+          NODE
+          package=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
+          echo "SDK_PACKAGE=$package" >> "$GITHUB_ENV"
+          tar -xOzf "$RUNNER_TEMP/$package" package/README.md | grep -Fx '# @felrax/wasm-sdk-web'
+          tar -tzf "$RUNNER_TEMP/$package" | grep -Fx 'package/pkg/felrax_wasm_sdk_bg.wasm'
+          tar -tzf "$RUNNER_TEMP/$package" | grep -Fx 'package/pkg/felrax_wasm_sdk.js'
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-wasm-sdk
+          path: ${{ runner.temp }}/felrax-wasm-sdk-web-*.tgz
+          if-no-files-found: error
+
+      - name: Create GitHub SDK ZIP from the npm tarball
+        if: inputs.npm_release_tag == ''
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdk-files"
+          tar -xzf "$RUNNER_TEMP/$SDK_PACKAGE" --strip-components=1 -C "$RUNNER_TEMP/sdk-files"
+          cp -r THIRD_PARTY_NOTICES.md third_party_licenses "$RUNNER_TEMP/sdk-files/"
+          cd "$RUNNER_TEMP/sdk-files"
+          python3 -m zipfile -c "$RUNNER_TEMP/felrax-$VERSION-wasm-sdk.zip" *
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.npm_release_tag == ''
+        with:
+          name: felrax-wasm-sdk
+          path: ${{ runner.temp }}/felrax-*-wasm-sdk.zip
+          if-no-files-found: error
+
   release:
     name: Publish release artifacts
     if: >-
@@ -815,3 +857,50 @@ jobs:
               --title "Felrax ${tag}" \
               --notes "$notes" --generate-notes "${release_flags[@]}"
           fi
+
+  npm-publish:
+    name: Publish WASM SDK to npm
+    needs: [wasm, release]
+    if: >-
+      ${{ !cancelled() && needs.wasm.result == 'success' &&
+      (needs.release.result == 'success' ||
+      (github.event_name == 'workflow_dispatch' && inputs.npm_release_tag != '')) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: npm-wasm-sdk
+
+      - name: Publish WASM SDK with npm trusted publishing
+        env:
+          RELEASE_TAG: ${{ inputs.npm_release_tag || github.ref_name }}
+        shell: bash
+        run: |
+          package="./felrax-wasm-sdk-web-${RELEASE_TAG}.tgz"
+          status=$(curl -sS --retry 3 -o metadata.json -w '%{http_code}' \
+            "https://registry.npmjs.org/@felrax%2fwasm-sdk-web/${RELEASE_TAG}")
+          case "$status" in
+            200)
+              published=$(jq -er '.dist.integrity' metadata.json)
+              local_hash="sha512-$(openssl dgst -sha512 -binary "$package" | openssl base64 -A)"
+              if [[ "$published" != "$local_hash" ]]; then
+                echo "::warning::npm already has a different tarball for $RELEASE_TAG. Use a new version to publish changes."
+              fi
+              echo "Skipping already published $RELEASE_TAG"
+              exit 0
+              ;;
+            404) ;;
+            *) echo "npm registry returned HTTP $status" >&2; exit 1 ;;
+          esac
+          dist_tag=latest
+          if [[ "$RELEASE_TAG" == *-* ]]; then dist_tag=next; fi
+          npm publish "$package" --access public --tag "$dist_tag" --ignore-scripts

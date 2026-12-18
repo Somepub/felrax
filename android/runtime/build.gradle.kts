@@ -153,6 +153,13 @@ fun Exec.useAndroidNdkToolchain(abi: AndroidAbi) {
     environment("RANLIB_${abi.rustTarget}", bin.resolve("llvm-ranlib").absolutePath)
 }
 
+fun reportDiskUsage(abi: AndroidAbi, stage: String) {
+    if (System.getenv("GITHUB_ACTIONS") != "true") return
+    val freeMiB = repositoryRoot.usableSpace / 1048576
+    val totalMiB = repositoryRoot.totalSpace / 1048576
+    logger.lifecycle("Android ${abi.name} $stage — $freeMiB MiB available of $totalMiB MiB")
+}
+
 fun registerRustTask(
     variant: String,
     profile: String,
@@ -160,6 +167,7 @@ fun registerRustTask(
     abi: AndroidAbi,
 ) = tasks.register<Exec>("buildRust${variant.replaceFirstChar(Char::uppercaseChar)}${abi.taskSuffix}") {
     workingDir = rustProjectDir
+    doFirst { reportDiskUsage(abi, "before Rust build") }
     useAndroidNdkToolchain(abi)
     val args = mutableListOf(
         "cargo", "build", "--target", abi.rustTarget, "-p", "felrax-android",
@@ -228,6 +236,7 @@ fun registerNetworkEngineBuild(variant: String, release: Boolean, abi: AndroidAb
             source.copyTo(outputFile, overwrite = true)
 
             if (release && System.getenv("FELRAX_CLEAN_ANDROID_CARGO_TARGET") == "1") {
+                reportDiskUsage(abi, "before cleanup")
                 val releaseDir = rustTargetDir(abi).resolve(profile)
                 listOf("deps", "build", ".fingerprint", "incremental").forEach { directory ->
                     val intermediates = releaseDir.resolve(directory)
@@ -235,6 +244,7 @@ fun registerNetworkEngineBuild(variant: String, release: Boolean, abi: AndroidAb
                         throw GradleException("Could not remove Cargo intermediates: $intermediates")
                     }
                 }
+                reportDiskUsage(abi, "after cleanup")
             }
         }
     }

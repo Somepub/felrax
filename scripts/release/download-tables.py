@@ -33,13 +33,13 @@ row("Android", [link(label, f"android-{abi}.apk") for label, abi in apks])
 installer = "windows-x86_64-installer"
 unsigned = (assets / f"{prefix}-{installer}-unsigned.exe").is_file()
 exe = link("EXE (unsigned)", f"{installer}-unsigned.exe") if unsigned else link("EXE", f"{installer}.exe")
-row("Windows", ["[Microsoft Store](https://apps.microsoft.com/detail/9mv5k54vkxc3)", exe])
+row("Windows", [exe])
 linux = [("DEB", "deb"), ("RPM", "rpm"), ("Arch / CachyOS", "pkg.tar.zst")]
 if (assets / f"{prefix}-linux-x86_64.flatpak").is_file():
     linux.append(("Flatpak", "flatpak"))
 linux.append(("TAR.GZ", "tar.gz"))
 row("Linux", [link(label, f"linux-x86_64.{ext}") for label, ext in linux])
-row("Web", ["[Open web app](https://felrax.app/webapp)"])
+row("Web", [link("WASM SDK ZIP", "wasm-sdk.zip")])
 
 print("\n## Developer SDKs\n\n| Platform | Download |\n| --- | --- |")
 for platform in ("Android", "Windows", "Linux"):

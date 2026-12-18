@@ -50,7 +50,10 @@ jobs:
           rustup default 1.100.1
 
       - name: Install cargo-audit
-        run: cargo install cargo-audit --locked
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-audit@0.23.0
+          fallback: none
 
       - name: Check advisories and yanked dependencies
         run: cargo audit --deny yanked
@@ -85,12 +88,7 @@ jobs:
         with:
           node-version: "24"
 
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            . -> target
-          cache-workspace-crates: true
+      - uses: ./.github/actions/rust-cache
 
       - name: Run WASM lint
         run: cargo run --locked --no-default-features --package felrax -- lint --platform wasm
@@ -150,12 +148,7 @@ jobs:
           rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
           rustup default 1.100.1
 
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            . -> target
-          cache-workspace-crates: true
+      - uses: ./.github/actions/rust-cache
 
       - name: Check Rust formatting
         if: github.event_name == 'pull_request'
@@ -236,12 +229,7 @@ jobs:
           rustup component add rustfmt clippy --toolchain 1.100.1
           rustup default 1.100.1
 
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: |
-            . -> target
-          cache-workspace-crates: true
+      - uses: ./.github/actions/rust-cache
 
       - name: Build Windows Desktop SDK for plugin checks
         run: cargo run --locked --no-default-features --package felrax -- build desktop
@@ -308,29 +296,36 @@ jobs:
           rustup target add x86_64-linux-android --toolchain 1.100.1
           rustup default 1.100.1
 
-      - name: Cache Rust build artifacts
-        uses: Swatinem/rust-cache@v2
-        with:
-          cache-workspace-crates: true
+      - uses: ./.github/actions/rust-cache
 
       - name: Install Android SDK and NDK
         uses: android-actions/setup-android@v4
 
       - name: Install Android NDK
         run: |
-          sdkmanager --install "platform-tools" "ndk;30.0.14904198"
+          sdkmanager --install "emulator" "platform-tools" "ndk;30.0.14904198"
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.14904198" >> "$GITHUB_ENV"
+
+      - name: Lint Android without the emulator
+        run: cargo run --locked --no-default-features --package felrax -- lint --platform android
+
+      - name: Enable KVM for the runner
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check
 
       - name: Check available disk space for Android emulator
         run: df -h / /home/runner
 
-      - name: Run Android checks on an x86_64 emulator
+      - name: Run Android tests on an x86_64 emulator
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 34
           target: google_apis
           arch: x86_64
           disk-size: 4G
+          disable-linux-hw-accel: false
           emulator-boot-timeout: 900
           emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics
           pre-emulator-launch-script: |
@@ -339,7 +334,8 @@ jobs:
           disable-animations: true
           script: |
             adb devices -l
-            cargo run --locked --no-default-features --package felrax -- lint --platform android
             cargo run --locked --no-default-features --package felrax -- test --platform android
-        env:
-          ANDROID_I_WANT_MY_TCG: "yes"
+
+      - name: Report disk usage after Android checks
+        if: always()
+        run: df -h / /home/runner
