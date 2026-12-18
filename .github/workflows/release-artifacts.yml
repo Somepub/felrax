@@ -350,15 +350,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - abi: arm64-v8a
-            target: aarch64-linux-android
-          - abi: armeabi-v7a
-            target: armv7-linux-androideabi
-          - abi: x86_64
-            target: x86_64-linux-android
-          - abi: x86
-            target: i686-linux-android
+        abi: [arm64-v8a, armeabi-v7a, x86_64, x86]
     needs: [version, quality]
     runs-on: ubuntu-24.04
     steps:
@@ -390,44 +382,32 @@ jobs:
         run: |
           rustup toolchain install 1.100.1 --profile minimal
           rustup default 1.100.1
-          rustup target add "${{ matrix.target }}"
-
-      - name: Set up Java
-        uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: "21"
-          cache: gradle
 
       - uses: ./.github/actions/rust-cache
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v4
 
-      - name: Install Android SDK and NDK
+      - name: Install Android NDK
         run: |
-          sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0" "ndk;30.0.14904198"
+          sdkmanager --channel=3 "ndk;30.0.14904198"
           echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
           echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
 
-      - name: Build native libraries for one ABI
-        working-directory: android
-        env:
-          FELRAX_ANDROID_ABIS: ${{ matrix.abi }}
-          FELRAX_CLEAN_ANDROID_CARGO_TARGET: "1"
-        run: ./gradlew :runtime:buildRustRelease :runtime:buildEmbeddedNetworkEngineRelease
+      - name: Build native libraries with Cargo and the NDK
+        run: bash scripts/release/build-android-native.sh "${{ matrix.abi }}"
 
       - name: Report disk usage after native compilation
         if: always()
         run: |
           df -h /
-          du -sh target android/runtime/build ~/.cargo/registry ~/.gradle/caches 2>/dev/null || true
+          du -sh target ~/.cargo/registry 2>/dev/null || true
 
       - name: Upload native libraries with their ABI directory
         uses: actions/upload-artifact@v7
         with:
           name: android-jni-${{ matrix.abi }}
-          path: android/runtime/build/generated/felrax-jni-libs/release/
+          path: target/android-jni/
           if-no-files-found: error
           retention-days: 7
           overwrite: true
