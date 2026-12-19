@@ -6,7 +6,7 @@ mod quality;
 mod start;
 mod versioning;
 
-pub(crate) use build::{build_android, build_desktop};
+pub(crate) use build::build_desktop;
 
 use anyhow::{Context as _, Result, bail};
 use clap::{Args, Parser, Subcommand, ValueEnum};
@@ -213,9 +213,17 @@ impl NpmBuildArgs {
 
 #[derive(Debug, Args)]
 struct AndroidBuildArgs {
-    #[arg(long, conflicts_with = "release", help = "Build debug artifacts")]
+    #[arg(
+        long,
+        conflicts_with = "release",
+        help = "Build debug AARs in each module’s build/outputs/aar directory"
+    )]
     debug: bool,
-    #[arg(long, conflicts_with = "debug", help = "Build release artifacts")]
+    #[arg(
+        long,
+        conflicts_with = "debug",
+        help = "Publish release AARs to the local Maven repository (default)"
+    )]
     release: bool,
     #[arg(long, conflicts_with_all = ["full", "all"], help = "Build the plugin API SDK")]
     plugin: bool,
@@ -226,24 +234,14 @@ struct AndroidBuildArgs {
 }
 
 impl AndroidBuildArgs {
-    fn options(&self) -> Vec<String> {
-        let mut options = Vec::new();
-        if self.debug {
-            options.push("--debug".to_owned());
+    fn product(&self) -> AndroidProduct {
+        if self.plugin {
+            AndroidProduct::Plugin
+        } else if self.all {
+            AndroidProduct::All
+        } else {
+            AndroidProduct::Full
         }
-        if self.release {
-            options.push("--release".to_owned());
-        }
-        for (selected, option) in [
-            (self.plugin, "--plugin"),
-            (self.full, "--full"),
-            (self.all, "--all"),
-        ] {
-            if selected {
-                options.push(option.to_owned());
-            }
-        }
-        options
     }
 }
 
@@ -361,7 +359,11 @@ fn main() -> Result<()> {
         }
         CliCommand::Build(BuildCommand::Npm(args)) => build::build_npm(&workspace, &args.options()),
         CliCommand::Build(BuildCommand::Android(args)) => {
-            build::build_android(&workspace, &args.options())
+            if args.debug {
+                build::build_android_debug(&workspace, args.product())
+            } else {
+                build::build_android_release(&workspace, args.product())
+            }
         }
         CliCommand::Build(BuildCommand::Desktop(args)) => {
             build::build_desktop(&workspace, &args.options())

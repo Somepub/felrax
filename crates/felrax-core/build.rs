@@ -12,10 +12,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         include_dirs.push(PathBuf::from("/usr/include"));
     }
 
-    prost_build::Config::new().compile_protos(
-        &[proto_file.clone(), discovery_proto_file.clone()],
-        &include_dirs,
-    )?;
+    prost_build::Config::new()
+        // Ubuntu 22.04 ships protoc 3.12, which gates proto3 optional fields.
+        .protoc_arg("--experimental_allow_proto3_optional")
+        .compile_protos(
+            &[proto_file.clone(), discovery_proto_file.clone()],
+            &include_dirs,
+        )?;
 
     println!("cargo:rerun-if-changed={}", proto_file.display());
     println!(

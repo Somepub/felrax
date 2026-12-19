@@ -27,8 +27,7 @@
   <a href="https://github.com/Somepub/felrax/tree/develop/docs">Documentation</a>
 </p>
 
-FELRAX is a field mapping and team coordination app for mobile, desktop, and web.
-Teams can share live positions, map objects, and messages. They can use online or offline maps, connect to Felrax or TAK servers, and add network integrations through plugins.
+Felrax lets teams share live positions, exchange messages, and coordinate on a shared map. Use online or offline maps, connect to Felrax or TAK servers, and integrate external networks and devices through plugins.
 
 <table>
   <tr><th align="center">Desktop</th></tr>
@@ -46,9 +45,11 @@ Teams can share live positions, map objects, and messages. They can use online o
 | --- | --- | --- |
 | <a name="android"></a>Android | <a><img src="https://img.shields.io/badge/Google_Play-555555?logo=googleplay&amp;logoColor=aaaaaa&amp;style=for-the-badge" alt="Google Play (unavailable)" height="40"></a> | [GitHub Releases](https://github.com/Somepub/felrax/releases) - Download the **universal APK**. If you prefer a smaller download, choose the APK for your device’s architecture (`arm64-v8a`, `armeabi-v7a`, `x86_64` or `x86`). |
 | Windows | <a href="https://apps.microsoft.com/detail/9mv5k54vkxc3"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="View Felrax in the Microsoft Store" height="40"></a> | [Download signed EXE](https://get.microsoft.com/installer/download/9MV5K54VKXC3) · [GitHub Releases](https://github.com/Somepub/felrax/releases) (unsigned) |
-| <a name="linux"></a>Linux | <a><img src="https://img.shields.io/badge/Flathub-555555?logo=flathub&amp;logoColor=aaaaaa&amp;style=for-the-badge" alt="Flathub (unavailable)" height="40"></a> | [GitHub Releases](https://github.com/Somepub/felrax/releases) - `.deb`, `.rpm`, `.pkg.tar.zst`. Otherwise, extract the `.tar.gz` archive. |
+| <a name="linux"></a>Linux | <a><img src="https://img.shields.io/badge/Flathub-555555?logo=flathub&amp;logoColor=aaaaaa&amp;style=for-the-badge" alt="Flathub (unavailable)" height="40"></a> | [GitHub Releases](https://github.com/Somepub/felrax/releases) · Debian / Ubuntu (`.deb`), Fedora and other RPM-based distributions (`.rpm`), Arch Linux / CachyOS (`.pkg.tar.zst`), Flatpak (`.flatpak`) or standalone archive (`.tar.gz`). |
 
-## Supported
+Native Linux releases after RC7 target **glibc 2.35 or newer** (Ubuntu 22.04+, Debian 12+). RC7 requires glibc 2.38. The Flatpak bundle uses its own runtime.
+
+## Features
 
 - **Clients:** Android, Windows, Linux, and browser/WASM.
 - **Map objects:** Milsymbol-based military symbols, icons, markers, drawings, and pictures.
@@ -56,7 +57,7 @@ Teams can share live positions, map objects, and messages. They can use online o
 - **Felrax Server:** public or self-hosted server for relaying team messages and position updates, with live delivery and history retrieval. See [server behavior](docs/server-relay.md).
 - **TAK Server:** native apps connect to TAK servers, send and receive Cursor-on-Target (CoT) data, and access Marti APIs.
 - **Maps:** online map sources and offline MBTiles/PMTiles archives.
-- **Video streams:** native apps can stream and view video over Iroh or local-network RTP/SRTP.Windows
+- **Video streams:** native apps can stream and view video over Iroh or local-network RTP/SRTP.
 - **Notifications:** chat, group invites and changes, map objects, and video-stream events.
 - **Tracking:** live position reports, member tracks, and route history.
 - **Plugins:** connect to external networks and devices and handle incoming messages (not yet fully supported).
@@ -108,8 +109,6 @@ Teams can share live positions, map objects, and messages. They can use online o
 
 ## Development
 
-The [implementation guide](docs/README.md) covers the runtime, wire protocol, groups, encryption, message replay, platform services, and profile storage. Build the searchable engineering guide with [mdBook](docs/book.toml).
-
 ### Prerequisites
 
 Install [rustup](https://rustup.rs/) and use Rust 1.96.0 or newer for local builds. Check the active toolchain from the repository root.
@@ -131,15 +130,15 @@ If you already cloned Felrax, initialize or update its submodules from the repos
 git submodule update --init --recursive
 ```
 
-- **Windows:** install Visual Studio Build Tools with the **Desktop development with C++** workload and Windows SDK. Install [LLVM](https://github.com/llvm/llvm-project/releases) and [Protocol Buffers](https://github.com/protocolbuffers/protobuf/releases), then add their `bin` directories to `PATH`.
-- **Debian 12 / Ubuntu 22.04 or newer:** install the native build dependencies:
+#### Native desktop builds
+
+- **Windows:** Install Visual Studio Build Tools with **Desktop development with C++**, the Windows SDK and CMake tools. Extract the [Protocol Buffers compiler](https://github.com/protocolbuffers/protobuf/releases) with its `include` directory and add its `bin` directory to `PATH`.
+- **Debian 12 / Ubuntu 22.04 or newer**
 
   ```sh
   sudo apt update
-  sudo apt install build-essential pkg-config clang libclang-dev cmake curl \
-    libfontconfig1-dev libsystemd-dev libdbus-1-dev libssl-dev libudev-dev \
-    libprotobuf-dev protobuf-compiler libwebkit2gtk-4.1-dev libxdo-dev \
-    libayatana-appindicator3-dev librsvg2-dev
+  sudo apt install build-essential pkg-config clang libclang-dev cmake \
+    libfontconfig1-dev libudev-dev protobuf-compiler libprotobuf-dev
   ```
 
   GPSD and its client tools are optional: `sudo apt install gpsd gpsd-clients`.
@@ -147,25 +146,19 @@ git submodule update --init --recursive
 - **Arch Linux / CachyOS**
 
   ```sh
-  sudo pacman -Syu --needed base-devel clang cmake curl wget file fontconfig \
-    systemd-libs dbus openssl protobuf webkit2gtk-4.1 appmenu-gtk-module \
-    libappindicator-gtk3 librsvg xdotool
+  sudo pacman -Syu --needed base-devel clang cmake fontconfig systemd-libs protobuf
   ```
-
-  `base-devel` includes `pkgconf` (which provides `pkg-config`), `protobuf` includes `protoc`, and `clang` pulls in `clang-libs` for `libclang.so`.
 
   To install the optional GPSD daemon and client tools, run `sudo pacman -Syu --needed gpsd`.
 
 - **Fedora**
 
   ```sh
-  sudo dnf install pkgconf-pkg-config gcc gcc-c++ make cmake curl wget file \
-    fontconfig-devel systemd-devel protobuf-compiler protobuf-devel clang \
-    clang-devel webkit2gtk4.1-devel openssl-devel libxdo-devel \
-    libappindicator-gtk3-devel librsvg2-devel
+  sudo dnf install gcc gcc-c++ make cmake pkgconf-pkg-config clang clang-devel \
+    fontconfig-devel systemd-devel protobuf-compiler protobuf-devel
   ```
 
-  To install the optional GPSD daemon and client tools, run `sudo dnf install gpsd`.
+#### Other targets
 
 - **Android:** see [Run Felrax on Android](#run-felrax-on-android) for host and SDK setup.
 - **Web:** see [Run Felrax on Web](#run-felrax-on-web) for the Rust target, Node.js/npm, and pnpm setup.
@@ -190,21 +183,29 @@ felrax-cli start web
 
 See [Run Felrax on Android](#run-felrax-on-android) and [Run Felrax on Web](#run-felrax-on-web) for the corresponding toolchain setup.
 
-Start the local Felrax server separately (optional):
-
-```sh
-felrax-cli server
-```
-
 To run the desktop app directly from source without installing the CLI:
 
 ```sh
 cargo run --manifest-path desktop/Cargo.toml
 ```
 
+### Run Felrax server
+
+To start the local Felrax server:
+
+```sh
+felrax-cli server
+```
+
+Or run the server directly from source without installing the CLI:
+
+```sh
+cargo run --manifest-path server/Cargo.toml
+```
+
 ### Run Felrax on Android
 
-The Android build uses JDK 21, the Android SDK and NDK, and your active Rust toolchain (1.96.0 or newer). Run the setup commands for your host, then [install the development CLI](#install-the-development-cli) from the repository root.
+Install the Android SDK, NDK and a JDK. We recommend JDK 21, which CI uses. Newer JDKs may also work if supported by the project’s Gradle wrapper and Android build tools. Run the setup commands for your host, then [install the development CLI](#install-the-development-cli) from the repository root.
 
 #### Linux host packages
 
@@ -212,9 +213,8 @@ The Android build uses JDK 21, the Android SDK and NDK, and your active Rust too
 
 ```sh
 sudo apt update
-sudo apt install build-essential clang cmake libdbus-1-dev libfontconfig1-dev \
-  libssl-dev libsystemd-dev libudev-dev libxkbcommon-dev pkg-config \
-  protobuf-compiler libprotobuf-dev openjdk-21-jdk android-sdk-platform-tools-common
+sudo apt install build-essential cmake pkg-config protobuf-compiler libprotobuf-dev \
+  openjdk-21-jdk android-sdk-platform-tools-common curl unzip
 ```
 
 On an older Debian or Ubuntu release without `openjdk-21-jdk`, install [Temurin 21](https://adoptium.net/temurin/releases/?version=21) and omit that package from the apt command.
@@ -222,33 +222,31 @@ On an older Debian or Ubuntu release without `openjdk-21-jdk`, install [Temurin 
 **Arch Linux / CachyOS**
 
 ```sh
-sudo pacman -Syu --needed base-devel clang cmake dbus fontconfig openssl \
-  systemd-libs libxkbcommon protobuf jdk21-openjdk android-udev
+sudo pacman -Syu --needed base-devel cmake protobuf jdk21-openjdk android-udev curl unzip
 ```
 
 **Fedora**
 
 ```sh
-sudo dnf install gcc gcc-c++ make clang cmake dbus-devel fontconfig-devel \
-  openssl-devel systemd-devel libxkbcommon-devel pkgconf-pkg-config \
-  protobuf-compiler protobuf-devel clang-devel java-21-openjdk-devel android-tools
+sudo dnf install gcc gcc-c++ make cmake pkgconf-pkg-config protobuf-compiler \
+  protobuf-devel java-21-openjdk-devel android-tools curl unzip
 ```
 
 #### Windows host packages
 
-Install Visual Studio Build Tools with **Desktop development with C++** (MSVC and the Windows SDK). Install [LLVM](https://github.com/llvm/llvm-project/releases) and [protoc](https://github.com/protocolbuffers/protobuf/releases) and add their `bin` directories to `PATH`. Install JDK 21 from PowerShell.
+Install the [Windows build tools and Protocol Buffers compiler](#native-desktop-builds). The Android NDK supplies Clang for Android targets. To install the recommended JDK, run this in PowerShell.
 
 ```powershell
 winget install --exact --id Microsoft.OpenJDK.21
 ```
 
-Open a new PowerShell after installation. On any host with multiple JDKs, set `JAVA_HOME` to the JDK 21 directory and ensure `java -version` reports version 21.
+Open a new PowerShell after installation. On any host with multiple JDKs, set `JAVA_HOME` to your chosen JDK directory, put its `bin` directory first on `PATH` and check `java -version`.
 
 #### Android SDK and Rust targets
 
-Install **Android SDK Command-line Tools (latest)** first. This provides `sdkmanager`. If you use Android Studio, find it under **SDK Manager → SDK Tools** and copy the **Android SDK Location** into `ANDROID_HOME` if it differs from the default below.
+The Linux commands below install `sdkmanager` automatically if needed. If you use Android Studio, you can install **Android SDK Command-line Tools (latest)** under **SDK Manager → SDK Tools**. Use your **Android SDK Location** for `ANDROID_HOME` if it differs from the default below.
 
-On Linux, run this whole block in Bash or Zsh. It installs [Google's standalone command-line tools](https://developer.android.com/studio#command-line-tools-only) with `curl` and `unzip` if `sdkmanager` is missing, then installs the SDK packages and Rust targets.
+On Linux, run the entire block to install the SDK packages and Rust targets.
 
 ```sh
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
@@ -325,83 +323,32 @@ adb shell am start -n app.felrax/.FelraxLauncherActivity
 
 ### Run Felrax on Web
 
-The browser app compiles Felrax to WebAssembly and serves it locally with Vite. Run these setup commands from the repository root after initializing the required submodules and [installing the development CLI](#install-the-development-cli).
+Start each command block from the repository root.
 
-#### Rust WebAssembly target
+#### Web prerequisites
 
-Add the target to the active Rust toolchain:
+- Install [Node.js 24](https://nodejs.org/en/download/) with npm and [pnpm](https://pnpm.io/installation) 11.25.0 or newer.
+- Install `protoc` and the standard Protobuf definitions for your [host platform](#native-desktop-builds).
+- On Windows, install [Git for Windows](https://gitforwindows.org/) for Git Bash, which the CLI uses to build WASM.
 
 ```sh
 rustup target add wasm32-unknown-unknown
-rustup target list --installed
-```
-
-The build script installs the `wasm-bindgen-cli` version pinned by `Cargo.lock` when needed. No Android SDK or NDK is used for the Web target.
-
-#### Node.js 24 and npm
-
-CI uses Node.js 24. Install Node.js 24 with npm for the JavaScript tests and browser tooling.
-
-**Debian / Ubuntu:** install [nvm](https://github.com/nvm-sh/nvm#installing-and-updating), then install and select Node.js 24. This works in Bash and Zsh:
-
-```sh
-curl -o- https://raw.githubusercontent.com/nvm-sh/nvm/v0.41.0/install.sh | bash
-export NVM_DIR="${NVM_DIR:-$HOME/.nvm}"
-. "$NVM_DIR/nvm.sh"
-nvm install 24
-nvm use 24
-```
-
-On Fedora, you can install the distro's Node.js 24 package:
-
-```sh
-sudo dnf install nodejs24
-```
-
-On Arch Linux or CachyOS, install Node.js 24 and npm:
-
-```sh
-sudo pacman -S --needed nodejs-lts-krypton npm
-```
-
-On Windows, select Node.js 24 and its Windows Installer (`.msi`) from the [official downloads page](https://nodejs.org/en/download/), then reopen PowerShell. The installer includes npm. Check the active versions:
-
-```sh
 node --version
 npm --version
-```
-
-`node --version` should report `v24.x`. Other Linux distributions can use nvm as shown above if their package repositories do not provide Node.js 24.
-
-`npm` runs the WebAssembly JavaScript tests and installs the browser package in CI and release builds from `package-lock.json`. For local browser development, use pnpm 11.25.0 or newer. The project does not pin an exact pnpm version. Install pnpm on Linux or macOS with:
-
-```sh
-curl -fsSL https://get.pnpm.io/install.sh | sh -
-```
-
-On Windows, install the same version from PowerShell:
-
-```powershell
-npm install --global pnpm@latest
-```
-
-From the repository root, verify pnpm is at least version 11.25.0:
-
-```sh
 pnpm --version
 ```
 
-On Windows, install [Git for Windows](https://gitforwindows.org/) as well. Its Git Bash is required to run the WASM build script.
+The build script installs the `wasm-bindgen-cli` version from `Cargo.lock` if needed.
 
 #### Start the Web app
 
-From the repository root, run:
+With the [development CLI](#install-the-development-cli) installed, run:
 
 ```sh
 felrax-cli start web
 ```
 
-This builds the standalone WebAssembly package, installs the browser dependencies on first start, and starts the Vite development server at [http://localhost:7090](http://localhost:7090). Press `Ctrl+C` to stop it.
+This builds the standalone WASM package, installs browser dependencies on first start, and starts Vite. Open [http://localhost:7090](http://localhost:7090). Press `Ctrl+C` to stop the server.
 
 To run the steps manually instead:
 
@@ -412,17 +359,50 @@ pnpm install --frozen-lockfile
 pnpm dev --host 0.0.0.0 --port 7090
 ```
 
-The WASM quality checks need the Rust target and Node.js/npm. Run these from the repository root:
+Without the CLI, replace the first command with `bash crates/felrax-wasm-sdk/build-wasm.sh --fast --standalone`. Restart the development server after rebuilding Rust code so it copies the updated WASM files.
+
+#### Optional local server
+
+To test sharing, start the server in a second terminal. Allow the exact origin shown in the browser address bar, including the port.
+
+**Bash or Zsh**
+
+```sh
+FELRAX_ALLOWED_ORIGINS=http://localhost:7090 felrax-cli server
+```
+
+**PowerShell**
+
+```powershell
+$env:FELRAX_ALLOWED_ORIGINS = "http://localhost:7090"
+felrax-cli server
+```
+
+In the web app, open **Plugins → Felrax Servers**, add `http://localhost:8080` and enable it.
+
+#### Production build
+
+```sh
+felrax-cli build wasm --standalone
+cd web/felrax-web
+pnpm install --frozen-lockfile
+pnpm build
+```
+
+Serve the contents of `web/felrax-web/dist/` over HTTPS. If you host your own server, include the deployed site's origin in `FELRAX_ALLOWED_ORIGINS`. See [Browser support](docs/browser.md) for details.
+
+#### Web checks
 
 ```sh
 felrax-cli lint --platform wasm
-felrax-cli clippy --platform wasm
 felrax-cli test --platform wasm
 ```
 
-The WebAssembly test command runs the Rust tests, checks WebAssembly compilation, and runs the JavaScript tests with Node's built-in test runner. For browser deployment and browser-specific behavior, see the [browser guide](docs/browser.md).
+Lint runs formatting and Clippy. The test command runs native Rust tests, checks WASM compilation and runs the JavaScript tests with npm. On Linux, install the [native desktop packages](#native-desktop-builds) for the host tests.
 
 ### Cross-target Rust analysis in IDEs
+
+Install Python 3 for the editor tasks. Both editors use [scripts/select_target.py](scripts/select_target.py).
 
 Choose a target below to make Rust Analyzer analyze the code for that platform. Its `#[cfg]` branches, completions, and diagnostics will match that target. You can view one target at a time.
 
@@ -432,7 +412,7 @@ In the Command Palette, run `task: spawn` and choose **Felrax: IDE Target - Linu
 
 #### VS Code
 
-Install the [official rust-analyzer extension](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer). From the Command Palette (`Ctrl+Shift+P`), run **Tasks: Run Task** and choose the matching **Felrax: IDE Target - ...** task. These VS Code tasks use `.vscode/select_target.py` and VS Code's workspace settings. The generated `.vscode/settings.json` is ignored by Git, so the selection stays local to your checkout.
+Install the [official rust-analyzer extension](https://marketplace.visualstudio.com/items?itemName=rust-lang.rust-analyzer). From the Command Palette (`Ctrl+Shift+P`), run **Tasks: Run Task** and choose the matching **Felrax: IDE Target - ...** task. The generated `.vscode/settings.json` is ignored by Git, so the selection stays local to your checkout.
 
 Rust Analyzer can also check several targets for compiler diagnostics. In VS Code, run **Felrax: IDE Diagnostics - All Platforms** to check the current package for Linux, Windows, Android ARM64, and WebAssembly. This does not change the active code view. Use an **IDE Target** task to change that view.
 
@@ -462,12 +442,15 @@ If you need a standalone Felrax server binary, build it separately.
 cargo build --locked --release -p felrax-server
 ```
 
-Build desktop installers on their target operating system:
+Build desktop installers on the target operating system. Choose the command for your host.
+
+- **Windows** requires [Inno Setup](https://jrsoftware.org/isinfo.php). Install it in the default location or add `ISCC.exe` to `PATH`.
+- **Linux** always produces a `.tar.gz` archive. Install `dpkg-deb` for Debian packages, `rpmbuild` for RPMs or `makepkg` for Arch packages. The build skips formats whose tools are missing.
 
 ```sh
-felrax-cli build desktop-products
-felrax-cli build desktop-products --windows
-felrax-cli build desktop-products --linux
+felrax-cli build desktop-products            # Detect the host
+felrax-cli build desktop-products --windows  # Windows only
+felrax-cli build desktop-products --linux    # Linux only
 ```
 
 For GitHub Actions submissions of Windows release builds to Microsoft Store, see the [Microsoft Store MSIX workflow setup](desktop/packaging/windows/msix/README.md).
@@ -486,6 +469,8 @@ felrax-cli build desktop --debug
 felrax-cli build desktop --release
 ```
 
+Android `--debug` writes AARs to `android/<module>/build/outputs/aar/`. Use `--release` (the default) to publish them to the local Maven repository under `android/build/repository/`.
+
 ### Version and release helpers
 
 ```sh
@@ -494,6 +479,9 @@ felrax-cli version check
 felrax-cli version set 1.0.0 --dry-run
 felrax-cli release prepare 1.0.0 --dry-run
 ```
+
+## Dev documentation
+The [implementation guide](docs/README.md) covers the runtime, wire protocol, groups, encryption, message replay, platform services, and profile storage. Build the searchable engineering guide with [mdBook](docs/book.toml).
 
 ## Contributing
 
@@ -509,12 +497,11 @@ rustup component add rustfmt clippy
 
 Follow [Run Felrax on Web](#run-felrax-on-web) to install the `wasm32-unknown-unknown` target and Node.js 24 with npm.
 
-`felrax-cli lint` checks formatting and strict Clippy for the host. `felrax-cli clippy` runs strict Clippy, and `felrax-cli test` runs the host Rust tests. Prepare the host Desktop SDK before linting:
+`felrax-cli lint` checks formatting and strict Clippy for the host. `felrax-cli clippy` runs strict Clippy, and `felrax-cli test` runs the host Rust tests. For full Linux lint checks, install the additional development packages listed in the [Linux CI job](.github/workflows/pr-checks.yml). Prepare the host Desktop SDK before linting:
 
 ```sh
 felrax-cli build desktop
 felrax-cli lint
-felrax-cli clippy
 felrax-cli test
 ```
 
@@ -528,7 +515,7 @@ Inline modules stay with their implementation.
 
 #### Linux: Debian, Ubuntu, Fedora, Arch, and CachyOS
 
-Install the Linux host packages from [Prerequisites](#prerequisites). For Windows MSVC cross-checks, install the additional tools for your distribution:
+Install the [native desktop packages](#native-desktop-builds). For Windows MSVC cross-checks, install the additional tools for your distribution:
 
 **Debian / Ubuntu**
 
@@ -576,7 +563,6 @@ Set the Android target to match that x86_64 AVD before running all-platform chec
 ```sh
 export FELRAX_ANDROID_TARGET=x86_64-linux-android
 felrax-cli lint --platform all
-felrax-cli clippy --platform all
 felrax-cli test --platform all
 ```
 
@@ -584,7 +570,7 @@ Use `aarch64-linux-android` for an ARM64 AVD or device.
 
 #### Windows
 
-Install the Windows host packages from [Prerequisites](#prerequisites), the Android SDK and Rust targets from [Run Felrax on Android](#run-felrax-on-android), and Node.js 24 with npm. `felrax-cli build desktop` prepares the Windows Desktop SDK. The all-platform commands also run Linux checks through WSL. Install the Linux host packages and Rust toolchain, including `rustfmt` and `clippy`, in the WSL distribution and make the repository available there. From the WSL checkout, prepare the Linux Desktop SDK with:
+Install the Windows host packages from [Prerequisites](#prerequisites), the Android SDK and Rust targets from [Run Felrax on Android](#run-felrax-on-android), and Node.js 24 with npm. `felrax-cli build desktop` prepares the Windows Desktop SDK. The all-platform commands also run Linux checks through WSL. Install the [Linux desktop packages](#native-desktop-builds) and Rust toolchain, including `rustfmt` and `clippy`, in the WSL distribution and make the repository available there. From the WSL checkout, prepare the Linux Desktop SDK with:
 
 ```sh
 cargo run --locked --no-default-features --package felrax -- build desktop
@@ -599,7 +585,6 @@ $env:ANDROID_SERIAL = "emulator-5554" # Replace with the serial shown above.
 $env:FELRAX_ANDROID_TARGET = "x86_64-linux-android" # Use aarch64-linux-android for ARM64.
 felrax-cli build desktop
 felrax-cli lint --platform all
-felrax-cli clippy --platform all
 felrax-cli test --platform all
 ```
 
@@ -608,7 +593,6 @@ For the example `x86_64-linux-android` target, install the Android Emulator and 
 ## AI use
 
 I used AI minimally at the beginning of the project, but later I used Codex more heavily. I came up with Felrax’s architecture and technical direction. I review the code and do my best to keep it in good shape.
-Some parts are fully vibe-coded, including the docs, tests, parts of UI design, and some core parts.
 
 ## License
 

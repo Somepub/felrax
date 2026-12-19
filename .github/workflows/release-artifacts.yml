@@ -99,13 +99,10 @@ jobs:
           path: galileo
           submodules: recursive
 
-      - name: Install build dependencies
+      - name: Install packaging tools
         run: |
           sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends \
-            build-essential clang cmake libdbus-1-dev libfontconfig1-dev \
-            libprotobuf-dev libssl-dev libsystemd-dev libudev-dev \
-            libxkbcommon-dev pkg-config protobuf-compiler gnupg rpm
+          sudo apt-get install --yes --no-install-recommends gnupg rpm
 
       - name: Install Rust 1.100.1
         run: |
@@ -114,8 +111,8 @@ jobs:
 
       - uses: ./.github/actions/rust-cache
 
-      - name: Build Felrax desktop
-        run: cargo build --locked --release -p felrax-desktop -p felrax-desktop-sdk
+      - name: Build Linux desktop and SDK against glibc 2.35
+        run: bash scripts/release/build-linux-desktop.sh
 
       - name: Package Linux products
         run: |
@@ -126,6 +123,22 @@ jobs:
             --version "${{ needs.version.outputs.version }}" \
             --arch x86_64 \
             --output target/desktop-products
+
+      - name: Check native dependencies on Ubuntu 22.04 and Debian 12
+        run: |
+          for image in ubuntu:22.04 debian:12-slim; do
+            docker run --rm -v "$PWD/target/desktop-products:/packages:ro" \
+              -v "$PWD/target/release/libfelrax_desktop_sdk.so:/sdk.so:ro" \
+              "$image" bash -euc '
+                apt-get update -qq
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /packages/*.deb
+                for file in /usr/bin/felrax /sdk.so; do
+                  deps=$(ldd -r "$file" 2>&1)
+                  echo "$deps"
+                  if grep -Eq "not found|undefined symbol" <<< "$deps"; then exit 1; fi
+                done
+              '
+          done
 
       - name: Package Arch Linux product
         env:
@@ -374,9 +387,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            build-essential clang cmake libdbus-1-dev libfontconfig1-dev \
-            libprotobuf-dev libssl-dev libsystemd-dev libudev-dev \
-            libxkbcommon-dev pkg-config protobuf-compiler
+            build-essential cmake pkg-config protobuf-compiler libprotobuf-dev
 
       - name: Set up Rust
         run: |
@@ -672,7 +683,7 @@ jobs:
       - name: Install WASM build dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install --yes protobuf-compiler
+          sudo apt-get install --yes --no-install-recommends protobuf-compiler libprotobuf-dev
           rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
           rustup default 1.100.1
 

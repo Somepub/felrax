@@ -69,7 +69,7 @@ Section: net
 Priority: optional
 Architecture: ${deb_arch}
 Maintainer: Felrax <info@felrax.app>
-Depends: libfontconfig1, libvulkan1, libdbus-1-3
+Depends: libc6 (>= 2.35), libgcc-s1, libudev1, libfreetype6, libfontconfig1, libvulkan1, libdbus-1-3
 Description: Felrax field map and position sharing
  Felrax is a field map application for position, groups, markers, and video.
 EOF

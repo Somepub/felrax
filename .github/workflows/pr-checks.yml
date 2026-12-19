@@ -72,9 +72,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            build-essential clang cmake libdbus-1-dev libfontconfig1-dev \
-            libprotobuf-dev libssl-dev libsystemd-dev libudev-dev \
-            libxkbcommon-dev pkg-config protobuf-compiler
+            build-essential pkg-config clang libclang-dev cmake \
+            libfontconfig1-dev libudev-dev protobuf-compiler libprotobuf-dev
 
       - name: Install Rust 1.100.1 and the WebAssembly target
         run: |
@@ -129,19 +128,16 @@ jobs:
           sudo docker image prune --all --force || true
           df -h /
 
-      - name: Install protobuf compiler
+      - name: Install Linux desktop build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            build-essential \
-            libayatana-appindicator3-dev \
-            libprotobuf-dev \
-            libssl-dev \
-            libudev-dev \
-            librsvg2-dev \
-            libwebkit2gtk-4.1-dev \
-            libxdo-dev \
-            protobuf-compiler
+            build-essential pkg-config clang libclang-dev cmake \
+            libfontconfig1-dev libudev-dev protobuf-compiler libprotobuf-dev
+
+      - name: Install Linux dependencies for Tauri lint checks
+        if: github.event_name != 'pull_request'
+        run: sudo apt-get install --yes --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev libdbus-1-dev
 
       - name: Install Rust 1.100.1
         run: |
@@ -279,15 +275,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
-            build-essential \
-            libayatana-appindicator3-dev \
-            libprotobuf-dev \
-            libssl-dev \
-            libudev-dev \
-            librsvg2-dev \
-            libwebkit2gtk-4.1-dev \
-            libxdo-dev \
-            protobuf-compiler
+            build-essential cmake pkg-config protobuf-compiler libprotobuf-dev
 
       - name: Install Rust 1.100.1 and Android target
         run: |

@@ -9,6 +9,7 @@ Build the browser-only WASM package and run the app locally with:
 ```sh
 felrax-cli build wasm --fast --standalone
 cd web/felrax-web
+pnpm install --frozen-lockfile
 pnpm dev --host 0.0.0.0 --port 7090
 ```
 

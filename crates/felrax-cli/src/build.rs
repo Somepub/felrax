@@ -438,20 +438,37 @@ fn package_linux_desktop(
     Ok(())
 }
 
-pub(crate) fn build_android(workspace: &Path, options: &[String]) -> Result<()> {
-    let mut product = AndroidProduct::Full;
-    for option in options {
-        match option.as_str() {
-            "--release" | "--debug" => {}
-            "--plugin" => product = AndroidProduct::Plugin,
-            "--full" => product = AndroidProduct::Full,
-            "--all" => product = AndroidProduct::All,
-            _ => {
-                bail!("usage: felrax-cli build android [--debug|--release] [--plugin|--full|--all]")
-            }
+pub(super) fn build_android_debug(workspace: &Path, product: AndroidProduct) -> Result<()> {
+    // The full SDK is a set of AARs. Assembling only the facade omits its dependencies.
+    let modules: &[&str] = match product {
+        AndroidProduct::Plugin => &["sdk"],
+        AndroidProduct::Full | AndroidProduct::All => &[
+            "sdk",
+            "ime-glue",
+            "camera",
+            "runtime",
+            "native-host",
+            "native-sdk",
+        ],
+    };
+    let android = workspace.join("android");
+    let mut command = gradle(&android)?;
+    command.args(modules.iter().map(|name| format!(":{name}:assembleDebug")));
+    run_step("Building debug Android SDK AARs", &mut command)?;
+    for name in modules {
+        let aar = android.join(format!("{name}/build/outputs/aar/{name}-debug.aar"));
+        if !aar.is_file() {
+            bail!(
+                "Gradle succeeded but no debug AAR was produced at {}",
+                aar.display()
+            );
         }
+        println!("Debug Android SDK: {}", aar.display());
     }
+    Ok(())
+}
 
+pub(super) fn build_android_release(workspace: &Path, product: AndroidProduct) -> Result<()> {
     let android = workspace.join("android");
     if !android.is_dir() {
         bail!("Android project not found at {}", android.display());

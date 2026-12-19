@@ -41,7 +41,7 @@ pub(crate) struct CargoPublishArgs {
 pub(crate) fn publish_maven(workspace: &Path, args: &MavenPublishArgs) -> Result<()> {
     let version = super::versioning::workspace_version(workspace)?;
     if !args.skip_build {
-        super::build_android(workspace, &["--release".into(), "--full".into()])?;
+        super::build::build_android_release(workspace, super::AndroidProduct::Full)?;
         super::build_desktop(workspace, &["--release".into()])?;
     }
 

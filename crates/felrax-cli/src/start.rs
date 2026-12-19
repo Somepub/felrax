@@ -207,7 +207,7 @@ pub(super) fn start_web(workspace: &Path) -> Result<()> {
     if !project.join("node_modules/.modules.yaml").is_file() {
         run_step(
             "Installing Felrax Web dependencies",
-            &mut pnpm_command(&["install", "--frozen-lockfile"]),
+            pnpm_command(&["install", "--frozen-lockfile"]).current_dir(&project),
         )?;
     }
 
