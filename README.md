@@ -47,8 +47,6 @@ Felrax lets teams share live positions, exchange messages, and coordinate on a s
 | Windows | <a href="https://apps.microsoft.com/detail/9mv5k54vkxc3"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="View Felrax in the Microsoft Store" height="40"></a> | [Download signed EXE](https://get.microsoft.com/installer/download/9MV5K54VKXC3) · [GitHub Releases](https://github.com/Somepub/felrax/releases) (unsigned) |
 | <a name="linux"></a>Linux | <a><img src="https://img.shields.io/badge/Flathub-555555?logo=flathub&amp;logoColor=aaaaaa&amp;style=for-the-badge" alt="Flathub (unavailable)" height="40"></a> | [GitHub Releases](https://github.com/Somepub/felrax/releases) · Debian / Ubuntu (`.deb`), Fedora and other RPM-based distributions (`.rpm`), Arch Linux / CachyOS (`.pkg.tar.zst`), Flatpak (`.flatpak`) or standalone archive (`.tar.gz`). |
 
-Native Linux releases after RC7 target **glibc 2.35 or newer** (Ubuntu 22.04+, Debian 12+). RC7 requires glibc 2.38. The Flatpak bundle uses its own runtime.
-
 ## Features
 
 - **Clients:** Android, Windows, Linux, and browser/WASM.
@@ -328,8 +326,6 @@ Start each command block from the repository root.
 #### Web prerequisites
 
 - Install [Node.js 24](https://nodejs.org/en/download/) with npm and [pnpm](https://pnpm.io/installation) 11.25.0 or newer.
-- Install `protoc` and the standard Protobuf definitions for your [host platform](#native-desktop-builds).
-- On Windows, install [Git for Windows](https://gitforwindows.org/) for Git Bash, which the CLI uses to build WASM.
 
 ```sh
 rustup target add wasm32-unknown-unknown

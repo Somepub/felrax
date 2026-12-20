@@ -59,6 +59,11 @@ internal class LocationCadenceController {
     }
 
     internal companion object {
+        // Android offers no listener query. Allow at least three acquisition periods
+        // before treating an otherwise healthy subscription as silent.
+        fun needsSubscriptionRefresh(lastActivityMs: Long?, nowMs: Long, intervalMs: Long): Boolean =
+            lastActivityMs == null || nowMs - lastActivityMs >= maxOf(180_000L, intervalMs * 3)
+
         const val POWER_MODE_ADAPTIVE = 0
         const val POWER_MODE_BATTERY_SAVER = 1
         const val POWER_MODE_CONTINUOUS = 2

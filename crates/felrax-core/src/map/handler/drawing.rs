@@ -126,6 +126,15 @@ impl DrawingHandler {
 }
 
 impl UserEventHandler for DrawingHandler {
+    fn cancel_drag(&self) {
+        let mut drawing = self.drawing.write();
+        if drawing.mode == DrawMode::Freehand && !drawing.points.is_empty() {
+            drawing.clear_progress();
+            drop(drawing);
+            self.dispatch_clear_draft();
+        }
+    }
+
     fn handle(&self, event: &UserEvent, map: &mut Map) -> EventPropagation {
         let mode = self.drawing.read().mode;
         if mode == DrawMode::None {
@@ -310,7 +319,7 @@ impl DrawingHandler {
 
     fn handle_freehand(&self, event: &UserEvent, map: &mut Map) -> EventPropagation {
         match event {
-            UserEvent::DragStarted(button, pointer) if accept_drawing_button(*button) => {
+            UserEvent::DragStarted(button, pointer) if freehand_button(*button) => {
                 let Some(point) = map.view().screen_to_map(pointer.screen_pointer_position) else {
                     return EventPropagation::Stop;
                 };
@@ -318,7 +327,7 @@ impl DrawingHandler {
                 self.dispatch_draft_points(vec![point], true);
                 EventPropagation::Consume
             }
-            UserEvent::Drag(button, _, pointer) if accept_drawing_button(*button) => {
+            UserEvent::Drag(button, _, pointer) if freehand_button(*button) => {
                 let Some(point) = map.view().screen_to_map(pointer.screen_pointer_position) else {
                     return EventPropagation::Consume;
                 };
@@ -330,7 +339,7 @@ impl DrawingHandler {
                 self.dispatch_draft_points(points, true);
                 EventPropagation::Consume
             }
-            UserEvent::DragEnded(button, pointer) if accept_drawing_button(*button) => {
+            UserEvent::DragEnded(button, pointer) if freehand_button(*button) => {
                 let Some(point) = map.view().screen_to_map(pointer.screen_pointer_position) else {
                     self.drawing.write().points.clear();
                     self.dispatch_clear_draft();
@@ -352,7 +361,7 @@ impl DrawingHandler {
                 }
                 EventPropagation::Consume
             }
-            UserEvent::Click(button, _) if accept_drawing_button(*button) => EventPropagation::Stop,
+            UserEvent::Click(button, _) if freehand_button(*button) => EventPropagation::Stop,
             _ => EventPropagation::Propagate,
         }
     }
@@ -379,6 +388,11 @@ impl DrawingHandler {
         self.dispatcher
             .dispatch_interaction(InteractionInput::ClearDraftPoints);
     }
+}
+
+fn freehand_button(button: MouseButton) -> bool {
+    // Galileo reports direct touch as Other, regardless of the UI layout.
+    matches!(button, MouseButton::Left | MouseButton::Other)
 }
 
 fn accept_drawing_button(button: MouseButton) -> bool {
@@ -512,4 +526,127 @@ pub fn create_draw_handler(
     drawing: DrawingStateHandle,
 ) -> DrawingHandler {
     DrawingHandler::new(dispatcher, drawing)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{dispatcher::DispatcherEvent, map::InputEvent};
+    use galileo::control::{EventProcessor, RawUserEvent, TouchEvent};
+    use galileo_types::cartesian::Size;
+
+    fn setup() -> (
+        EventProcessor,
+        Map,
+        DrawingStateHandle,
+        crossbeam_channel::Receiver<DispatcherEvent>,
+    ) {
+        let (dispatcher, events) = DispatcherHandle::recording();
+        let drawing = DrawingStateHandle::default();
+        drawing.write().start(DrawMode::Freehand);
+        let mut processor = EventProcessor::default();
+        processor.add_handler(create_draw_handler(dispatcher, drawing.clone()));
+        let mut map = galileo::MapBuilder::default()
+            .with_latlon(59.4, 24.7)
+            .with_resolution(1.0)
+            .build();
+        map.set_size(Size::new(400.0, 800.0));
+        processor.add_handler(galileo::control::MapController::default());
+        (processor, map, drawing, events)
+    }
+
+    fn touch(x: f64, y: f64) -> TouchEvent {
+        TouchEvent {
+            touch_id: 1,
+            position: Point2::new(x, y),
+        }
+    }
+
+    fn drag(processor: &mut EventProcessor, map: &mut Map) {
+        for event in [
+            RawUserEvent::TouchStart(touch(40.0, 60.0)),
+            RawUserEvent::TouchMove(touch(41.0, 60.0)),
+            RawUserEvent::TouchMove(touch(80.0, 85.0)),
+        ] {
+            processor.handle(event, map);
+        }
+        assert!(processor.is_dragging());
+    }
+
+    #[test]
+    fn cancelled_stroke_is_discarded_and_next_drag_works() {
+        let (mut processor, mut map, drawing, events) = setup();
+        drag(&mut processor, &mut map);
+        processor.cancel_input();
+        processor.handle(RawUserEvent::TouchEnd(touch(110.0, 60.0)), &mut map);
+        assert!(drawing.read().points.is_empty());
+        assert_eq!(drawing.read().mode, DrawMode::Freehand);
+        assert!(!processor.is_dragging() && !processor.has_active_touches());
+        assert!(
+            !events
+                .try_iter()
+                .any(|e| matches!(e, DispatcherEvent::Input(InputEvent::Feature(_))))
+        );
+        drag(&mut processor, &mut map);
+        processor.handle(RawUserEvent::TouchEnd(touch(110.0, 60.0)), &mut map);
+        assert!(!drawing.read().is_active());
+    }
+
+    #[test]
+    fn pinch_cancels_the_stroke_and_zooms_without_saving() {
+        let (mut processor, mut map, drawing, events) = setup();
+        drag(&mut processor, &mut map);
+        let second = |x| TouchEvent {
+            touch_id: 2,
+            position: Point2::new(x, 85.0),
+        };
+        let resolution = map.view().resolution();
+        for event in [
+            RawUserEvent::TouchStart(second(180.0)),
+            RawUserEvent::TouchMove(second(180.0)),
+            RawUserEvent::TouchMove(second(230.0)),
+            RawUserEvent::TouchEnd(second(230.0)),
+            RawUserEvent::TouchMove(touch(81.0, 85.0)),
+            RawUserEvent::TouchEnd(touch(81.0, 85.0)),
+        ] {
+            processor.handle(event, &mut map);
+        }
+        assert!(map.view().resolution() < resolution);
+        assert!(drawing.read().points.is_empty());
+        assert_eq!(drawing.read().mode, DrawMode::Freehand);
+        assert!(
+            !events
+                .try_iter()
+                .any(|e| matches!(e, DispatcherEvent::Input(InputEvent::Feature(_))))
+        );
+    }
+
+    #[test]
+    fn lifting_finger_commits_one_freehand_stroke() {
+        let (mut processor, mut map, drawing, events) = setup();
+        let center = map.view().projected_position();
+        drag(&mut processor, &mut map);
+        assert_eq!(drawing.read().points.len(), 2);
+        processor.handle(RawUserEvent::TouchEnd(touch(110.0, 60.0)), &mut map);
+        assert!(!processor.is_dragging());
+        assert!(!drawing.read().is_active());
+        let mut added = events.try_iter().filter_map(|event| match event {
+            DispatcherEvent::Input(InputEvent::Feature(FeatureInput::Add { feature })) => {
+                Some(feature)
+            }
+            _ => None,
+        });
+        let Some(Geom::Drawing(stroke)) = added.next().unwrap().geom else {
+            panic!("expected a drawing");
+        };
+        assert_eq!(stroke.kind, drawing::Kind::Freehand as i32);
+        assert_eq!(stroke.points.len(), 3);
+        assert!(added.next().is_none());
+        assert_eq!(map.view().projected_position(), center);
+        drag(&mut processor, &mut map);
+        processor.handle(RawUserEvent::TouchEnd(touch(110.0, 60.0)), &mut map);
+        assert_ne!(map.view().projected_position(), center);
+        assert!(!processor.is_dragging());
+        assert!(added.next().is_none());
+    }
 }

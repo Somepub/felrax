@@ -103,7 +103,10 @@ fn install(
         activity,
     };
 
-    if let Some(current) = JNI.get() {
+    // Service and activity may install their JNI references concurrently.
+    if let Err(state) = JNI.set(RwLock::new(state)) {
+        let state = state.into_inner();
+        let current = JNI.get().expect("JNI already initialized");
         let mut current = current.write();
         current.vm = state.vm;
         current.context = state.context;
@@ -111,11 +114,8 @@ fn install(
         if state.activity.is_some() {
             current.activity = state.activity;
         }
-        Ok(())
-    } else {
-        JNI.set(RwLock::new(state))
-            .map_err(|_| "Android JNI context already initialized".to_owned())
     }
+    Ok(())
 }
 
 pub fn with_env<R>(f: impl for<'a> FnOnce(&mut Env<'a>) -> JniResult<R>) -> JniResult<R> {

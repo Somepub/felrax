@@ -4,6 +4,7 @@ use web_time::{Duration, Instant};
 
 const SATELLITE_RECOVERY_STABILITY: Duration = Duration::from_secs(2);
 const SATELLITE_PROBE_MAX_GAP: Duration = Duration::from_secs(8);
+const ANDROID_GNSS_LOSS_GRACE: Duration = Duration::from_secs(15);
 const DEFAULT_SATELLITE_SIGNAL_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,12 +211,14 @@ impl LocationCoordinator {
                 let (timeout, cadence_since) = self.satellite_acquisition.map_or(
                     (self.satellite_timeout, self.active_since),
                     |(interval, since)| {
-                        (
-                            interval
-                                .saturating_mul(2)
-                                .max(DEFAULT_SATELLITE_SIGNAL_TIMEOUT),
-                            since,
-                        )
+                        // Tolerate short gaps only after a fix from this GNSS session.
+                        // A cached position predating selection must not delay initial fallback.
+                        let minimum = if self.last_fix.is_some_and(|fix| fix >= self.active_since) {
+                            ANDROID_GNSS_LOSS_GRACE
+                        } else {
+                            DEFAULT_SATELLITE_SIGNAL_TIMEOUT
+                        };
+                        (interval.saturating_mul(2).max(minimum), since)
                     },
                 );
                 // Allow a full interval after changing cadence, even if the previous fix is older.
@@ -370,6 +373,70 @@ mod tests {
         assert_eq!(
             coordinator.tick_at(start + Duration::from_secs(15)),
             Some(ProviderAction::Select(ProviderChannel::Satellite))
+        );
+    }
+
+    #[test]
+    fn android_brief_gnss_gaps_do_not_switch_to_network() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut coordinator = LocationCoordinator::new();
+        coordinator.configure_at(
+            true,
+            Duration::from_secs(1),
+            ProviderPreference::Auto,
+            start,
+        );
+        coordinator.set_satellite_acquisition(Duration::from_secs(1), start);
+        coordinator.observe_fix_at(ProviderChannel::Satellite, at(1));
+        assert_eq!(coordinator.tick_at(at(6)), None);
+        coordinator.observe_fix_at(ProviderChannel::Satellite, at(8));
+        assert_eq!(coordinator.tick_at(at(22)), None);
+        assert_eq!(
+            coordinator.tick_at(at(23)),
+            Some(ProviderAction::Select(ProviderChannel::Network))
+        );
+        coordinator.observe_signal_at(ProviderChannel::Satellite, true, at(24));
+        coordinator.observe_signal_at(ProviderChannel::Satellite, true, at(26));
+        assert_eq!(
+            coordinator.tick_at(at(26)),
+            Some(ProviderAction::Select(ProviderChannel::Satellite))
+        );
+    }
+
+    #[test]
+    fn android_cached_fix_and_disabled_gps_do_not_delay_fallback() {
+        let start = Instant::now();
+        let mut coordinator = LocationCoordinator::new();
+        coordinator.configure_at(
+            true,
+            Duration::from_secs(1),
+            ProviderPreference::Auto,
+            start,
+        );
+        coordinator.set_satellite_acquisition(Duration::from_secs(1), start);
+        coordinator.observe_fix_with_age_at(
+            ProviderChannel::Satellite,
+            Duration::from_secs(3),
+            start + Duration::from_secs(1),
+        );
+        assert_eq!(
+            coordinator.tick_at(start + Duration::from_secs(5)),
+            Some(ProviderAction::Select(ProviderChannel::Network))
+        );
+
+        let mut coordinator = LocationCoordinator::new();
+        coordinator.configure_at(
+            true,
+            Duration::from_secs(1),
+            ProviderPreference::Auto,
+            start,
+        );
+        coordinator.set_satellite_acquisition(Duration::from_secs(1), start);
+        coordinator.observe_fix_at(ProviderChannel::Satellite, start);
+        assert_eq!(
+            coordinator.observe_availability_at(ProviderChannel::Satellite, false, start),
+            Some(ProviderAction::Select(ProviderChannel::Network))
         );
     }
 

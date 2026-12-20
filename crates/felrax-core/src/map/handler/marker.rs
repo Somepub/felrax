@@ -260,6 +260,9 @@ impl UserEventHandler for MarkerHandler {
         ) = {
             let meta = self.marker_meta.read();
 
+            if meta.mode == MarkerMode::Text && !crate::text::has_map_text(&meta.text_value) {
+                return EventPropagation::Stop;
+            }
             if meta.mode == MarkerMode::None {
                 return EventPropagation::Propagate;
             }

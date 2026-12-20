@@ -11,6 +11,7 @@ object FelraxNative {
     external fun waitNotification(timeoutMillis: Long): ByteArray?
     external fun pluginDisconnected(pluginId: String)
     external fun isReady(): Boolean
+    external fun isRuntimeRunning(): Boolean
     external fun registerTrustedWebUi(pluginId: String): Boolean
     external fun registerTrustedTransport(pluginId: String): Boolean
     external fun dispatchExternalLocation(

@@ -624,8 +624,6 @@ open class FelraxActivity : NativeActivity() {
         redrawHandler.removeCallbacks(startupWatchdog)
         if (shouldRetireUiProcess && keepRuntimeOnFinish()) {
             NATIVE_ACTIVITY_STARTED.set(false)
-            runCatching { nativeResetUiState() }
-                .onFailure { Log.w(TAG, "Unable to reset native UI state", it) }
         }
         if (::runtimeHost.isInitialized) {
             if (shouldRetireUiProcess && !keepRuntimeOnFinish()) {
@@ -642,6 +640,9 @@ open class FelraxActivity : NativeActivity() {
             TAG,
             "onDestroy finishing=$isFinishing changingConfiguration=$isChangingConfigurations",
         )
+        // NativeActivity blocks until android_main returns, even for OS-initiated teardown.
+        runCatching { nativeResetUiState() }
+            .onFailure { Log.w(TAG, "Unable to signal native UI teardown", it) }
         super.onDestroy()
         Log.i(TAG, "Native activity teardown returned pid=${Process.myPid()}")
     }

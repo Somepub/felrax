@@ -13,6 +13,7 @@ use super::{
 #[cfg(feature = "milgraphics")]
 use eframe::egui::Sense;
 use felrax_core::map::{MapSymbolSize, VehicleModelIdentity};
+use felrax_core::text::has_map_text;
 use felrax_core::ui_profile;
 
 #[cfg(feature = "milgraphics")]
@@ -89,7 +90,8 @@ impl FeatureToolsPanel {
                     "ADDING SHAPE — {} POINTS · DOUBLE-CLICK TO FINISH",
                     drawing.points.len()
                 ),
-                DrawMode::Freehand => "ADDING FREEHAND — DRAG TO DRAW".to_owned(),
+                DrawMode::Freehand if !drawing.points.is_empty() => "RELEASE TO SAVE".to_owned(),
+                DrawMode::Freehand => "FREEHAND — DRAG TO DRAW".to_owned(),
                 DrawMode::Rectangle | DrawMode::Circle | DrawMode::Ellipse | DrawMode::Line => {
                     let placed = usize::from(drawing.first_point.is_some());
                     format!(
@@ -104,6 +106,10 @@ impl FeatureToolsPanel {
         let marker_mode = self.marker_meta.read().mode;
 
         if marker_mode != MarkerMode::None {
+            if marker_mode == MarkerMode::Text && !has_map_text(&self.marker_meta.read().text_value)
+            {
+                return Some("ENTER TEXT BEFORE PLACING".to_owned());
+            }
             if marker_mode == MarkerMode::Image && self.marker_meta.read().image.is_none() {
                 return Some("CHOOSE AN IMAGE BEFORE PLACING".to_owned());
             }
@@ -511,6 +517,7 @@ impl FeatureToolsPanel {
             MarkerMode::Dot => Some(AddMapAction::QuickMarker {
                 rgba: marker.style.color.to_array(),
             }),
+            MarkerMode::Text if !has_map_text(&marker.text_value) => None,
             MarkerMode::Text => Some(AddMapAction::QuickText {
                 rgba: marker.style.color.to_array(),
                 value: marker.text_value.clone(),

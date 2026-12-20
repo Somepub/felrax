@@ -43,9 +43,9 @@ impl CodexPanel {
             "Open Add to Map. Choose Points for a marker or photo, or Drawing for one of the six drawing tools. Set its style before placing it.",
         );
         let drawing_placement = if cfg!(target_os = "android") {
-            "For a point or photo, tap the map once. For Rectangle, Circle, Ellipse, or Line, tap two places. For Shape, add at least three points, then double-tap to finish. For Freehand, drag across the map."
+            "For a point or photo, tap the map once. For Rectangle, Circle, Ellipse, or Line, tap two places. For Shape, add at least three points, then double-tap to finish. For Freehand, drag across the map and lift your finger to save."
         } else {
-            "For a point or photo, click the map once. For Rectangle, Circle, Ellipse, or Line, click two places. For Shape, add at least three points, then double-click to finish. For Freehand, drag across the map."
+            "For a point or photo, click the map once. For Rectangle, Circle, Ellipse, or Line, click two places. For Shape, add at least three points, then double-click to finish. For Freehand, drag across the map and release to save."
         };
         let open_object_info = if cfg!(target_os = "android") {
             "Open Map Objects, expand Markers or Drawings, and select an item to focus the map. Tap its symbol and choose Info in the radial menu to see its details."

@@ -38,6 +38,15 @@ pub fn ellipsize(value: &str, max_chars: usize) -> String {
     display
 }
 
+/// Standalone map text must contain more than whitespace or formatting controls.
+pub fn has_map_text(value: &str) -> bool {
+    value.chars().take(FEATURE_TEXT_MAX_CHARS).any(|ch| {
+        !ch.is_whitespace()
+            && !ch.is_control()
+            && !matches!(ch, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+    })
+}
+
 pub fn normalize_feature_text(feature: &mut Feature) -> bool {
     match feature.geom.as_mut() {
         Some(Geom::Text(text)) => truncate_chars(&mut text.value, FEATURE_TEXT_MAX_CHARS),
@@ -77,6 +86,19 @@ pub fn usvg_fontdb() -> Arc<Database> {
 mod tests {
     use super::{FEATURE_TEXT_MAX_CHARS, ellipsize, normalize_feature_text};
     use crate::felrax_message::{Feature, Text, feature::Geom};
+
+    #[test]
+    fn map_text_requires_content_within_the_saved_length() {
+        for blank in ["", " \t\n", "\u{a0}\u{200b}\u{feff}", "\u{200d}"] {
+            assert!(!super::has_map_text(blank));
+        }
+        assert!(!super::has_map_text(&format!(
+            "{}x",
+            " ".repeat(FEATURE_TEXT_MAX_CHARS)
+        )));
+        assert!(super::has_map_text("  Õ  "));
+        assert!(super::has_map_text("📍"));
+    }
 
     #[test]
     fn feature_text_limit_counts_characters_not_bytes() {

@@ -241,6 +241,10 @@ impl FelraxUi {
         dispatcher: &DispatcherHandle,
         marker_meta: &MarkerStateHandle,
     ) {
+        if matches!(&action, AddMapAction::QuickText { value, .. } if !felrax_core::text::has_map_text(value))
+        {
+            return;
+        }
         self.feature_tools.cancel_active_placement();
 
         match action {

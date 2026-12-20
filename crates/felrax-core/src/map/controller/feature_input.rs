@@ -416,6 +416,15 @@ impl MapController {
         map: &mut Map,
         event: FeatureInput,
     ) -> Result<ControllerResult, MapError> {
+        if let FeatureInput::Add { feature }
+        | FeatureInput::AddAndPublish { feature, .. }
+        | FeatureInput::AddPlugin { feature, .. }
+        | FeatureInput::Update { feature } = &event
+            && let Some(crate::felrax_message::feature::Geom::Text(label)) = &feature.geom
+            && !text::has_map_text(&label.value)
+        {
+            return Ok(ControllerResult::unchanged());
+        }
         if !matches!(
             event,
             FeatureInput::MirrorUpsert { .. } | FeatureInput::MirrorRemove { .. }

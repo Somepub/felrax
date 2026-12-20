@@ -200,7 +200,9 @@ pub(super) fn feature_preview_chip(ui: &mut Ui, chip: FeaturePreviewChip<'_>) ->
         action,
         favorites_enabled,
     } = chip;
-    let favorites_enabled = favorites_enabled && !matches!(action, AddMapAction::ImagePreset);
+    let favorites_enabled = favorites_enabled
+        && !matches!(action, AddMapAction::ImagePreset)
+        && !matches!(action, AddMapAction::QuickText { value, .. } if !felrax_core::text::has_map_text(value));
     let (rect, _) = ui.allocate_exact_size(vec2(width, TOOL_CHIP_H), Sense::hover());
     let response = ui.interact(
         rect,

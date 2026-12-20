@@ -701,3 +701,20 @@ impl Dispatcher {
             .receive_network_control(envelope, NetworkIngressSource::Stream)
     }
 }
+
+#[cfg(test)]
+impl DispatcherHandle {
+    pub(crate) fn recording() -> (Self, Receiver<DispatcherEvent>) {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        (
+            Self {
+                network_tx: tx.clone(),
+                pli_tx: tx.clone(),
+                interactive_tx: tx,
+                runtime_waker: Arc::new(RwLock::new(None)),
+                gps_forwarder: Arc::new(RwLock::new(None)),
+            },
+            rx,
+        )
+    }
+}

@@ -26,7 +26,7 @@ use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
 use galileo::{
     control::UserEventHandler, layer::raster_tile_layer::RasterTileLayerBuilder, Map, MapBuilder,
 };
-use galileo_egui::InitBuilder;
+use galileo_egui::EguiMapState;
 use ime::{with_ime, AndroidImeContext, AndroidImeEditableHandler};
 use jni::{
     errors::ThrowRuntimeExAndDefault,
@@ -41,6 +41,8 @@ use std::sync::Arc;
 use std::sync::{Mutex as StdMutex, OnceLock};
 use std::time::SystemTime;
 use wgpu::Backends;
+
+static UI_DESTROYING: AtomicBool = AtomicBool::new(false);
 
 struct AndroidRuntimeState {
     runtime: Option<RuntimeHandle>,
@@ -89,7 +91,7 @@ pub(crate) fn on_android_ime_host_ready() {
     init_ime_for_activity(context);
 }
 
-fn reset_android_state(clear_runtime: bool) {
+fn reset_android_state() {
     felrax_egui::clear_keyboard_host();
     if let Some(cell) = IME_EGUI_CONTEXT.get() {
         if let Ok(mut context) = cell.lock() {
@@ -100,11 +102,6 @@ fn reset_android_state(clear_runtime: bool) {
         state.ui_started = false;
         state.egui_context = None;
         state.rendering_active = true;
-        if clear_runtime {
-            state.runtime = None;
-            state.runtime_data_dir = None;
-            state.runtime_protocol = None;
-        }
     }
 }
 
@@ -166,7 +163,20 @@ pub extern "system" fn Java_app_felrax_FelraxActivity_nativeResetUiState(
     _env: ::jni::EnvUnowned<'_>,
     _activity: ::jni::objects::JObject,
 ) {
-    reset_android_state(false);
+    UI_DESTROYING.store(true, Ordering::Release);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_isRuntimeRunning(
+    _env: EnvUnowned<'_>,
+    _class: JObject<'_>,
+) -> jboolean {
+    android_state().lock().is_ok_and(|state| {
+        state
+            .runtime
+            .as_ref()
+            .is_some_and(RuntimeHandle::is_running)
+    })
 }
 
 pub struct EguiImeHandler {
@@ -208,14 +218,14 @@ impl AndroidImeEditableHandler for EguiImeHandler {
 #[unsafe(no_mangle)]
 pub fn android_main(app: AndroidApp) {
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_android_main(app)));
+    UI_DESTROYING.store(false, Ordering::Release);
+    reset_android_state();
     match result {
         Ok(Ok(())) => {}
         Ok(Err(error)) => {
-            reset_android_state(true);
             log::error!("Android startup failed: {error}");
         }
         Err(_) => {
-            reset_android_state(true);
             log::error!("Android startup panicked");
         }
     }
@@ -294,7 +304,6 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     let menu_state = UiStateHandle::default();
 
     let mut native_options = eframe::NativeOptions {
-        android_app: Some(app.clone()),
         persist_window: false,
         persistence_path: None,
         ..Default::default()
@@ -344,12 +353,17 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     let shared_map = runtime.map();
     let runtime_for_app = runtime.clone();
     let tile_cache_dir_for_app = tile_cache_dir.clone();
-    let result = InitBuilder::new_shared_map(shared_map)
-        .with_native_options(native_options)
-        .with_logging(false)
-        .with_handlers(handlers)
-        .with_app_name("Felrax")
-        .with_app_builder(move |map_state, cc| {
+    let result = run_ui_loop(
+        app,
+        native_options,
+        Box::new(move |cc| {
+            let map_state = EguiMapState::new_shared(
+                shared_map,
+                cc.egui_ctx.clone(),
+                cc.wgpu_render_state.clone().expect("WGPU render state"),
+                handlers,
+                Default::default(),
+            );
             log::debug!(
                 "Android startup graphics ready elapsed={:?}",
                 startup_started.elapsed()
@@ -383,9 +397,9 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
                 "Android startup UI ready elapsed={:?}",
                 startup_started.elapsed()
             );
-            Box::new(ui)
-        })
-        .init();
+            Ok(Box::new(ui))
+        }),
+    );
     if matches!(
         result,
         Err(eframe::Error::WinitEventLoop(
@@ -409,6 +423,34 @@ fn run_android_main(app: AndroidApp) -> Result<(), String> {
     }
     result.map_err(|error| format!("Couldn't create Android window: {error:?}"))?;
 
+    Ok(())
+}
+
+// NativeActivity waits for android_main to return. Winit 0.30 consumes Destroy
+// without exiting its loop, so check the activity flag after each native poll.
+// Android's destroy command wakes a suspended poll even without a render surface.
+fn run_ui_loop(
+    app: AndroidApp,
+    options: eframe::NativeOptions,
+    creator: eframe::AppCreator<'static>,
+) -> eframe::Result {
+    use winit::platform::android::EventLoopBuilderExtAndroid as _;
+    use winit::platform::pump_events::{EventLoopExtPumpEvents as _, PumpStatus};
+    let executor =
+        tokio::runtime::Runtime::new().map_err(|e| eframe::Error::AppCreation(Box::new(e)))?;
+    let _guard = executor.enter();
+    let mut events = winit::event_loop::EventLoop::with_user_event()
+        .with_android_app(app)
+        .build()?;
+    let mut application = eframe::create_native("Felrax", options, creator, &events);
+    while !UI_DESTROYING.load(Ordering::Acquire) {
+        if let PumpStatus::Exit(_) = events.pump_app_events(None, &mut application) {
+            break;
+        }
+    }
+    drop(application);
+    drop(_guard);
+    executor.shutdown_background();
     Ok(())
 }
 

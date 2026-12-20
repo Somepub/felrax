@@ -33,6 +33,7 @@ object LocationProvider {
     private var requestPermissionWhenResumed = false
     private var hasReceivedConfiguration = false
     private var requestGeneration = 0L
+    private var lastSubscriptionActivityMs: Long? = null
     private var activeProviderCode = 0
     private var activeProviderName: String? = null
     private var automaticProviderSelection = false
@@ -553,7 +554,30 @@ object LocationProvider {
         lifecycleObserver.stop(appContext)
     }
 
+    @Synchronized
+    internal fun ensureSubscription(context: Context) {
+        if (!enabled || !hasLocationPermission(context)) return
+        if (selectedProvider != GNSS_PROVIDER_ID && selectedProvider != NETWORK_PROVIDER_ID) return
+        if (locationManager == null || handlerThread?.isAlive != true) {
+            stop()
+            startFromContext(context)
+            return
+        }
+        val provider = activeProviderName
+        if (provider == null) {
+            startSelectedProvider(fireLastKnown = false)
+            return
+        }
+        if (locationManager?.isProviderEnabled(provider) != true) return
+        val now = SystemClock.elapsedRealtime()
+        if (LocationCadenceController.needsSubscriptionRefresh(lastSubscriptionActivityMs, now, acquisitionIntervalMs())) {
+            lastSubscriptionActivityMs = now
+            reRegisterContinuousProvider(provider, requestGeneration)
+        }
+    }
+
     private fun stopUpdates() {
+        lastSubscriptionActivityMs = null
         requestGeneration++
         fixValidator.reset()
         stopGpsRecovery()
@@ -564,6 +588,7 @@ object LocationProvider {
     private fun requestProviderUpdates(provider: String, interval: Long, looper: Looper) {
         val manager = locationManager ?: return
         manager.requestLocationUpdates(provider, interval, 0f, locationListener, looper)
+        lastSubscriptionActivityMs = SystemClock.elapsedRealtime()
         if (provider == LocationManager.GPS_PROVIDER) {
             nativeOnGnssAcquisitionInterval(interval)
         }
@@ -646,6 +671,7 @@ object LocationProvider {
 
     @Synchronized
     private fun handleLocation(location: Location) {
+        if (location.provider == activeProviderName) lastSubscriptionActivityMs = SystemClock.elapsedRealtime()
         fixProcessor.handle(location)
     }
 

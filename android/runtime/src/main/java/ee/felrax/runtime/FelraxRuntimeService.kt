@@ -42,22 +42,12 @@ class FelraxRuntimeService : Service() {
     private val serviceDestroyed = AtomicBoolean(false)
     private val exitRequested = AtomicBoolean(false)
     private val lifecycleHandler = Handler(Looper.getMainLooper())
-    private val backgroundFallback = Runnable {
-        if (visibleUiLeases.isEmpty()) {
-            if (FelraxNative.isReady()) startNotificationPump()
-            enqueueRuntimeStart()
-        }
-    }
     private val runtimeHealthCheck = object : Runnable {
         override fun run() {
             if (serviceDestroyed.get() || exitRequested.get()) return
-            startNotificationPump()
-            val current = runtime
-            if (current != null && !runCatching { current.isRunning }.getOrDefault(false)) {
-                Log.e(TAG, "Felrax runtime stopped unexpectedly; scheduling a restart")
-                runtime = null
-                scheduleRuntimeStartRetry()
-            }
+            // A bound-only service must not start tracking. A started service owns
+            // the runtime even if the UI never attaches or the process was recreated.
+            if (!runtimeStartRetryScheduled.get()) enqueueRuntimeStart()
             lifecycleHandler.postDelayed(this, RUNTIME_HEALTH_INTERVAL_MS)
         }
     }
@@ -79,7 +69,6 @@ class FelraxRuntimeService : Service() {
 
         override fun attachUi(token: IBinder) {
             if (!callerHasHostSignature()) return
-            lifecycleHandler.removeCallbacks(backgroundFallback)
             uiLeases.remove(token)?.let { runCatching { token.unlinkToDeath(it, 0) } }
             visibleUiLeases[token] = true
             updateLocationVisibility()
@@ -88,7 +77,6 @@ class FelraxRuntimeService : Service() {
                 visibleUiLeases.remove(token)
                 updateLocationVisibility()
                 Log.i(TAG, "Native UI lease ended")
-                scheduleBackgroundFallback()
             }
             try {
                 token.linkToDeath(lease, 0)
@@ -105,17 +93,14 @@ class FelraxRuntimeService : Service() {
             visibleUiLeases.remove(token)
             updateLocationVisibility()
             Log.d(TAG, "Native UI lease detached")
-            if (uiLeases.isEmpty()) scheduleBackgroundFallback()
         }
 
         override fun setUiVisible(token: IBinder, visible: Boolean) {
             if (!callerHasHostSignature() || !uiLeases.containsKey(token)) return
             if (visible) {
                 visibleUiLeases[token] = true
-                lifecycleHandler.removeCallbacks(backgroundFallback)
             } else {
                 visibleUiLeases.remove(token)
-                if (visibleUiLeases.isEmpty()) scheduleBackgroundFallback()
             }
             updateLocationVisibility()
         }
@@ -165,7 +150,6 @@ class FelraxRuntimeService : Service() {
         ensureNotificationChannel()
         restoreRuntimeConfiguration()
         logPreviousProcessExit()
-        lifecycleHandler.postDelayed(runtimeHealthCheck, RUNTIME_HEALTH_INTERVAL_MS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -213,15 +197,9 @@ class FelraxRuntimeService : Service() {
                 groupProtocolConfigured = true
             }
             persistRuntimeConfiguration()
-            if (intent?.getBooleanExtra(EXTRA_UI_ATTACHED, false) == true) {
-                scheduleBackgroundFallback()
-            } else {
-                enqueueRuntimeStart()
-            }
-            if (intent == null) {
-                Log.w(TAG, "Felrax runtime service recreated by Android; starting from saved configuration")
-                enqueueRuntimeStart()
-            }
+            enqueueRuntimeStart()
+            lifecycleHandler.removeCallbacks(runtimeHealthCheck)
+            lifecycleHandler.postDelayed(runtimeHealthCheck, RUNTIME_HEALTH_INTERVAL_MS)
             Log.i(TAG, "Felrax runtime service started startId=$startId systemRestart=${intent == null}")
             START_STICKY
         } catch (error: Throwable) {
@@ -243,7 +221,6 @@ class FelraxRuntimeService : Service() {
         if (activeInstance === this) activeInstance = null
         stopMonitoringDefaultNetwork()
         LocationProvider.setForegroundActive(false)
-        lifecycleHandler.removeCallbacks(backgroundFallback)
         lifecycleHandler.removeCallbacks(runtimeStartRetry)
         lifecycleHandler.removeCallbacks(runtimeHealthCheck)
         uiLeases.forEach { (token, recipient) ->
@@ -314,15 +291,10 @@ class FelraxRuntimeService : Service() {
         LocationProvider.setForegroundActive(visibleUiLeases.isNotEmpty())
     }
 
-    private fun scheduleBackgroundFallback() {
-        lifecycleHandler.removeCallbacks(backgroundFallback)
-        lifecycleHandler.postDelayed(backgroundFallback, UI_ATTACH_TIMEOUT_MS)
-    }
-
     private fun enqueueRuntimeStart() {
         lifecycleHandler.removeCallbacks(runtimeStartRetry)
         runtimeStartRetryScheduled.set(false)
-        if (serviceDestroyed.get() || !runtimeStartQueued.compareAndSet(false, true)) return
+        if (serviceDestroyed.get() || exitRequested.get() || !runtimeStartQueued.compareAndSet(false, true)) return
         runtimeExecutor.execute {
             try {
                 startRuntimeIfNeeded()
@@ -333,11 +305,10 @@ class FelraxRuntimeService : Service() {
     }
 
     private fun startRuntimeIfNeeded() {
-        if (serviceDestroyed.get()) return
-        val running = runtime?.let { handle ->
-            runCatching { FelraxNative.isReady() }.getOrDefault(false) && handle.isRunning
-        } == true
-        if (running) {
+        if (serviceDestroyed.get() || exitRequested.get()) return
+        if (runtime?.isRunning == true) {
+            runCatching { LocationProvider.ensureSubscription(applicationContext) }
+                .onFailure { Log.w(TAG, "Location subscription check failed", it) }
             runtimeStartFailures.set(0)
             startNotificationPump()
             return
@@ -723,7 +694,6 @@ class FelraxRuntimeService : Service() {
         const val EXTRA_GROUP_PROTOCOL = "felrax.groupProtocol"
         const val EXTRA_KILL_PROCESS = "felrax.killProcessOnExit"
         const val EXTRA_UI_ATTACHED = "felrax.uiAttached"
-        private const val UI_ATTACH_TIMEOUT_MS = 5_000L
         private const val TAG = "felrax_runtime_service"
         private const val CHANNEL_ID = "felrax_runtime"
         private const val EVENT_CHANNEL_ID = "felrax_events_v2"

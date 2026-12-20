@@ -78,7 +78,7 @@ object FelraxRuntime {
     private var activeProtocol: FelraxGroupProtocol? = null
 
     val isRunning: Boolean
-        get() = runCatching(FelraxNative::isReady).getOrDefault(false)
+        get() = runCatching(FelraxNative::isRuntimeRunning).getOrDefault(false)
 
     @JvmStatic
     @JvmOverloads

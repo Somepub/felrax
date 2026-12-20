@@ -537,11 +537,7 @@ fn with_map_input(
                     && pointer_pos.is_some_and(over_map)
             }
             Event::WindowFocused(false) => {
-                for owner in map_buttons.iter_mut() {
-                    if *owner == Some(PointerOwner::Overlay) {
-                        *owner = None;
-                    }
-                }
+                map_buttons.fill(None);
                 true
             }
             _ => true,
@@ -700,6 +696,12 @@ mod tests {
         frame(vec![Event::PointerMoved(map), button(map, false)], 0);
         frame(vec![button(map, true)], 1);
         frame(vec![Event::PointerMoved(start), button(start, false)], 1);
+
+        // A release from before window focus loss cannot finish a later map gesture.
+        frame(vec![button(map, true)], 1);
+        frame(vec![Event::WindowFocused(false)], 0);
+        frame(vec![Event::WindowFocused(true), button(map, false)], 0);
+        frame(vec![button(map, true), button(map, false)], 2);
     }
 
     #[test]

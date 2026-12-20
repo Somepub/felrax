@@ -4,7 +4,7 @@ use crate::ui::{
     app::FelraxUi,
     components::{UiTheme, paint_contrast_outlined_galley},
 };
-use eframe::egui::{Color32, FontId, Id, Pos2, Ui, vec2};
+use eframe::egui::{Color32, FontId, Galley, Id, Pos2, Ui, vec2};
 use felrax_core::felrax_message::Rgba;
 use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
 use felrax_core::text::ellipsize;
@@ -113,11 +113,14 @@ impl FelraxUi {
             if !self.map_rect.contains(center) {
                 continue;
             }
-            let display = ellipsize(overlay.value(), MAP_TEXT_DISPLAY_MAX_CHARS);
-            let font = FontId::proportional(overlay.size().points());
-            let galley =
-                ui.painter()
-                    .layout_no_wrap(display.clone(), font.clone(), overlay.color());
+            let Some(galley) = layout_label(
+                ui,
+                overlay.value(),
+                FontId::proportional(overlay.size().points()),
+                overlay.color(),
+            ) else {
+                continue;
+            };
             let glyph_bounds = galley.mesh_bounds;
             let min_label_left =
                 self.map_rect.left() + POINT_LABEL_EDGE_GUTTER_PX - glyph_bounds.min.x;
@@ -164,12 +167,7 @@ impl FelraxUi {
             if snapshot.hide_overlapping_map_objects && overlaps_priority_marker {
                 continue;
             }
-            match overlay {
-                PointOverlay::Text { .. } if !display.trim().is_empty() => {
-                    paint_contrast_outlined_galley(ui, label_position, galley, overlay.color());
-                }
-                PointOverlay::Text { .. } => {}
-            }
+            paint_contrast_outlined_galley(ui, label_position, galley, overlay.color());
         }
         ui.ctx().data_mut(|data| {
             data.insert_temp(Id::unique(SELF_LABEL_HIDE_STATE), current_self_hidden)
@@ -352,6 +350,17 @@ impl PointOverlay {
     }
 }
 
+fn layout_label(ui: &Ui, value: &str, font: FontId, color: Color32) -> Option<Arc<Galley>> {
+    let display = ellipsize(value, MAP_TEXT_DISPLAY_MAX_CHARS);
+    if display.trim().is_empty() {
+        return None;
+    }
+    let galley = ui.painter().layout_no_wrap(display, font, color);
+    // Text without visible glyphs can have Rect::NOTHING as its mesh bounds.
+    let bounds = galley.mesh_bounds;
+    (bounds.is_finite() && bounds.is_positive()).then_some(galley)
+}
+
 fn distance_to_rect(center: Pos2, rect: eframe::egui::Rect) -> f32 {
     let nearest = Pos2::new(
         center.x.clamp(rect.left(), rect.right()),
@@ -362,4 +371,24 @@ fn distance_to_rect(center: Pos2, rect: eframe::egui::Rect) -> f32 {
 
 fn rgba_color(rgba: &Rgba) -> Color32 {
     Color32::from_rgba_unmultiplied(rgba.r as u8, rgba.g as u8, rgba.b as u8, rgba.a as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_map_text_skips_overlap_checks_until_visible() {
+        let ctx = eframe::egui::Context::default();
+        let mut output = ctx.run_ui(Default::default(), |ui| {
+            let layout = |text| layout_label(ui, text, FontId::proportional(16.0), Color32::WHITE);
+            for text in ["", "  ", "\n", "\u{200b}"] {
+                assert!(layout(text).is_none(), "{text:?}");
+            }
+            let bounds = layout("Marker").unwrap().mesh_bounds;
+            assert_eq!(distance_to_rect(bounds.center(), bounds), 0.0);
+            assert!(layout("").is_none());
+        });
+        output.textures_delta.clear();
+    }
 }
