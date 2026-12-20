@@ -8,16 +8,12 @@ use crate::ui::components::{
         MAP_SELECTION_STROKE_W,
     },
 };
-use eframe::egui::{FontId, Rect, Shape, Stroke, Ui, pos2, vec2};
+use eframe::egui::{Pos2, Rect, Shape, Stroke, Ui, pos2, vec2};
 use felrax_core::map::PliSymbolAppearance;
-use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
-use felrax_core::text::ellipsize;
 use felrax_core::ui_profile;
 use felrax_core::{
     felrax_message::feature::Geom as FeatureGeom,
-    map::{
-        MapObjectInfo, MapObjectPayload, MapSymbolSize, MarkerLabelSize, lat_lon_to_web_mercator,
-    },
+    map::{MapObjectInfo, MapObjectPayload, MapSymbolSize, lat_lon_to_web_mercator},
     profile::PliSymbolStyle,
 };
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2, Vector2};
@@ -29,7 +25,33 @@ use felrax_core::milgraphics::{Cp, MilGraphic as RenderMilGraphic};
 const SELECTION_RENDER_SNAPSHOT_ID: &str = "felrax_selection_render_snapshot";
 
 impl FelraxUi {
-    pub(crate) fn paint_selection_highlights(&self, ui: &mut Ui) {
+    pub(crate) fn self_marker_screen_points(&self, ui: &Ui) -> Option<[Pos2; 4]> {
+        if !self.map_objects.pli_visible() {
+            return None;
+        }
+        let id = ui.make_persistent_id("rendered_self_arrow");
+        let geometry = self
+            .runtime
+            .renderer()
+            .try_read()
+            .and_then(|renderer| renderer.self_marker.selection_geometry());
+        let (point, offsets) = if let Some(current) = geometry {
+            ui.ctx().data_mut(|data| data.insert_temp(id, current));
+            current
+        } else {
+            ui.ctx().data(|data| data.get_temp(id))?
+        };
+        let screen = self.map_state.last_rendered_view()?.map_to_screen(point)?;
+        let center = self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32);
+        Some(offsets.map(|(x, y)| center + vec2(x, y) * MapSymbolSize::GpsMarker.render_points()))
+    }
+
+    pub(crate) fn paint_selection_highlights(
+        &self,
+        ui: &mut Ui,
+        text_bounds: &std::collections::HashMap<String, [f32; 4]>,
+        arrow: Option<[Pos2; 4]>,
+    ) {
         let snapshot_id = ui.make_persistent_id(SELECTION_RENDER_SNAPSHOT_ID);
         let cached = ui
             .ctx()
@@ -50,6 +72,10 @@ impl FelraxUi {
             .is_none()
             .then(|| self.object_info.active_uid().map(str::to_owned))
             .flatten();
+        let dpi = self
+            .map_state
+            .last_rendered_view()
+            .map_or(ui.ctx().pixels_per_point(), |view| view.dpi_scale_factor());
         let updated = (|| {
             let mut uids = if pending_hit_test.is_some() {
                 Vec::new()
@@ -82,12 +108,15 @@ impl FelraxUi {
                                         snapshot.selected.iter().find(|previous| {
                                             previous.info.object_id == *uid
                                                 && previous.revision == revision
+                                                && previous.dpi == dpi
                                         })
                                     })
                                     .cloned()
                                     .unwrap_or_else(|| SelectedRenderObject {
                                         revision,
                                         info: Arc::new(info.clone()),
+                                        symbol_bounds: Default::default(),
+                                        dpi,
                                     }),
                             )
                         })
@@ -105,14 +134,6 @@ impl FelraxUi {
                         })
                         .unwrap_or_default()
                 };
-            let heading = self
-                .selection_ui
-                .current_gps
-                .try_read()
-                .and_then(|gps| gps.as_ref().and_then(|gps| gps.heading_deg))
-                .map(f64::to_radians)
-                .or_else(|| cached.as_ref().map(|snapshot| snapshot.self_heading_rad))
-                .unwrap_or(0.0);
             let selection_position = self
                 .selection_ui
                 .selection_screen_position
@@ -131,7 +152,6 @@ impl FelraxUi {
             Some(SelectionRenderSnapshot {
                 selected_uids: uids,
                 selected,
-                self_heading_rad: heading,
                 pending_position,
                 hit_test_pending: pending_hit_test.is_some(),
             })
@@ -154,7 +174,7 @@ impl FelraxUi {
             cached
         };
         let selected = &snapshot.selected;
-        let self_heading_rad = snapshot.self_heading_rad;
+
         if selected.is_empty()
             && snapshot.selected_uids.is_empty()
             && snapshot.pending_position.is_none()
@@ -192,43 +212,21 @@ impl FelraxUi {
         let lat_lon_to_screen =
             |lat: f64, lon: f64| map_point_to_screen(lat_lon_to_web_mercator(lat, lon));
 
+        let mut self_selected = false;
         for selected in selected {
             let info = &selected.info;
             match &info.payload {
-                MapObjectPayload::SelfMarker(pli) => {
-                    if let Some(pos) = &pli.pos
-                        && let Some(center) = lat_lon_to_screen(pos.lat, pos.lon)
-                    {
-                        let size = MapSymbolSize::GpsMarker.render_points();
-                        let step = std::f64::consts::TAU / 256.0;
-                        let angle = (self_heading_rad.rem_euclid(std::f64::consts::TAU) / step)
-                            .round()
-                            * step;
-                        let (sin, cos) = (angle as f32).sin_cos();
-                        let points = [
-                            vec2(0.0, -size * 1.55),
-                            vec2(size * 1.05, size * 1.35),
-                            vec2(0.0, size * 1.05),
-                            vec2(-size * 1.05, size * 1.35),
-                        ]
-                        .map(|point| {
-                            let rotated =
-                                vec2(point.x * cos - point.y * sin, point.x * sin + point.y * cos);
-                            center + vec2(rotated.x, -rotated.y)
-                        });
-                        paint_selected_marker_polygon(ui, &points, theme);
-                    }
-                }
+                MapObjectPayload::SelfMarker(_) => self_selected = true,
                 MapObjectPayload::Pli(pli) => {
                     if let Some(pos) = &pli.pos
                         && let Some(center) = lat_lon_to_screen(pos.lat, pos.lon)
                     {
-                        let style = PliSymbolAppearance::from_wire(
+                        let appearance = PliSymbolAppearance::from_wire(
                             pli.symbol_style,
                             pli.symbol_sidc.clone(),
                             pli.symbol_icon.clone(),
-                        )
-                        .style;
+                        );
+                        let style = appearance.style;
                         match style {
                             PliSymbolStyle::Hexagon => {
                                 let size = MapSymbolSize::PliHexagon.display_points();
@@ -257,10 +255,24 @@ impl FelraxUi {
                                 );
                             }
                             PliSymbolStyle::Milsymbol => {
-                                let size = MapSymbolSize::PliMilSymbol.display_points();
+                                let bounds = selected.symbol_bounds.get_or_init(|| {
+                                    let size = f64::from(
+                                        MapSymbolSize::PliMilSymbol.render_points() * dpi,
+                                    );
+                                    let symbol = felrax_core::milsymbol::MilSymbol::with_options(
+                                        &appearance.milsymbol_sidc,
+                                        felrax_core::milsymbol::MilSymbolOptions {
+                                            size,
+                                            ..Default::default()
+                                        },
+                                    );
+                                    symbol_bounds(&symbol, dpi)
+                                });
                                 paint_selected_frame(
                                     ui,
-                                    Rect::from_center_size(center, vec2(size, size)),
+                                    bounds
+                                        .translate(center.to_vec2())
+                                        .expand(MAP_SELECTION_HALO_W),
                                     theme,
                                 );
                             }
@@ -385,14 +397,22 @@ impl FelraxUi {
                             );
                         }
                     }
-                    Some(FeatureGeom::Milsymbol(_)) => {
+                    Some(FeatureGeom::Milsymbol(ms)) => {
                         if let Some((lat, lon)) = info.position()
                             && let Some(center) = lat_lon_to_screen(lat, lon)
                         {
-                            let size = MapSymbolSize::FeatureMilSymbol.display_points();
+                            let bounds = selected.symbol_bounds.get_or_init(|| {
+                                let size = f64::from(
+                                    MapSymbolSize::FeatureMilSymbol.render_points() * dpi,
+                                );
+                                let symbol = felrax_core::map::feature_milsymbol(ms, size);
+                                symbol_bounds(&symbol, dpi)
+                            });
                             paint_selected_frame(
                                 ui,
-                                Rect::from_center_size(center, vec2(size, size)),
+                                bounds
+                                    .translate(center.to_vec2())
+                                    .expand(MAP_SELECTION_HALO_W),
                                 theme,
                             );
                         }
@@ -437,25 +457,20 @@ impl FelraxUi {
                             );
                         }
                     }
-                    Some(FeatureGeom::Text(text)) => {
+                    Some(FeatureGeom::Text(_)) => {
                         if let Some((lat, lon)) = info.position()
                             && let Some(center) = lat_lon_to_screen(lat, lon)
+                            && let Some(&[left, top, right, bottom]) =
+                                text_bounds.get(&info.object_id)
                         {
-                            let display = ellipsize(&text.value, MAP_TEXT_DISPLAY_MAX_CHARS);
-                            let galley = ui.painter().layout_no_wrap(
-                                display,
-                                FontId::proportional(
-                                    MarkerLabelSize::from_wire_value(text.size).points(),
+                            paint_selected_frame(
+                                ui,
+                                Rect::from_min_max(
+                                    center + vec2(left, top),
+                                    center + vec2(right, bottom),
                                 ),
-                                theme.text,
+                                theme,
                             );
-                            let size = galley.size().max(vec2(8.0, 8.0));
-                            let text_rect = Rect::from_min_size(
-                                pos2(center.x - size.x * 0.5, center.y - size.y),
-                                size,
-                            )
-                            .expand(3.0);
-                            paint_selected_frame(ui, text_rect, theme);
                         }
                     }
                     None => {
@@ -472,6 +487,11 @@ impl FelraxUi {
                 },
             }
         }
+        // Galileo owns the marker fill and normal outline. Only overlay the
+        // selection stroke, since Android can present the map a frame behind egui.
+        if self_selected && let Some(points) = arrow {
+            paint_selected_marker_polygon(ui, &points, theme);
+        }
     }
 }
 
@@ -479,7 +499,6 @@ impl FelraxUi {
 struct SelectionRenderSnapshot {
     selected_uids: Vec<String>,
     selected: Vec<SelectedRenderObject>,
-    self_heading_rad: f64,
     pending_position: Option<Point2>,
     hit_test_pending: bool,
 }
@@ -488,6 +507,8 @@ struct SelectionRenderSnapshot {
 struct SelectedRenderObject {
     revision: u64,
     info: Arc<MapObjectInfo>,
+    dpi: f32,
+    symbol_bounds: Arc<std::sync::OnceLock<Rect>>,
 }
 
 fn paint_selected_frame(ui: &Ui, rect: Rect, theme: UiTheme) {
@@ -538,4 +559,42 @@ fn paint_selected_marker_polygon(ui: &Ui, points: &[eframe::egui::Pos2], theme: 
         points.to_vec(),
         Stroke::new(accent_width, theme.map.selection),
     ));
+}
+
+fn symbol_bounds(symbol: &felrax_core::milsymbol::MilSymbol, dpi: f32) -> Rect {
+    let (x, y) = symbol.anchor();
+    Rect::from_min_size(
+        pos2(-x as f32 / dpi, -y as f32 / dpi),
+        vec2(symbol.width().ceil() as f32, symbol.height().ceil() as f32) / dpi,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use felrax_core::milsymbol::{MilSymbol, MilSymbolOptions, TextFields};
+
+    #[test]
+    fn military_frame_includes_asymmetric_labels_at_high_dpi() {
+        let symbol = MilSymbol::with_options(
+            "SFGP------*****",
+            MilSymbolOptions {
+                size: 64.,
+                text_fields: TextFields {
+                    unique_designation: Some("BRAVO 123".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+        );
+        let bounds = symbol_bounds(&symbol, 2.);
+        assert!(bounds.width() > 32.);
+        assert!(bounds.center().x.abs() > 1.);
+        let (x, y) = symbol.anchor();
+        assert_eq!(bounds.min, pos2(-x as f32 / 2., -y as f32 / 2.));
+        assert_eq!(
+            bounds.size(),
+            vec2(symbol.width().ceil() as f32, symbol.height().ceil() as f32) / 2.
+        );
+    }
 }

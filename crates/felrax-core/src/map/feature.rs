@@ -239,10 +239,7 @@ impl ShapeFeatureBuilder {
 
                 Ok(ShapeFeature {
                     geom: Geom::Point(point),
-                    style: ShapeStyle::Point {
-                        color: Color::rgba(0, 0, 0, 0),
-                        diameter_points: MapSymbolSize::FeatureTextAnchor.points() as f64,
-                    },
+                    style: ShapeStyle::TextAnchor(feature.uid),
                 })
             }
 
@@ -352,18 +349,7 @@ impl ShapeFeatureBuilder {
 
                 let size_px = MapSymbolSize::FeatureMilSymbol.render_pixels(map) as f64;
 
-                let mut text_fields = TextFields::from_map(&ms.text_fields);
-                if ms.text_fields.contains_key(LEGACY_TAK_MILSYMBOL_FIELD) {
-                    text_fields.unique_designation = None;
-                }
-
-                let opts = MilSymbolOptions {
-                    size: size_px,
-                    text_fields,
-                    ..Default::default()
-                };
-
-                let symbol = MilSymbol::with_options(&ms.sidc, opts);
+                let symbol = feature_milsymbol(&ms, size_px);
 
                 if symbol.width() <= 0.0 || symbol.height() <= 0.0 {
                     return Err(FeatureError::MissingSymbol.into());
@@ -631,4 +617,19 @@ fn milgraphic_identity_rgba(sidc: &str) -> Rgba {
         _ => (255, 205, 0),
     };
     Rgba { r, g, b, a: 255 }
+}
+
+pub fn feature_milsymbol(ms: &crate::felrax_message::MilSymbol, size_px: f64) -> MilSymbol {
+    let mut text_fields = TextFields::from_map(&ms.text_fields);
+    if ms.text_fields.contains_key(LEGACY_TAK_MILSYMBOL_FIELD) {
+        text_fields.unique_designation = None;
+    }
+
+    let opts = MilSymbolOptions {
+        size: size_px,
+        text_fields,
+        ..Default::default()
+    };
+
+    MilSymbol::with_options(&ms.sidc, opts)
 }

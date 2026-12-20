@@ -42,7 +42,7 @@ pub use registry::FeatureRegistry;
 pub use self_marker::SelfMarkerRenderer;
 pub use shape::{LayerType, ShapeFeature, ShapeStyle};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
 };
 pub use vehicle_model::{
@@ -58,12 +58,16 @@ pub trait RenderReceiver {
     ) -> Result<RenderResult, MapError>;
 }
 
+type TextBounds = Arc<HashMap<String, [f32; 4]>>;
+
 pub struct MapRenderer {
     pub layers: LayerRegistry,
     pub self_marker: SelfMarkerRenderer,
     pub pli: PliRenderer,
     pub registry: FeatureRegistry,
     pub draft_points: DraftPointRenderer,
+    // Last painted text bounds in logical points relative to each map anchor.
+    text_bounds: RwLock<Option<TextBounds>>,
     display_scale: Option<DisplayScale>,
     display_scale_feature_uids: HashSet<String>,
     display_scale_refresh_order: VecDeque<String>,
@@ -131,11 +135,16 @@ impl MapRenderer {
             pli: PliRenderer::new(),
             registry: FeatureRegistry::new(),
             draft_points: DraftPointRenderer::default(),
+            text_bounds: RwLock::default(),
             display_scale: None,
             display_scale_feature_uids: HashSet::new(),
             display_scale_refresh_order: VecDeque::new(),
             display_scale_refresh_pending: HashSet::new(),
         }
+    }
+
+    pub fn set_text_bounds(&self, bounds: TextBounds) {
+        *self.text_bounds.write() = Some(bounds);
     }
 
     pub fn set_object_layer_visible(

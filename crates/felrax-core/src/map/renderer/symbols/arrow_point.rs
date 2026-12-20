@@ -131,24 +131,25 @@ impl<F> Symbol<F> for ArrowPointSymbol {
     }
 }
 
-fn precompute_contours(steps: usize) -> Vec<ClosedContour<P2f<f32>>> {
-    let base: [(f32, f32); 4] = [(0.0, -1.55), (1.05, 1.35), (0.0, 1.05), (-1.05, 1.35)];
+fn screen_contour(index: usize, steps: usize) -> [(f32, f32); 4] {
+    let (sin, cos) = (index as f32 * (std::f32::consts::TAU / steps as f32)).sin_cos();
+    [(0.0, -1.55), (1.05, 1.35), (0.0, 1.05), (-1.05, 1.35)]
+        .map(|(x, y)| (x * cos - y * sin, x * sin + y * cos))
+}
 
+pub(crate) fn screen_arrow(index: u16) -> [(f32, f32); 4] {
+    screen_contour(index as usize, STEPS)
+}
+
+fn precompute_contours(steps: usize) -> Vec<ClosedContour<P2f<f32>>> {
     (0..steps)
         .map(|i| {
-            let a = (i as f32) * (std::f32::consts::TAU / steps as f32);
-            let (s, c) = a.sin_cos();
-
-            let pts = base
-                .iter()
-                .map(|(x, y)| {
-                    let rx = x * c - y * s;
-                    let ry = x * s + y * c;
-                    P2f::new(rx, -ry)
-                })
-                .collect::<Vec<_>>();
-
-            ClosedContour::new(pts)
+            // Only the GPU contour uses an upward-positive Y axis.
+            ClosedContour::new(
+                screen_contour(i, steps)
+                    .map(|(x, y)| P2f::new(x, -y))
+                    .to_vec(),
+            )
         })
         .collect()
 }
@@ -175,6 +176,8 @@ mod tests {
             (270.0, -1.55, 0.0),
         ] {
             let index = heading_rad_to_idx(degrees.to_radians()) as usize;
+            let (x, y) = super::screen_arrow(index as u16)[0];
+            assert!((x - expected_x).abs() < 0.001 && (y + expected_y).abs() < 0.001);
             let tip = contours[index].iter_points().next().unwrap();
             assert!((tip.x() - expected_x).abs() < 0.001, "heading={degrees}");
             assert!((tip.y() - expected_y).abs() < 0.001, "heading={degrees}");

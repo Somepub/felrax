@@ -1,6 +1,6 @@
 //! Add map radial handling for reusable UI widgets.
 
-use super::radial_menu::{MapRadialMenu, MapRadialMode, RadialAction, RadialItem};
+use super::radial_menu::{MapRadialMenu, MapRadialMode, RadialAction, RadialItem, RadialMenuStyle};
 use crate::ui::components::UiIcon;
 use eframe::egui::{Id, Pos2, Rect, Ui};
 use felrax_core::{map::MapSymbolSize, profile::CoordinateFormat};
@@ -110,7 +110,7 @@ impl AddObjectRadialMenu {
     }
 
     pub fn show(self, ui: &mut Ui) -> AddObjectRadialResponse {
-        let items = [
+        let mut items = [
             RadialItem::Action {
                 icon: UiIcon::Plus,
                 action: RadialAction::AddItems,
@@ -131,6 +131,11 @@ impl AddObjectRadialMenu {
             RadialItem::Empty,
         ];
 
+        let radius = RadialMenuStyle::default().outer_radius;
+        let rotation = inward_rotation(self.center, self.map_rect, radius);
+        if rotation.is_some() {
+            items.swap(1, 3);
+        }
         let result = MapRadialMenu::new(
             self.id,
             MapRadialMode::AddObject,
@@ -140,6 +145,7 @@ impl AddObjectRadialMenu {
             Some((self.latitude, self.longitude)),
             self.coordinate_format,
         )
+        .rotated(rotation.unwrap_or_default())
         .show(ui);
 
         AddObjectRadialResponse {
@@ -151,4 +157,21 @@ impl AddObjectRadialMenu {
             close: result.close,
         }
     }
+}
+
+// Place two adjacent sectors either side of the inward direction. The map
+// anchor stays fixed even when part of the ring extends beyond the viewport.
+pub(super) fn inward_rotation(center: Pos2, rect: Rect, radius: f32) -> Option<f32> {
+    let inward = |value: f32, min: f32, max: f32| -> f32 {
+        if (value - min).min(max - value) >= radius {
+            0.0
+        } else if value < (min + max) * 0.5 {
+            1.0
+        } else {
+            -1.0
+        }
+    };
+    let x = inward(center.x, rect.left(), rect.right());
+    let y = inward(center.y, rect.top(), rect.bottom());
+    (x != 0.0 || y != 0.0).then(|| y.atan2(x) + std::f32::consts::FRAC_PI_3)
 }

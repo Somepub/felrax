@@ -12,7 +12,11 @@ use std::sync::Arc;
 const INTERNAL_MARKER_POSITIONS_CACHE: &str = "internal_feature_marker_positions";
 
 impl FelraxUi {
-    pub(crate) fn paint_internal_feature_markers(&self, ui: &mut Ui) {
+    pub(crate) fn paint_internal_feature_markers(
+        &self,
+        ui: &mut Ui,
+        arrow: Option<&[eframe::egui::Pos2; 4]>,
+    ) {
         let positions_id = Id::unique(INTERNAL_MARKER_POSITIONS_CACHE);
         let cached_positions = ui
             .ctx()
@@ -53,6 +57,7 @@ impl FelraxUi {
             return;
         };
         let theme = UiTheme::tactical_dark();
+        let protected = arrow.map(|points| eframe::egui::Rect::from_points(points).expand(10.));
         for (latitude, longitude) in positions.iter().copied() {
             let Some(point) = view.map_to_screen(lat_lon_to_web_mercator(latitude, longitude))
             else {
@@ -60,6 +65,9 @@ impl FelraxUi {
             };
             let center =
                 self.map_rect.min + vec2(point.x() as f32, point.y() as f32) + vec2(11.0, -11.0);
+            if protected.is_some_and(|rect| rect.contains(center)) {
+                continue;
+            }
             ui.painter()
                 .circle_filled(center, 8.0, Color32::from_black_alpha(210));
             ui.painter()

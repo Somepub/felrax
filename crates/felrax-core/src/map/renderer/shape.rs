@@ -46,6 +46,7 @@ pub enum LayerType {
 
 #[derive(Clone, Debug)]
 pub enum ShapeStyle {
+    TextAnchor(String),
     Point {
         color: Color,
         diameter_points: f64,
@@ -123,6 +124,7 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
         let stroke_render_scale =
             embedded_map_render_scale() * render_scale * map_drawing_stroke_scale();
         match &feature.style {
+            ShapeStyle::TextAnchor(_) => {} // Glyphs are painted in the UI overlay.
             ShapeStyle::Point {
                 color,
                 diameter_points,

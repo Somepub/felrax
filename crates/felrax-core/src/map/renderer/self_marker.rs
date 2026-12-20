@@ -6,7 +6,7 @@ use crate::map::{
     renderer::{
         hit_test::distance_to_screen_polygon,
         layers::{LayerRegistry, SelfMarkerLayer},
-        symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx},
+        symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx, screen_arrow},
     },
 };
 use crate::ui_profile::{embedded_host, map_render_target_scale};
@@ -211,6 +211,18 @@ impl SelfMarkerRenderer {
         true
     }
 
+    pub fn selection_geometry(&self) -> Option<(Point2, [(f32, f32); 4])> {
+        let layer = self.layer.as_ref()?.try_read()?;
+        let feature = layer.features().get(self.feature_id?)?;
+        let Geom::Point(point) = feature.geom else {
+            return None;
+        };
+        Some((
+            point,
+            screen_arrow(self.heading_idx.load(Ordering::Relaxed)),
+        ))
+    }
+
     pub fn hit_test(&self, map: &GalileoMap, screen_pos: Point2<f64>) -> bool {
         let Some(layer) = &self.layer else {
             return false;
@@ -230,13 +242,10 @@ impl SelfMarkerRenderer {
         };
 
         let size = MapSymbolSize::GpsMarker.render_points() as f64;
-        let angle =
-            self.heading_idx.load(Ordering::Relaxed) as f64 * (std::f64::consts::TAU / 256.0);
-        let (sin, cos) = angle.sin_cos();
-        let polygon = [(0.0, -1.55), (1.05, 1.35), (0.0, 1.05), (-1.05, 1.35)].map(|(x, y)| {
+        let polygon = screen_arrow(self.heading_idx.load(Ordering::Relaxed)).map(|(x, y)| {
             Point2::new(
-                screen_anchor.x() + (x * cos - y * sin) * size,
-                screen_anchor.y() + (x * sin + y * cos) * size,
+                screen_anchor.x() + f64::from(x) * size,
+                screen_anchor.y() + f64::from(y) * size,
             )
         });
         let distance = distance_to_screen_polygon(screen_pos, &polygon);

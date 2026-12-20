@@ -82,6 +82,7 @@ impl MapRenderer {
             ];
             let screen_scale =
                 (map.view().dpi_scale_factor() * map_render_target_scale()).max(0.01) as f64;
+            let text_bounds = self.text_bounds.read().clone();
             let mut marker_hits = Vec::new();
             for (marker_layer, layer_type) in marker_layers {
                 let Some(marker_layer) = marker_layer else {
@@ -109,6 +110,18 @@ impl MapRenderer {
                         continue;
                     };
                     let distance = match &feature.style {
+                        ShapeStyle::TextAnchor(uid) => {
+                            if let Some(bounds) = &text_bounds {
+                                let Some(rect) = bounds.get(uid) else {
+                                    continue;
+                                };
+                                text_hit_distance(screen_position, anchor, *rect)
+                            } else {
+                                screen_distance(screen_position, anchor)
+                                    - f64::from(MapSymbolSize::FeatureTextAnchor.points()) * 0.5
+                                    - 2.0
+                            }
+                        }
                         ShapeStyle::Point {
                             diameter_points, ..
                         } => {
@@ -178,6 +191,24 @@ impl MapRenderer {
     }
 }
 
+fn text_hit_distance(point: Point2, anchor: Point2, [left, top, right, bottom]: [f32; 4]) -> f64 {
+    // The painted rect includes the label gutter. Keep small labels easy to tap.
+    let min_size = if crate::ui_profile::compact_ui() {
+        44.0
+    } else {
+        26.0
+    };
+    let x = ((min_size - (right - left)) * 0.5).max(0.);
+    let y = ((min_size - (bottom - top)) * 0.5).max(0.);
+    distance_to_screen_rect(
+        point,
+        anchor.x() + f64::from(left - x),
+        anchor.y() + f64::from(top - y),
+        anchor.x() + f64::from(right + x),
+        anchor.y() + f64::from(bottom + y),
+    )
+}
+
 fn screen_distance(left: Point2, right: Point2) -> f64 {
     let dx = left.x() - right.x();
     let dy = left.y() - right.y();
@@ -232,4 +263,25 @@ fn distance_to_screen_segment(point: Point2, start: Point2, end: Point2) -> f64 
         (((point.x() - start.x()) * dx + (point.y() - start.y()) * dy) / length_sq).clamp(0.0, 1.0);
     let projection = Point2::new(start.x() + t * dx, start.y() + t * dy);
     screen_distance(point, projection)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn text_hits_follow_clamped_glyphs_at_different_screen_positions() {
+        for anchor in [Point2::new(4., 8.), Point2::new(250., 350.)] {
+            let hit = |x, y| {
+                text_hit_distance(
+                    Point2::new(anchor.x() + x, anchor.y() + y),
+                    anchor,
+                    [0., -23., 150., 3.],
+                )
+            };
+            assert_eq!(hit(145., -12.), 0.);
+            assert!(hit(175., -12.) > 0.);
+            assert!(hit(10., 55.) > 0.);
+        }
+    }
 }

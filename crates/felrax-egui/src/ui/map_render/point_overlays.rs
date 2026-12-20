@@ -25,7 +25,19 @@ const MARKER_GRID_CELL_PX: f32 = 64.0;
 const MAX_MARKER_RADIUS_PX: f32 = 32.0;
 
 impl FelraxUi {
-    pub(crate) fn paint_point_overlays(&self, ui: &mut Ui) {
+    pub(crate) fn paint_point_overlays(&self, ui: &mut Ui) -> Arc<HashMap<String, [f32; 4]>> {
+        let mut bounds = HashMap::new();
+        self.draw_point_overlays(ui, &mut bounds);
+        let bounds = Arc::new(bounds);
+        if let Some(renderer) = self.runtime.renderer().try_read() {
+            renderer.set_text_bounds(bounds.clone());
+        } else {
+            ui.ctx().request_repaint();
+        }
+        bounds
+    }
+
+    fn draw_point_overlays(&self, ui: &mut Ui, bounds: &mut HashMap<String, [f32; 4]>) {
         if !self.map_objects.markers_visible() {
             return;
         }
@@ -167,6 +179,9 @@ impl FelraxUi {
             if snapshot.hide_overlapping_map_objects && overlaps_priority_marker {
                 continue;
             }
+            let min = label_rect.min - center;
+            let max = label_rect.max - center;
+            bounds.insert(object_id.to_owned(), [min.x, min.y, max.x, max.y]);
             paint_contrast_outlined_galley(ui, label_position, galley, overlay.color());
         }
         ui.ctx().data_mut(|data| {

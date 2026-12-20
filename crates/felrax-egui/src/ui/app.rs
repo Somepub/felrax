@@ -303,10 +303,11 @@ impl FelraxUi {
                     ui.ctx().request_repaint();
                 }
                 let map_overlay_started = Instant::now();
-                self.paint_internal_feature_markers(ui);
-                self.paint_point_overlays(ui);
-                self.paint_selection_highlights(ui);
+                let arrow = self.self_marker_screen_points(ui);
+                self.paint_internal_feature_markers(ui, arrow.as_ref());
+                let text_bounds = self.paint_point_overlays(ui);
                 self.paint_marker_cursor_preview(ui, &marker_meta);
+                self.paint_selection_highlights(ui, &text_bounds, arrow);
                 map_overlay_ms = map_overlay_started.elapsed().as_millis();
                 let map_widgets_started = Instant::now();
                 self.show_map_widgets(ui, current_gps, callsign, marker_meta, dispatcher);

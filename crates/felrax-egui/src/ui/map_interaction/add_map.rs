@@ -90,7 +90,7 @@ impl FelraxUi {
             return;
         }
 
-        let desired = if let Some(view) = self.map_state.last_rendered_view() {
+        let center = if let Some(view) = self.map_state.last_rendered_view() {
             view.map_to_screen(lat_lon_to_web_mercator(context.latitude, context.longitude))
                 .map(|point| self.map_rect.min + vec2(point.x() as f32, point.y() as f32))
                 .unwrap_or_else(|| {
@@ -107,14 +107,6 @@ impl FelraxUi {
             )
         };
         let safe_map_rect = safe_rect(ui.ctx().content_rect(), ui.ctx().pixels_per_point());
-        let center = pos2(
-            desired
-                .x
-                .clamp(safe_map_rect.left() + 128.0, safe_map_rect.right() - 128.0),
-            desired
-                .y
-                .clamp(safe_map_rect.top() + 128.0, safe_map_rect.bottom() - 128.0),
-        );
         let settings = self.profile_store.profile().read().settings.clone();
         let response = AddObjectRadialMenu::new(
             "add_map_radial",

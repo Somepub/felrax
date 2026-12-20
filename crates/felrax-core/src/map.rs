@@ -36,7 +36,7 @@ pub use controller::{
 };
 pub use feature::{
     FeatureError, MAX_IMAGE_FEATURE_BYTES, MAX_IMAGE_FEATURE_DIMENSION, cache_image_feature_rgba,
-    decode_image_feature,
+    decode_image_feature, feature_milsymbol,
 };
 pub use feature_factory::{build_feature_at, quick_feature_style, quick_phosphor_icon_style};
 pub use focus::{MapFocusViewport, focus_map_object, focus_map_position, map_focus_screen_center};

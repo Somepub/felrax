@@ -238,6 +238,8 @@ impl LayerRegistry {
     }
 }
 
+// Galileo draws equal-depth screen sets in reverse submission order.
+// Submit the self arrow first so it is composited last.
 fn layer_z_rank(layer: &dyn Layer, known_layers: &Layers) -> Option<u8> {
     if let Some(candidate) = layer.as_any().downcast_ref::<BackgroundImageLayer>()
         && known_layers
@@ -245,14 +247,14 @@ fn layer_z_rank(layer: &dyn Layer, known_layers: &Layers) -> Option<u8> {
             .as_ref()
             .is_some_and(|target| Arc::ptr_eq(candidate, target))
     {
-        Some(0)
+        Some(1)
     } else if let Some(candidate) = layer.as_any().downcast_ref::<SelfMarkerLayer>()
         && known_layers
             .self_marker
             .as_ref()
             .is_some_and(|target| Arc::ptr_eq(candidate, target))
     {
-        Some(1)
+        Some(0)
     } else if let Some(candidate) = layer.as_any().downcast_ref::<PliLayer>()
         && known_layers
             .pli
@@ -280,5 +282,80 @@ fn layer_z_rank(layer: &dyn Layer, known_layers: &Layers) -> Option<u8> {
         Some(4)
     } else {
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::renderer::MapRenderer;
+
+    #[test]
+    fn self_marker_stays_above_later_object_layers() {
+        let view = galileo::MapView::new_projected(&Point2::new(0., 0.), 1.);
+        let mut map = Map::new(view, Vec::new(), None);
+        let mut renderer = MapRenderer::new();
+        renderer.self_marker.init_layer(&mut map, &renderer.layers);
+        renderer.layers.ensure_marker_layer(&mut map);
+        renderer.layers.ensure_draw_layer(&mut map);
+        renderer.pli.init_layer(&mut map, &renderer.layers);
+        renderer.layers.ensure_preview_layer(&mut map);
+        renderer.layers.ensure_background_image_layer(&mut map);
+        assert!(
+            map.layers()
+                .iter()
+                .next()
+                .unwrap()
+                .as_any()
+                .is::<SelfMarkerLayer>()
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
+    async fn self_arrow_pixels_cover_an_overlapping_marker() {
+        use crate::map::renderer::{LayerType, ShapeStyle};
+        use galileo::render::WgpuRenderer;
+        use galileo_types::{cartesian::Size, geometry::Geom};
+
+        let Some(gpu) = WgpuRenderer::new_with_texture_rt(Size::new(128, 128)).await else {
+            eprintln!("No WGPU adapter available for pixel readback");
+            return;
+        };
+        let view = galileo::MapView::new_projected(&Point2::new(0., 0.), 1.)
+            .with_size(Size::new(128., 128.));
+        let mut map = Map::new(view, Vec::new(), None);
+        let mut renderer = MapRenderer::new();
+        renderer.self_marker.init_layer(&mut map, &renderer.layers);
+        renderer.self_marker.update_position(&map, 0., 0., Some(0.));
+        renderer.add_shape(
+            &mut map,
+            LayerType::Marker,
+            ShapeFeature {
+                geom: Geom::Point(Point2::new(0., 0.)),
+                style: ShapeStyle::ScreenCircle {
+                    fill_rgba: [255, 0, 0, 255],
+                    radius_px: 40.,
+                    outline: None,
+                    hide_on_overlay: false,
+                },
+            },
+        );
+        gpu.render(&map).unwrap();
+        let image = gpu.get_image().await.unwrap();
+        let pixel = |x: usize| {
+            let offset = (64 * 128 + x) * 4;
+            &image[offset..offset + 4]
+        };
+        let outside = pixel(94);
+        assert!(
+            outside[0] > 200 && outside[2] < 50,
+            "missing red marker: {outside:?}"
+        );
+        let center = pixel(64);
+        assert!(
+            center[2] > 200 && center[0] < 70,
+            "self arrow obscured: {center:?}"
+        );
     }
 }

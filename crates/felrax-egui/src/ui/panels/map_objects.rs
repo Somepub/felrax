@@ -103,6 +103,10 @@ impl MapObjectsPanel {
         }
     }
 
+    pub(crate) fn pli_visible(&self) -> bool {
+        self.visibility.pli
+    }
+
     pub(crate) fn markers_visible(&self) -> bool {
         self.visibility.markers
     }
