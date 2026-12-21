@@ -1,6 +1,6 @@
 {
   "name": "@felrax/wasm-sdk-web",
-  "version": "0.1.0-rc7",
+  "version": "0.1.0-rc8",
   "private": false,
   "license": "AGPL-3.0-only",
   "type": "module",
