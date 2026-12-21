@@ -16,7 +16,7 @@ use felrax_core::{
     group::GroupId,
     map::{
         ChatInput, FeatureInput, InteractionInput, MapClickContext, MapObjectInfo,
-        MapObjectPayload, lat_lon_to_web_mercator,
+        MapObjectPayload, lat_lon_to_web_mercator, web_mercator_to_lat_lon,
     },
     profile::CoordinateFormat,
 };
@@ -283,11 +283,21 @@ impl FelraxUi {
             self.radial_menu_uid = Some(uid.clone());
         }
 
-        let desired = object_position
-            .and_then(|(lat, lon)| {
+        let anchor = if is_pli && !is_self {
+            self.selected_pli_point(ui, &uid)
+        } else {
+            object_position.map(|(lat, lon)| lat_lon_to_web_mercator(lat, lon))
+        };
+        let coordinates = if is_pli && !is_self {
+            anchor.map(web_mercator_to_lat_lon).or(coordinates)
+        } else {
+            coordinates
+        };
+        let desired = anchor
+            .and_then(|point| {
                 self.map_state
                     .last_rendered_view()?
-                    .map_to_screen(lat_lon_to_web_mercator(lat, lon))
+                    .map_to_screen(point)
                     .map(|point| self.map_rect.min + vec2(point.x() as f32, point.y() as f32))
             })
             .unwrap_or_else(|| {

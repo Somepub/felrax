@@ -382,7 +382,6 @@ impl MapRenderer {
 
     fn render_pli_location(
         &mut self,
-        map: &Map,
         overlay: &MapStateHandle,
         update: PliLocationUpdate,
     ) -> Result<RenderResult, MapError> {
@@ -395,7 +394,7 @@ impl MapRenderer {
 
         overlay.read().record_route(&update);
 
-        let changed = self.pli.upsert_location(map, &update, &record);
+        let changed = self.pli.upsert_location(&update, &record);
 
         Ok(RenderResult {
             map_changed: changed,
@@ -542,7 +541,7 @@ impl RenderReceiver for MapRenderer {
 
             RenderEvent::RemovePli { uid } => self.remove_pli(map_state, uid),
 
-            RenderEvent::PliLocation(update) => self.render_pli_location(map, map_state, update),
+            RenderEvent::PliLocation(update) => self.render_pli_location(map_state, update),
 
             RenderEvent::SetPliUnread { uid, unread } => {
                 self.set_pli_unread(map_state, uid, unread)

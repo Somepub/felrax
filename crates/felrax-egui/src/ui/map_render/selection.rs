@@ -25,6 +25,34 @@ use felrax_core::milgraphics::{Cp, MilGraphic as RenderMilGraphic};
 const SELECTION_RENDER_SNAPSHOT_ID: &str = "felrax_selection_render_snapshot";
 
 impl FelraxUi {
+    // Resolve once per UI pass so a location update between the highlight and
+    // the radial menu cannot move one independently of the other.
+    pub(crate) fn selected_pli_point(&self, ui: &Ui, uid: &str) -> Option<Point2> {
+        let id = ui.make_persistent_id(("pli_selection_point", uid));
+        let pass = ui.ctx().cumulative_pass_nr();
+        let cached = ui.ctx().data(|data| data.get_temp::<(u64, Point2)>(id));
+        if let Some((previous, point)) = cached
+            && previous == pass
+        {
+            return Some(point);
+        }
+        let current = self
+            .runtime
+            .renderer()
+            .try_read()
+            .and_then(|renderer| renderer.pli.selection_point(uid));
+        if let Some(point) = current {
+            ui.ctx()
+                .data_mut(|data| data.insert_temp(id, (pass, point)));
+            return Some(point);
+        }
+        ui.ctx()
+            .request_repaint_after(web_time::Duration::from_millis(16));
+        cached
+            .filter(|(previous, _)| previous.saturating_add(1) == pass)
+            .map(|(_, point)| point)
+    }
+
     pub(crate) fn self_marker_screen_points(&self, ui: &Ui) -> Option<[Pos2; 4]> {
         if !self.map_objects.pli_visible() {
             return None;
@@ -218,8 +246,9 @@ impl FelraxUi {
             match &info.payload {
                 MapObjectPayload::SelfMarker(_) => self_selected = true,
                 MapObjectPayload::Pli(pli) => {
-                    if let Some(pos) = &pli.pos
-                        && let Some(center) = lat_lon_to_screen(pos.lat, pos.lon)
+                    if let Some(center) = self
+                        .selected_pli_point(ui, &info.object_id)
+                        .and_then(map_point_to_screen)
                     {
                         let appearance = PliSymbolAppearance::from_wire(
                             pli.symbol_style,

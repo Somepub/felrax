@@ -50,8 +50,6 @@ pub struct PliRenderer {
     playback_positions: HashMap<String, Geom<Point2>>,
 }
 
-const MIN_VISIBLE_MOVEMENT_PX: f64 = 0.5;
-
 impl PliRenderer {
     pub fn new() -> Self {
         Self {
@@ -106,12 +104,7 @@ impl PliRenderer {
         })
     }
 
-    pub fn upsert_location(
-        &mut self,
-        map: &GalileoMap,
-        update: &PliLocationUpdate,
-        record: &PliRecord,
-    ) -> bool {
+    pub fn upsert_location(&mut self, update: &PliLocationUpdate, record: &PliRecord) -> bool {
         let Some(layer) = &self.layer else {
             return false;
         };
@@ -133,8 +126,8 @@ impl PliRenderer {
         match self.features.get(&update.uid).copied() {
             Some(id) => {
                 if let Some(feature) = layer.features_mut().get_mut(id) {
-                    let position_changed =
-                        feature.geom != geom && visible_movement(map, &feature.geom, &geom);
+                    // Even a subpixel move can span the viewport after zooming in.
+                    let position_changed = feature.geom != geom;
                     let visual_changed = position_changed
                         || feature.callsign != callsign
                         || feature.stale != record.stale
@@ -310,6 +303,16 @@ impl PliRenderer {
         layer.update_feature(id);
 
         true
+    }
+
+    /// Map anchor used by hit testing, including any track playback override.
+    pub fn selection_point(&self, uid: &str) -> Option<Point2> {
+        let id = *self.features.get(uid)?;
+        let layer = self.layer.as_ref()?.try_read()?;
+        let Geom::Point(point) = layer.features().get(id)?.geom else {
+            return None;
+        };
+        Some(point)
     }
 
     pub fn hit_test_all(&self, map: &mut GalileoMap, screen_pos: Point2<f64>) -> Vec<String> {
@@ -606,17 +609,66 @@ fn project_location(lat: f64, lon: f64) -> Geom<Point2> {
     Geom::Point(map::lat_lon_to_web_mercator(lat, lon))
 }
 
-fn visible_movement(map: &GalileoMap, old: &Geom<Point2>, new: &Geom<Point2>) -> bool {
-    let (Geom::Point(old), Geom::Point(new)) = (old, new) else {
-        return true;
-    };
-    let Some(old) = map.view().map_to_screen(*old) else {
-        return true;
-    };
-    let Some(new) = map.view().map_to_screen(*new) else {
-        return true;
-    };
-    let dx = old.x() - new.x();
-    let dy = old.y() - new.y();
-    (dx * dx + dy * dy).sqrt() >= MIN_VISIBLE_MOVEMENT_PX
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::map::pli::PliState;
+    use galileo_types::cartesian::Size;
+
+    #[test]
+    fn pli_selection_tracks_small_moves_after_zoom_and_playback() {
+        let view = galileo::MapView::new_projected(&Point2::new(0., 0.), 1000.)
+            .with_size(Size::new(800., 600.));
+        let mut map = GalileoMap::new(view, Vec::new(), None);
+        let mut renderer = PliRenderer::new();
+        renderer.init_layer(&mut map, &LayerRegistry::new());
+        let mut state = PliState::new();
+        let mut fix = PliLocationUpdate {
+            uid: "remote".into(),
+            callsign: "Remote".into(),
+            lat: 0.,
+            lon: 0.,
+            ts: 1,
+            received_at: 1,
+            accuracy: None,
+            speed_mps: None,
+            course_degrees: None,
+            provider: None,
+            elapsed_realtime_ns: None,
+            symbol: None,
+        };
+        let record = state.upsert_location(&fix);
+        renderer.upsert_location(&fix, &record);
+        let old = Point2::new(400., 300.);
+        assert_eq!(renderer.hit_test_all(&mut map, old), ["remote"]);
+        // A 0.17 point move at this resolution becomes 167 points after zoom.
+        fix.lon = 0.0015;
+        fix.ts += 1;
+        let record = state.upsert_location(&fix);
+        renderer.upsert_location(&fix, &record);
+        map.set_view(map.view().with_resolution(1.));
+        let live = map
+            .view()
+            .map_to_screen(map::lat_lon_to_web_mercator(fix.lat, fix.lon))
+            .unwrap();
+        assert_eq!(
+            renderer.selection_point("remote"),
+            Some(map::lat_lon_to_web_mercator(fix.lat, fix.lon))
+        );
+        assert_eq!(renderer.hit_test_all(&mut map, live), ["remote"]);
+        assert!(renderer.hit_test_all(&mut map, old).is_empty());
+        renderer.set_position("remote", 0., 0.);
+        assert_eq!(
+            renderer.selection_point("remote"),
+            Some(map::lat_lon_to_web_mercator(0., 0.))
+        );
+        assert_eq!(renderer.hit_test_all(&mut map, old), ["remote"]);
+        assert!(renderer.hit_test_all(&mut map, live).is_empty());
+        renderer.clear_position_override("remote", fix.lat, fix.lon);
+        assert_eq!(
+            renderer.selection_point("remote"),
+            Some(map::lat_lon_to_web_mercator(fix.lat, fix.lon))
+        );
+        assert_eq!(renderer.hit_test_all(&mut map, live), ["remote"]);
+    }
 }
