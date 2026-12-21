@@ -17,8 +17,8 @@ use eframe::egui::{
 };
 use felrax_core::{
     map::{
-        MapStateHandle, RendererHandle, RoutePoint, RouteTrack, lat_lon_to_web_mercator,
-        route_points_connect, route_points_uncertain,
+        MapStateHandle, RendererHandle, RoutePoint, RouteStateHandle, RouteTrack,
+        lat_lon_to_web_mercator, route_points_connect, route_points_uncertain,
     },
     network::bus::NetworkBus,
     profile::ProfileStoreHandle,
@@ -36,7 +36,66 @@ use std::{collections::HashSet, sync::Arc, time::Duration};
 
 const MAX_ROUTE_HISTORY_ITEMS: usize = 10_000;
 
+#[derive(Default)]
+struct TrackSnapshot {
+    pass: Option<u64>,
+    filter: Option<RouteTimeFilter>,
+    tracks: Arc<[RouteTrack]>,
+}
+
+impl TrackSnapshot {
+    // The overlay and panel share one read. A busy history writer is not an
+    // empty history, so keep the previous fixes until the next successful read.
+    fn refresh(
+        &mut self,
+        pass: u64,
+        filter: RouteTimeFilter,
+        routes: impl FnOnce() -> Option<RouteStateHandle>,
+    ) -> bool {
+        if self.pass == Some(pass) && self.filter == Some(filter) {
+            return true;
+        }
+        self.pass = Some(pass);
+        if self.filter != Some(filter) {
+            self.filter = Some(filter);
+            self.tracks = Arc::default();
+        }
+        let Some(handle) = routes() else {
+            return false;
+        };
+        let Some(routes) = handle.try_read() else {
+            return false;
+        };
+        let cutoff = filter.cutoff();
+        let mut tracks = routes
+            .tracks()
+            .filter_map(|track| track.filtered_since(cutoff))
+            .collect::<Vec<_>>();
+        drop(routes);
+        tracks.sort_by(|left, right| {
+            left.callsign
+                .to_lowercase()
+                .cmp(&right.callsign.to_lowercase())
+                .then_with(|| left.uid.cmp(&right.uid))
+        });
+        let mut remaining = MAX_ROUTE_HISTORY_ITEMS;
+        self.tracks = tracks
+            .into_iter()
+            .filter_map(|track| {
+                if remaining == 0 {
+                    return None;
+                }
+                let keep = track.points().len().min(remaining);
+                remaining = remaining.saturating_sub(keep);
+                Some(track.limited_to_latest_points(keep))
+            })
+            .collect();
+        true
+    }
+}
+
 pub struct TrackHistoryPanel {
+    snapshot: TrackSnapshot,
     menu_state: UiStateHandle,
     map_state: MapStateHandle,
     renderer: RendererHandle,
@@ -60,6 +119,7 @@ impl TrackHistoryPanel {
         network: Arc<NetworkBus>,
     ) -> Self {
         Self {
+            snapshot: TrackSnapshot::default(),
             menu_state,
             map_state,
             renderer,
@@ -75,14 +135,14 @@ impl TrackHistoryPanel {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
-        if !self.menu_state.read().is_open(Panel::Routes) {
-            return;
+    fn tracks_for_pass(&mut self, ui: &Ui) -> Arc<[RouteTrack]> {
+        let pass = ui.ctx().cumulative_pass_nr();
+        if !self.snapshot.refresh(pass, self.time_filter, || {
+            self.map_state.try_read().map(|state| state.routes.clone())
+        }) {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
         }
-        self.network.request_route_history();
-        ui.ctx().request_repaint_after(Duration::from_millis(250));
-
-        let tracks = self.tracks();
+        let tracks = self.snapshot.tracks.clone();
         if self
             .selected_uid
             .as_ref()
@@ -93,6 +153,17 @@ impl TrackHistoryPanel {
             self.selected_point = None;
         }
 
+        tracks
+    }
+
+    pub fn show(&mut self, ui: &mut Ui) {
+        if !self.menu_state.read().is_open(Panel::Routes) {
+            return;
+        }
+        self.network.request_route_history();
+        ui.ctx().request_repaint_after(Duration::from_millis(250));
+
+        let tracks = self.tracks_for_pass(ui);
         let subtitle = if tracks.is_empty() {
             "No tracks".to_owned()
         } else {
@@ -147,33 +218,24 @@ impl TrackHistoryPanel {
         map_rect: eframe::egui::Rect,
     ) -> bool {
         if !self.menu_state.read().is_open(Panel::Routes) {
+            if self.snapshot.pass.is_some() {
+                self.snapshot = TrackSnapshot::default();
+            }
             let changed = self.clear_playback_marker();
             if changed {
                 ui.ctx().request_repaint();
             }
             return changed;
         }
-        let Some(uid) = self.selected_uid.as_deref() else {
-            return false;
-        };
-        let track = {
-            let Some(state) = self.map_state.try_read() else {
-                ui.ctx().request_repaint();
-                return false;
-            };
-            let Some(routes) = state.routes.try_read() else {
-                ui.ctx().request_repaint();
-                return false;
-            };
-            routes
-                .get(uid)
-                .and_then(|track| track.filtered_since(self.time_filter.cutoff()))
-        };
-        let Some(track) = track else {
-            return false;
+        let tracks = self.tracks_for_pass(ui);
+        let Some(track) = tracks
+            .iter()
+            .find(|track| Some(&track.uid) == self.selected_uid.as_ref())
+        else {
+            return self.clear_playback_marker();
         };
         let cursor = self.cursor_at.or_else(|| track.end_time());
-        let points = visible_points(&track, cursor);
+        let points = visible_points(track, cursor);
         if points.is_empty() {
             return false;
         }
@@ -200,7 +262,7 @@ impl TrackHistoryPanel {
                 false
             }
         };
-        let (color_start, color_end) = route_color_window(&track);
+        let (color_start, color_end) = route_color_window(track);
         let mut screen_points = Vec::with_capacity(points.len());
         for point in &points {
             let Some(screen) =
@@ -349,34 +411,6 @@ impl TrackHistoryPanel {
             return renderer.pli.clear_position_override(&uid, pli.lat, pli.lon);
         }
         true
-    }
-
-    fn tracks(&self) -> Vec<RouteTrack> {
-        let state = self.map_state.read();
-        let routes = state.routes.read();
-        let cutoff = self.time_filter.cutoff();
-        let mut tracks = routes
-            .tracks()
-            .filter_map(|track| track.filtered_since(cutoff))
-            .collect::<Vec<_>>();
-        tracks.sort_by(|left, right| {
-            left.callsign
-                .to_lowercase()
-                .cmp(&right.callsign.to_lowercase())
-                .then_with(|| left.uid.cmp(&right.uid))
-        });
-        let mut remaining = MAX_ROUTE_HISTORY_ITEMS;
-        tracks
-            .into_iter()
-            .filter_map(|track| {
-                if remaining == 0 {
-                    return None;
-                }
-                let keep = track.points().len().min(remaining);
-                remaining = remaining.saturating_sub(keep);
-                Some(track.limited_to_latest_points(keep))
-            })
-            .collect()
     }
 
     fn show_body(&mut self, ui: &mut Ui, theme: UiTheme, tracks: &[RouteTrack]) {
@@ -672,5 +706,45 @@ impl TrackHistoryPanel {
                     );
                 });
             });
+    }
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::*;
+    use felrax_core::map::PliLocationUpdate;
+
+    #[test]
+    fn loading_history_keeps_the_track_until_a_successful_refresh() {
+        let routes = RouteStateHandle::default();
+        let mut snapshot = TrackSnapshot::default();
+        routes.write().record(&PliLocationUpdate {
+            uid: "remote".into(),
+            callsign: "Remote".into(),
+            lat: 59.,
+            lon: 24.,
+            ts: 100,
+            received_at: 100,
+            accuracy: None,
+            speed_mps: None,
+            course_degrees: None,
+            provider: None,
+            elapsed_realtime_ns: None,
+            symbol: None,
+        });
+        assert!(snapshot.refresh(1, RouteTimeFilter::All, || Some(routes.clone())));
+        let original = snapshot.tracks.clone();
+        assert_eq!(original.len(), 1);
+        let mut writer = routes.write();
+        writer.clear();
+        assert!(!snapshot.refresh(2, RouteTimeFilter::All, || Some(routes.clone())));
+        assert!(Arc::ptr_eq(&original, &snapshot.tracks));
+        drop(writer);
+        snapshot.refresh(2, RouteTimeFilter::All, || {
+            panic!("panel must reuse the overlay snapshot")
+        });
+        assert!(Arc::ptr_eq(&original, &snapshot.tracks));
+        assert!(snapshot.refresh(3, RouteTimeFilter::All, || Some(routes.clone())));
+        assert!(snapshot.tracks.is_empty());
     }
 }
