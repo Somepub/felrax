@@ -73,7 +73,6 @@ struct MapWidgetsCache {
 struct MapMenuSnapshot {
     panel_open: bool,
     codex_open: bool,
-    routes_open: bool,
 }
 
 const MAP_WIDGETS_CACHE_ID: &str = "map_widgets_cache";
@@ -124,7 +123,6 @@ impl FelraxUi {
             let snapshot = MapMenuSnapshot {
                 panel_open: menu.active_panel().is_some(),
                 codex_open: menu.is_open(Panel::Codex),
-                routes_open: menu.is_open(Panel::Routes),
             };
             ui.ctx()
                 .data_mut(|data| data.insert_temp(menu_snapshot_id, snapshot));
@@ -395,8 +393,7 @@ impl FelraxUi {
             ScaleBar::show_snapshot(ui, widgets_cache.scale_bar, panel_open);
         }
 
-        let routes_open = menu_snapshot.routes_open;
-        if settings.show_map_controls && !routes_open {
+        if settings.show_map_controls {
             let gps = if let Some(gps) = current_gps.try_read() {
                 gps.clone()
             } else {
