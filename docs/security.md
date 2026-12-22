@@ -4,9 +4,6 @@ By default, Felrax groups encrypt application messages with AES-256-GCM using
 a shared 32-byte group key. Each sender signs its messages with its own Ed25519
 key.
 
-Existing AES-128 groups are incompatible. Upgrade all members, recreate the
-group, and send new invitations. New keys cannot decrypt old messages.
-
 ## Static-key message path
 
 ![A static-key message](/docs/diagrams/security-01.svg)
