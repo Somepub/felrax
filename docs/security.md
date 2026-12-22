@@ -1,8 +1,11 @@
 # Encryption, signatures and trust
 
-By default, Felrax groups encrypt application messages with AES-128-GCM using
-a shared 16-byte group key. Each sender signs its messages with its own Ed25519
+By default, Felrax groups encrypt application messages with AES-256-GCM using
+a shared 32-byte group key. Each sender signs its messages with its own Ed25519
 key.
+
+Existing AES-128 groups are incompatible. Upgrade all members, recreate the
+group, and send new invitations. New keys cannot decrypt old messages.
 
 ## Static-key message path
 
@@ -29,11 +32,11 @@ label. It lets the server match updates without receiving the plaintext slot lab
 
 Each static-key recipient gets a `StaticGroupKeyPackage`. The sender creates an
 ephemeral X25519 key, derives a shared secret with the recipient's encryption
-public key, then hashes `felrax-static-group-key-v1`, the shared secret, the
-big-endian group ID, and the key ID with SHA-256. The first 16 bytes of the
-digest form the wrapping key.
+public key, then hashes `felrax-static-group-key-v2`, the shared secret, the
+big-endian group ID, and the key ID with SHA-256. The full 32-byte
+digest forms the wrapping key.
 
-The group key is wrapped with AES-128-GCM. The recipient device ID is GCM AAD.
+The group key is wrapped with AES-256-GCM. The recipient device ID is GCM AAD.
 An Ed25519 signature binds the package to the group and sender. The recipient
 verifies the package signature against the invite sender's signing key before
 unwrapping it.

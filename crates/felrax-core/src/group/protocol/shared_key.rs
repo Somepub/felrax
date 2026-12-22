@@ -1,4 +1,4 @@
-//! AES-128-GCM group payloads, Ed25519 signatures, and per-recipient key wrapping.
+//! AES-256-GCM group payloads, Ed25519 signatures, and per-recipient key wrapping.
 //! Ciphertext authentication binds group, sender, sequence and key ID through
 //! GCM AAD. The separate sender signature also covers signed retention metadata.
 
@@ -9,7 +9,7 @@ use crate::{
     profile::{Identity, wire_device_id_from_public_key},
 };
 use aes_gcm::{
-    Aes128Gcm, KeyInit, Nonce,
+    Aes256Gcm, KeyInit, Nonce,
     aead::{Aead, Payload},
 };
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use zeroize::{Zeroize, ZeroizeOnDrop};
 
-pub const KEY_LEN: usize = 16;
+pub const KEY_LEN: usize = 32;
 pub const NONCE_LEN: usize = 12;
 pub const KEY_ID_LEN: usize = 8;
 pub const STATE_KEY_LEN: usize = 16;
@@ -61,8 +61,8 @@ impl SharedGroupKey {
         let mut nonce = [0; NONCE_LEN];
         rand::rng().fill(&mut nonce);
         let nonce = Nonce::from(nonce);
-        let cipher = Aes128Gcm::new_from_slice(self.as_bytes())
-            .map_err(|_| anyhow::anyhow!("invalid AES-128 static group key"))?;
+        let cipher = Aes256Gcm::new_from_slice(self.as_bytes())
+            .map_err(|_| anyhow::anyhow!("invalid AES-256 static group key"))?;
         let ciphertext = cipher
             .encrypt(
                 &nonce,
@@ -169,8 +169,8 @@ impl SharedGroupKey {
             .try_into()
             .map_err(|_| anyhow::anyhow!("invalid static group nonce"))?;
         let nonce = Nonce::from(nonce);
-        let cipher = Aes128Gcm::new_from_slice(self.as_bytes())
-            .map_err(|_| anyhow::anyhow!("invalid AES-128 static group key"))?;
+        let cipher = Aes256Gcm::new_from_slice(self.as_bytes())
+            .map_err(|_| anyhow::anyhow!("invalid AES-256 static group key"))?;
         cipher
             .decrypt(
                 &nonce,
@@ -220,8 +220,8 @@ impl SharedGroupKey {
         let mut nonce = [0; NONCE_LEN];
         rand::rng().fill(&mut nonce);
         let nonce = Nonce::from(nonce);
-        let cipher = Aes128Gcm::new_from_slice(&wrapping_key)
-            .map_err(|_| anyhow::anyhow!("invalid AES-128 wrapping key"))?;
+        let cipher = Aes256Gcm::new_from_slice(&wrapping_key)
+            .map_err(|_| anyhow::anyhow!("invalid AES-256 wrapping key"))?;
         let ciphertext = cipher
             .encrypt(
                 &nonce,
@@ -258,6 +258,9 @@ impl SharedGroupKey {
         if package.recipient_device_id != identity.device_id().as_bytes() {
             anyhow::bail!("static group key package is for another device");
         }
+        if package.ciphertext.len() != KEY_LEN + 16 {
+            anyhow::bail!("expected a wrapped AES-256 group key with a 16-byte GCM tag");
+        }
         let ephemeral_public: [u8; 32] = package
             .ephemeral_public_key
             .as_slice()
@@ -277,8 +280,8 @@ impl SharedGroupKey {
             .map_err(|_| anyhow::anyhow!("invalid static group key ID"))?;
         let wrapping_key = wrapping_key(shared.as_bytes(), group_id, &key_id);
         let nonce = Nonce::from(nonce);
-        let cipher = Aes128Gcm::new_from_slice(&wrapping_key)
-            .map_err(|_| anyhow::anyhow!("invalid AES-128 wrapping key"))?;
+        let cipher = Aes256Gcm::new_from_slice(&wrapping_key)
+            .map_err(|_| anyhow::anyhow!("invalid AES-256 wrapping key"))?;
         let key = cipher
             .decrypt(
                 &nonce,
@@ -358,14 +361,11 @@ fn wrapping_key(
     key_id: &[u8; KEY_ID_LEN],
 ) -> [u8; KEY_LEN] {
     let mut hasher = Sha256::new();
-    hasher.update(b"felrax-static-group-key-v1");
+    hasher.update(b"felrax-static-group-key-v2");
     hasher.update(shared_secret);
     hasher.update(group_id.to_be_bytes());
     hasher.update(key_id);
-    let digest = hasher.finalize();
-    let mut key = [0u8; KEY_LEN];
-    key.copy_from_slice(&digest[..KEY_LEN]);
-    key
+    hasher.finalize().into()
 }
 
 #[cfg(test)]
@@ -374,6 +374,26 @@ mod tests {
         Identity, KEY_ID_LEN, STATE_KEY_LEN, SharedGroupKey, StateMetadata, StaticGroupPayload,
     };
     use prost::Message;
+
+    #[test]
+    fn group_keys_require_256_bits() {
+        let key = SharedGroupKey::generate();
+        assert_eq!(key.as_bytes().len(), 32);
+        assert!(serde_json::from_value::<SharedGroupKey>(serde_json::json!(vec![0; 16])).is_err());
+        let recipient = Identity::generate();
+        let mut package = key
+            .wrap_for(
+                &Identity::generate(),
+                7,
+                recipient.device_id().as_bytes().to_vec(),
+                &recipient.encryption_public_key(),
+            )
+            .unwrap();
+        assert_eq!(package.ciphertext.len(), 48);
+        assert!(SharedGroupKey::unwrap_from(&recipient, 7, &package).unwrap() == key);
+        package.ciphertext.truncate(32);
+        assert!(SharedGroupKey::unwrap_from(&recipient, 7, &package).is_err());
+    }
 
     #[test]
     fn messages_round_trip_out_of_order() {

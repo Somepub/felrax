@@ -52,7 +52,7 @@ impl GroupProtocol {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::StaticGroupKey => "Shared key (AES-128-GCM)",
+            Self::StaticGroupKey => "Shared key (AES-256-GCM)",
             Self::TransportOnly => "Transport passthrough",
         }
     }

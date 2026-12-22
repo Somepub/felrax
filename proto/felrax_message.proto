@@ -32,7 +32,7 @@ message DiscoveryPayload {
   bytes packet = 1;
 }
 
-// AES-128-GCM ciphertext with an Ed25519 sender signature. Retention metadata is
+// AES-256-GCM ciphertext with an Ed25519 sender signature. Retention metadata is
 // visible to routing/storage; current senders include it in the signed payload.
 message StaticGroupPayload {
   bytes key_id = 1;
