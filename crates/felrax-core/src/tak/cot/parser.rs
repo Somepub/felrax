@@ -584,6 +584,11 @@ impl TakCotParser {
         let chat_group_recipient_uid = chat_group
             .and_then(|tag| Self::attribute(tag, "uid1"))
             .filter(|value| !value.trim().is_empty());
+        // Custom GeoChat rooms can address an individual participant in
+        // remarks.to / uid1 while carrying a separate room name.
+        let explicit_group = Self::attribute(chat_tag, "groupOwner")
+            .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+            || chat_group.is_some_and(|tag| Self::attribute(tag, "uid2").is_some());
         let recipient_uid = remarks_recipient_uid.or_else(|| {
             chat_group_recipient_uid.filter(|recipient| {
                 let is_contact = contacts.iter().any(|contact| {
@@ -611,7 +616,9 @@ impl TakCotParser {
                         .as_deref()
                         .is_some_and(|room| !room.eq_ignore_ascii_case(recipient)))
         });
-        let group_uid = if recipient_is_contact || recipient_is_direct {
+        let group_uid = if explicit_group && chatroom.is_some() {
+            chatroom.clone()
+        } else if recipient_is_contact || recipient_is_direct {
             None
         } else if recipient_uid
             .as_deref()
@@ -635,7 +642,11 @@ impl TakCotParser {
         Ok(TakCotObject::Chat(TakCotChat {
             sender_uid,
             sender_callsign,
-            recipient_uid,
+            recipient_uid: if explicit_group && group_uid.is_some() {
+                None
+            } else {
+                recipient_uid
+            },
             chatroom,
             group_uid,
             message_uid,

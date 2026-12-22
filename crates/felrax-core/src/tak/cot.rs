@@ -177,6 +177,27 @@ mod tests {
     use crate::map::MapObjectPayload;
 
     #[test]
+    fn geochat_group_addressed_to_a_participant_is_a_room() {
+        for (owner, extra, room) in [
+            ("true", "", true),
+            ("false", "uid2='peer'", true),
+            ("false", "", false),
+        ] {
+            let xml = format!(
+                "<event version='2.0' uid='GeoChat.sender.room.msg' type='b-t-f' how='h-g-i-g-o'><detail><__chat groupOwner='{owner}' chatroom='Team' id='room'><chatgrp uid0='sender' uid1='ANDROID-local' {extra}/></__chat><remarks to='ANDROID-local'>hello</remarks></detail></event>"
+            );
+            let TakCotObject::Chat(chat) = TakCotParser::new().parse_event(&xml, 1).unwrap() else {
+                panic!("expected chat")
+            };
+            assert_eq!(chat.group_uid.as_deref(), room.then_some("Team"));
+            assert_eq!(
+                chat.recipient_uid.as_deref(),
+                (!room).then_some("ANDROID-local")
+            );
+        }
+    }
+
+    #[test]
     fn legacy_armored_symbol_imports_renders_and_exports_as_same_sidc() {
         let legacy_sidc = "SFGPUCIZ--*****";
         let cot = format!(

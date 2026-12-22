@@ -216,10 +216,18 @@ impl Group {
     pub fn activate_identity_member(&mut self, identity: &Identity, role: MemberRole) {
         let device_id = identity.device_id();
         let signing_public_key = identity.signing_public_key();
+        // The owner dates membership at invitation time. Using the local
+        // acceptance time makes later owner roster updates appear stale.
+        let mut active = GroupMember::from_identity(identity, role);
+        if let Some(pending) = self.members.values().find(|m| {
+            m.signing_public_key == signing_public_key && m.status == MemberStatus::Pending
+        }) {
+            active.joined_at = pending.joined_at;
+        }
         self.members.retain(|member_device_id, member| {
             member_device_id == device_id || member.signing_public_key != signing_public_key
         });
-        self.add_or_update_member(GroupMember::from_identity(identity, role));
+        self.add_or_update_member(active);
     }
 
     /// Revoke a member and record the authorized management action in the audit log. This mutates

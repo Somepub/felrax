@@ -11,8 +11,8 @@ use felrax_core::{
     map::ChatInput,
     profile::{TakServer, TakServerContact},
     tak::{
-        TAK_BROADCAST_CHATROOM, is_tak_broadcast_chatroom, tak_server_contact_chat_id,
-        tak_server_group_chat_id,
+        TAK_BROADCAST_CHATROOM, is_tak_broadcast_chatroom, parse_tak_server_group_chat_id,
+        tak_server_contact_chat_id, tak_server_group_chat_id,
     },
 };
 
@@ -101,6 +101,43 @@ pub(super) fn show_tak_virtual_groups(
                     .color(theme.text_muted),
             );
             ui.add_space(S6);
+        }
+
+        // User-created GeoChat rooms are not TAK server subscriptions.
+        let mut rooms = {
+            let state = runtime.map_state();
+            let chat = state.read().chat.clone();
+            let chat = chat.read();
+            chat.chats
+                .keys()
+                .filter_map(|uid| {
+                    let (id, room) = parse_tak_server_group_chat_id(uid)?;
+                    if id != server.id
+                        || is_tak_broadcast_chatroom(room)
+                        || status
+                            .as_ref()
+                            .is_some_and(|s| s.groups.groups.iter().any(|g| g.name == room))
+                    {
+                        return None;
+                    }
+                    Some((room.to_owned(), uid.clone(), chat.is_unread(uid)))
+                })
+                .collect::<Vec<_>>()
+        };
+        rooms.sort_unstable();
+        for (room, uid, unread) in rooms {
+            let label = format!("{} · GeoChat · {room}", server.name);
+            if ui
+                .button(if unread {
+                    RichText::new(label).strong()
+                } else {
+                    RichText::new(label)
+                })
+                .clicked()
+            {
+                let _ = runtime.dispatcher().dispatch_chat(ChatInput::Open { uid });
+            }
+            ui.add_space(S8);
         }
 
         let broadcast_members = status.as_ref().map(|status| {

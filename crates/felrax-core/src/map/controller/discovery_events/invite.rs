@@ -353,8 +353,12 @@ impl MapController {
                     .filter(|member| !existing.members.contains_key(&member.device_id))
                     .map(|member| member.display_name.clone())
                     .collect::<Vec<_>>();
-                let added_members =
-                    merge_group_roster(existing, members, &request.sender_device_id);
+                let added_members = merge_group_roster(
+                    existing,
+                    members,
+                    &request.sender_device_id,
+                    roster_revision.map(|_| local_device_id.as_str()),
+                );
                 if request.roster_sync {
                     for device_id in &request.removed_device_ids {
                         existing.members.remove(device_id);
