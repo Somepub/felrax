@@ -142,7 +142,7 @@ pub enum TakServerConnectionState {
     Reconnecting,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct TakServerContact {
     pub uid: String,
     pub callsign: String,

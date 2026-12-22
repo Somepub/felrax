@@ -13,7 +13,7 @@ impl MapController {
                     .tak_servers
                     .iter()
                     .find(|server| server.id == server_id)
-                    .is_some_and(|server| server.enabled && server.tak_broadcast_chat_enabled)
+                    .is_some_and(|server| server.enabled)
             {
                 return;
             }

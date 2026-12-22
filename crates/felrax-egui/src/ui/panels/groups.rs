@@ -72,9 +72,10 @@ pub struct GroupsPanel {
     profile_store: ProfileStoreHandle,
     map_state: MapStateHandle,
     dispatcher: DispatcherHandle,
+    tak_view: tak_groups::TakGroupView,
     member_group_id: Option<GroupId>,
     chat_group_id: Option<GroupId>,
-    pending_group_read: Option<GroupId>,
+    pending_group_read: Option<String>,
     chat_input: String,
     join_error: Option<String>,
     pending_delete: Option<String>,
@@ -86,7 +87,7 @@ pub struct GroupsPanel {
 
 impl GroupsPanel {
     pub fn is_chat_open(&self) -> bool {
-        self.chat_group_id.is_some()
+        self.chat_group_id.is_some() || self.tak_view.chat.is_some()
     }
 
     pub fn new(
@@ -100,6 +101,7 @@ impl GroupsPanel {
             profile_store,
             map_state,
             dispatcher,
+            tak_view: Default::default(),
             member_group_id: None,
             chat_group_id: None,
             pending_group_read: None,
@@ -178,8 +180,9 @@ impl GroupsPanel {
         let tab = Cell::new(self.tab);
         let delete_mode = Cell::new(self.delete_mode);
         let delete_available = self.tab == GroupTab::List
+            && self.tak_view.members.is_none()
             && self.member_group_id.is_none()
-            && self.chat_group_id.is_none();
+            && !self.is_chat_open();
         let response = PanelShell::new("groups_panel")
             .title("Groups")
             .subtitle(subtitle)
@@ -220,6 +223,8 @@ impl GroupsPanel {
                     self.delete_mode = delete_mode.get();
                     self.tab = tab.get();
                     if self.tab == GroupTab::Add {
+                        self.pending_group_read = None;
+                        self.tak_view = Default::default();
                         self.member_group_id = None;
                         self.chat_group_id = None;
                         self.delete_mode = false;
@@ -230,6 +235,7 @@ impl GroupsPanel {
             );
 
         if response.close_clicked {
+            self.tak_view = Default::default();
             self.menu_state.write().show_groups = false;
         }
     }

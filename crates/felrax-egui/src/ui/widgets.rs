@@ -6,6 +6,7 @@ mod confirmation;
 pub mod favorites;
 mod fps_counter;
 mod group_send;
+pub(crate) use group_send::resolve_room;
 mod info;
 mod loading;
 mod map_controls;

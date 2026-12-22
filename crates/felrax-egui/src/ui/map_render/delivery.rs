@@ -31,8 +31,7 @@ impl FelraxUi {
                             .all()
                             .filter(|info| {
                                 info.internal
-                                    && info.groups.is_empty()
-                                    && info.tak_server_ids.is_empty()
+                                    && !info.has_delivery_history()
                                     && matches!(info.payload, MapObjectPayload::Feature(_))
                             })
                             .filter_map(|info| info.focus_position())

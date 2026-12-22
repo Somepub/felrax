@@ -30,6 +30,8 @@ pub struct MapObjectInfo {
     pub groups: Vec<GroupId>,
     pub tak_server_ids: Vec<String>,
     pub tak_destinations: Vec<TakDeliveryDestination>,
+    /// Server-scoped conversation IDs for one-time shares, never routing targets.
+    pub geochat_room_ids: Vec<String>,
     pub internal: bool,
     pub encoded_size: usize,
     pub owner_plugin_id: Option<String>,
@@ -38,6 +40,12 @@ pub struct MapObjectInfo {
 }
 
 impl MapObjectInfo {
+    pub fn has_delivery_history(&self) -> bool {
+        !self.groups.is_empty()
+            || !self.tak_server_ids.is_empty()
+            || !self.geochat_room_ids.is_empty()
+    }
+
     pub fn last_report_at(&self) -> u64 {
         self.received_at.unwrap_or(self.updated_at)
     }
@@ -195,6 +203,7 @@ impl MapObjectInfo {
             groups,
             tak_server_ids: Vec::new(),
             tak_destinations: Vec::new(),
+            geochat_room_ids: Vec::new(),
             internal,
             encoded_size: envelope_size,
             owner_plugin_id: None,
@@ -265,6 +274,7 @@ impl MapObjectInfo {
             groups,
             tak_server_ids: Vec::new(),
             tak_destinations: Vec::new(),
+            geochat_room_ids: Vec::new(),
             internal,
             encoded_size: envelope_size,
             owner_plugin_id: None,
@@ -330,6 +340,18 @@ impl MapObjectInfoStore {
             self.bump_revision(uid);
         }
         changed
+    }
+
+    pub fn record_geochat_share(&mut self, uid: &str, room_id: String) -> bool {
+        let Some(info) = self.entries.get_mut(uid) else {
+            return false;
+        };
+        if info.geochat_room_ids.contains(&room_id) {
+            return false;
+        }
+        info.geochat_room_ids.push(room_id);
+        self.bump_revision(uid);
+        true
     }
 
     pub fn add_tak_destinations(
@@ -458,6 +480,11 @@ impl MapObjectInfoStore {
                         .then_with(|| left.group_name.cmp(&right.group_name))
                 });
 
+                for room in info.geochat_room_ids {
+                    if !existing.geochat_room_ids.contains(&room) {
+                        existing.geochat_room_ids.push(room);
+                    }
+                }
                 existing.updated_at = info.updated_at;
                 existing.received_at = info.received_at;
                 existing.sender_uid = info.sender_uid;

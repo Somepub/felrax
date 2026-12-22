@@ -18,6 +18,17 @@ pub enum ChatInput {
         uid: String,
     },
     Close,
+    HideTakRoom {
+        uid: String,
+        /// None is local only. Check the roster again before sending a notice.
+        notify: Option<(std::collections::BTreeMap<String, String>, Vec<String>)>,
+    },
+    SendTakRoom {
+        uid: String,
+        roster: std::collections::BTreeMap<String, String>,
+        recipients: Vec<String>,
+        text: String,
+    },
     SendMessage {
         to_uid: String,
         text: String,
@@ -37,6 +48,8 @@ pub enum ChatInput {
         recipient_uid: Option<String>,
         chatroom: Option<String>,
         group_uid: Option<String>,
+        room_event: Box<crate::tak::TakRoomEvent>,
+        participants: std::collections::BTreeMap<String, String>,
         message: ChatMessage,
     },
     MarkRead {

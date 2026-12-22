@@ -2,11 +2,11 @@
 
 use ahash::{AHashMap, HashSet};
 use parking_lot::RwLock;
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     sync::{Condvar, Mutex as StdMutex},
 };
 
@@ -28,8 +28,22 @@ pub struct ChatMessage {
     pub sender_name: String,
 }
 
+#[derive(Clone, Default, Debug, serde::Serialize, serde::Deserialize)]
+struct TakRoomState {
+    id: String,
+    owner: Option<String>,
+    updated: u64,
+    removed: bool,
+    #[serde(default)]
+    hidden_locally: bool,
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct ChatState {
+    tak_room_state: BTreeMap<String, TakRoomState>,
+    tak_room_notices: Vec<String>,
+    /// Server-scoped room ID -> participant UID -> last known callsign.
+    pub tak_room_members: BTreeMap<String, BTreeMap<String, String>>,
     pub chats: AHashMap<String, Vec<ChatMessage>>,
     pub unread: AHashMap<String, usize>,
     pub seen_uids: HashSet<String>,
@@ -67,6 +81,10 @@ pub struct ChatHistoryStore {
 struct PersistedChatHistory {
     #[serde(default = "default_chat_history_schema_version")]
     schema_version: u32,
+    #[serde(default)]
+    tak_room_state: BTreeMap<String, TakRoomState>,
+    #[serde(default)]
+    tak_room_members: BTreeMap<String, BTreeMap<String, String>>,
     chats: BTreeMap<String, Vec<ChatMessage>>,
     unread: BTreeMap<String, usize>,
     seen_uids: BTreeSet<String>,
@@ -300,6 +318,8 @@ impl ChatHistoryStore {
 fn persisted_chat_history(state: &ChatState) -> PersistedChatHistory {
     PersistedChatHistory {
         schema_version: CHAT_HISTORY_SCHEMA_VERSION,
+        tak_room_state: state.tak_room_state.clone(),
+        tak_room_members: state.tak_room_members.clone(),
         chats: state
             .chats
             .iter()
@@ -383,7 +403,30 @@ fn merge_persisted_chat_history(
     persisted: PersistedChatHistory,
     read_overrides: &HashSet<String>,
 ) {
+    for (room, saved) in persisted.tak_room_state {
+        if state
+            .tak_room_state
+            .get(&room)
+            .is_none_or(|live| live.updated < saved.updated)
+        {
+            state.tak_room_state.insert(room, saved);
+        }
+    }
     for (uid, messages) in persisted.chats {
+        if state.tak_room_removed(&uid) {
+            state.tak_room_members.remove(&uid);
+            state.mark_read(&uid);
+        } else if let Some(saved) = persisted.tak_room_members.get(&uid) {
+            // A live update during startup wins. Only fill missing names for
+            // members still present, never re-add a removed member.
+            state
+                .tak_room_members
+                .entry(uid.clone())
+                .and_modify(|live| {
+                    fill_missing_callsigns(live, saved);
+                })
+                .or_insert_with(|| saved.clone());
+        }
         let chat = state.chats.entry(uid).or_default();
         for message in messages {
             if state.seen_uids.insert(message.uid.clone()) {
@@ -397,7 +440,10 @@ fn merge_persisted_chat_history(
         }
     }
     for (uid, unread) in persisted.unread {
-        if read_overrides.contains(&uid) {
+        if read_overrides.contains(&uid)
+            || state.tak_room_removed(&uid)
+            || state.tak_room_hidden(&uid)
+        {
             continue;
         }
         state
@@ -499,7 +545,228 @@ fn write_chat_history(
     Ok(())
 }
 
+fn fill_missing_callsigns(
+    members: &mut BTreeMap<String, String>,
+    previous: &BTreeMap<String, String>,
+) {
+    for (id, name) in members {
+        if name.is_empty()
+            && let Some(old) = previous.get(id)
+        {
+            name.clone_from(old);
+        }
+    }
+}
+
 impl ChatState {
+    pub fn tak_room_removed(&self, room: &str) -> bool {
+        self.tak_room_state.get(room).is_some_and(|s| s.removed)
+    }
+
+    pub fn tak_room_hidden(&self, room: &str) -> bool {
+        self.tak_room_state
+            .get(room)
+            .is_some_and(|s| s.hidden_locally)
+    }
+
+    pub(crate) fn tak_room_wire_id<'a>(&'a self, room: &str, fallback: &'a str) -> &'a str {
+        self.tak_room_state
+            .get(room)
+            .map(|s| s.id.as_str())
+            .filter(|id| !id.is_empty())
+            .unwrap_or(fallback)
+    }
+
+    pub(crate) fn hide_room_locally(&mut self, room: &str) -> bool {
+        let Some((_, name)) = crate::tak::parse_tak_server_group_chat_id(room) else {
+            return false;
+        };
+        if !self.chats.contains_key(room)
+            || crate::tak::is_tak_broadcast_chatroom(name)
+            || self.tak_room_removed(room)
+            || self.tak_room_hidden(room)
+        {
+            return false;
+        }
+        self.tak_room_state
+            .entry(room.to_owned())
+            .or_default()
+            .hidden_locally = true;
+        self.close_tak_room(room);
+        true
+    }
+
+    pub fn take_tak_room_notices(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.tak_room_notices)
+    }
+
+    pub(crate) fn room_notice(&mut self, text: String) {
+        if self.tak_room_notices.len() >= 32 {
+            self.tak_room_notices.remove(0);
+        }
+        self.tak_room_notices.push(text);
+    }
+
+    fn hide_tak_room(&mut self, room: &str, timestamp: u64, notice: String) {
+        let state = self.tak_room_state.entry(room.to_owned()).or_default();
+        state.removed = true;
+        state.updated = timestamp;
+        self.tak_room_members.remove(room);
+        self.close_tak_room(room);
+        self.room_notice(notice);
+    }
+
+    fn close_tak_room(&mut self, room: &str) {
+        self.mark_read(room);
+        if self.active_uid.as_deref() == Some(room) {
+            self.active_uid = None;
+            self.opened_at = None;
+        }
+    }
+
+    pub(crate) fn delete_tak_room(
+        &mut self,
+        server: &str,
+        child: &str,
+        sender: &str,
+        timestamp: u64,
+    ) -> bool {
+        use crate::tak::{is_tak_broadcast_chatroom, parse_tak_server_group_chat_id};
+        if server.is_empty() || child.is_empty() || is_tak_broadcast_chatroom(child) {
+            return false;
+        }
+        let target = self.chats.keys().find_map(|room| {
+            let (id, name) = parse_tak_server_group_chat_id(room)?;
+            if id != server || is_tak_broadcast_chatroom(name) {
+                return None;
+            }
+            let state = self.tak_room_state.get(room);
+            let room_id = state
+                .map(|s| s.id.as_str())
+                .filter(|id| !id.is_empty())
+                .unwrap_or(name);
+            if child != room_id || state.is_some_and(|s| s.removed || s.updated > timestamp) {
+                return None;
+            }
+            let authorized = match state.and_then(|s| s.owner.as_deref()) {
+                Some(owner) => sender == owner,
+                None => self.tak_room_roster(room).contains_key(sender),
+            };
+            authorized.then(|| (room.clone(), name.to_owned()))
+        });
+        let Some((room, name)) = target else {
+            return false;
+        };
+        self.hide_tak_room(
+            &room,
+            timestamp,
+            format!("GeoChat group “{name}” was deleted"),
+        );
+        true
+    }
+
+    pub(crate) fn apply_tak_room_event(
+        &mut self,
+        room: &str,
+        event: &crate::tak::TakRoomEvent,
+        message: &ChatMessage,
+        mut members: BTreeMap<String, String>,
+        (local_uid, local_name): (&str, &str),
+    ) {
+        let Some((_, name)) = crate::tak::parse_tak_server_group_chat_id(room) else {
+            return;
+        };
+        let state = self.tak_room_state.entry(room.to_owned()).or_default();
+        let same_owner = state
+            .owner
+            .as_ref()
+            .is_none_or(|uid| uid == &message.sender_uid);
+        if message.ts < state.updated || (event.owner && !same_owner) {
+            return;
+        }
+        let restored = state.removed;
+        if restored && (!event.owner || message.ts <= state.updated) {
+            return;
+        }
+        if event.owner {
+            state.owner = Some(message.sender_uid.clone());
+        }
+        if !event.id.is_empty() && (event.owner || state.id.is_empty()) {
+            state.id.clone_from(&event.id);
+        }
+        state.updated = message.ts;
+        let includes_local = |roster: &BTreeMap<String, String>| {
+            roster.contains_key(local_uid)
+                || (!local_name.is_empty()
+                    && roster.iter().any(|(id, callsign)| {
+                        id.eq_ignore_ascii_case(local_name)
+                            || callsign.eq_ignore_ascii_case(local_name)
+                    }))
+        };
+        let authoritative = event.owner && event.has_group_hierarchy;
+        let previous = self.tak_room_members.get(room);
+        if authoritative
+            && !includes_local(&members)
+            && (restored || previous.is_some_and(includes_local))
+        {
+            if !restored {
+                self.hide_tak_room(
+                    room,
+                    message.ts,
+                    format!("You were removed from GeoChat group “{name}”"),
+                );
+            }
+            return;
+        }
+        state.removed = false;
+        if let Some(old) = previous {
+            if state.owner.is_some() && !event.owner {
+                members.retain(|uid, _| old.contains_key(uid));
+            }
+            // Ordinary replies often contain only the sender and room ID.
+            if !event.owner || (!authoritative && members.len() <= 1) {
+                for (id, callsign) in old {
+                    members
+                        .entry(id.clone())
+                        .or_insert_with(|| callsign.clone());
+                }
+            }
+            if old.keys().ne(members.keys()) && !self.tak_room_hidden(room) {
+                self.room_notice(format!("GeoChat group “{name}” members updated"));
+            }
+        } else if restored {
+            self.room_notice(format!("GeoChat group “{name}” is available again"));
+        }
+        self.update_tak_room(room, members);
+    }
+
+    pub(crate) fn update_tak_room(&mut self, room: &str, mut members: BTreeMap<String, String>) {
+        if let Some(previous) = self.tak_room_members.get(room) {
+            fill_missing_callsigns(&mut members, previous);
+        }
+        self.tak_room_members.insert(room.to_owned(), members);
+    }
+
+    pub fn tak_room_roster(&self, room: &str) -> BTreeMap<String, String> {
+        if self.tak_room_removed(room) {
+            return BTreeMap::new();
+        }
+        if let Some(roster) = self.tak_room_members.get(room) {
+            return roster.clone();
+        }
+        // Older histories contain no membership snapshot. Offer only the
+        // latest sender, explicitly identified in the recipient picker.
+        self.messages(room)
+            .and_then(|messages| {
+                messages
+                    .iter()
+                    .rev()
+                    .find(|m| !m.from_self && !m.sender_uid.is_empty())
+            })
+            .map(|m| BTreeMap::from([(m.sender_uid.clone(), m.sender_name.clone())]))
+            .unwrap_or_default()
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -563,6 +830,163 @@ mod order_tests {
             sender_uid: "sender".to_owned(),
             sender_name: "Sender".to_owned(),
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn history_restores_room_without_overwriting_live_membership() {
+        let room = "takgroup:server:Team";
+        let mut state = ChatState::new();
+        state.push_message(room, message("first", 10));
+        state.update_tak_room(
+            room,
+            [
+                ("sender".into(), "Sender".into()),
+                ("peer".into(), "Peer".into()),
+            ]
+            .into(),
+        );
+        let json = serde_json::to_vec(&super::persisted_chat_history(&state)).unwrap();
+        let restore = |target: &mut ChatState| {
+            super::merge_persisted_chat_history(
+                target,
+                serde_json::from_slice(&json).unwrap(),
+                &Default::default(),
+            )
+        };
+        let mut fresh = ChatState::new();
+        restore(&mut fresh);
+        assert_eq!(fresh.tak_room_roster(room), state.tak_room_roster(room));
+        let mut live = ChatState::new();
+        live.update_tak_room(
+            room,
+            [
+                ("sender".into(), String::new()),
+                ("new".into(), "New".into()),
+            ]
+            .into(),
+        );
+        restore(&mut live);
+        assert_eq!(
+            live.tak_room_roster(room),
+            [
+                ("sender".into(), "Sender".into()),
+                ("new".into(), "New".into())
+            ]
+            .into()
+        );
+        let mut legacy: serde_json::Value = serde_json::from_slice(&json).unwrap();
+        legacy.as_object_mut().unwrap().remove("tak_room_members");
+        let mut old = ChatState::new();
+        super::merge_persisted_chat_history(
+            &mut old,
+            serde_json::from_value(legacy).unwrap(),
+            &Default::default(),
+        );
+        assert_eq!(
+            old.tak_room_roster(room),
+            [("sender".into(), "Sender".into())].into()
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn geochat_owner_updates_removal_and_delete_survive_restore() {
+        use crate::tak::{TakCotObject, TakCotParser, tak_server_group_chat_id};
+        let room = tak_server_group_chat_id("alpha", "Team");
+        let other = tak_server_group_chat_id("beta", "Team");
+        let mut state = ChatState::new();
+        let parse = |detail: &str| {
+            let xml = format!(
+                r#"<event uid="GeoChat.sender.team.msg" type="b-t-f"><detail>{detail}</detail></event>"#
+            );
+            let TakCotObject::Chat(chat) = TakCotParser::new().parse_event(&xml, 1).unwrap() else {
+                panic!("expected chat")
+            };
+            chat
+        };
+        let update = |state: &mut ChatState, time, contacts: &str| {
+            let chat = parse(&format!(
+                r#"<__chat groupOwner="true" id="team-id" chatroom="Team"><chatgrp uid0="sender" uid1="old"/><hierarchy><group uid="root"><group uid="team-id">{contacts}</group><group uid="other"><contact uid="stranger"/></group></group></hierarchy></__chat>"#
+            ));
+            let roster = chat
+                .participant_uids
+                .into_iter()
+                .map(|id| (id, String::new()))
+                .collect();
+            state.apply_tak_room_event(
+                &room,
+                &chat.room_event,
+                &message("update", time),
+                roster,
+                ("me", "MkLinux"),
+            );
+        };
+        let local = "<contact uid='me' name='MkLinux'/>";
+        update(&mut state, 10, &format!("{local}<contact uid='peer'/>"));
+        state.push_message(room.clone(), message("first", 10));
+        state.push_message(other.clone(), message("other", 10));
+        assert_eq!(state.tak_room_roster(&room).len(), 3);
+        update(&mut state, 11, local);
+        assert!(!state.tak_room_roster(&room).contains_key("peer"));
+        assert!(state.take_tak_room_notices()[0].contains("members updated"));
+        state.active_uid = Some(room.clone());
+        update(&mut state, 12, "<contact uid='sender'/>");
+        assert!(state.tak_room_removed(&room));
+        assert!(state.active_uid.is_none() && !state.is_unread(&room));
+        assert!(state.take_tak_room_notices()[0].contains("removed"));
+        update(&mut state, 13, local);
+        assert!(!state.tak_room_removed(&room));
+        let deletion = parse(
+            r#"<__chat id="root" chatroom="Groups" deleteChild="team-id"><chatgrp uid0="sender"/></__chat>"#,
+        );
+        let target = deletion.room_event.delete_child.unwrap();
+        assert!(!state.delete_tak_room("alpha", &target, "stranger", 14));
+        assert!(!state.delete_tak_room("alpha", &target, "sender", 9));
+        assert!(state.delete_tak_room("alpha", &target, "sender", 14));
+        assert!(!state.delete_tak_room("alpha", &target, "sender", 14));
+        assert!(
+            state
+                .take_tak_room_notices()
+                .iter()
+                .any(|n| n.contains("deleted"))
+        );
+        let mut restored = ChatState::new();
+        super::merge_persisted_chat_history(
+            &mut restored,
+            super::persisted_chat_history(&state),
+            &Default::default(),
+        );
+        update(&mut restored, 11, local);
+        assert!(restored.tak_room_removed(&room));
+        assert!(restored.tak_room_roster(&room).is_empty());
+        assert!(!restored.tak_room_removed(&other));
+        assert!(restored.is_unread(&other));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn local_geo_room_removal_survives_restart() {
+        let mut state = ChatState::new();
+        let room = "takgroup:one:Team";
+        let all = "takgroup:one:All Chat Rooms";
+        state.push_message(room, message("first", 1));
+        state.push_message(all, message("broadcast", 1));
+        state.active_uid = Some(room.into());
+        assert!(!state.hide_room_locally(all));
+        assert!(state.hide_room_locally(room));
+        assert!(!state.is_unread(room) && state.active_uid.is_none());
+        assert!(state.is_unread(all));
+        let mut restored = ChatState::new();
+        super::merge_persisted_chat_history(
+            &mut restored,
+            super::persisted_chat_history(&state),
+            &Default::default(),
+        );
+        assert!(restored.tak_room_hidden(room));
+        assert!(!restored.tak_room_removed(room));
+        assert!(!restored.hide_room_locally(room));
+        assert!(restored.has_messages(room));
     }
 
     #[test]

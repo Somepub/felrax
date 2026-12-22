@@ -78,6 +78,8 @@ pub enum FeatureInput {
     SendToTak {
         uid: String,
         destinations: Vec<TakDeliveryDestination>,
+        /// Server-scoped room ID and selected recipient callsigns.
+        geochat: Vec<(String, Vec<String>)>,
     },
     Remove {
         uid: String,
@@ -182,6 +184,64 @@ impl MapController {
                 })
             }
 
+            ChatInput::HideTakRoom { uid, notify } => {
+                let Some((server_id, name)) = crate::tak::parse_tak_server_group_chat_id(&uid)
+                else {
+                    return Ok(ControllerResult::unchanged());
+                };
+                let profile = self.profile.read();
+                let handle = self.map_state.read().chat.clone();
+                let mut chat = handle.write();
+                if is_tak_broadcast_chatroom(name)
+                    || chat.tak_room_hidden(&uid)
+                    || chat.tak_room_removed(&uid)
+                    || !chat.chats.contains_key(&uid)
+                {
+                    return Ok(ControllerResult::unchanged());
+                }
+                if let Some((roster, recipients)) = notify {
+                    let cot = profile
+                        .settings
+                        .tak_servers
+                        .iter()
+                        .find(|s| s.id == server_id && s.enabled && s.send_to_tak)
+                        .filter(|_| chat.tak_room_roster(&uid) == roster)
+                        .and_then(|s| {
+                            let callsign = s
+                                .tak_callsign
+                                .as_deref()
+                                .filter(|v| !v.trim().is_empty())
+                                .unwrap_or(&profile.identity.callsign);
+                            crate::tak::encode_leave_notice(
+                                &profile.identity.uid,
+                                callsign,
+                                (chat.tak_room_wire_id(&uid, name), name),
+                                &roster,
+                                &recipients,
+                            )
+                        });
+                    if !self.send_tak_to_servers(cot, &[server_id.to_owned()]) {
+                        chat.room_notice(format!(
+                            "Could not queue leave notice for “{name}”. Group kept."
+                        ));
+                        return Ok(ControllerResult {
+                            map_changed: false,
+                            ui_changed: true,
+                        });
+                    }
+                    chat.room_notice(format!("Left “{name}” locally. GeoChat notice queued."));
+                } else {
+                    chat.room_notice(format!("Removed “{name}” on this device only."));
+                }
+                drop(profile);
+                chat.hide_room_locally(&uid);
+                drop(chat);
+                self.persist_chat_history_immediately(&uid);
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                })
+            }
             ChatInput::Close => {
                 self.map_state.read().chat.write().active_uid = None;
 
@@ -191,6 +251,74 @@ impl MapController {
                 })
             }
 
+            ChatInput::SendTakRoom {
+                uid,
+                roster,
+                recipients,
+                text,
+            } => {
+                let Some((server_id, name)) = crate::tak::parse_tak_server_group_chat_id(&uid)
+                else {
+                    return Ok(ControllerResult::unchanged());
+                };
+                let profile = self.profile.read();
+                let handle = self.map_state.read().chat.clone();
+                let mut chat = handle.write();
+                if chat.tak_room_removed(&uid)
+                    || chat.tak_room_hidden(&uid)
+                    || roster.is_empty()
+                    || chat.tak_room_roster(&uid) != roster
+                {
+                    chat.room_notice(format!("“{name}” changed. Message not sent."));
+                } else if let Some(server) = profile
+                    .settings
+                    .tak_servers
+                    .iter()
+                    .find(|s| s.id == server_id && s.enabled && s.send_to_tak)
+                {
+                    let callsign = server
+                        .tak_callsign
+                        .as_deref()
+                        .filter(|v| !v.trim().is_empty())
+                        .unwrap_or(&profile.identity.callsign);
+                    let message_id = envelope::random_object_id();
+                    let cot = crate::tak::encode_room_reply(
+                        &profile.identity.uid,
+                        callsign,
+                        (chat.tak_room_wire_id(&uid, name), name),
+                        &roster,
+                        &recipients,
+                        &message_id,
+                        &text,
+                    );
+                    if self.send_tak_to_servers(cot, &[server_id.to_owned()]) {
+                        chat.push_message(
+                            uid.clone(),
+                            ChatMessage {
+                                uid: message_id,
+                                text,
+                                ts: now_ts().seconds.max(0) as u64,
+                                from_self: true,
+                                sender_uid: profile.identity.uid.clone(),
+                                sender_name: callsign.to_owned(),
+                            },
+                        );
+                    } else {
+                        chat.room_notice(format!("Could not queue message to “{name}”."));
+                    }
+                } else {
+                    chat.room_notice(format!(
+                        "TAK sending disabled. Message to “{name}” not sent."
+                    ));
+                }
+                drop(chat);
+                drop(profile);
+                self.persist_chat_history();
+                Ok(ControllerResult {
+                    map_changed: false,
+                    ui_changed: true,
+                })
+            }
             ChatInput::SendMessage { to_uid, text } => {
                 if self.profile_store.is_hosted_view() {
                     self.profile_store
@@ -290,10 +418,20 @@ impl MapController {
                 recipient_uid,
                 chatroom,
                 group_uid,
+                participants,
+                room_event,
                 mut message,
             } => {
                 let profile = self.profile.read();
                 let identity = profile.identity.clone();
+                let local_name = profile
+                    .settings
+                    .tak_servers
+                    .iter()
+                    .find(|s| s.id == server_id)
+                    .and_then(|s| s.tak_callsign.clone())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| identity.callsign.clone());
                 let recipient_is_local = recipient_uid.as_deref().is_some_and(|recipient| {
                     recipient.eq_ignore_ascii_case(&identity.uid)
                         || recipient.eq_ignore_ascii_case(&identity.callsign)
@@ -331,15 +469,61 @@ impl MapController {
                     sender_uid.clone()
                 };
                 drop(profile);
+                if let Some(child) = &room_event.delete_child {
+                    let changed = self.map_state.read().chat.write().delete_tak_room(
+                        &server_id,
+                        child,
+                        &sender_uid,
+                        message.ts,
+                    );
+                    if changed {
+                        self.persist_chat_history();
+                    }
+                    return Ok(ControllerResult {
+                        map_changed: false,
+                        ui_changed: changed,
+                    });
+                }
                 message.sender_uid = sender_uid;
                 message.sender_name = sender_name;
                 message.from_self = false;
-                let pushed = self
-                    .map_state
-                    .read()
-                    .chat
-                    .write()
-                    .push_message(conversation_id.clone(), message);
+                let pushed = {
+                    let state = self.map_state.read();
+                    let mut chat = state.chat.write();
+                    let latest = chat
+                        .messages(&conversation_id)
+                        .and_then(|m| m.iter().rev().find(|m| !m.from_self))
+                        .is_none_or(|m| message.ts >= m.ts);
+                    if !server_id.is_empty()
+                        && conversation_id.starts_with("takgroup:")
+                        && !broadcast_room
+                    {
+                        if chat.seen_uids.contains(&message.uid) {
+                            return Ok(ControllerResult::unchanged());
+                        }
+                        if latest {
+                            chat.apply_tak_room_event(
+                                &conversation_id,
+                                &room_event,
+                                &message,
+                                participants,
+                                (&identity.uid, &local_name),
+                            );
+                        }
+                        if chat.tak_room_removed(&conversation_id)
+                            || chat.tak_room_hidden(&conversation_id)
+                        {
+                            drop(chat);
+                            drop(state);
+                            self.persist_chat_history();
+                            return Ok(ControllerResult {
+                                map_changed: false,
+                                ui_changed: true,
+                            });
+                        }
+                    }
+                    chat.push_message(conversation_id.clone(), message)
+                };
                 if !pushed {
                     return Ok(ControllerResult::unchanged());
                 }

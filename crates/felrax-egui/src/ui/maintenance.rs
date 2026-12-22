@@ -109,6 +109,18 @@ impl FelraxUi {
             let stage_started_at = Instant::now();
             self.notify_pending_group_invites();
             self.notify_group_events();
+            let state = self.runtime.map_state();
+            if let Some(state) = state.try_read()
+                && let Some(mut chat) = state.chat.try_write()
+            {
+                for notice in chat.take_tak_room_notices() {
+                    self.toasts.add(
+                        Toast::info(notice)
+                            .with_duration_seconds(6.0)
+                            .with_action("Open Groups", ToastAction::OpenGroups),
+                    );
+                }
+            }
             record_stage!("group_notifications", stage_started_at);
         }
 

@@ -27,14 +27,8 @@ pub fn encode_chat_to_room(
     message_uid: &str,
     text: &str,
 ) -> String {
-    let now = time::now_ts().seconds.max(0) as u64;
-    let timestamp = cot_timestamp(now);
-    let stale = cot_timestamp(now.saturating_add(86_400));
-    format!(
-        "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='GeoChat.{}.{}.{}' type='b-t-f' time='{timestamp}' start='{timestamp}' stale='{stale}' how='h-g-i-g-o'><point lat='0' lon='0' hae='9999999' ce='9999999' le='9999999'/><detail><__chat parent='RootContactGroup' groupOwner='false' id='{}' chatroom='{}' senderCallsign='{}' messageId='{}'><chatgrp id='{}' uid0='{}' uid1='{}'/></__chat><link uid='{}' type='a-f-G-U-C' relation='p-p'/><remarks source='BAO.F.ATAK.{}' to='{}'>{}</remarks></detail></event>",
-        xml_escape(sender_uid),
-        xml_escape(chatroom),
-        xml_escape(message_uid),
+    let chat = format!(
+        "<__chat parent='RootContactGroup' groupOwner='false' id='{}' chatroom='{}' senderCallsign='{}' messageId='{}'><chatgrp id='{}' uid0='{}' uid1='{}'/></__chat>",
         xml_escape(chatroom),
         xml_escape(chatroom),
         xml_escape(sender_callsign),
@@ -42,6 +36,33 @@ pub fn encode_chat_to_room(
         xml_escape(chatroom),
         xml_escape(sender_uid),
         xml_escape(chatroom),
+    );
+    chat_event(
+        sender_uid,
+        chatroom,
+        recipient_uid,
+        message_uid,
+        &chat,
+        text,
+    )
+}
+
+pub(super) fn chat_event(
+    sender_uid: &str,
+    conversation_id: &str,
+    recipient_uid: &str,
+    message_uid: &str,
+    chat: &str,
+    text: &str,
+) -> String {
+    let now = time::now_ts().seconds.max(0) as u64;
+    let timestamp = cot_timestamp(now);
+    let stale = cot_timestamp(now.saturating_add(86_400));
+    format!(
+        "<?xml version='1.0' encoding='UTF-8'?>\n<event version='2.0' uid='GeoChat.{}.{}.{}' type='b-t-f' time='{timestamp}' start='{timestamp}' stale='{stale}' how='h-g-i-g-o'><point lat='0' lon='0' hae='9999999' ce='9999999' le='9999999'/><detail>{chat}<link uid='{}' type='a-f-G-U-C' relation='p-p'/><remarks source='BAO.F.ATAK.{}' to='{}' time='{timestamp}'>{}</remarks></detail></event>",
+        xml_escape(sender_uid),
+        xml_escape(conversation_id),
+        xml_escape(message_uid),
         xml_escape(sender_uid),
         xml_escape(sender_uid),
         xml_escape(recipient_uid),
@@ -102,8 +123,16 @@ pub fn set_chatroom(cot: &str, chatroom: &str) -> String {
 
 pub fn set_chat_sender_identity(cot: &str, uid: &str, callsign: &str) -> String {
     let mut cot = replace_element_attribute(cot, "__chat", "senderCallsign", callsign);
+    // The first contact in our room hierarchy is the sender.
+    let room = cot.contains("<hierarchy>");
+    if room {
+        cot = replace_element_attribute(&cot, "contact", "name", callsign);
+    }
     if uid.trim().is_empty() {
         return cot;
+    }
+    if room {
+        cot = replace_element_attribute(&cot, "contact", "uid", uid);
     }
     cot = replace_element_attribute(&cot, "chatgrp", "uid0", uid);
     cot = replace_element_attribute(&cot, "link", "uid", uid);

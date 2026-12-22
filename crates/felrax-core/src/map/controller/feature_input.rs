@@ -203,6 +203,7 @@ impl MapController {
         &mut self,
         uid: &str,
         destinations: Vec<TakDeliveryDestination>,
+        geochat: Vec<(String, Vec<String>)>,
     ) -> ControllerResult {
         let feature =
             self.map_state
@@ -228,6 +229,47 @@ impl MapController {
                 .map(|server| server.id.clone())
                 .collect::<std::collections::HashSet<_>>()
         };
+        // GeoChat is a one-time directed share. Never persist it as a
+        // server channel or automatically forward later edits to the server.
+        let mut result = ControllerResult::unchanged();
+        if !geochat.is_empty() {
+            let identity = self.profile.read().identity.clone();
+            for (room_id, recipients) in geochat {
+                let Some((server, _)) = tak::parse_tak_server_group_chat_id(&room_id) else {
+                    continue;
+                };
+                if !enabled_servers.contains(server) || {
+                    let state = self.map_state.read();
+                    let chat = state.chat.read();
+                    chat.tak_room_removed(&room_id) || chat.tak_room_hidden(&room_id)
+                } {
+                    continue;
+                }
+                let directed = tak::encode_feature_with_sender(
+                    &feature,
+                    now_ts().seconds.max(0) as u64,
+                    &identity.uid,
+                    &identity.callsign,
+                )
+                .and_then(|cot| tak::address_geochat_cot(&cot, &recipients));
+                if !self.send_tak_to_servers(directed, &[server.to_owned()]) {
+                    log::warn!("Unable to queue directed GeoChat share");
+                    continue;
+                }
+                result.ui_changed |= self
+                    .map_state
+                    .read()
+                    .object_info
+                    .write()
+                    .record_geochat_share(uid, room_id);
+            }
+            if result.ui_changed {
+                self.persist_object(uid);
+            }
+            if destinations.is_empty() {
+                return result;
+            }
+        }
         let requested_destinations = destinations.len();
         let mut destinations = destinations
             .into_iter()
@@ -244,14 +286,14 @@ impl MapController {
                 "TAK send ignored because no selected destinations are enabled object={uid} requested={}",
                 requested_destinations
             );
-            return ControllerResult::unchanged();
+            return result;
         }
         if !self.send_tak_feature_to_destinations(&feature, &destinations) {
             log::error!(
                 "TAK send could not be queued object={uid} destinations={}",
                 destinations.len()
             );
-            return ControllerResult::unchanged();
+            return result;
         }
         log::info!(
             "TAK feature queued object={uid} destinations={}",
@@ -449,9 +491,11 @@ impl MapController {
                 groups,
                 publication,
             } => self.share_feature(&uid, groups, publication),
-            FeatureInput::SendToTak { uid, destinations } => {
-                Ok(self.send_feature_to_tak_destinations(&uid, destinations))
-            }
+            FeatureInput::SendToTak {
+                uid,
+                destinations,
+                geochat,
+            } => Ok(self.send_feature_to_tak_destinations(&uid, destinations, geochat)),
             FeatureInput::Remove { uid } => self.delete_object(map, uid),
             FeatureInput::MirrorUpsert { info } => self.mirror_object(map, *info),
             FeatureInput::MirrorRemove { uid } => self.remove_mirrored_object(map, uid),

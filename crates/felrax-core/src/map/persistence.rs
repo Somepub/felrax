@@ -182,6 +182,32 @@ mod tests {
     use crate::felrax_message::{Dot, Feature, Point, feature};
 
     #[test]
+    fn geochat_share_survives_edits_and_reload_without_creating_a_route() {
+        let mut store = crate::map::MapObjectInfoStore::default();
+        let info = MapObjectInfo::feature(
+            Feature {
+                uid: "local".into(),
+                ..Default::default()
+            },
+            10,
+            "self".into(),
+            vec![],
+            true,
+            10,
+        );
+        let room = crate::tak::tak_server_group_chat_id("server", "Team");
+        assert!(!info.has_delivery_history());
+        store.upsert(info.clone());
+        assert!(store.record_geochat_share("local", room.clone()));
+        assert!(!store.record_geochat_share("local", room.clone()));
+        store.upsert(info);
+        let decoded = decode_object(encode_object(store.get("local").unwrap()).unwrap()).unwrap();
+        assert!(decoded.has_delivery_history());
+        assert_eq!(decoded.geochat_room_ids, [room]);
+        assert!(decoded.tak_server_ids.is_empty() && decoded.tak_destinations.is_empty());
+    }
+
+    #[test]
     fn local_object_round_trip_preserves_internal_feature_metadata() {
         let info = MapObjectInfo::feature(
             Feature {

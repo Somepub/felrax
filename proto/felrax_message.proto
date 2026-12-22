@@ -151,6 +151,7 @@ message LocalMapObject {
   repeated string tak_server_id = 12;
   string sender_callsign = 13;
   repeated TakDeliveryDestination tak_destination = 14;
+  repeated string geochat_room_id = 15;
 }
 
 message TakDeliveryDestination {

@@ -304,11 +304,11 @@ fn tak_chat_send_enabled(uid: &str, runtime: &UiRuntime) -> bool {
                 .find(|server| server.id == server_id)
                 .cloned()
         };
-        let Some(server) = server.filter(|server| server.enabled) else {
+        if !server.is_some_and(|s| s.enabled) {
             return false;
         };
         if is_tak_broadcast_chatroom(room) {
-            return server.tak_broadcast_chat_enabled;
+            return true;
         }
         return runtime
             .tak_server_group_status(server_id)

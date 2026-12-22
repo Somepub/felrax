@@ -1,6 +1,7 @@
 //! Module definitions for tak components.
 
 mod cot;
+pub(crate) use cot::{address_geochat_cot, encode_leave_notice, encode_room_reply};
 mod import;
 #[cfg(not(target_arch = "wasm32"))]
 mod package_import;
@@ -12,7 +13,7 @@ mod transport;
 
 pub use cot::{
     TAK_BROADCAST_CHATROOM, TAK_BROADCAST_GROUP, TakCotChat, TakCotError, TakCotObject,
-    TakCotParser, add_group, encode_chat, encode_chat_to_room, encode_feature,
+    TakCotParser, TakRoomEvent, add_group, encode_chat, encode_chat_to_room, encode_feature,
     encode_feature_with_sender, encode_map_object, encode_pli, encode_pli_with_stale,
     encode_remove, is_tak_broadcast_chatroom, normalize_tak_chatroom,
     parse_tak_server_contact_chat_id, parse_tak_server_group_chat_id, set_chat_recipient_callsign,

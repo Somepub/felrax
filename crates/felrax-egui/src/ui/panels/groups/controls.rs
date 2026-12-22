@@ -57,141 +57,23 @@ pub(super) fn group_row(
         delete_mode,
         selected_for_delete,
     } = state;
-    let width = ui.available_width();
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 102.0), Sense::hover());
-    let fill = if enabled {
-        theme.group_row_active
-    } else {
-        theme.card
-    };
-    let stroke_color = if enabled {
-        theme.group_row_active_border
-    } else {
-        theme.border
-    };
-    ui.painter().rect_filled(rect, R10, fill);
-    ui.painter()
-        .rect_stroke(rect, R10, Stroke::new(SW, stroke_color), StrokeKind::Inside);
-
-    let mut action = None;
-
-    let top = Rect::from_min_max(
-        rect.min + vec2(S10, S8),
-        pos2(rect.right() - S8, rect.top() + 46.0),
-    );
-    let button_size = vec2(36.0, 36.0);
-    let gap = S4;
-    let chat_width = button_size.x;
-    let controls_width = 44.0 + chat_width + button_size.x * 2.0 + gap * 3.0;
-    let controls_left = top.right() - controls_width;
-    let name_rect = Rect::from_min_max(
-        top.min,
-        pos2((controls_left - S8).max(top.left()), top.bottom()),
-    );
-    let name_response = ui.interact(
-        name_rect,
-        ui.scope_id().with(("group_name", group_id)),
-        Sense::hover(),
-    );
-    let display_name = ellipsize(name, ((name_rect.width() / 7.5).floor() as usize).max(2));
-    ui.painter().with_clip_rect(name_rect).text(
-        pos2(name_rect.left(), name_rect.top() + 12.0),
-        Align2::LEFT_CENTER,
-        display_name,
-        FontId::proportional(FM),
-        if enabled {
-            theme.text
-        } else {
-            theme.text_muted
-        },
-    );
-    ui.painter().with_clip_rect(name_rect).text(
-        pos2(name_rect.left(), name_rect.top() + 30.0),
-        Align2::LEFT_CENTER,
-        format!("{online_members}/{total_members} online"),
-        FontId::proportional(FS),
-        theme.text_muted,
-    );
-    name_response.on_hover_text(name);
-
-    let mut x = controls_left;
-    let power_rect = Rect::from_min_size(pos2(x, top.top() + 6.0), vec2(44.0, 24.0));
-    x += 44.0 + gap;
-    let chat_rect = Rect::from_min_size(pos2(x, top.top()), vec2(chat_width, button_size.y));
-    x += chat_width + gap;
-    let members_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
-    x += button_size.x + gap;
-    let delete_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
-
-    if ComponentButtons::toggle(
-        ui,
-        power_rect,
-        theme,
-        enabled,
-        ui.scope_id().with(("group_enabled", group_id)),
-        true,
-    ) {
-        action = Some(GroupRowAction::SetEnabled(!enabled));
-    }
-    if ComponentButtons::button_response(
-        ui,
-        ButtonSpec {
-            rect: chat_rect,
-            theme,
-            label: "",
-            id: ui.scope_id().with(("group_chat", group_id)),
-            variant: ButtonVariant::Secondary,
-            content: ButtonContent::IconOnly(UiIcon::Chat),
-            enabled: true,
-        },
-    )
-    .on_hover_text("Group chat")
-    .clicked()
-    {
-        action = Some(GroupRowAction::ShowChat);
-    }
-    if has_unread_chat {
-        ui.painter().circle_filled(
-            chat_rect.right_top() + vec2(-3.0, 3.0),
-            5.0,
-            theme.toolbar_badge,
-        );
-    }
-    if rect_icon_button(
+    let (rect, mut action) = group_header(
         ui,
         theme,
-        ui.scope_id().with(("group_members", group_id)),
-        members_rect,
-        UiIcon::Users,
-        false,
-        "Members and discovered devices",
-    ) {
-        action = Some(GroupRowAction::ShowMembers);
-    }
-    if rect_icon_button(
-        ui,
-        theme,
-        ui.scope_id().with(("group_delete", group_id)),
-        delete_rect,
-        if selected_for_delete {
-            UiIcon::Check
-        } else {
-            UiIcon::Trash
+        GroupHeader {
+            group_id: ui.scope_id().with(group_id),
+            name,
+            subtitle: &format!("{online_members}/{total_members} online"),
+            enabled,
+            toggle: Some(true),
+            show_members: true,
+            removable: true,
+            has_unread_chat,
+            delete_mode,
+            selected_for_delete,
+            height: 102.0,
         },
-        selected_for_delete,
-        if delete_mode {
-            "Select group for deletion"
-        } else {
-            "Remove group"
-        },
-    ) {
-        action = Some(if delete_mode {
-            GroupRowAction::SelectForDelete(!selected_for_delete)
-        } else {
-            GroupRowAction::Delete
-        });
-    }
-
+    );
     let bottom = Rect::from_min_max(
         pos2(rect.left() + S8, rect.top() + 56.0),
         rect.right_bottom() - vec2(S8, S8),
@@ -471,4 +353,194 @@ pub(super) fn back_to_groups_link(ui: &mut Ui, theme: UiTheme, _salt: &str) -> b
         },
     );
     response.clicked()
+}
+
+pub(super) struct GroupHeader<'a> {
+    pub group_id: Id,
+    pub name: &'a str,
+    pub subtitle: &'a str,
+    pub enabled: bool,
+    pub toggle: Option<bool>,
+    pub show_members: bool,
+    pub removable: bool,
+    pub has_unread_chat: bool,
+    pub delete_mode: bool,
+    pub selected_for_delete: bool,
+    pub height: f32,
+}
+
+pub(super) fn group_header(
+    ui: &mut Ui,
+    theme: UiTheme,
+    header: GroupHeader<'_>,
+) -> (Rect, Option<GroupRowAction>) {
+    let GroupHeader {
+        group_id,
+        name,
+        subtitle,
+        enabled,
+        toggle,
+        show_members,
+        removable,
+        has_unread_chat,
+        delete_mode,
+        selected_for_delete,
+        height,
+    } = header;
+    let width = ui.available_width();
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let fill = if enabled {
+        theme.group_row_active
+    } else {
+        theme.card
+    };
+    let stroke_color = if enabled {
+        theme.group_row_active_border
+    } else {
+        theme.border
+    };
+    ui.painter().rect_filled(rect, R10, fill);
+    ui.painter()
+        .rect_stroke(rect, R10, Stroke::new(SW, stroke_color), StrokeKind::Inside);
+
+    let mut action = None;
+
+    let top = Rect::from_min_max(
+        rect.min + vec2(S10, S8),
+        pos2(rect.right() - S8, rect.top() + 46.0),
+    );
+    let button_size = vec2(36.0, 36.0);
+    let gap = S4;
+    let chat_width = button_size.x;
+    let controls_width = chat_width
+        + if show_members {
+            gap + button_size.x
+        } else {
+            0.0
+        }
+        + if removable { gap + button_size.x } else { 0.0 }
+        + if toggle.is_some() { 44.0 + gap } else { 0.0 };
+    let controls_left = top.right() - controls_width;
+    let name_rect = Rect::from_min_max(
+        top.min,
+        pos2((controls_left - S8).max(top.left()), top.bottom()),
+    );
+    let name_response = ui.interact(
+        name_rect,
+        ui.scope_id().with(("group_name", group_id)),
+        Sense::hover(),
+    );
+    let display_name = ellipsize(name, ((name_rect.width() / 7.5).floor() as usize).max(2));
+    ui.painter().with_clip_rect(name_rect).text(
+        pos2(name_rect.left(), name_rect.top() + 12.0),
+        Align2::LEFT_CENTER,
+        display_name,
+        FontId::proportional(FM),
+        if enabled {
+            theme.text
+        } else {
+            theme.text_muted
+        },
+    );
+    ui.painter().with_clip_rect(name_rect).text(
+        pos2(name_rect.left(), name_rect.top() + 30.0),
+        Align2::LEFT_CENTER,
+        ellipsize(
+            subtitle,
+            ((name_rect.width() / 6.5).floor() as usize).max(2),
+        ),
+        FontId::proportional(FS),
+        theme.text_muted,
+    );
+    name_response.on_hover_text(format!("{name}\n{subtitle}"));
+
+    let mut x = controls_left;
+    let power_rect = Rect::from_min_size(pos2(x, top.top() + 6.0), vec2(44.0, 24.0));
+    if toggle.is_some() {
+        x += 44.0 + gap;
+    }
+    let chat_rect = Rect::from_min_size(pos2(x, top.top()), vec2(chat_width, button_size.y));
+    x += chat_width + gap;
+    let members_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
+    if show_members {
+        x += button_size.x + gap;
+    }
+    let delete_rect = Rect::from_min_size(pos2(x, top.top()), button_size);
+
+    if let Some(available) = toggle
+        && ComponentButtons::toggle(
+            ui,
+            power_rect,
+            theme,
+            enabled,
+            ui.scope_id().with(("group_enabled", group_id)),
+            available,
+        )
+    {
+        action = Some(GroupRowAction::SetEnabled(!enabled));
+    }
+    if ComponentButtons::button_response(
+        ui,
+        ButtonSpec {
+            rect: chat_rect,
+            theme,
+            label: "",
+            id: ui.scope_id().with(("group_chat", group_id)),
+            variant: ButtonVariant::Secondary,
+            content: ButtonContent::IconOnly(UiIcon::Chat),
+            enabled: true,
+        },
+    )
+    .on_hover_text("Group chat")
+    .clicked()
+    {
+        action = Some(GroupRowAction::ShowChat);
+    }
+    if has_unread_chat {
+        ui.painter().circle_filled(
+            chat_rect.right_top() + vec2(-3.0, 3.0),
+            5.0,
+            theme.toolbar_badge,
+        );
+    }
+    if show_members
+        && rect_icon_button(
+            ui,
+            theme,
+            ui.scope_id().with(("group_members", group_id)),
+            members_rect,
+            UiIcon::Users,
+            false,
+            "Members and discovered devices",
+        )
+    {
+        action = Some(GroupRowAction::ShowMembers);
+    }
+    if removable
+        && rect_icon_button(
+            ui,
+            theme,
+            ui.scope_id().with(("group_delete", group_id)),
+            delete_rect,
+            if selected_for_delete {
+                UiIcon::Check
+            } else {
+                UiIcon::Trash
+            },
+            selected_for_delete,
+            if delete_mode {
+                "Select group for deletion"
+            } else {
+                "Remove group"
+            },
+        )
+    {
+        action = Some(if delete_mode {
+            GroupRowAction::SelectForDelete(!selected_for_delete)
+        } else {
+            GroupRowAction::Delete
+        });
+    }
+
+    (rect, action)
 }

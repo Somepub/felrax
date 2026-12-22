@@ -32,12 +32,23 @@ pub enum TakCotObject {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TakRoomEvent {
+    pub id: String,
+    pub owner: bool,
+    pub delete_child: Option<String>,
+    pub has_group_hierarchy: bool,
+    pub hierarchy: std::collections::BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TakCotChat {
+    pub room_event: Box<TakRoomEvent>,
     pub sender_uid: String,
     pub sender_callsign: String,
     pub recipient_uid: Option<String>,
     pub chatroom: Option<String>,
     pub group_uid: Option<String>,
+    pub participant_uids: Vec<String>,
     pub message_uid: String,
     pub text: String,
     pub timestamp: u64,
@@ -62,6 +73,96 @@ fn cot_timestamp(timestamp: u64) -> String {
     chrono::DateTime::from_timestamp(timestamp as i64, 0)
         .unwrap_or_else(chrono::Utc::now)
         .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+}
+
+pub(crate) fn encode_leave_notice(
+    uid: &str,
+    callsign: &str,
+    room: (&str, &str),
+    roster: &std::collections::BTreeMap<String, String>,
+    recipients: &[String],
+) -> Option<String> {
+    encode_room_reply(
+        uid,
+        callsign,
+        room,
+        roster,
+        recipients,
+        &crate::envelope::random_object_id(),
+        &format!("{callsign} left the group."),
+    )
+}
+
+pub(crate) fn encode_room_reply(
+    uid: &str,
+    callsign: &str,
+    room: (&str, &str),
+    roster: &std::collections::BTreeMap<String, String>,
+    recipients: &[String],
+    message_id: &str,
+    text: &str,
+) -> Option<String> {
+    let (room_id, name) = room;
+    if is_tak_broadcast_chatroom(room_id)
+        || is_tak_broadcast_chatroom(name)
+        || room_id.trim().is_empty()
+    {
+        return None;
+    }
+    use std::fmt::Write;
+    // Even a two-person room needs a group hierarchy to distinguish it from a DM.
+    let id = xml_escape(room_id);
+    let label = xml_escape(name);
+    let mut group = format!("<chatgrp id='{id}' uid0='{}'", xml_escape(uid));
+    let mut members = format!(
+        "<contact uid='{}' name='{}'/>",
+        xml_escape(uid),
+        xml_escape(callsign)
+    );
+    let mut index = 0;
+    for (peer, display) in roster {
+        if peer.is_empty()
+            || peer == uid
+            || peer == room_id
+            || display.eq_ignore_ascii_case(callsign)
+        {
+            continue;
+        }
+        index += 1;
+        let peer = xml_escape(peer);
+        write!(group, " uid{index}='{peer}'").unwrap();
+        write!(
+            members,
+            "<contact uid='{peer}' name='{}'/>",
+            xml_escape(display)
+        )
+        .unwrap();
+    }
+    if index == 0 {
+        return None;
+    }
+    let detail = format!(
+        "<__chat parent='UserGroups' groupOwner='false' id='{id}' chatroom='{label}' senderCallsign='{}' messageId='{}'>{group}/><hierarchy><group uid='UserGroups' name='User Groups'><group uid='{id}' name='{label}'>{members}</group></group></hierarchy></__chat>",
+        xml_escape(callsign),
+        xml_escape(message_id)
+    );
+    let cot = chat::chat_event(uid, room_id, room_id, message_id, &detail, text);
+    address_geochat_cot(&cot, recipients)
+}
+
+pub(crate) fn address_geochat_cot(cot: &str, recipients: &[String]) -> Option<String> {
+    if recipients.is_empty() || !cot.contains("</detail>") || cot.contains("<marti") {
+        return None;
+    }
+    let mut routing = String::from("<marti>");
+    for name in recipients {
+        if name.trim().is_empty() || is_tak_broadcast_chatroom(name) {
+            return None;
+        }
+        routing.push_str(&format!("<dest callsign='{}'/>", xml_escape(name)));
+    }
+    routing.push_str("</marti></detail>");
+    Some(cot.replacen("</detail>", &routing, 1))
 }
 
 fn xml_escape(value: &str) -> String {
@@ -177,6 +278,48 @@ mod tests {
     use crate::map::MapObjectPayload;
 
     #[test]
+    fn device_reports_and_placed_symbols_can_share_a_cot_type() {
+        for (detail, expected_pli) in [
+            ("<contact callsign='Test'/><takv platform='TAKX'/>", true),
+            ("<contact callsign='Test'/><uid Droid='Test'/>", true),
+            (
+                "<contact callsign='Test' endpoint='*:-1:stcp'/><track speed='0'/>",
+                true,
+            ),
+            ("<uid Droid='Test'/><precisionlocation/>", true),
+            ("<contact callsign='Test'/><__group name='Blue'/>", false),
+            (
+                "<contact callsign='Test'/><archive/><takv platform='TAKX'/><__milsym id='SFGPUC---------'/>",
+                false,
+            ),
+        ] {
+            let xml = format!(
+                "<event uid='report' type='a-f-G-U-C'><point lat='1' lon='2'/><detail>{detail}</detail></event>"
+            );
+            let TakCotObject::Upsert(info) = TakCotParser::new().parse_event(&xml, 1).unwrap()
+            else {
+                panic!("expected update")
+            };
+            assert_eq!(
+                matches!(info.payload, MapObjectPayload::Pli(_)),
+                expected_pli,
+                "{detail}"
+            );
+        }
+    }
+
+    #[test]
+    fn geochat_room_id_is_not_a_participant_but_owner_is() {
+        let xml = r#"<event uid="GeoChat.owner.team.msg" type="b-t-f"><detail><__chat groupOwner="true" id="team" chatroom="Team" senderCallsign="LACTOSE"><chatgrp uid0="owner" uid1="team"/></__chat><remarks to="MkLinux"/></detail></event>"#;
+        let TakCotObject::Chat(chat) = TakCotParser::new().parse_event(xml, 1).unwrap() else {
+            panic!("expected chat")
+        };
+        assert_eq!(chat.participant_uids, ["owner"]);
+        assert_eq!(chat.sender_callsign, "LACTOSE");
+        assert_eq!(chat.group_uid.as_deref(), Some("Team"));
+    }
+
+    #[test]
     fn geochat_group_addressed_to_a_participant_is_a_room() {
         for (owner, extra, room) in [
             ("true", "", true),
@@ -189,12 +332,116 @@ mod tests {
             let TakCotObject::Chat(chat) = TakCotParser::new().parse_event(&xml, 1).unwrap() else {
                 panic!("expected chat")
             };
+            assert_eq!(
+                chat.participant_uids.len(),
+                if !room {
+                    0
+                } else if extra.is_empty() {
+                    2
+                } else {
+                    3
+                }
+            );
             assert_eq!(chat.group_uid.as_deref(), room.then_some("Team"));
             assert_eq!(
                 chat.recipient_uid.as_deref(),
                 (!room).then_some("ANDROID-local")
             );
         }
+    }
+
+    #[test]
+    fn takx_direct_and_room_remarks_have_event_time() {
+        let direct = super::encode_chat("me", "Local", "peer", "msg", "hello");
+        let room = super::encode_room_reply(
+            "me",
+            "Local",
+            ("room-id", "Team"),
+            &std::collections::BTreeMap::from([("peer".into(), "Peer".into())]),
+            &["Peer".into()],
+            "msg",
+            "hello",
+        )
+        .unwrap();
+        for xml in [direct, room] {
+            let time = |tag| {
+                let element = TakCotParser::start_tag(&xml, tag).unwrap();
+                TakCotParser::attribute(element, "time").unwrap()
+            };
+            let timestamp = time("remarks");
+            assert_eq!(timestamp, time("event"));
+            chrono::DateTime::parse_from_rfc3339(&timestamp).unwrap();
+        }
+    }
+
+    #[test]
+    fn directed_chat_preserves_room_and_message_identity() {
+        let reply = |recipients: &[String]| {
+            super::encode_room_reply(
+                "me",
+                "Local",
+                ("room-id", "Team"),
+                &std::collections::BTreeMap::from([("peer".into(), "Peer".into())]),
+                recipients,
+                "msg-id",
+                "A & B",
+            )
+        };
+        assert!(reply(&[]).is_none());
+        let xml = reply(&["Peer".into()]).unwrap();
+        assert!(xml.contains("<marti><dest callsign='Peer'/></marti>"));
+        let TakCotObject::Chat(chat) = TakCotParser::new().parse_event(&xml, 1).unwrap() else {
+            panic!("expected chat")
+        };
+        assert!(xml.contains("uid='GeoChat.me.room-id.msg-id'"));
+        assert!(xml.contains("parent='UserGroups'"));
+        assert!(xml.contains("uid0='me' uid1='peer'"));
+        let sent = super::set_chat_sender_identity(&xml, "server-me", "Server Local");
+        assert!(sent.contains("<contact uid='server-me' name='Server Local'/>"));
+        assert!(sent.contains("uid0='server-me' uid1='peer'"));
+        assert!(chat.room_event.has_group_hierarchy);
+        assert_eq!(chat.room_event.hierarchy["peer"], "Peer");
+        assert!(!chat.room_event.owner);
+        assert_eq!(chat.message_uid, "msg-id");
+        assert_eq!(chat.room_event.id, "room-id");
+        assert_eq!(chat.group_uid.as_deref(), Some("Team"));
+        assert_eq!(chat.text, "A & B");
+    }
+
+    #[test]
+    fn leave_is_directed_chat_never_delete_or_broadcast() {
+        let encode = |name, recipients: &[String]| {
+            super::encode_leave_notice(
+                "self",
+                "MkLinux",
+                ("room-1", name),
+                &std::collections::BTreeMap::from([("peer".into(), "Peer & Co".into())]),
+                recipients,
+            )
+        };
+        assert!(encode("Team", &[]).is_none());
+        assert!(encode("All Chat Rooms", &["Peer".into()]).is_none());
+        let xml = encode("A & B", &["Peer & Co".into()]).unwrap();
+        assert!(xml.contains("<marti><dest callsign='Peer &amp; Co'/></marti>"));
+        let TakCotObject::Chat(chat) = TakCotParser::new().parse_event(&xml, 1).unwrap() else {
+            panic!("expected chat")
+        };
+        assert_eq!(chat.room_event.id, "room-1");
+        assert_eq!(chat.group_uid.as_deref(), Some("A & B"));
+        assert_eq!(chat.text, "MkLinux left the group.");
+        assert!(!chat.room_event.owner && chat.room_event.delete_child.is_none());
+    }
+
+    #[test]
+    fn directed_share_escapes_destinations_and_never_falls_back_to_broadcast() {
+        let cot = "<event><detail><archive/></detail></event>";
+        assert!(super::address_geochat_cot(cot, &[]).is_none());
+        assert!(super::address_geochat_cot(cot, &["All Chat Rooms".into()]).is_none());
+        let xml = super::address_geochat_cot(cot, &["A&B".into(), "C".into()]).unwrap();
+        assert_eq!(
+            xml,
+            "<event><detail><archive/><marti><dest callsign='A&amp;B'/><dest callsign='C'/></marti></detail></event>"
+        );
     }
 
     #[test]

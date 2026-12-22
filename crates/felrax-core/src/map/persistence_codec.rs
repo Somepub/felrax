@@ -103,6 +103,7 @@ pub(crate) fn encode_object(info: &MapObjectInfo) -> Option<LocalMapObject> {
         owner_plugin_id: info.owner_plugin_id.clone().unwrap_or_default(),
         plugin_persistent: info.plugin_persistent,
         tak_server_id: info.tak_server_ids.clone(),
+        geochat_room_id: info.geochat_room_ids.clone(),
         sender_callsign: info.sender_callsign.clone().unwrap_or_default(),
         tak_destination: info
             .tak_destinations
@@ -150,6 +151,7 @@ pub(crate) fn decode_object(object: LocalMapObject) -> Option<MapObjectInfo> {
         groups,
         tak_server_ids,
         tak_destinations,
+        geochat_room_ids: object.geochat_room_id,
         internal: object.internal,
         encoded_size: object.encoded_size as usize,
         owner_plugin_id: (!object.owner_plugin_id.is_empty()).then_some(object.owner_plugin_id),

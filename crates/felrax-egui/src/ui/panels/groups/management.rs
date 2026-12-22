@@ -1,6 +1,6 @@
 use super::{
     GroupTab, GroupsPanel,
-    chat::show_group_chat,
+    chat::{GroupChat, show_group_chat},
     controls::{create_group_button, invitation_card},
     finish_group_changes,
     members::{
@@ -55,10 +55,23 @@ impl GroupsPanel {
             settings,
             ..
         } = &mut *profile;
-        let tak_servers = &mut settings.tak_servers;
+        let tak_servers = &settings.tak_servers;
         let identity = stored_identity.clone();
         let hosted_groups_before = self.profile_store.is_hosted_view().then(|| groups.clone());
 
+        if let Some(uid) = self.tak_view.members.as_deref() {
+            if !super::tak_groups::show_members(
+                ui,
+                theme,
+                runtime,
+                tak_servers,
+                uid,
+                (&identity.uid, &identity.callsign),
+            ) {
+                self.tak_view.members = None;
+            }
+            return;
+        }
         if let Some(group_id) = self.member_group_id {
             if let Some(group) = groups
                 .entries
@@ -231,27 +244,78 @@ impl GroupsPanel {
             self.member_group_id = None;
         }
 
-        if let Some(group_id) = self.chat_group_id {
-            if let Some(group) = groups.entries.values().find(|group| group.id == group_id) {
-                if show_group_chat(
+        if self.is_chat_open() {
+            let target = if let Some(uid) = self.tak_view.chat.as_deref() {
+                felrax_core::tak::parse_tak_server_group_chat_id(uid).and_then(|(id, name)| {
+                    let server = tak_servers.iter().find(|s| s.enabled && s.id == id)?;
+                    let state = self.map_state.read();
+                    let chat = state.chat.read();
+                    if chat.tak_room_removed(uid) || chat.tak_room_hidden(uid) {
+                        return None;
+                    }
+                    let roster = chat.tak_room_roster(uid);
+                    drop(chat);
+                    drop(state);
+                    let status = runtime.tak_server_status(id).unwrap_or_default();
+                    let mut subtitle = server.name.clone();
+                    let mut directed = None;
+                    let allowed = if felrax_core::tak::is_tak_broadcast_chatroom(name) {
+                        true
+                    } else if let Some(channel) =
+                        status.groups.groups.iter().find(|g| g.name == name)
+                    {
+                        channel.outbound && channel.active_outbound
+                    } else {
+                        let own = server
+                            .tak_callsign
+                            .as_deref()
+                            .filter(|v| !v.trim().is_empty())
+                            .unwrap_or(&identity.callsign);
+                        let (recipients, missing) = crate::ui::widgets::resolve_room(
+                            &roster,
+                            &status.contacts,
+                            &identity.uid,
+                            own,
+                        );
+                        let available = !recipients.is_empty();
+                        subtitle.push_str(&format!(" · {} recipients", recipients.len()));
+                        if missing > 0 {
+                            subtitle.push_str(&format!(" · {missing} unresolved"));
+                        }
+                        directed = Some((roster, recipients));
+                        available
+                    };
+                    Some(GroupChat::Tak {
+                        uid,
+                        name,
+                        subtitle,
+                        directed,
+                        can_send: server.send_to_tak && allowed,
+                    })
+                })
+            } else {
+                groups
+                    .entries
+                    .values()
+                    .find(|g| Some(g.id) == self.chat_group_id)
+                    .map(GroupChat::Felrax)
+            };
+            if target.is_none_or(|target| {
+                show_group_chat(
                     ui,
                     theme,
-                    group,
+                    target,
                     &self.map_state,
                     &self.dispatcher,
                     &mut self.pending_group_read,
                     &mut self.chat_input,
-                ) {
-                    self.chat_group_id = None;
-                    self.pending_group_read = None;
-                    self.chat_input.clear();
-                }
-            } else {
+                )
+            }) {
                 self.chat_group_id = None;
+                self.tak_view.chat = None;
                 self.pending_group_read = None;
-                self.chat_input.clear();
+                ComponentInputs::clear_text_input("groups_chat_input", &mut self.chat_input);
             }
-            drop(profile);
             return;
         }
 
@@ -505,9 +569,20 @@ impl GroupsPanel {
             self.show_group_list(ui, theme, groups, &identity, hosted_groups_before.is_some());
         changed |= list_changed;
 
-        let tak_servers_changed = show_tak_virtual_groups(ui, theme, runtime, tak_servers);
+        show_tak_virtual_groups(
+            ui,
+            theme,
+            runtime,
+            tak_servers,
+            (&identity.uid, &identity.callsign),
+            &mut self.tak_view,
+        );
+        if self.tak_view.chat.is_some() {
+            self.pending_group_read = None;
+            ComponentInputs::clear_text_input("groups_chat_input", &mut self.chat_input);
+        }
 
-        if changed || tak_servers_changed {
+        if changed {
             drop(profile);
             for event in group_events {
                 if let Err(error) = event.and_then(GroupEvent::publish_sealed) {

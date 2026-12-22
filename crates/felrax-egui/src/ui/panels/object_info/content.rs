@@ -74,7 +74,7 @@ pub(super) fn show_object_info(
                         );
                     });
                 });
-            } else if info.groups.is_empty() && info.tak_server_ids.is_empty() {
+            } else if !info.has_delivery_history() {
                 detail_row(ui, theme, "Delivery", |ui| {
                     ui.horizontal(|ui| {
                         let (icon_rect, _) =

@@ -216,6 +216,19 @@ impl ObjectInfoPanel {
                                 .unwrap_or_else(|| server_id.clone())
                         }));
                     }
+                    for room_id in &info.geochat_room_ids {
+                        if let Some((id, room)) =
+                            felrax_core::tak::parse_tak_server_group_chat_id(room_id)
+                        {
+                            let server = profile
+                                .tak_servers
+                                .iter()
+                                .find(|s| s.id == id)
+                                .map(|s| s.name.as_str())
+                                .unwrap_or(id);
+                            destinations.push(format!("{server} · GeoChat · {room} (one-time)"));
+                        }
+                    }
                     destinations
                 }
                 MapObjectPayload::Pli(_) => Vec::new(),

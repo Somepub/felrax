@@ -24,6 +24,14 @@ pub enum ConfirmationResult {
 
 impl Confirmation<'_> {
     pub fn show(&self, ctx: &Context) -> Option<ConfirmationResult> {
+        self.show_with_options(ctx, |_| {})
+    }
+
+    pub(crate) fn show_with_options(
+        &self,
+        ctx: &Context,
+        options: impl FnOnce(&mut eframe::egui::Ui),
+    ) -> Option<ConfirmationResult> {
         let theme = UiTheme::tactical_dark();
         let screen = ctx.content_rect();
         let mut result = None;
@@ -87,6 +95,7 @@ impl Confirmation<'_> {
                         });
                         ui.add_space(S12);
                         ui.label(RichText::new(self.message).size(FM).color(theme.text_muted));
+                        options(ui);
                         ui.add_space(S16);
                         let width = ui.available_width();
                         let gap = S8;

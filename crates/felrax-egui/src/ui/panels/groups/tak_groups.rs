@@ -1,12 +1,19 @@
+use super::{
+    GroupRowAction, back_to_groups_link,
+    controls::{GroupHeader, group_header, rect_icon_button},
+    members::{member_card, members_header},
+};
 use crate::{
-    ui::components::{
-        ActionButtonSpec, ButtonContent, ButtonSize, ButtonSpec, ButtonVariant, ComponentButtons,
-        ComponentLayout, UiIcon, UiTheme,
-        tokens::{F8, F9, FM, FS, R4, R10, S4, S6, S8, S12, SW},
+    ui::{
+        components::{
+            ComponentLayout, UiIcon, UiTheme,
+            tokens::{F8, F9, FM, S6, S8, S12},
+        },
+        widgets::{Confirmation, ConfirmationResult},
     },
     ui_runtime::UiRuntime,
 };
-use eframe::egui::{Align, Frame, Id, Layout, Margin, RichText, Stroke, Ui, vec2};
+use eframe::egui::{Align2, FontId, Id, Rect, RichText, Ui, pos2, vec2};
 use felrax_core::{
     map::ChatInput,
     profile::{TakServer, TakServerContact},
@@ -15,23 +22,35 @@ use felrax_core::{
         tak_server_contact_chat_id, tak_server_group_chat_id,
     },
 };
+use std::collections::BTreeMap;
+
+#[derive(Default)]
+pub(super) struct TakGroupView {
+    pub(super) members: Option<String>,
+    pub(super) chat: Option<String>,
+    pending: Option<String>,
+    notify: bool,
+    recipients: Vec<String>,
+}
 
 pub(super) fn show_tak_virtual_groups(
     ui: &mut Ui,
     theme: UiTheme,
     runtime: &UiRuntime,
-    servers: &mut [TakServer],
-) -> bool {
+    servers: &[TakServer],
+    (own_uid, callsign): (&str, &str),
+    view: &mut TakGroupView,
+) {
     if !servers.iter().any(|server| server.enabled) {
-        return false;
+        return;
     }
 
     ui.add_space(S12);
     ComponentLayout::section_title(ui, theme, "ATAK GROUPS");
     ui.add_space(S8);
 
-    let mut profile_changed = false;
-    for server in servers.iter_mut().filter(|server| server.enabled) {
+    let mut pending = view.pending.take();
+    for server in servers.iter().filter(|server| server.enabled) {
         let status = runtime.tak_server_status(&server.id);
         if let Some(status) = status.as_ref() {
             if !status.groups.checked {
@@ -63,26 +82,29 @@ pub(super) fn show_tak_virtual_groups(
                 if is_tak_broadcast_chatroom(&group.name) {
                     continue;
                 }
-                let members = &group.members;
-                let members_checked = group.members_checked;
-                let members_error = group.members_error.as_deref();
-                let outbound = group.outbound;
-                if show_tak_group_card(
+                let uid = tak_server_group_chat_id(&server.id, &group.name);
+                let subtitle = format!("{} · {} members", server.name, group.members.len());
+                if let Some(enabled) = row(
                     ui,
                     theme,
-                    TakGroupCardState {
-                        server_id: &server.id,
-                        server_name: &server.name,
-                        group_name: &group.name,
-                        enabled: &mut group.active_outbound,
-                        toggle_available: outbound,
-                        members_label: "Members",
-                        members,
-                        members_checked,
-                        members_error,
-                        runtime,
+                    runtime,
+                    view,
+                    GroupHeader {
+                        group_id: Id::unique(&uid),
+                        name: &group.name,
+                        subtitle: &subtitle,
+                        enabled: group.active_outbound,
+                        toggle: Some(group.outbound),
+                        show_members: true,
+                        removable: false,
+                        has_unread_chat: false,
+                        delete_mode: false,
+                        selected_for_delete: false,
+                        height: 54.0,
                     },
+                    &uid,
                 ) {
+                    group.active_outbound = enabled;
                     group.active = group.active_inbound || group.active_outbound;
                     groups_changed = true;
                 }
@@ -112,7 +134,9 @@ pub(super) fn show_tak_virtual_groups(
                 .keys()
                 .filter_map(|uid| {
                     let (id, room) = parse_tak_server_group_chat_id(uid)?;
-                    if id != server.id
+                    if chat.tak_room_hidden(uid)
+                        || chat.tak_room_removed(uid)
+                        || id != server.id
                         || is_tak_broadcast_chatroom(room)
                         || status
                             .as_ref()
@@ -120,256 +144,275 @@ pub(super) fn show_tak_virtual_groups(
                     {
                         return None;
                     }
-                    Some((room.to_owned(), uid.clone(), chat.is_unread(uid)))
+                    Some((
+                        room.to_owned(),
+                        chat.is_unread(uid),
+                        chat.tak_room_roster(uid),
+                    ))
                 })
                 .collect::<Vec<_>>()
         };
         rooms.sort_unstable();
-        for (room, uid, unread) in rooms {
-            let label = format!("{} · GeoChat · {room}", server.name);
-            if ui
-                .button(if unread {
-                    RichText::new(label).strong()
+        for (room, unread, roster) in rooms {
+            let uid = tak_server_group_chat_id(&server.id, &room);
+            let subtitle = format!("{} · {} known members", server.name, roster.len());
+            row(
+                ui,
+                theme,
+                runtime,
+                view,
+                GroupHeader {
+                    group_id: Id::unique(&uid),
+                    name: &room,
+                    subtitle: &subtitle,
+                    enabled: true,
+                    toggle: None,
+                    show_members: true,
+                    removable: true,
+                    has_unread_chat: unread,
+                    delete_mode: false,
+                    selected_for_delete: false,
+                    height: 54.0,
+                },
+                &uid,
+            );
+            if pending.as_ref() == Some(&uid) || view.pending.as_ref() == Some(&uid) {
+                pending = None;
+                let own = server
+                    .tak_callsign
+                    .as_deref()
+                    .filter(|v| !v.trim().is_empty())
+                    .unwrap_or(callsign);
+                let (recipients, missing) = if server.send_to_tak {
+                    crate::ui::widgets::resolve_room(
+                        &roster,
+                        status.as_ref().map_or(&[], |s| s.contacts.as_slice()),
+                        own_uid,
+                        own,
+                    )
                 } else {
-                    RichText::new(label)
-                })
-                .clicked()
-            {
-                let _ = runtime.dispatcher().dispatch_chat(ChatInput::Open { uid });
+                    (vec![], 0)
+                };
+                if view.recipients != recipients {
+                    view.notify = false;
+                    view.recipients.clone_from(&recipients);
+                }
+                let mut message = format!(
+                    "Remove “{room}” from {} on this device? Chat history is kept.",
+                    server.name
+                );
+                if recipients.is_empty() {
+                    view.notify = false;
+                    message.push_str(" No recipients available for a leave notice.");
+                } else {
+                    if missing > 0 {
+                        message.push_str(&format!(" {missing} unresolved."));
+                    }
+                    message.push_str(" A leave notice does not change the owner's roster.");
+                }
+                let result = Confirmation {
+                    id: "geochat_remove",
+                    title: "Remove group?",
+                    message: &message,
+                    confirm_label: "Remove",
+                    destructive: true,
+                }
+                .show_with_options(ui.ctx(), |ui| {
+                    if !recipients.is_empty() {
+                        ui.add_space(S8);
+                        ui.checkbox(&mut view.notify, "Notify members that I left");
+                        if view.notify {
+                            eframe::egui::ScrollArea::vertical()
+                                .max_height(90.0)
+                                .show(ui, |ui| {
+                                    ui.label(format!("To {}", recipients.join(", ")));
+                                });
+                        }
+                    }
+                });
+                view.pending = match result {
+                    None => Some(uid),
+                    Some(ConfirmationResult::Cancelled) => None,
+                    Some(ConfirmationResult::Confirmed) => {
+                        let _ = runtime.dispatcher().dispatch_chat(ChatInput::HideTakRoom {
+                            uid,
+                            notify: view.notify.then_some((roster, recipients)),
+                        });
+                        None
+                    }
+                };
             }
             ui.add_space(S8);
         }
-
-        let broadcast_members = status.as_ref().map(|status| {
-            status
-                .groups
-                .groups
-                .iter()
-                .find(|group| is_tak_broadcast_chatroom(&group.name))
-                .map(|group| {
-                    (
-                        group.members.as_slice(),
-                        group.members_checked,
-                        group.members_error.as_deref(),
-                        "Members",
-                    )
-                })
-                .unwrap_or((
-                    status.contacts.as_slice(),
-                    status.contacts_checked,
-                    status.contacts_error.as_deref(),
-                    "TAK contacts",
-                ))
-        });
-        let (members, members_checked, members_error, members_label) =
-            broadcast_members.unwrap_or((&[], false, None, "TAK contacts"));
-        if show_tak_group_card(
+        let uid = tak_server_group_chat_id(&server.id, TAK_BROADCAST_CHATROOM);
+        row(
             ui,
             theme,
-            TakGroupCardState {
-                server_id: &server.id,
-                server_name: &server.name,
-                group_name: TAK_BROADCAST_CHATROOM,
-                enabled: &mut server.tak_broadcast_chat_enabled,
-                toggle_available: true,
-                members_label,
-                members,
-                members_checked,
-                members_error,
-                runtime,
+            runtime,
+            view,
+            GroupHeader {
+                group_id: Id::unique(&uid),
+                name: TAK_BROADCAST_CHATROOM,
+                subtitle: &server.name,
+                enabled: true,
+                toggle: None,
+                show_members: false,
+                removable: false,
+                has_unread_chat: false,
+                delete_mode: false,
+                selected_for_delete: false,
+                height: 54.0,
             },
-        ) {
-            profile_changed = true;
-        }
+            &uid,
+        );
         ui.add_space(S8);
     }
-    profile_changed
 }
 
-struct TakGroupCardState<'a> {
-    server_id: &'a str,
-    server_name: &'a str,
-    group_name: &'a str,
-    enabled: &'a mut bool,
-    toggle_available: bool,
-    members_label: &'a str,
-    members: &'a [TakServerContact],
-    members_checked: bool,
-    members_error: Option<&'a str>,
-    runtime: &'a UiRuntime,
+fn row(
+    ui: &mut Ui,
+    theme: UiTheme,
+    runtime: &UiRuntime,
+    view: &mut TakGroupView,
+    header: GroupHeader<'_>,
+    uid: &str,
+) -> Option<bool> {
+    let mut header = header;
+    if !header.removable {
+        header.has_unread_chat = runtime.map_state().read().chat.read().is_unread(uid);
+    }
+    let (_, action) = group_header(ui, theme, header);
+    match action {
+        Some(GroupRowAction::SetEnabled(value)) => return Some(value),
+        Some(GroupRowAction::ShowChat) => {
+            view.chat = Some(uid.to_owned());
+        }
+        Some(GroupRowAction::ShowMembers) => view.members = Some(uid.to_owned()),
+        Some(GroupRowAction::Delete) => {
+            view.pending = Some(uid.to_owned());
+            view.notify = false;
+        }
+        _ => {}
+    }
+    None
 }
 
-fn show_tak_group_card(ui: &mut Ui, theme: UiTheme, state: TakGroupCardState<'_>) -> bool {
-    let TakGroupCardState {
-        server_id,
-        server_name,
-        group_name,
-        enabled,
-        toggle_available,
-        members_label,
-        members,
-        members_checked,
-        members_error,
-        runtime,
-    } = state;
-    let mut changed = false;
-    let fill = if *enabled {
-        theme.group_row_active
-    } else {
-        theme.card
+pub(super) fn show_members(
+    ui: &mut Ui,
+    theme: UiTheme,
+    runtime: &UiRuntime,
+    servers: &[TakServer],
+    uid: &str,
+    (own_uid, callsign): (&str, &str),
+) -> bool {
+    if back_to_groups_link(ui, theme, "tak_members") {
+        return false;
+    }
+    let Some((id, name)) = parse_tak_server_group_chat_id(uid) else {
+        return false;
     };
-    let stroke = if *enabled {
-        theme.group_row_active_border
-    } else {
-        theme.border
+    if is_tak_broadcast_chatroom(name) {
+        return false;
+    }
+    let Some(server) = servers.iter().find(|s| s.enabled && s.id == id) else {
+        return false;
     };
-    let expanded_id = Id::unique(("tak_group_members", server_id, group_name));
-    let mut expanded = ui
-        .ctx()
-        .data(|data| data.get_temp::<bool>(expanded_id).unwrap_or(false));
-
-    Frame::new()
-        .fill(fill)
-        .stroke(Stroke::new(SW, stroke))
-        .corner_radius(R10)
-        .inner_margin(Margin::same(10))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.horizontal(|ui| {
-                        ui.label(
-                            RichText::new(group_name)
-                                .size(FM)
-                                .strong()
-                                .color(theme.text),
-                        );
-                        Frame::new()
-                            .fill(theme.primary_soft)
-                            .corner_radius(R4)
-                            .inner_margin(Margin::symmetric(6, 2))
-                            .show(ui, |ui| {
-                                ui.label(RichText::new("ATAK").size(F8).color(theme.primary_text));
-                            });
-                    });
-                    ui.label(
-                        RichText::new(if members_checked {
-                            format!("{server_name} · {} {}", members.len(), members_label)
-                        } else {
-                            server_name.to_owned()
-                        })
-                        .size(FS)
-                        .color(theme.text_muted),
-                    );
-                });
-
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let (_, members_rect) = ui.allocate_space(vec2(36.0, 36.0));
-                    if ComponentButtons::button_response(
-                        ui,
-                        ButtonSpec {
-                            rect: members_rect,
-                            theme,
-                            label: "",
-                            id: expanded_id.with("toggle"),
-                            variant: if expanded {
-                                ButtonVariant::Selected
-                            } else {
-                                ButtonVariant::Secondary
-                            },
-                            content: ButtonContent::IconOnly(UiIcon::Users),
-                            enabled: true,
-                        },
-                    )
-                    .on_hover_text("TAK server contacts")
-                    .clicked()
-                    {
-                        expanded = !expanded;
-                        ui.ctx()
-                            .data_mut(|data| data.insert_temp(expanded_id, expanded));
-                    }
-                    ui.add_space(S4);
-
-                    let (_, chat_rect) = ui.allocate_space(vec2(36.0, 36.0));
-                    if ComponentButtons::button_response(
-                        ui,
-                        ButtonSpec {
-                            rect: chat_rect,
-                            theme,
-                            label: "",
-                            id: expanded_id.with("chat"),
-                            variant: ButtonVariant::Secondary,
-                            content: ButtonContent::IconOnly(UiIcon::Chat),
-                            enabled: true,
-                        },
-                    )
-                    .on_hover_text("Group chat")
-                    .clicked()
-                    {
-                        let _ = runtime.dispatcher().dispatch_chat(ChatInput::Open {
-                            uid: tak_server_group_chat_id(server_id, group_name),
-                        });
-                    }
-                    ui.add_space(S4);
-
-                    let (_, toggle_rect) = ui.allocate_space(vec2(44.0, 24.0));
-                    if ComponentButtons::toggle(
-                        ui,
-                        toggle_rect,
-                        theme,
-                        *enabled,
-                        expanded_id.with("enabled"),
-                        toggle_available,
-                    ) {
-                        *enabled = !*enabled;
-                        changed = true;
-                    }
-                });
+    let own = server
+        .tak_callsign
+        .as_deref()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or(callsign);
+    let status = runtime.tak_server_status(id).unwrap_or_default();
+    let mut members = if let Some(group) = status.groups.groups.iter().find(|g| g.name == name) {
+        if !group.members_checked {
+            ui.label(group.members_error.as_deref().unwrap_or("Loading members…"));
+            return true;
+        }
+        group.members.clone()
+    } else {
+        let state = runtime.map_state();
+        let state = state.read();
+        let chat = state.chat.read();
+        if chat.tak_room_removed(uid) || chat.tak_room_hidden(uid) || !chat.chats.contains_key(uid)
+        {
+            return false;
+        }
+        room_contacts(chat.tak_room_roster(uid), &status.contacts)
+    };
+    members.sort_by_cached_key(|c| c.callsign.to_lowercase());
+    members_header(ui, theme, Id::unique(uid), name, members.len());
+    if members.is_empty() {
+        ui.label("No known members");
+    }
+    for contact in members {
+        let label = if contact.callsign.is_empty() {
+            &contact.uid
+        } else {
+            &contact.callsign
+        };
+        let rect = member_card(ui, theme, label);
+        let is_self = contact.uid == own_uid || label.eq_ignore_ascii_case(own);
+        let button =
+            Rect::from_center_size(pos2(rect.right() - 26.0, rect.center().y), vec2(36.0, 36.0));
+        let text = Rect::from_min_max(
+            pos2(rect.left() + 52.0, rect.top()),
+            pos2(button.left() - S8, rect.bottom()),
+        );
+        let painter = ui.painter().with_clip_rect(text);
+        painter.text(
+            pos2(text.left(), rect.top() + 21.0),
+            Align2::LEFT_CENTER,
+            felrax_core::text::ellipsize(label, ((text.width() / 7.5) as usize).max(2)),
+            FontId::proportional(FM),
+            theme.text,
+        );
+        painter.text(
+            pos2(text.left(), rect.top() + 43.0),
+            Align2::LEFT_CENTER,
+            if is_self {
+                "This device"
+            } else {
+                contact.platform.as_deref().unwrap_or(&server.name)
+            },
+            FontId::proportional(F9),
+            theme.text_muted,
+        );
+        if !is_self
+            && rect_icon_button(
+                ui,
+                theme,
+                Id::unique(("tak_contact_chat", uid, &contact.uid)),
+                button,
+                UiIcon::Chat,
+                false,
+                "Chat",
+            )
+        {
+            let _ = runtime.dispatcher().dispatch_chat(ChatInput::Open {
+                uid: tak_server_contact_chat_id(id, &contact.uid),
             });
+        }
+        ui.add_space(S6);
+    }
+    true
+}
 
-            if expanded {
-                ui.add_space(S8);
-                ui.separator();
-                ui.add_space(S6);
-                if members_checked {
-                    ui.label(
-                        RichText::new(format!("{members_label} ({})", members.len()))
-                            .size(F8)
-                            .color(theme.text_muted),
-                    );
-                    for contact in members {
-                        ui.horizontal(|ui| {
-                            ui.label(RichText::new(&contact.callsign).size(F9).color(theme.text));
-                            if let Some(platform) = &contact.platform {
-                                ui.label(RichText::new(platform).size(F8).color(theme.text_muted));
-                            }
-                            if ComponentButtons::action_button(
-                                ui,
-                                ActionButtonSpec {
-                                    theme,
-                                    label: "Chat",
-                                    id: Id::unique(("tak_contact_chat", server_id, &contact.uid)),
-                                    variant: ButtonVariant::Secondary,
-                                    content: ButtonContent::IconLeading(UiIcon::Chat),
-                                    size: ButtonSize::Compact,
-                                    enabled: true,
-                                },
-                            ) {
-                                let _ = runtime.dispatcher().dispatch_chat(ChatInput::Open {
-                                    uid: tak_server_contact_chat_id(server_id, &contact.uid),
-                                });
-                            }
-                        });
-                    }
-                } else if let Some(error) = members_error {
-                    ui.label(RichText::new(error).size(F8).color(theme.danger));
-                } else {
-                    ui.label(
-                        RichText::new("Loading members…")
-                            .size(F8)
-                            .color(theme.text_muted),
-                    );
-                }
-            }
-        });
-    changed
+fn room_contacts(
+    roster: BTreeMap<String, String>,
+    contacts: &[TakServerContact],
+) -> Vec<TakServerContact> {
+    roster
+        .into_iter()
+        .map(|(uid, callsign)| {
+            contacts
+                .iter()
+                .find(|c| c.uid == uid)
+                .cloned()
+                .unwrap_or_else(|| TakServerContact {
+                    uid,
+                    callsign,
+                    ..Default::default()
+                })
+        })
+        .collect()
 }

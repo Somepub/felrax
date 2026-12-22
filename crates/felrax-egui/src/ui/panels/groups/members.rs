@@ -37,82 +37,18 @@ pub(super) fn show_members_view(
     if back_to_groups_link(ui, theme, "members") {
         return MemberViewAction::Back;
     }
-    ui.add_space(S12);
-
-    let header_width = ui.available_width();
-    let header_h = 44.0;
-    let (header_rect, _) = ui.allocate_exact_size(vec2(header_width, header_h), Sense::hover());
-
-    let group_avatar = pos2(header_rect.left() + 22.0, header_rect.center().y);
-    ui.painter()
-        .circle_filled(group_avatar, 20.0, Color32::from_gray(58));
-    ui.painter().text(
-        group_avatar,
-        Align2::CENTER_CENTER,
-        group
-            .name
-            .chars()
-            .next()
-            .unwrap_or('?')
-            .to_uppercase()
-            .to_string(),
-        FontId::proportional(FS),
-        Color32::WHITE,
-    );
-
-    let group_name_rect = Rect::from_min_max(
-        pos2(header_rect.left() + 52.0, header_rect.top()),
-        header_rect.right_bottom(),
-    );
-    let group_name_response = ui.interact(
-        group_name_rect,
-        ui.scope_id().with(("member_group_name", group.id)),
-        Sense::hover(),
-    );
-    let display_group_name = ellipsize(
-        &group.name,
-        ((group_name_rect.width() / 8.0).floor() as usize).max(2),
-    );
-    ui.painter().with_clip_rect(group_name_rect).text(
-        pos2(header_rect.left() + 52.0, header_rect.top() + 16.0),
-        Align2::LEFT_CENTER,
-        display_group_name,
-        FontId::proportional(FL),
-        theme.text,
-    );
-    ComponentDisplay::hover_or_tap_tooltip(
-        ui,
-        &group_name_response,
-        Id::unique(("member_group_name_tooltip", group.id)),
-        &group.name,
-    );
-
     let member_count = group
         .members
         .values()
         .filter(|member| member.status == MemberStatus::Active)
         .count();
-    ui.painter().text(
-        pos2(header_rect.left() + 52.0, header_rect.top() + 34.0),
-        Align2::LEFT_CENTER,
-        format!(
-            "{} {}",
-            member_count,
-            if member_count == 1 {
-                "member"
-            } else {
-                "members"
-            }
-        ),
-        FontId::proportional(FS),
-        theme.text_muted,
+    members_header(
+        ui,
+        theme,
+        ui.scope_id().with(group.id),
+        &group.name,
+        member_count,
     );
-
-    ui.add_space(S16);
-
-    ComponentLayout::section_title(ui, theme, "MEMBERS");
-    ui.add_space(S8);
-
     let can_manage = group.members.get(local_device_id).is_some_and(|member| {
         member.status == MemberStatus::Active && member.role.can_manage_members()
     });
@@ -439,17 +375,7 @@ pub(super) fn member_row(
         device_id,
         invite_id,
     } = state;
-    let width = ui.available_width();
-    let card_h = 62.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, card_h), Sense::hover());
-
-    ui.painter().rect_filled(rect, R10, theme.card);
-    ui.painter()
-        .rect_stroke(rect, R10, Stroke::new(SW, theme.border), StrokeKind::Inside);
-
-    let avatar_center = pos2(rect.left() + 26.0, rect.center().y);
-    draw_avatar_circle(ui.painter(), avatar_center, 18.0, display_name);
-
+    let rect = member_card(ui, theme, display_name);
     let text_left = rect.left() + 52.0;
 
     let role_label = match role {
@@ -646,3 +572,89 @@ pub(super) fn member_row(
 }
 
 pub(super) use discovered::{discovered_device_row, selectable_discovered_device_row};
+
+pub(super) fn members_header(ui: &mut Ui, theme: UiTheme, id: Id, name: &str, member_count: usize) {
+    ui.add_space(S12);
+
+    let header_width = ui.available_width();
+    let header_h = 44.0;
+    let (header_rect, _) = ui.allocate_exact_size(vec2(header_width, header_h), Sense::hover());
+
+    let group_avatar = pos2(header_rect.left() + 22.0, header_rect.center().y);
+    ui.painter()
+        .circle_filled(group_avatar, 20.0, Color32::from_gray(58));
+    ui.painter().text(
+        group_avatar,
+        Align2::CENTER_CENTER,
+        name.chars()
+            .next()
+            .unwrap_or('?')
+            .to_uppercase()
+            .to_string(),
+        FontId::proportional(FS),
+        Color32::WHITE,
+    );
+
+    let group_name_rect = Rect::from_min_max(
+        pos2(header_rect.left() + 52.0, header_rect.top()),
+        header_rect.right_bottom(),
+    );
+    let group_name_response = ui.interact(
+        group_name_rect,
+        ui.scope_id().with(("member_group_name", id)),
+        Sense::hover(),
+    );
+    let display_group_name = ellipsize(
+        name,
+        ((group_name_rect.width() / 8.0).floor() as usize).max(2),
+    );
+    ui.painter().with_clip_rect(group_name_rect).text(
+        pos2(header_rect.left() + 52.0, header_rect.top() + 16.0),
+        Align2::LEFT_CENTER,
+        display_group_name,
+        FontId::proportional(FL),
+        theme.text,
+    );
+    ComponentDisplay::hover_or_tap_tooltip(
+        ui,
+        &group_name_response,
+        Id::unique(("member_group_name_tooltip", id)),
+        name,
+    );
+
+    ui.painter().text(
+        pos2(header_rect.left() + 52.0, header_rect.top() + 34.0),
+        Align2::LEFT_CENTER,
+        format!(
+            "{} {}",
+            member_count,
+            if member_count == 1 {
+                "member"
+            } else {
+                "members"
+            }
+        ),
+        FontId::proportional(FS),
+        theme.text_muted,
+    );
+
+    ui.add_space(S16);
+
+    ComponentLayout::section_title(ui, theme, "MEMBERS");
+    ui.add_space(S8);
+}
+
+pub(super) fn member_card(ui: &mut Ui, theme: UiTheme, display_name: &str) -> Rect {
+    let width = ui.available_width();
+    let card_h = 62.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, card_h), Sense::hover());
+
+    ui.painter().rect_filled(rect, R10, theme.card);
+    ui.painter()
+        .rect_stroke(rect, R10, Stroke::new(SW, theme.border), StrokeKind::Inside);
+
+    let avatar_center = pos2(rect.left() + 26.0, rect.center().y);
+    draw_avatar_circle(ui.painter(), avatar_center, 18.0, display_name);
+
+    rect
+}

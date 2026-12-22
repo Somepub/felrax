@@ -10,22 +10,48 @@ use eframe::egui::{
 };
 use felrax_core::{
     dispatcher::DispatcherHandle,
-    group::{Group, GroupId, display_group_id},
+    group::{Group, display_group_id},
     map::{ChatInput, ChatMessage, MapStateHandle},
     time::format_msg_time,
 };
 
+pub(super) enum GroupChat<'a> {
+    Felrax(&'a Group),
+    Tak {
+        uid: &'a str,
+        name: &'a str,
+        subtitle: String,
+        directed: Option<(std::collections::BTreeMap<String, String>, Vec<String>)>,
+        can_send: bool,
+    },
+}
+
 pub(super) fn show_group_chat(
     ui: &mut Ui,
     theme: UiTheme,
-    group: &Group,
+    target: GroupChat<'_>,
     map_state: &MapStateHandle,
     dispatcher: &DispatcherHandle,
-    pending_read: &mut Option<GroupId>,
+    pending_read: &mut Option<String>,
     input: &mut String,
 ) -> bool {
-    let group_id = group.id;
-    let conversation_id = display_group_id(group_id);
+    let (group, conversation_id, name, subtitle, can_send, directed) = match target {
+        GroupChat::Felrax(g) => (
+            Some(g),
+            display_group_id(g.id),
+            g.name.as_str(),
+            format!("{} members", g.members.len()),
+            true,
+            None,
+        ),
+        GroupChat::Tak {
+            uid,
+            name,
+            subtitle,
+            directed,
+            can_send,
+        } => (None, uid.to_owned(), name, subtitle, can_send, directed),
+    };
     let (messages, unread) = {
         let state = map_state.read();
         let chat = state.chat.read();
@@ -40,10 +66,16 @@ pub(super) fn show_group_chat(
     // Queue one mark-as-read request while waiting for the unread count to clear.
     if unread == 0 {
         *pending_read = None;
-    } else if *pending_read != Some(group_id)
-        && dispatcher.dispatch_chat(ChatInput::MarkGroupRead { group_id })
-    {
-        *pending_read = Some(group_id);
+    } else if pending_read.as_deref() != Some(&conversation_id) {
+        let request = match group {
+            Some(g) => ChatInput::MarkGroupRead { group_id: g.id },
+            None => ChatInput::MarkRead {
+                uid: conversation_id.clone(),
+            },
+        };
+        if dispatcher.dispatch_chat(request) {
+            *pending_read = Some(conversation_id.clone());
+        }
     }
 
     let mut back = false;
@@ -71,12 +103,8 @@ pub(super) fn show_group_chat(
                 }
                 ui.add_space(S8);
                 ui.vertical(|ui| {
-                    ui.label(RichText::new(&group.name).size(FM).color(theme.text));
-                    ui.label(
-                        RichText::new(format!("{} members", group.members.len()))
-                            .size(FS)
-                            .color(theme.text_muted),
-                    );
+                    ui.label(RichText::new(name).size(FM).color(theme.text));
+                    ui.label(RichText::new(subtitle).size(FS).color(theme.text_muted));
                 });
             });
             ui.add_space(S10);
@@ -103,6 +131,7 @@ pub(super) fn show_group_chat(
                 eframe::egui::UiBuilder::new().max_rect(messages_rect),
                 |ui| {
                     ScrollArea::vertical()
+                        .id_salt(&conversation_id)
                         .stick_to_bottom(true)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
@@ -125,6 +154,14 @@ pub(super) fn show_group_chat(
             );
 
             ui.scope_builder(eframe::egui::UiBuilder::new().max_rect(input_rect), |ui| {
+                if !can_send {
+                    ui.label(
+                        RichText::new("Sending is unavailable for this TAK room")
+                            .size(FS)
+                            .color(theme.text_muted),
+                    );
+                    return;
+                }
                 ui.horizontal(|ui| {
                     let send_width = 30.0;
                     let input_width = (ui.available_width() - send_width - S8).max(1.0);
@@ -152,9 +189,21 @@ pub(super) fn show_group_chat(
                     let enter = ui.input(|input| input.key_pressed(eframe::egui::Key::Enter));
                     if (send || enter)
                         && !input.trim().is_empty()
-                        && dispatcher.dispatch_chat(ChatInput::SendGroupMessage {
-                            group_id,
-                            text: input.trim().to_owned(),
+                        && dispatcher.dispatch_chat(match (group, directed.as_ref()) {
+                            (Some(g), _) => ChatInput::SendGroupMessage {
+                                group_id: g.id,
+                                text: input.trim().to_owned(),
+                            },
+                            (None, Some((roster, recipients))) => ChatInput::SendTakRoom {
+                                uid: conversation_id.clone(),
+                                roster: roster.clone(),
+                                recipients: recipients.clone(),
+                                text: input.trim().to_owned(),
+                            },
+                            (None, None) => ChatInput::SendMessage {
+                                to_uid: conversation_id.clone(),
+                                text: input.trim().to_owned(),
+                            },
                         })
                     {
                         ComponentInputs::clear_text_input("groups_chat_input", input);
@@ -166,7 +215,7 @@ pub(super) fn show_group_chat(
     back
 }
 
-fn draw_group_message(ui: &mut Ui, theme: UiTheme, group: &Group, message: &ChatMessage) {
+fn draw_group_message(ui: &mut Ui, theme: UiTheme, group: Option<&Group>, message: &ChatMessage) {
     let bubble_color = if message.from_self {
         theme.chat_self
     } else {
@@ -184,8 +233,7 @@ fn draw_group_message(ui: &mut Ui, theme: UiTheme, group: &Group, message: &Chat
                 message.sender_name.as_str()
             } else {
                 group
-                    .members
-                    .get(&message.sender_uid)
+                    .and_then(|g| g.members.get(&message.sender_uid))
                     .map(|member| member.display_name.as_str())
                     .filter(|name| !name.is_empty())
                     .unwrap_or("Unknown sender")

@@ -30,6 +30,7 @@ use std::collections::HashSet;
 pub struct GroupSendWidget {
     current: Option<Feature>,
     selected_groups: HashSet<GroupId>,
+    selected_rooms: HashSet<(String, Vec<String>)>,
     selected_tak_destinations: HashSet<TakDeliveryDestination>,
 }
 
@@ -74,7 +75,7 @@ impl GroupSendWidget {
             return;
         }
 
-        let (groups, tak_servers) = {
+        let (groups, tak_servers, local_uid, local_callsign) = {
             let profile = profile_store.profile();
             let Some(profile) = profile.try_read() else {
                 ui.ctx().request_repaint();
@@ -90,7 +91,12 @@ impl GroupSendWidget {
                 .cloned()
                 .collect::<Vec<_>>();
             tak_servers.sort_by_key(|a| a.name.to_lowercase());
-            (groups, tak_servers)
+            (
+                groups,
+                tak_servers,
+                profile.identity.uid.clone(),
+                profile.identity.callsign.clone(),
+            )
         };
         let tak_destinations = tak_servers
             .iter()
@@ -127,6 +133,80 @@ impl GroupSendWidget {
                 destinations
             })
             .collect::<Vec<_>>();
+        let room_members = {
+            let Some(state) = map_state.try_read() else {
+                ui.ctx().request_repaint();
+                return;
+            };
+            let Some(chat) = state.chat.try_read() else {
+                ui.ctx().request_repaint();
+                return;
+            };
+            chat.chats
+                .keys()
+                .filter_map(|uid| {
+                    let (server, room) = felrax_core::tak::parse_tak_server_group_chat_id(uid)?;
+                    if chat.tak_room_hidden(uid)
+                        || chat.tak_room_removed(uid)
+                        || is_tak_broadcast_chatroom(room)
+                        || (chat
+                            .tak_room_members
+                            .get(uid)
+                            .is_none_or(std::collections::BTreeMap::is_empty)
+                            && tak_destinations.iter().any(|(d, _)| {
+                                d.server_id == server && d.group_name.as_deref() == Some(room)
+                            }))
+                    {
+                        return None;
+                    }
+                    Some((uid.clone(), chat.tak_room_roster(uid)))
+                })
+                .collect::<std::collections::BTreeMap<_, _>>()
+        };
+        let mut rooms = Vec::new();
+        for server in &tak_servers {
+            let status = runtime.tak_server_status(&server.id).unwrap_or_default();
+            let own = server
+                .tak_callsign
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .unwrap_or(&local_callsign);
+            let mut contacts = status.contacts;
+            for contact in status.groups.groups.into_iter().flat_map(|g| g.members) {
+                if !contacts.iter().any(|c| c.uid == contact.uid) {
+                    contacts.push(contact);
+                }
+            }
+            for (uid, members) in &room_members {
+                let Some((id, room)) = felrax_core::tak::parse_tak_server_group_chat_id(uid) else {
+                    continue;
+                };
+                if id != server.id {
+                    continue;
+                }
+                let (names, missing) = resolve_room(members, &contacts, &local_uid, own);
+                let mut label = format!("{} · GeoChat · {room}", server.name);
+                if !names.is_empty() && members.len() <= 1 {
+                    label = format!("{} only · {label}", names[0]);
+                } else if members.is_empty() {
+                    label.push_str(" · Waiting for a live member list");
+                } else if missing > 0 {
+                    label = format!("{missing} unresolved · {label} · listed recipients only");
+                } else if names.is_empty() {
+                    label.push_str(" · No other members");
+                }
+                if members.len() > 1 && !names.is_empty() {
+                    label.push_str(&format!(" · {}", names.join(", ")));
+                }
+                rooms.push((uid.clone(), server.id.clone(), label, names));
+            }
+        }
+        self.selected_rooms.retain(|(uid, names)| {
+            rooms
+                .iter()
+                .any(|(key, _, _, current)| uid == key && names == current)
+        });
+        let mut directed = Vec::new();
         let sent_groups = {
             let Some(state) = map_state.try_read() else {
                 ui.ctx().request_repaint();
@@ -277,6 +357,15 @@ impl GroupSendWidget {
                                                         self.selected_tak_destinations.remove(destination);
                                                     }
                                             }
+                                            for (uid, _, label, names) in &rooms {
+                                                let key = (uid.clone(), names.clone());
+                                                let unavailable = names.is_empty();
+                                                let title = label;
+                                                let response = destination_row(ui, theme, ui.scope_id().with(("geochat",uid)), title, self.selected_rooms.contains(&key), unavailable.then_some("Waiting for GeoChat members and TAK contacts"));
+                                                if !unavailable && response.clicked() && !self.selected_rooms.insert(key.clone()) {
+                                                    self.selected_rooms.remove(&key);
+                                                }
+                                            }
                                             if tak_destinations.is_empty() {
                                                 ui.label(
                                                     RichText::new("No outbound TAK destinations. Enable Send to server on a TAK server card.")
@@ -311,7 +400,7 @@ impl GroupSendWidget {
                                     .filter(|destination| tak_destinations.iter().any(|(candidate, _)| candidate == *destination))
                                     .cloned()
                                     .collect::<Vec<_>>();
-                                let selected_count = selected_groups.len() + selected_destinations.len();
+                                let selected_count = selected_groups.len() + selected_destinations.len() + self.selected_rooms.len();
                                 let can_send_all = !tak_destinations.is_empty()
                                     || groups.iter().any(|group| {
                                         group_disabled_reason(
@@ -366,6 +455,7 @@ impl GroupSendWidget {
                                 )
                                 .clicked()
                                 {
+                                    directed = rooms.iter().filter(|(uid,_,_,names)| self.selected_rooms.contains(&(uid.clone(),names.clone()))).map(|(room_id,_,_,names)| (room_id.clone(),names.clone())).collect();
                                     send = Some((selected_groups, selected_destinations));
                                 }
                                 ui.add_space(S8);
@@ -407,10 +497,11 @@ impl GroupSendWidget {
                     publication: None,
                 });
             }
-            if !tak_destinations.is_empty() {
+            if !tak_destinations.is_empty() || !directed.is_empty() {
                 dispatcher.dispatch_feature(FeatureInput::SendToTak {
                     uid,
                     destinations: tak_destinations,
+                    geochat: directed,
                 });
             }
             close = true;
@@ -422,6 +513,7 @@ impl GroupSendWidget {
 
     fn close(&mut self) {
         self.current = None;
+        self.selected_rooms.clear();
         self.selected_groups.clear();
         self.selected_tak_destinations.clear();
     }
@@ -436,6 +528,59 @@ fn group_row(
 ) -> eframe::egui::Response {
     let id = ui.scope_id().with(("group_send_name", group.id));
     destination_row(ui, theme, id, &group.name, active, disabled_reason)
+}
+
+pub(crate) fn resolve_room(
+    members: &std::collections::BTreeMap<String, String>,
+    contacts: &[felrax_core::profile::TakServerContact],
+    local_uid: &str,
+    own: &str,
+) -> (Vec<String>, usize) {
+    // Use current contacts first, and check cached names against both live
+    // and saved identities before enabling a callsign-directed share.
+    let lookup = |uid: &str, cached: &str| {
+        contacts
+            .iter()
+            .find(|c| c.uid == uid)
+            .map(|c| c.callsign.trim().to_owned())
+            .unwrap_or_else(|| {
+                if cached.eq_ignore_ascii_case(uid) {
+                    String::new()
+                } else {
+                    cached.trim().to_owned()
+                }
+            })
+    };
+    let resolved = members
+        .iter()
+        .map(|(uid, cached)| (uid, lookup(uid, cached)))
+        .collect::<Vec<_>>();
+    let mut missing = 0;
+    let mut names = Vec::new();
+    for (uid, name) in &resolved {
+        if *uid == local_uid || uid.eq_ignore_ascii_case(own) {
+            continue;
+        }
+        if name.eq_ignore_ascii_case(own) {
+            continue;
+        }
+        if name.is_empty()
+            || is_tak_broadcast_chatroom(name)
+            || contacts
+                .iter()
+                .any(|c| c.uid != **uid && c.callsign.trim().eq_ignore_ascii_case(name))
+            || resolved
+                .iter()
+                .any(|(other, other_name)| other != uid && other_name.eq_ignore_ascii_case(name))
+        {
+            missing += 1;
+            continue;
+        }
+        names.push(name.to_owned());
+    }
+    names.sort();
+    names.dedup();
+    (names, missing)
 }
 
 fn tak_destination_row(
@@ -661,5 +806,79 @@ fn feature_label(feature: &Feature) -> &'static str {
         Some(Geom::Drawing(_)) => "Drawing",
         Some(Geom::Text(_)) => "Text",
         None => "Map object",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::resolve_room;
+    use felrax_core::profile::TakServerContact;
+
+    #[test]
+    fn takx_owner_can_receive_before_contact_refresh() {
+        let roster = std::collections::BTreeMap::from([
+            ("owner".into(), "LACTOSE".into()),
+            ("self".into(), "MkLinux".into()),
+        ]);
+        let resolve = |contacts: &[TakServerContact]| {
+            super::resolve_room(&roster, contacts, "self", "MkLinux")
+        };
+        assert_eq!(resolve(&[]), (vec!["LACTOSE".into()], 0));
+        let current = TakServerContact {
+            uid: "owner".into(),
+            callsign: "New".into(),
+            ..Default::default()
+        };
+        assert_eq!(resolve(&[current]), (vec!["New".into()], 0));
+        let conflict = TakServerContact {
+            uid: "different".into(),
+            callsign: "LACTOSE".into(),
+            ..Default::default()
+        };
+        assert_eq!(resolve(&[conflict]), (vec![], 1));
+    }
+
+    #[test]
+    fn directed_rooms_exclude_self_and_require_unambiguous_contacts() {
+        let contact = TakServerContact {
+            uid: "other".into(),
+            callsign: "Other".into(),
+            groups: vec![],
+            last_status: None,
+            last_event_time: None,
+            platform: None,
+            version: None,
+            device_type: None,
+        };
+        let members = [
+            ("self".into(), String::new()),
+            ("other".into(), String::new()),
+        ]
+        .into();
+        let resolve =
+            |contacts: &[TakServerContact]| resolve_room(&members, contacts, "self", "Local");
+        assert_eq!(
+            resolve(std::slice::from_ref(&contact)),
+            (vec!["Other".to_owned()], 0)
+        );
+        assert_eq!(resolve(&[]), (vec![], 1));
+        assert_eq!(
+            resolve_room(
+                &[
+                    ("other".into(), String::new()),
+                    ("unknown".into(), String::new())
+                ]
+                .into(),
+                std::slice::from_ref(&contact),
+                "self",
+                "Local"
+            ),
+            (vec!["Other".into()], 1)
+        );
+        let duplicate = TakServerContact {
+            uid: "another".into(),
+            ..contact.clone()
+        };
+        assert_eq!(resolve(&[contact, duplicate]), (vec![], 1));
     }
 }

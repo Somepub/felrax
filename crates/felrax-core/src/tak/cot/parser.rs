@@ -99,6 +99,7 @@ impl TakCotParser {
                 xml,
                 &uid,
                 timestamp_from_event(event_tag, received_at),
+                document.root_element(),
                 contacts,
             );
         }
@@ -146,7 +147,11 @@ impl TakCotParser {
             .and_then(|tag| Self::attribute(tag, "callsign"))
             .or_else(|| Self::attribute(event_tag, "callsign"))
             .filter(|callsign| !callsign.trim().is_empty());
-        let is_pli = Self::is_pli(&event_type, xml);
+        let is_pli = Self::is_pli(
+            &event_type,
+            document.root_element(),
+            event_roster_callsign.is_some(),
+        );
         let sender_callsign = creator_callsign
             .as_ref()
             .filter(|callsign| !looks_like_tak_uid(callsign))
@@ -359,15 +364,43 @@ impl TakCotParser {
         Ok(TakCotObject::Upsert(Box::new(info)))
     }
 
-    fn is_pli(event_type: &str, xml: &str) -> bool {
-        event_type.eq_ignore_ascii_case("pli")
-            || (event_type
-                .get(..2)
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case("a-"))
-                && Self::start_tag(xml, "uid")
-                    .and_then(|tag| Self::attribute(tag, "Droid"))
-                    .is_some_and(|droid| !droid.trim().is_empty())
-                && Self::start_tag(xml, "precisionlocation").is_some())
+    fn is_pli(event_type: &str, event: roxmltree::Node<'_, '_>, known_device: bool) -> bool {
+        if event_type.eq_ignore_ascii_case("pli") {
+            return true;
+        }
+        if !event_type
+            .get(..2)
+            .is_some_and(|s| s.eq_ignore_ascii_case("a-"))
+        {
+            return false;
+        }
+        let Some(detail) = event.children().find(|n| n.has_tag_name("detail")) else {
+            return false;
+        };
+        let tag = |name: &str| detail.children().find(|n| n.has_tag_name(name));
+        let has_value = |name: &str, attr: &str| {
+            tag(name)
+                .and_then(|n| n.attribute(attr))
+                .is_some_and(|v| !v.trim().is_empty())
+        };
+        let droid = has_value("uid", "Droid");
+        let precision = tag("precisionlocation").is_some();
+        if droid && precision {
+            return true;
+        }
+        // A placed marker can share a device's CoT type and callsign. Match
+        // the event UID itself against the roster, never the creator's UID.
+        if tag("archive").is_some() || tag("creator").is_some() {
+            return false;
+        }
+        let endpoint = has_value("contact", "endpoint");
+        let client = has_value("takv", "platform");
+        known_device
+            || (has_value("contact", "callsign")
+                && (droid
+                    || client
+                    || (endpoint
+                        && (precision || tag("track").is_some() || tag("__group").is_some()))))
     }
 
     fn explicit_sidc(xml: &str) -> Option<String> {
@@ -526,6 +559,7 @@ impl TakCotParser {
         xml: &str,
         event_uid: &str,
         timestamp: u64,
+        event: roxmltree::Node<'_, '_>,
         contacts: &[TakServerContact],
     ) -> Result<TakCotObject, TakCotError> {
         let chat_tag = Self::start_tag(xml, "__chat").ok_or(TakCotError::InvalidXml)?;
@@ -586,8 +620,55 @@ impl TakCotParser {
             .filter(|value| !value.trim().is_empty());
         // Custom GeoChat rooms can address an individual participant in
         // remarks.to / uid1 while carrying a separate room name.
-        let explicit_group = Self::attribute(chat_tag, "groupOwner")
-            .is_some_and(|v| v.eq_ignore_ascii_case("true"))
+        let chat = event.descendants().find(|n| n.has_tag_name("__chat"));
+        let id = Self::attribute(chat_tag, "id")
+            .or_else(|| chat_group.and_then(|tag| Self::attribute(tag, "id")))
+            .unwrap_or_default();
+        let owner =
+            Self::attribute(chat_tag, "groupOwner").is_some_and(|v| v.eq_ignore_ascii_case("true"));
+        let delete_child =
+            Self::attribute(chat_tag, "deleteChild").filter(|value| !value.trim().is_empty());
+        // A hierarchy may include sibling rooms. Only the matching subtree
+        // represents this room's membership.
+        let group = chat.and_then(|node| {
+            node.descendants().find(|n| {
+                n.has_tag_name("group") && !id.is_empty() && n.attribute("uid") == Some(id.as_str())
+            })
+        });
+        let mut hierarchy = std::collections::BTreeMap::new();
+        let mut participant_uids = Vec::new();
+        if let Some(chat) = chat {
+            for node in chat.descendants() {
+                if node.has_tag_name("chatgrp") {
+                    for attr in node.attributes() {
+                        if attr
+                            .name()
+                            .strip_prefix("uid")
+                            .is_some_and(|s| s.parse::<usize>().is_ok())
+                        {
+                            participant_uids.push(attr.value().trim().to_owned());
+                        }
+                    }
+                } else if node.has_tag_name("contact")
+                    && node.ancestors().find(|n| n.has_tag_name("group")) == group
+                    && let Some(uid) = node
+                        .attribute("uid")
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                {
+                    hierarchy.insert(
+                        uid.to_owned(),
+                        node.attribute("name").unwrap_or_default().to_owned(),
+                    );
+                }
+            }
+        }
+        if owner && group.is_some() {
+            participant_uids.clear();
+        }
+        participant_uids.extend(hierarchy.keys().cloned());
+        let explicit_group = owner
+            || group.is_some()
             || chat_group.is_some_and(|tag| Self::attribute(tag, "uid2").is_some());
         let recipient_uid = remarks_recipient_uid.or_else(|| {
             chat_group_recipient_uid.filter(|recipient| {
@@ -639,7 +720,26 @@ impl TakCotParser {
         } else {
             None
         };
+        if let Some(room) = &group_uid
+            && !is_tak_broadcast_chatroom(room)
+        {
+            participant_uids.retain(|uid| !uid.is_empty() && uid != room && uid != &id);
+            // uid1 can be the room ID, leaving the sender as the only known peer.
+            participant_uids.push(sender_uid.clone());
+            participant_uids.sort();
+            participant_uids.dedup();
+        } else {
+            participant_uids.clear();
+        }
         Ok(TakCotObject::Chat(TakCotChat {
+            room_event: Box::new(super::TakRoomEvent {
+                id,
+                owner,
+                delete_child,
+                has_group_hierarchy: group.is_some(),
+                hierarchy,
+            }),
+            participant_uids,
             sender_uid,
             sender_callsign,
             recipient_uid: if explicit_group && group_uid.is_some() {

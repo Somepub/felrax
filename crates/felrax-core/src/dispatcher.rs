@@ -179,6 +179,29 @@ impl DispatcherHandle {
                     recipient_uid: chat.recipient_uid,
                     chatroom: chat.chatroom,
                     group_uid: chat.group_uid,
+                    participants: chat
+                        .participant_uids
+                        .into_iter()
+                        .map(|uid| {
+                            let name = contacts
+                                .iter()
+                                .find(|c| c.uid == uid)
+                                .map(|c| c.callsign.clone())
+                                .or_else(|| {
+                                    chat.room_event
+                                        .hierarchy
+                                        .get(&uid)
+                                        .filter(|s| !s.is_empty())
+                                        .cloned()
+                                })
+                                .or_else(|| {
+                                    (uid == chat.sender_uid).then(|| chat.sender_callsign.clone())
+                                })
+                                .unwrap_or_default();
+                            (uid, name)
+                        })
+                        .collect(),
+                    room_event: chat.room_event,
                     message: map::ChatMessage {
                         uid: chat.message_uid,
                         text: chat.text,
