@@ -85,10 +85,9 @@ APK and AAB. The signed AAB stays in the `felrax-google-play-<version>` Actions
 artifact for manual Google Play submission. The public release lists installers
 and SDKs in two download tables above the generated changelog. Reruns replace
 the tables and keep the text below them. Arch builds omit the separate debug package. Linux tagged releases include a GPG-signed checksum manifest, a
-public release key, and a GPG signature embedded in the RPM. Beta and RC Windows
-installers can be published unsigned while Windows signing is being set up; the
-workflow labels those installers as unsigned. Stable releases require Windows
-signing. The workflow also packages the WASM SDK as a ZIP with generated
+public release key, and a GPG signature embedded in the RPM. When the Windows
+installer is unsigned, the download table also links to the signed Microsoft
+Store distribution. The workflow packages the WASM SDK as a ZIP with generated
 bindings, the compiled WASM module and its JavaScript API.
 After a successful GitHub release on tag push, the workflow uses npm trusted
 publishing for `@felrax/wasm-sdk-web`. Beta and RC tags publish to `next` and
@@ -116,7 +115,11 @@ ordinary branch pushes.
 Use `0.1.0-beta1` tags from a commit on a `beta/*` branch and `0.1.0-rc1`
 tags from a commit on an `rc/*` branch. Stable tags such as `0.1.0` must point
 to `main`. The tag must match `workspace.package.version` in `Cargo.toml`.
-Pull requests continue to run the lightweight network crate checks.
+PRs to `main` require Linux metadata, Rust dependency audit, WASM and Linux
+checks. Add release notes in `scripts/release/notes/<version>.md` before merging.
+The first publication inserts them between the tables and generated changelog.
+After merging, tag the merged commit on `main` and push the matching version
+tag to start the full cross-platform checks and publication.
 
 Configure these GitHub repository secrets for Android signing:
 
@@ -168,8 +171,7 @@ the RPM keyring, run `rpm --checksig felrax-*.rpm`. A future APT repository
 would need signed repository metadata; the current GitHub Release downloads
 use the signed checksum manifest for `.deb` and `.tar.gz` verification.
 
-Configure these repository secrets for Windows signing before publishing a
-stable release:
+To enable Windows signing, configure these repository secrets:
 
 - `AZURE_TENANT_ID`
 - `AZURE_CLIENT_ID`
@@ -183,5 +185,6 @@ names:
 - `AZURE_CERTIFICATE_PROFILE`
 
 When Azure signing is configured, the workflow signs both the Felrax executable
-and installer. RC and beta tags may publish an installer marked `unsigned` until
-that signing setup is complete.
+and installer. With all six settings absent, GitHub releases including stable
+tags use an installer marked `unsigned`. Partial configuration or a failed
+signing step stops the Windows build.

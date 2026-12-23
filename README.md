@@ -481,6 +481,8 @@ The [implementation guide](docs/README.md) covers the runtime, wire protocol, gr
 
 ## Contributing
 
+For suspected vulnerabilities, follow the [private reporting instructions](SECURITY.md).
+
 Bug reports, feature requests, questions, and pull requests are welcome. Use the [bug report form](https://github.com/Somepub/felrax/issues/new?template=bug_report.yml) or [feature request form](https://github.com/Somepub/felrax/issues/new?template=feature_request.yml). Open application pull requests against `develop`.
 
 Read the [contributor grant](CONTRIBUTING.md#contributor-grant) before submitting code. You retain copyright and allow the project author to include your contribution in future public and commercial Felrax releases.

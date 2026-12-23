@@ -270,15 +270,15 @@ jobs:
             }
           }
           if ($missing.Count -gt 0) {
-            if ($env:GITHUB_REF_TYPE -eq "tag" -and $env:GITHUB_REF_NAME -notmatch "-(beta|rc)") {
-              throw "Stable Windows releases require Azure Artifact Signing. Missing: $($missing -join ', ')"
+            if ($missing.Count -ne $required.Count) {
+              throw "Incomplete Azure Artifact Signing configuration. Missing: $($missing -join ', ')"
             }
             [System.IO.File]::AppendAllText(
               $env:GITHUB_OUTPUT,
               "configured=false$([Environment]::NewLine)",
               [System.Text.UTF8Encoding]::new($false)
             )
-            Write-Warning "Azure Artifact Signing is not configured. This beta/RC Windows installer will be marked unsigned."
+            Write-Warning "Azure Artifact Signing is not configured. The GitHub installer will be marked unsigned."
           } else {
             [System.IO.File]::AppendAllText(
               $env:GITHUB_OUTPUT,

@@ -30,15 +30,15 @@ exclude = [
 [workspace.package]
 authors = ["Mallor Kingsepp <info@felrax.app>"]
 edition = "2024"
-version = "0.1.0-rc9"
+version = "0.1.0"
 license = "AGPL-3.0-only"
 repository = "https://github.com/Somepub/felrax"
 
 [workspace.dependencies]
-felrax-core = { path = "crates/felrax-core", version = "0.1.0-rc9", default-features = false }
-felrax-egui = { path = "crates/felrax-egui", version = "0.1.0-rc9", default-features = false }
-felrax-network-engine = { path = "crates/felrax-network-engine", version = "0.1.0-rc9" }
-felrax-network-plugin = { path = "crates/felrax-network-plugin", version = "0.1.0-rc9" }
+felrax-core = { path = "crates/felrax-core", version = "0.1.0", default-features = false }
+felrax-egui = { path = "crates/felrax-egui", version = "0.1.0", default-features = false }
+felrax-network-engine = { path = "crates/felrax-network-engine", version = "0.1.0" }
+felrax-network-plugin = { path = "crates/felrax-network-plugin", version = "0.1.0" }
 felrax-tauri-plugin = { path = "crates/felrax-tauri-plugin", version = "0.1.0-rc6" }
 felrax-native-ui-abi = { path = "crates/felrax-native-ui-abi", version = "0.1.0-rc6" }
 

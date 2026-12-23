@@ -33,7 +33,10 @@ row("Android", [link(label, f"android-{abi}.apk") for label, abi in apks])
 installer = "windows-x86_64-installer"
 unsigned = (assets / f"{prefix}-{installer}-unsigned.exe").is_file()
 exe = link("EXE (unsigned)", f"{installer}-unsigned.exe") if unsigned else link("EXE", f"{installer}.exe")
-row("Windows", [exe])
+windows = [exe]
+if unsigned:
+    windows.insert(0, "[Microsoft Store (signed)](https://apps.microsoft.com/detail/9mv5k54vkxc3)")
+row("Windows", windows)
 linux = [("DEB", "deb"), ("RPM", "rpm"), ("Arch / CachyOS", "pkg.tar.zst")]
 if (assets / f"{prefix}-linux-x86_64.flatpak").is_file():
     linux.append(("Flatpak", "flatpak"))
@@ -51,3 +54,7 @@ if len(sys.argv) > 1:
     # On a rerun keep the original changelog and any manual edits below the tables.
     body = Path(sys.argv[1]).read_text(encoding="utf-8")
     print(body.split(marker, 1)[-1].lstrip("\n"), end="")
+else:
+    notes = Path(__file__).parent / "notes" / f"{tag}.md"
+    if notes.is_file():
+        print(notes.read_text(encoding="utf-8"))

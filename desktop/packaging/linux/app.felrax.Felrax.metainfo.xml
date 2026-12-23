@@ -24,6 +24,13 @@
   <url type="vcs-browser">https://github.com/Somepub/felrax</url>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.0" date="2026-12-23">
+      <url type="details">https://github.com/Somepub/felrax/releases/tag/0.1.0</url>
+      <description>
+        <p>First stable release with offline maps, live position sharing, route history and TAK GeoChat.</p>
+        <p>Teams upgrading from AES-128 previews must recreate their groups and send new invitations.</p>
+      </description>
+    </release>
     <release version="0.1.0-rc6" date="2026-12-17">
       <url type="details">https://github.com/Somepub/felrax/releases/tag/0.1.0-rc6</url>
       <description>

@@ -53,8 +53,8 @@ pub fn run_release_command(workspace: &Path, options: &[String]) -> Result<()> {
         println!("Dry run only: no files, Git tags, packages, or remotes were changed.");
     } else {
         println!("Release {version} prepared locally; review and commit the changed manifests.");
-        println!("After the release commit is ready, create the tag with: git tag {version}");
-        println!("Pushing the tag and running the manual publish job remain explicit steps.");
+        println!("Tag the commit on the matching release branch (main for stable releases).");
+        println!("Pushing tag {version} starts GitHub Release and npm publication.");
     }
     Ok(())
 }
