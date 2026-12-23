@@ -31,17 +31,5 @@
         <p>Teams upgrading from AES-128 previews must recreate their groups and send new invitations.</p>
       </description>
     </release>
-    <release version="0.1.0-rc6" date="2026-12-17">
-      <url type="details">https://github.com/Somepub/felrax/releases/tag/0.1.0-rc6</url>
-      <description>
-        <p>Each platform now has a single SDK archive with its matching development files.</p>
-      </description>
-    </release>
-    <release version="0.1.0-rc5" date="2026-12-17">
-      <url type="details">https://github.com/Somepub/felrax/releases/tag/0.1.0-rc5</url>
-      <description>
-        <p>Release candidate for Linux desktop testing before the first stable release.</p>
-      </description>
-    </release>
   </releases>
 </component>
