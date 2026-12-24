@@ -1,0 +1,21 @@
+[book]
+title = "Felrax Engineering Guide"
+description = "Implementation details for the Felrax runtime, protocols, and integrations."
+language = "en"
+src = "."
+
+[build]
+build-dir = "../target/felrax-docs"
+create-missing = false
+
+[preprocessor.diagram-paths]
+command = "python3 ../scripts/docs/mdbook-diagram-paths.py"
+renderers = ["html"]
+
+[output.html]
+default-theme = "light"
+preferred-dark-theme = "navy"
+additional-css = ["theme/custom.css"]
+site-url = "/docs/"
+git-repository-url = "https://github.com/Somepub/felrax"
+edit-url-template = "https://github.com/Somepub/felrax/edit/develop/docs/{path}"

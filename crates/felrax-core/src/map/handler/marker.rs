@@ -1,11 +1,16 @@
+//! Marker handling for map handler.
+
 use crate::dispatcher::DispatcherHandle;
 use crate::envelope::EnvelopeBuilder;
+use crate::map::renderer::{VehicleModelCategory, VehicleModelIdentity};
 use crate::map::web_mercator_to_lat_lon;
 use crate::milsymbol::MilSymbolBuilderState;
 use crate::{
-    felrax_message::{Dot, MilSymbol, PhosphorIcon, Rgba, Style, Text, feature::Geom},
+    felrax_message::{
+        Dot, ImageFeature, MilSymbol, PhosphorIcon, Rgba, Style, Text, feature::Geom,
+    },
     map::{MapSymbolSize, controller::FeatureInput},
-    platform::ui_profile::compact_ui,
+    ui_profile::compact_ui,
 };
 use egui::Color32;
 use galileo::control::MouseButton;
@@ -24,6 +29,8 @@ pub enum MarkerMode {
     Text,
     MilSymbol,
     PhosphorIcon,
+    VehicleModel,
+    Image,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -60,12 +67,12 @@ impl MarkerLabelSize {
 
     pub fn points(self) -> f32 {
         match self {
-            Self::Tiny => 12.0,
-            Self::Small => 14.0,
-            Self::Medium => 18.0,
-            Self::Large => 24.0,
-            Self::ExtraLarge => 26.0,
-            Self::Huge => 32.0,
+            Self::Tiny => MapSymbolSize::FeatureLabelTiny.points(),
+            Self::Small => MapSymbolSize::FeatureLabelSmall.points(),
+            Self::Medium => MapSymbolSize::FeatureLabelMedium.points(),
+            Self::Large => MapSymbolSize::FeatureLabelLarge.points(),
+            Self::ExtraLarge => MapSymbolSize::FeatureLabelExtraLarge.points(),
+            Self::Huge => MapSymbolSize::FeatureLabelHuge.points(),
         }
     }
 
@@ -100,6 +107,8 @@ impl MarkerMode {
             MarkerMode::Text => "text",
             MarkerMode::MilSymbol => "mil_symbol",
             MarkerMode::PhosphorIcon => "phosphor_icon",
+            MarkerMode::VehicleModel => "vehicle_model",
+            MarkerMode::Image => "image",
         }
     }
 }
@@ -129,6 +138,8 @@ pub struct MarkerMeta {
     pub phosphor_label_size: MarkerLabelSize,
     pub text_value: String,
     pub text_size: MarkerLabelSize,
+    pub image: Option<ImageFeature>,
+    pub image_capture_active: bool,
 }
 
 impl Default for MarkerMeta {
@@ -144,6 +155,8 @@ impl Default for MarkerMeta {
             phosphor_label_size: MarkerLabelSize::Medium,
             text_value: String::new(),
             text_size: MarkerLabelSize::Medium,
+            image: None,
+            image_capture_active: false,
         }
     }
 }
@@ -151,6 +164,7 @@ impl Default for MarkerMeta {
 impl MarkerMeta {
     pub fn cancel(&mut self) {
         self.mode = MarkerMode::None;
+        self.image_capture_active = false;
     }
 
     pub fn select_dot(&mut self) {
@@ -182,6 +196,27 @@ impl MarkerMeta {
     pub fn select_phosphor_icon(&mut self, name: impl Into<String>) {
         self.mode = MarkerMode::PhosphorIcon;
         self.phosphor_icon = Some(name.into());
+    }
+
+    pub fn select_vehicle_model(&mut self) {
+        self.mode = MarkerMode::VehicleModel;
+        let model = self
+            .phosphor_icon
+            .as_deref()
+            .and_then(VehicleModelIdentity::from_icon_identifier)
+            .unwrap_or_else(|| {
+                VehicleModelIdentity::catalogued(VehicleModelCategory::Aircraft, "A-10")
+            });
+        if self.style.color == Color32::BLACK {
+            self.style.color = Color32::from_rgb(112, 132, 88);
+        }
+        self.phosphor_icon = Some(model.icon_identifier());
+        self.phosphor_label = model.map_label().to_owned();
+    }
+
+    pub fn select_image(&mut self, image: Option<ImageFeature>) {
+        self.mode = MarkerMode::Image;
+        self.image = image;
     }
 }
 
@@ -221,9 +256,13 @@ impl UserEventHandler for MarkerHandler {
             phosphor_label_size,
             text_value,
             text_size,
+            image,
         ) = {
             let meta = self.marker_meta.read();
 
+            if meta.mode == MarkerMode::Text && !crate::text::has_map_text(&meta.text_value) {
+                return EventPropagation::Stop;
+            }
             if meta.mode == MarkerMode::None {
                 return EventPropagation::Propagate;
             }
@@ -239,6 +278,7 @@ impl UserEventHandler for MarkerHandler {
                 meta.phosphor_label_size,
                 meta.text_value.clone(),
                 meta.text_size,
+                meta.image.clone(),
             )
         };
 
@@ -263,7 +303,6 @@ impl UserEventHandler for MarkerHandler {
                     Geom::Milsymbol(MilSymbol {
                         sidc: sidc.unwrap_or_default(),
                         text_fields: builder.text.to_map(),
-                        standard: builder.standard.wire_value(),
                     }),
                     None,
                 )
@@ -278,16 +317,32 @@ impl UserEventHandler for MarkerHandler {
                 Some(dot_style(style.color)),
             ),
 
-            MarkerMode::PhosphorIcon => EnvelopeBuilder::feature_build(
+            MarkerMode::PhosphorIcon | MarkerMode::VehicleModel => EnvelopeBuilder::feature_build(
                 (lat, lon),
                 Geom::PhosphorIcon(PhosphorIcon {
                     name: phosphor_icon.unwrap_or_else(|| "map-pin".to_owned()),
                     label: phosphor_label,
                     label_rgba: Some(color_to_rgba(phosphor_label_color)),
                     label_size: phosphor_label_size.wire_value(),
+                    size_points: MapSymbolSize::FeaturePhosphorIcon.points() as u32,
                 }),
-                Some(dot_style(style.color)),
+                Some(Style {
+                    rgba: Some(color_to_rgba(style.color)),
+                    stroke: 0.0,
+                    size: MapSymbolSize::phosphor_icon_points(
+                        MapSymbolSize::FeaturePhosphorIcon.points() as u32,
+                    ),
+                    fill: false,
+                    fill_rgba: None,
+                }),
             ),
+
+            MarkerMode::Image => {
+                let Some(image) = image else {
+                    return EventPropagation::Stop;
+                };
+                EnvelopeBuilder::feature_build((lat, lon), Geom::Image(image), None)
+            }
 
             MarkerMode::None => {
                 return EventPropagation::Propagate;
@@ -296,6 +351,7 @@ impl UserEventHandler for MarkerHandler {
 
         self.dispatcher
             .dispatch_feature(FeatureInput::Add { feature });
+        self.marker_meta.write().cancel();
 
         EventPropagation::Stop
     }
@@ -304,7 +360,7 @@ impl UserEventHandler for MarkerHandler {
 fn dot_style(color: Color32) -> Style {
     Style {
         rgba: Some(color_to_rgba(color)),
-        stroke: 2.0,
+        stroke: MapSymbolSize::FeatureStroke.points(),
         size: MapSymbolSize::FeatureDot.points(),
         fill: false,
         fill_rgba: None,

@@ -1,0 +1,20 @@
+name: Cache Rust dependencies and compiler outputs
+description: Share Cargo downloads across jobs and cache individual Rust compilations with sccache.
+runs:
+  using: composite
+  steps:
+    - uses: Swatinem/rust-cache@v2
+      with:
+        shared-key: cargo-registry
+        cache-targets: false
+        cache-bin: false
+
+    - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+      with:
+        version: "v0.21.0"
+
+    - name: Enable the GitHub Actions cache backend for Rust
+      shell: bash
+      run: |
+        echo "SCCACHE_GHA_ENABLED=true" >> "$GITHUB_ENV"
+        echo "RUSTC_WRAPPER=sccache" >> "$GITHUB_ENV"

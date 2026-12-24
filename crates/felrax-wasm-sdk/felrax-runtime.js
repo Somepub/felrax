@@ -1,6 +1,5 @@
-import { FelraxPlugin } from "./felrax-plugin.js";
 import { detectFelraxHost } from "./felrax-host.js";
-import { createFelraxRestTransport } from "./felrax-rest-transport.js";
+import { createFelraxWebSocketTransport } from "./felrax-websocket-transport.js";
 
 const DEFAULT_MANIFEST = {
   id: "felrax.internal.webview",
@@ -24,9 +23,10 @@ const DEFAULT_MANIFEST = {
 };
 
 export async function startFelraxRuntime(options = {}) {
-  const host = options.host ?? detectFelraxHost();
+  const host = options.host === undefined ? detectFelraxHost() : options.host;
   const manifest = options.manifest ?? DEFAULT_MANIFEST;
   if (host) {
+    const { FelraxPlugin } = await import("./felrax-plugin.js");
     const plugin = await FelraxPlugin.connect(manifest, host);
     const wasm = options.wasm;
     if (wasm && options.startMap !== false) {
@@ -96,25 +96,127 @@ export async function startFelraxRuntime(options = {}) {
     return runtimeHandle("hosted", host.kind ?? "native", true, plugin);
   }
 
+  return startFelraxStandaloneRuntime(options);
+}
+
+export async function startFelraxStandaloneRuntime(options = {}) {
   if (!options.wasm) {
     throw new Error("Standalone browser mode requires the initialized Felrax WASM module");
   }
 
-  if (options.startMap !== false) await options.wasm.start_map();
-  let network = null;
-  let transport = null;
-  if (options.serverUrl) {
-    transport = createFelraxRestTransport(options.serverUrl, options.transport);
-    network = await options.wasm.startNetwork(transport);
-    void transport.startLive(network);
+  const { wasm } = options;
+  if (options.startMap !== false) await wasm.start_map();
+
+  const connections = new Map();
+  let closed = false;
+  let connectionSync = Promise.resolve();
+
+  function disconnect(id, entry) {
+    connections.delete(id);
+    entry.transport.stop();
+    entry.network?.stop();
   }
-  const plugin = await FelraxPlugin.connect(manifest, null, options.wasm.FelraxPluginClient);
-  const handle = runtimeHandle("standalone", "browser", false, plugin);
+
+  async function connect(server) {
+    const credentials = () => JSON.parse(wasm.getServerGroupFilter());
+    const transport = createFelraxWebSocketTransport(server.endpoint, {
+      RelaySocket: wasm.RelaySocket,
+      ...options.transport,
+      credentials,
+    });
+    const entry = {
+      scope: server.scope,
+      subscriptionScope: server.subscriptionScope,
+      replayScope: server.replayScope,
+      transport,
+    };
+    connections.set(server.id, entry);
+    try {
+      const network = await wasm.startNetwork(transport, server.id);
+      if (connections.get(server.id) !== entry) {
+        network.stop();
+        return;
+      }
+      const currentServer = wasm.getBrowserServers().find(candidate => candidate.id === server.id);
+      if (!currentServer || currentServer.scope !== entry.scope) {
+        disconnect(server.id, entry);
+        network.stop();
+        return;
+      }
+      entry.network = network;
+      transport.startLive(network);
+    } catch (error) {
+      if (connections.get(server.id) === entry) {
+        disconnect(server.id, entry);
+        console.error("Unable to start Felrax relay", error);
+      }
+    }
+  }
+
+  async function reconcileConnections() {
+    if (closed) return;
+    const desired = new Map(wasm.getBrowserServers().map(server => [server.id, server]));
+    for (const [id, entry] of connections) {
+      const server = desired.get(id);
+      if (!server || server.scope !== entry.scope) {
+        disconnect(id, entry);
+        continue;
+      }
+      const subscriptionChanged = server.subscriptionScope !== entry.subscriptionScope;
+      const replayChanged = server.replayScope !== entry.replayScope;
+      if (subscriptionChanged) {
+        await entry.transport.updateSubscription();
+      }
+      if (subscriptionChanged || replayChanged) {
+        entry.network?.refreshHistory();
+        entry.subscriptionScope = server.subscriptionScope;
+        entry.replayScope = server.replayScope;
+      }
+    }
+    await Promise.all([...desired.values()]
+      .filter(server => !connections.has(server.id))
+      .map(connect));
+  }
+
+  function syncConnections() {
+    // Serialize relay reconciliation when profile changes arrive during async setup.
+    const pending = connectionSync.catch(() => {}).then(reconcileConnections);
+    connectionSync = pending;
+    return pending;
+  }
+
+  const notifications = wasm.subscribeBrowserNotifications();
+  const notificationTimer = setInterval(() => {
+    try {
+      for (const notification of notifications.drain()) {
+        globalThis.dispatchEvent(new CustomEvent("felrax-notification", {
+          detail: notification,
+        }));
+      }
+    } catch (error) {
+      console.error("Unable to deliver Felrax browser notifications", error);
+    }
+  }, 500);
+
+  const handle = runtimeHandle("standalone", "browser", false, null);
   handle.close = () => {
-    plugin.close();
-    network?.stop();
-    transport?.stop();
+    if (closed) return;
+    closed = true;
+    wasm.setBrowserProfileChangeHandler(undefined);
+    clearInterval(notificationTimer);
+    notifications.free?.();
+    for (const [id, entry] of connections) disconnect(id, entry);
   };
+
+  wasm.setBrowserProfileChangeHandler(() => {
+    void syncConnections().catch(error => console.error("Unable to synchronize Felrax relay", error));
+  });
+  try {
+    await syncConnections();
+  } catch (error) {
+    handle.close();
+    throw error;
+  }
   return handle;
 }
 
@@ -138,7 +240,7 @@ function runtimeHandle(mode, platform, persistent, plugin) {
     persistent,
     plugin,
     close() {
-      plugin.close();
+      plugin?.close();
     },
   };
 }

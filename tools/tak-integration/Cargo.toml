@@ -1,0 +1,24 @@
+[package]
+name = "felrax-tak-integration"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[workspace]
+
+[dependencies]
+felrax-core = { path = "../../crates/felrax-core" }
+
+galileo = { path = "../../galileo/galileo" }
+
+anyhow = "1.0.0"
+clap = { version = "4.0.0", features = ["derive"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["json", "query", "rustls"] }
+rustak = "=0.1.1"
+serde = { version = "1.0.0", features = ["derive"] }
+serde_json = "1.0.157"
+tempfile = "3.0.0"
+tokio = { version = "1.0.0", features = ["macros", "rt-multi-thread", "sync", "time"] }
+toml = "1.2.0"
+xmltree = "=0.10.3"

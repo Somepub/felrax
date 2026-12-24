@@ -1,22 +1,22 @@
+//! Felrax server services for HTTP, gRPC, message relay, and persistent storage.
+
 mod config;
 mod grpc;
+mod http;
 mod relay;
-mod rest;
 mod store;
 mod subscriptions;
 mod validation;
 
-pub use config::ServerConfig;
-
 use anyhow::Result;
+pub use config::ServerConfig;
 use relay::Relay;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tonic::transport::Server;
 
 pub async fn run(config: ServerConfig) -> Result<()> {
-    let subscriptions = Arc::new(subscriptions::SubscriptionStore::open(&config.database)?);
-    let relay = Arc::new(Relay::open(&config, subscriptions.clone())?);
+    let relay = Arc::new(Relay::open(&config)?);
     let retention_relay = relay.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(3600));
@@ -25,30 +25,32 @@ pub async fn run(config: ServerConfig) -> Result<()> {
             retention_relay.compact().await;
         }
     });
-    if config.access_token.is_empty() {
-        log::warn!("FELRAX_ACCESS_TOKEN is empty; relay authentication is disabled");
-    }
-    if config.require_subscriptions {
-        log::info!("Felrax group subscription enforcement enabled");
-    }
     log::info!("Felrax gRPC server starting on {}", config.grpc_bind);
-    log::info!("Felrax REST server starting on {}", config.http_bind);
+    log::info!(
+        "Felrax HTTP/WebSocket server starting on {}",
+        config.http_bind
+    );
     let grpc_service = grpc::service(
         relay.clone(),
-        config.access_token.clone(),
         config.max_message_bytes,
         config.max_messages_per_connection_per_second,
-        config.require_subscriptions,
+        config.max_bytes_per_connection_per_second,
     );
     let grpc = Server::builder()
         .add_service(grpc_service)
         .serve(config.grpc_bind);
     let listener = tokio::net::TcpListener::bind(config.http_bind).await?;
-    let rest = axum::serve(listener, rest::router(relay, config));
+    let http = axum::serve(listener, http::router(relay, config));
     tokio::select! {
         result = grpc => result?,
-        result = rest => result?,
+        result = http => result?,
         result = tokio::signal::ctrl_c() => result?,
     }
     Ok(())
+}
+
+pub(crate) fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |value| value.as_secs())
 }

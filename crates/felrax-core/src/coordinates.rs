@@ -1,3 +1,5 @@
+//! Coordinate conversion for Felrax core.
+
 use crate::profile::CoordinateFormat;
 use geoconvert::LatLon;
 
@@ -88,7 +90,7 @@ fn space_mgrs(compact: &str) -> String {
         .count();
     let grid_end = (zone_digits + 3).min(compact.len());
     let digits = &compact[grid_end..];
-    if zone_digits == 0 || digits.len() % 2 != 0 {
+    if zone_digits == 0 || !digits.len().is_multiple_of(2) {
         return compact.to_owned();
     }
     let half = digits.len() / 2;
@@ -103,8 +105,7 @@ fn space_mgrs(compact: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{CoordinateFormat, format_coordinates};
     #[test]
     fn formats_decimal_degrees() {
         assert_eq!(

@@ -1,0 +1,19 @@
+[package]
+name = "felrax-android-network-engine"
+authors.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+felrax-network-engine = { workspace = true }
+felrax-network-plugin = { workspace = true }
+
+parking_lot = { workspace = true }
+prost = { workspace = true }
+tokio = { workspace = true, features = ["rt", "sync", "time"] }
+
+jni = "0.22.4"

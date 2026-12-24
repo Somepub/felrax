@@ -1,37 +1,46 @@
+//! Map object selection for map handler.
+
 use crate::{
     dispatcher::DispatcherHandle,
     map::{
-        MapClickContext, MapStateHandle, controller::InteractionInput, renderer::RendererHandle,
+        MapClickContext, MapStateHandle, controller::InteractionInput, state::MapSelectionHandles,
         web_mercator_to_lat_lon,
     },
-    platform::ui_profile::compact_ui,
     profile::ProfileHandle,
+    ui_profile::compact_ui,
 };
 use galileo::control::MouseButton;
 use galileo::{
     Map,
     control::{EventPropagation, UserEvent, UserEventHandler},
 };
+use parking_lot::RwLock;
 
 pub struct SelectionHandler {
     dispatcher: DispatcherHandle,
-    renderer: RendererHandle,
     map_state: MapStateHandle,
+    selection: MapSelectionHandles,
     profile: ProfileHandle,
+    cached_self_uid: RwLock<String>,
 }
 
 impl SelectionHandler {
     pub fn new(
         dispatcher: DispatcherHandle,
-        renderer: RendererHandle,
         map_state: MapStateHandle,
         profile: ProfileHandle,
     ) -> Self {
+        let selection = map_state.read().selection_handles();
+        let cached_self_uid = profile
+            .try_read()
+            .map(|profile| profile.identity.uid.clone())
+            .unwrap_or_default();
         Self {
             dispatcher,
-            renderer,
             map_state,
+            selection,
             profile,
+            cached_self_uid: RwLock::new(cached_self_uid),
         }
     }
 }
@@ -47,11 +56,9 @@ impl UserEventHandler for SelectionHandler {
             .screen_to_map(click.screen_pointer_position)
             .map(web_mercator_to_lat_lon);
 
-        let manual_location_click = if compact_ui() {
-            self.map_state.read().is_manual_location_mode()
-        } else {
-            *_button == MouseButton::Left && self.map_state.read().is_manual_location_mode()
-        };
+        let manual_location_click = self.map_state.try_read().is_some_and(|state| {
+            state.is_manual_location_mode() && (compact_ui() || *_button == MouseButton::Left)
+        });
 
         if manual_location_click {
             if let Some((latitude, longitude)) = coordinates {
@@ -67,18 +74,19 @@ impl UserEventHandler for SelectionHandler {
             return EventPropagation::Stop;
         }
 
-        if !compact_ui() && *_button == MouseButton::Right {
-            if let Some((latitude, longitude)) = coordinates {
-                self.dispatcher
-                    .dispatch_interaction(InteractionInput::OpenAddMenu {
-                        context: MapClickContext {
-                            screen_position: click.screen_pointer_position,
-                            latitude,
-                            longitude,
-                        },
-                    });
-                return EventPropagation::Stop;
-            }
+        if !compact_ui()
+            && *_button == MouseButton::Right
+            && let Some((latitude, longitude)) = coordinates
+        {
+            self.dispatcher
+                .dispatch_interaction(InteractionInput::OpenAddMenu {
+                    context: MapClickContext {
+                        screen_position: click.screen_pointer_position,
+                        latitude,
+                        longitude,
+                    },
+                });
+            return EventPropagation::Stop;
         }
 
         if !compact_ui() && *_button != MouseButton::Left {
@@ -90,61 +98,63 @@ impl UserEventHandler for SelectionHandler {
             click.screen_pointer_position
         );
 
-        let uids = {
-            let self_uid = self.profile.read().identity.uid.clone();
-            let renderer = self.renderer.read();
-            renderer.features_at_screen_position(map, click.screen_pointer_position, &self_uid)
-        };
-
-        if uids.is_empty() {
-            log::trace!(
-                "Map selection found no PLI or feature at screen position {:?}",
-                click.screen_pointer_position
-            );
-
-            if compact_ui()
-                && let Some((latitude, longitude)) = coordinates
-            {
-                self.dispatcher
-                    .dispatch_interaction(InteractionInput::OpenAddMenu {
-                        context: MapClickContext {
-                            screen_position: click.screen_pointer_position,
-                            latitude,
-                            longitude,
-                        },
-                    });
-                return EventPropagation::Stop;
+        let self_uid = if let Some(profile) = self.profile.try_read() {
+            let self_uid = profile.identity.uid.clone();
+            if let Some(mut cached_self_uid) = self.cached_self_uid.try_write() {
+                cached_self_uid.clone_from(&self_uid);
             }
-
-            let context = coordinates.map(|(latitude, longitude)| MapClickContext {
-                screen_position: click.screen_pointer_position,
-                latitude,
-                longitude,
-            });
-            self.dispatcher
-                .dispatch_interaction(InteractionInput::ClearSelectionFromMap { context });
-
-            return EventPropagation::Propagate;
+            self_uid
+        } else {
+            self.cached_self_uid
+                .try_read()
+                .map(|self_uid| self_uid.clone())
+                .unwrap_or_default()
+        };
+        if let Some(mut selected) = self.selection.selected_features.try_write() {
+            selected.clear();
         }
-
-        log::trace!("Map selection dispatching selected uids={uids:?}");
-
-        self.dispatcher
-            .dispatch_interaction(InteractionInput::Select {
-                uids,
+        if let Some(mut position) = self.selection.selection_screen_position.try_write() {
+            *position = None;
+        }
+        if let Some(mut coordinates) = self.selection.selection_coordinates.try_write() {
+            *coordinates = None;
+        }
+        if let Some(mut pending) = self.selection.pending_selection_position.try_write() {
+            *pending = Some(click.screen_pointer_position);
+        }
+        let accepted = self
+            .dispatcher
+            .dispatch_interaction(InteractionInput::HitTestAndSelect {
                 screen_position: click.screen_pointer_position,
                 coordinates,
+                self_uid,
+                enqueued_at: web_time::Instant::now(),
+                empty_click_context: coordinates.map(|(latitude, longitude)| MapClickContext {
+                    screen_position: click.screen_pointer_position,
+                    latitude,
+                    longitude,
+                }),
+                add_menu_on_empty: compact_ui(),
             });
-
-        EventPropagation::Stop
+        if !accepted {
+            if let Some(mut pending) = self.selection.pending_selection_position.try_write() {
+                *pending = None;
+            }
+            log::warn!("Map selection click was rejected by the dispatcher");
+        } else {
+            log::trace!(
+                "Map selection hit-test queued at screen position {:?}",
+                click.screen_pointer_position
+            );
+        }
+        EventPropagation::Propagate
     }
 }
 
 pub fn create_selection_handler(
     dispatcher: DispatcherHandle,
-    renderer: RendererHandle,
     map_state: MapStateHandle,
     profile: ProfileHandle,
 ) -> SelectionHandler {
-    SelectionHandler::new(dispatcher, renderer, map_state, profile)
+    SelectionHandler::new(dispatcher, map_state, profile)
 }

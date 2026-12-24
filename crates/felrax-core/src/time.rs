@@ -1,3 +1,5 @@
+//! Protobuf timestamps and local time formatting.
+
 use chrono::{DateTime, Local};
 use prost_types::Timestamp;
 use web_time::Duration;

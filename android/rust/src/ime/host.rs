@@ -1,4 +1,9 @@
-use super::{keyboard_editing_active, keyboard_inset_bottom_px, with_ime};
+//! Host handling for Android IME.
+
+use super::{
+    keyboard_editing_active, keyboard_inset_bottom_px, keyboard_overlap_bottom_px, with_ime,
+};
+use felrax_core::ui_profile;
 use felrax_egui::{KeyboardHost, KeyboardState};
 use std::sync::Arc;
 
@@ -6,7 +11,11 @@ pub struct AndroidKeyboardHost;
 
 impl KeyboardHost for AndroidKeyboardHost {
     fn inset_bottom_px(&self) -> u32 {
-        keyboard_inset_bottom_px()
+        if ui_profile::embedded_host() {
+            keyboard_overlap_bottom_px()
+        } else {
+            keyboard_inset_bottom_px()
+        }
     }
 
     fn editing_active(&self) -> bool {

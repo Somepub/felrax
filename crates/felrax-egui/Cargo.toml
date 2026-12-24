@@ -1,71 +1,78 @@
 [package]
 name = "felrax-egui"
+authors.workspace = true
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "egui integration for the Felrax SDK"
 
 [features]
-default = []
-mls = ["felrax-core/mls"]
+default = ["native", "codec-av1", "codec-vp8"]
+native = ["felrax-core/native"]
+codec-av1 = ["felrax-core/codec-av1"]
+codec-vp8 = ["felrax-core/codec-vp8"]
+codec-h264 = ["felrax-core/codec-h264"]
 transport-only = ["felrax-core/transport-only"]
-android-preview = ["felrax-core/android-preview"]
-dev-group = ["felrax-core/dev-group"]
-hotreload = ["dep:dioxus-devtools", "dep:subsecond"]
 milgraphics = ["felrax-core/milgraphics"]
+desktop-tray = ["dep:tray-icon"]
 
 [dependencies]
+felrax-core = { workspace = true, default-features = false }
+
 galileo = { workspace = true }
-galileo-types = { workspace = true }
 galileo-egui = { workspace = true }
-felrax-core = { workspace = true }
+galileo-types = { workspace = true }
 
 eframe = { workspace = true }
-serde = { workspace = true }
-serde_json = { workspace = true }
+egui_phosphor_icons = { workspace = true }
+
+anyhow = { workspace = true }
 log = { workspace = true }
 parking_lot = { workspace = true }
-web-time = { workspace = true }
 prost-types = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
 thiserror = { workspace = true }
-egui_extras = { version = "0.34", features = ["svg"] }
-egui_phosphor_icons = "0.3"
-image = { version = "0.25", default-features = false, features = ["jpeg"] }
-crossbeam-channel = "0.5"
+tokio = { workspace = true }
+web-time = { workspace = true }
+avif-rust = "0.3.0"
+base64 = "0.23.0"
+crossbeam-channel = "0.5.0"
+chrono = { version = "0.4.45", default-features = false, features = ["std"] }
+egui_extras = { version = "0.37.0", features = ["svg"] }
+image = { version = "0.25.0", default-features = false, features = ["avif", "jpeg", "png", "webp"] }
+resvg = "0.49.0"
 short-uuid = "0.2.1"
-egui-toast = "0.20.0"
-resvg = "0.47.0"
 tiny-skia = "0.12.0"
-tokio = "1"
-uuid.workspace = true
-anyhow = { workspace = true }
-base64 = "0.22"
-qrcode = "0.14"
-zeroize = "1.8"
+zeroize = "1.9.0"
 
-[target.'cfg(target_os = "windows")'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Networking_WinSock"] }
+[dependencies.uuid]
+workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]
-libc = "0.2"
+libc = "0.2.0"
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-wasm-bindgen = "0.2.114"
-js-sys = "0.3"
+js-sys = "0.3.0"
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.0"
+web-sys = { version = "0.3.0", features = [
+    "Blob",
+    "Document",
+    "Event",
+    "EventTarget",
+    "File",
+    "FileList",
+    "HtmlInputElement",
+    "Node",
+    "Window",
+] }
 
 [target.'cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))'.dependencies]
-rfd = "0.17.2"
-rqrr = "0.10.1"
-dioxus-devtools = { version = "0.8.0-alpha.0", optional = true }
-subsecond = { version = "0.8.0-alpha.0", optional = true }
+notify-rust = "4.19.0"
+rfd = "0.18.0"
+tray-icon = { version = "0.26.1", default-features = false, features = ["ksni"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-async-trait = "0.1"
-bytes = "1"
-zip = { version = "4.6.1", default-features = false, features = ["deflate"] }
-sysinfo = "0.37"
-pmtiles2 = "0.3.2"
-rusqlite = { version = "0.38", features = ["bundled"] }
-openh264 = { version = "0.9", features = ["source"] }
-rust_h264 = "0.4"
-ffmpeg-sidecar = "2.5"
-iroh = "1.0.0-rc.0"
-socket2 = "0.5"
+sysinfo = { version = "0.40.0", default-features = false, features = ["system"] }

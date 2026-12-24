@@ -1,15 +1,23 @@
-use crate::ui::components::UiTheme;
-use crate::ui::components::default_portrait_height_fraction;
-use crate::ui::components::tokens::*;
+//! Map scale display for reusable UI widgets.
+
+use crate::ui::components::tokens::{FS, R6, S2, SW};
+use crate::ui::components::{UiTheme, default_portrait_height_fraction};
 use crate::ui::platform::margin::safe_insets;
 use crate::ui::widget_margin::MapWidget;
 use eframe::egui::{
     Align2, Area, FontId, Id, Order, Rect, Sense, Stroke, StrokeKind, Ui, pos2, vec2,
 };
 use felrax_core::map::web_mercator_zoom_for_resolution;
+use felrax_core::ui_profile;
 use galileo::Map;
 
 pub struct ScaleBar;
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct ScaleBarSnapshot {
+    meters: f64,
+    zoom: i32,
+}
 
 #[derive(Clone, Copy)]
 struct ZoomCache {
@@ -19,18 +27,8 @@ struct ZoomCache {
 }
 
 impl ScaleBar {
-    pub fn show(ui: &mut Ui, map: &Map, panel_open: bool) {
-        let (_, bottom, left, _) = safe_insets();
-        let margins = MapWidget::Scale.margins(ui.ctx());
-        let theme = UiTheme::tactical_dark();
-        let content = ui.ctx().content_rect();
-        let compact = felrax_core::platform::ui_profile::compact_ui();
-        let portrait_panel = panel_open && content.height() > content.width();
-        let panel_bottom = if portrait_panel {
-            content.height() * default_portrait_height_fraction()
-        } else {
-            0.0
-        };
+    pub(crate) fn snapshot(ui: &mut Ui, map: &Map) -> ScaleBarSnapshot {
+        let compact = ui_profile::compact_ui();
         let width = if compact { 96.0 } else { 140.0 };
         let horizontal_padding = if compact { 8.0 } else { 12.0 };
 
@@ -45,7 +43,7 @@ impl ScaleBar {
             .and_then(|schema| schema.lod_resolution(0))
             .map(f64::to_bits)
             .unwrap_or_default();
-        let cache_id = Id::new("scale_bar_zoom_cache");
+        let cache_id = Id::unique("scale_bar_zoom_cache");
         let cached = ui.ctx().data(|data| data.get_temp::<ZoomCache>(cache_id));
         let resolution_bits = res_m_per_point.to_bits();
 
@@ -87,14 +85,33 @@ impl ScaleBar {
                 zoom
             });
 
-        let text = if meters >= 1000.0 {
-            format!("{:.2} km · z{}", meters / 1000.0, z)
+        ScaleBarSnapshot { meters, zoom: z }
+    }
+
+    pub(crate) fn show_snapshot(ui: &mut Ui, snapshot: ScaleBarSnapshot, panel_open: bool) {
+        let (_, bottom, left, _) = safe_insets(ui.ctx().pixels_per_point());
+        let margins = MapWidget::Scale.margins(ui.ctx());
+        let theme = UiTheme::tactical_dark();
+        let content = ui.ctx().content_rect();
+        let compact = ui_profile::compact_ui();
+        let portrait_panel = panel_open && content.height() > content.width();
+        let panel_bottom = if portrait_panel {
+            content.height() * default_portrait_height_fraction()
         } else {
-            format!("{:.0} m · z{}", meters, z)
+            0.0
+        };
+        let width = if compact { 96.0 } else { 140.0 };
+        let horizontal_padding = if compact { 8.0 } else { 12.0 };
+
+        let text = if snapshot.meters >= 1000.0 {
+            format!("{:.2} km · z{}", snapshot.meters / 1000.0, snapshot.zoom)
+        } else {
+            format!("{:.0} m · z{}", snapshot.meters, snapshot.zoom)
         };
 
-        Area::new(Id::new("scale_bar"))
+        Area::new(Id::unique("scale_bar"))
             .order(Order::Foreground)
+            .fade_in(false)
             .anchor(
                 Align2::LEFT_BOTTOM,
                 [

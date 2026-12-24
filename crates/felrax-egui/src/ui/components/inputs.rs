@@ -1,12 +1,17 @@
+//! Reusable input components for reusable UI components.
+
+use super::ComponentSelect;
 use super::UiTheme;
-use super::tokens::*;
+use super::tokens::{FM, INPUT_H, R5, R7, SEGMENT_H, SW};
 use eframe::egui::{
-    Align2, ComboBox, FontId, Frame, Id, Label, Margin, Rect, RichText, Slider, Stroke, TextEdit,
-    TextStyle, Ui, pos2, vec2,
+    Align2, FontId, Frame, Id, Label, Margin, Rect, RichText, Slider, Stroke, TextEdit, TextStyle,
+    Ui, pos2, vec2,
 };
+use felrax_core::text::truncate_chars;
+use felrax_core::ui_profile::compact_ui;
 
 #[cfg(target_os = "android")]
-use crate::ui::platform::keyboard::{KeyboardState, keyboard_host};
+use crate::ui::platform::keyboard::{KeyboardState, keyboard_host, keyboard_inset_bottom_px};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InputKind {
@@ -81,6 +86,22 @@ impl TextInputSpec {
 pub struct ComponentInputs;
 
 impl ComponentInputs {
+    pub(crate) fn clear_text_input(_ime_key: &'static str, value: &mut String) {
+        value.clear();
+
+        #[cfg(target_os = "android")]
+        if let Some(host) = keyboard_host()
+            && let Some(mut state) = host.state(_ime_key)
+        {
+            state.text.clear();
+            state.selection = 0..0;
+            state.composition = None;
+            if let Err(error) = host.update(_ime_key, state) {
+                log::warn!("Unable to clear Android input state: {error}");
+            }
+        }
+    }
+
     pub fn text_input(
         ui: &mut Ui,
         theme: UiTheme,
@@ -135,7 +156,7 @@ impl ComponentInputs {
     ) -> bool {
         let mut changed = false;
         let width = spec.width.resolve(ui);
-        let id = Id::new("component_text_input").with(spec.ime_key);
+        let id = ui.make_persistent_id(("component_text_input", spec.ime_key));
 
         ui.scope(|ui| {
             Self::apply_input_style(ui, theme);
@@ -148,37 +169,28 @@ impl ComponentInputs {
 
     pub fn combo(
         ui: &mut Ui,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         selected_text: &str,
         width: InputWidth,
         theme: UiTheme,
         add_contents: impl FnOnce(&mut Ui),
     ) {
-        ui.scope(|ui| {
-            let style = ui.style_mut();
-
-            style.spacing.interact_size.y = SEGMENT_H;
-
-            style.visuals.widgets.inactive.bg_fill = theme.input;
-            style.visuals.widgets.hovered.bg_fill = theme.input_hover;
-            style.visuals.widgets.active.bg_fill = theme.input_hover;
-
-            style.visuals.widgets.inactive.fg_stroke = Stroke::new(SW, theme.text);
-            style.visuals.widgets.hovered.fg_stroke = Stroke::new(SW, theme.text);
-            style.visuals.widgets.active.fg_stroke = Stroke::new(SW, theme.text);
-
-            style.visuals.widgets.inactive.bg_stroke = Stroke::new(SW, theme.border);
-            style.visuals.widgets.hovered.bg_stroke = Stroke::new(SW, theme.border);
-
-            ComboBox::from_id_salt(id)
-                .selected_text(
-                    RichText::new(Self::shorten(selected_text, 22))
-                        .color(theme.text)
-                        .size(FM),
-                )
-                .width(width.resolve(ui))
-                .show_ui(ui, add_contents);
-        });
+        let popup_height = if compact_ui() {
+            (ui.ctx().content_rect().height() * 0.5).clamp(140.0, 280.0)
+        } else {
+            320.0
+        };
+        let selected_text = Self::shorten(selected_text, 22);
+        let field_width = width.resolve(ui);
+        ComponentSelect::combo_with_width(
+            ui,
+            theme,
+            id,
+            &selected_text,
+            field_width,
+            popup_height,
+            add_contents,
+        );
     }
 
     pub fn select_row(
@@ -258,9 +270,10 @@ impl ComponentInputs {
         }
 
         let edit = Self::text_edit(theme, spec, value).id(id);
-
-        ui.add_sized([width, Self::height(spec.kind)], edit)
-            .changed()
+        let response = ui.add_sized([width, Self::height(spec.kind)], edit);
+        #[cfg(target_os = "android")]
+        Self::keep_focused_input_visible(ui, &response);
+        response.changed()
     }
 
     #[cfg(target_os = "android")]
@@ -289,8 +302,8 @@ impl ComponentInputs {
                 .cursor
                 .char_range()
                 .map(|range| {
-                    let primary = char_to_byte_index(value, range.primary.index);
-                    let secondary = char_to_byte_index(value, range.secondary.index);
+                    let primary = char_to_byte_index(value, range.primary.index.into());
+                    let secondary = char_to_byte_index(value, range.secondary.index.into());
                     primary.min(secondary)..primary.max(secondary)
                 })
                 .unwrap_or_else(|| value.len()..value.len());
@@ -308,8 +321,8 @@ impl ComponentInputs {
             }
 
             if let Some(range) = output.state.cursor.char_range() {
-                let primary = char_to_byte_index(value, range.primary.index);
-                let secondary = char_to_byte_index(value, range.secondary.index);
+                let primary = char_to_byte_index(value, range.primary.index.into());
+                let secondary = char_to_byte_index(value, range.secondary.index.into());
                 let mut state = host.state(spec.ime_key).unwrap_or_else(|| KeyboardState {
                     text: value.clone(),
                     selection: value.len()..value.len(),
@@ -330,7 +343,7 @@ impl ComponentInputs {
         if let Some(mut ime_state) = host.state(spec.ime_key) {
             if spec
                 .max_chars
-                .is_some_and(|max| felrax_core::text::truncate_chars(&mut ime_state.text, max))
+                .is_some_and(|max| truncate_chars(&mut ime_state.text, max))
             {
                 let end = ime_state.text.len();
                 ime_state.selection.start = ime_state.selection.start.min(end);
@@ -355,13 +368,26 @@ impl ComponentInputs {
             state.store(ui.ctx(), id);
         }
 
-        if response.has_focus() {
-            ui.ctx()
-                .request_repaint_after(web_time::Duration::from_millis(16));
-            response.scroll_to_me(Some(eframe::egui::Align::Center));
-        }
+        Self::keep_focused_input_visible(ui, response);
 
         Some(changed)
+    }
+
+    #[cfg(target_os = "android")]
+    fn keep_focused_input_visible(ui: &Ui, response: &eframe::egui::Response) {
+        if !response.has_focus() || keyboard_inset_bottom_px() == 0 {
+            return;
+        }
+
+        ui.ctx()
+            .request_repaint_after(web_time::Duration::from_millis(16));
+        let clip = ui.clip_rect();
+        if response.gained_focus()
+            || response.rect.top() < clip.top() + 8.0
+            || response.rect.bottom() > clip.bottom() - 8.0
+        {
+            response.scroll_to_me(Some(eframe::egui::Align::Center));
+        }
     }
 
     fn text_edit<'a>(theme: UiTheme, spec: TextInputSpec, value: &'a mut String) -> TextEdit<'a> {

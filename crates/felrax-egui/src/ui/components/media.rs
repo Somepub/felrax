@@ -1,3 +1,5 @@
+//! Media components for reusable UI components.
+
 use eframe::egui::{
     Color32, ColorImage, Rect, Sense, TextureHandle, TextureId, Ui, Vec2, pos2, vec2,
 };

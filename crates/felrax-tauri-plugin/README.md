@@ -1,81 +1,37 @@
 # Felrax Tauri plugin
 
-`felrax-tauri-plugin` is the complete desktop-native Felrax integration boundary for Tauri. It
-uses the unified desktop SDK, owns the runtime lifetime, native egui/Galileo surface and transport
-attachment, so the application developer does not load, copy or configure a DLL/SO.
+This crate is the public Tauri bridge for the private Felrax Desktop SDK. The
+Felrax runtime, egui UI, map renderer, and wgpu state remain inside the
+target-specific `libfelrax_desktop_sdk.so` or `felrax_desktop_sdk.dll`.
 
-```toml
-[dependencies]
-felrax-tauri-plugin = "0.1"
-tauri = "2"
+Before compiling the consuming application, stage the matching SDK directory
+and set `FELRAX_DESKTOP_SDK_DIR` to either the target directory or the asset
+root containing `<target>`. For example:
+
+```bash
+export FELRAX_DESKTOP_SDK_DIR="$PWD/assets/common/felrax/lib"
 ```
 
-```rust
-use felrax_tauri_plugin::{Builder as FelraxPlugin, FelraxAppExt};
+When the assets are under that standard path, the build script also discovers
+them automatically by walking up from the Cargo workspace. The variable is
+only needed for a custom location.
 
-tauri::Builder::default()
-    .setup(|app| {
-        FelraxPlugin::new()
-            .window("main")
-            .top_inset(64.0)
-            .rest_transport("https://example.test")
-            .install(app)?;
-        Ok(())
-    });
-```
+The plugin validates the SDK version and stages the native library at build
+time. At startup it loads the bundled native library and validates the C ABI.
 
-WebView navigation can show or hide the native surface through an application command:
+The SDK owns all egui and wgpu objects. The plugin passes only opaque handles
+and primitive C ABI values, so Rust egui/wgpu types never cross the dynamic
+library boundary.
 
-```rust
-#[tauri::command]
-fn show_felrax(app: tauri::AppHandle, visible: bool) -> Result<(), String> {
-    app.felrax()
-        .map_err(|error| error.to_string())?
-        .set_visible(visible);
-    Ok(())
-}
-```
+The SDK library is searched in this order:
 
-`.rest_transport(...)` is for the Felrax REST protocol (`/v1/envelopes` and `/v1/live`). It is
-not the ICP companion protocol. ICP hosts should adapt their existing ICP transport to
-`Transport` and install it with `.custom_transport(...)`; the plugin still owns the native map,
-runtime and MLS processing.
+1. `FELRAX_DESKTOP_SDK_LIBRARY`
+2. `FELRAX_DESKTOP_SDK_DIR/<target-library>` or
+   `FELRAX_DESKTOP_SDK_DIR/<target>/<target-library>`
+3. the library staged by Cargo during development
+4. the Tauri resource directory, including the target-specific directory
+5. the executable directory and its `resources/` directory
 
-A host-owned transport implements `Transport`. Incoming envelopes are delivered through the
-provided `TransportContext`; outbound envelopes arrive through `send`.
-
-```rust
-use felrax_tauri_plugin::{IngressSource, Transport, TransportContext, TransportResult};
-use std::sync::Mutex;
-
-struct BackendTransport {
-    context: Mutex<Option<TransportContext>>,
-}
-
-impl Transport for BackendTransport {
-    fn id(&self) -> &str {
-        "third-party-backend"
-    }
-
-    fn start(&self, context: TransportContext) -> TransportResult {
-        let mut slot = self.context.lock().map_err(|_| {
-            std::io::Error::other("transport lock poisoned")
-        })?;
-        *slot = Some(context);
-        Ok(())
-    }
-
-    fn send(&self, envelope: &[u8]) -> TransportResult {
-        send_to_backend(envelope)
-    }
-
-    fn stop(&self) {}
-}
-```
-
-When the backend receives data, it calls `context.receive(bytes, IngressSource::Stream)`. History
-replay uses `IngressSource::History` and reports progress with `context.report_replay(...)`.
-
-The plugin always uses the unified `felrax-desktop-sdk` dependency. Hosts that need a prebuilt
-shared library should use the desktop SDK package directly; the Tauri adapter is built with the
-SDK rather than selecting a second runtime package.
+For a release build, the consuming application must bundle the matching
+`.so`/`.dll` under its resources. No Felrax Rust source is required at runtime
+and this crate does not download an SDK or contact a package repository.

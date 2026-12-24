@@ -1,5 +1,8 @@
-use super::tokens::*;
+//! Map object selection for reusable UI components.
+
+use super::tokens::{R8, SW};
 use super::{ButtonContent, ButtonVariant, ComponentButtons, UiIcon, UiTheme, phosphor_icon};
+use crate::ui::components::ButtonSpec;
 use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 
 #[derive(Clone, Copy, Debug)]
@@ -36,12 +39,12 @@ impl ComponentSelection {
     pub fn segmented_control<T>(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         value: &mut T,
         segments: &[Segment<T>],
     ) -> bool
     where
-        T: Copy + PartialEq + std::hash::Hash,
+        T: Copy + PartialEq + std::hash::Hash + std::fmt::Debug,
     {
         Self::segmented_control_with_style(ui, theme, id, value, segments, SegmentStyle::Filled)
     }
@@ -49,19 +52,19 @@ impl ComponentSelection {
     pub fn segmented_control_with_style<T>(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         value: &mut T,
         segments: &[Segment<T>],
         style: SegmentStyle,
     ) -> bool
     where
-        T: Copy + PartialEq + std::hash::Hash,
+        T: Copy + PartialEq + std::hash::Hash + std::fmt::Debug,
     {
         if segments.is_empty() {
             return false;
         }
 
-        let base_id = Id::new(id);
+        let base_id = Id::unique(id);
         let (outer, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
 
         if style == SegmentStyle::Filled {
@@ -106,7 +109,7 @@ impl ComponentSelection {
     pub fn choice_chip(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         chip: ChoiceChip,
         label: &str,
         icon: UiIcon,
@@ -115,17 +118,19 @@ impl ComponentSelection {
         let (_, rect) = ui.allocate_space(vec2(chip.width, chip.height));
         ComponentButtons::button(
             ui,
-            rect,
-            theme,
-            label,
-            Id::new(id),
-            if active {
-                ButtonVariant::Selected
-            } else {
-                ButtonVariant::Secondary
+            ButtonSpec {
+                rect,
+                theme,
+                label,
+                id: Id::unique(id),
+                variant: if active {
+                    ButtonVariant::Selected
+                } else {
+                    ButtonVariant::Secondary
+                },
+                content: ButtonContent::IconLeading(icon),
+                enabled: true,
             },
-            ButtonContent::IconLeading(icon),
-            true,
         )
     }
 
@@ -140,17 +145,19 @@ impl ComponentSelection {
     ) -> bool {
         ComponentButtons::button(
             ui,
-            rect,
-            theme,
-            label,
-            id,
-            if active {
-                ButtonVariant::Selected
-            } else {
-                ButtonVariant::Ghost
+            ButtonSpec {
+                rect,
+                theme,
+                label,
+                id,
+                variant: if active {
+                    ButtonVariant::Selected
+                } else {
+                    ButtonVariant::Ghost
+                },
+                content: ButtonContent::IconLeading(icon),
+                enabled: true,
             },
-            ButtonContent::IconLeading(icon),
-            true,
         )
     }
 }

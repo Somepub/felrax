@@ -1,16 +1,25 @@
-use crate::proto::discovery::{DiscoveryPacket, discovery_packet};
-use crate::proto::message::{
-    Envelope, FetchPage, FetchRequest, ReplayCache, envelope, felrax_bus_client::FelraxBusClient,
+//! Native network transport, replay cache, and history synchronization.
+
+mod discovery;
+mod fetch;
+mod history;
+
+use discovery::binary_id;
+pub use fetch::fetch_history_page;
+pub use history::{
+    sync_history, sync_history_streaming_with_config, sync_history_with_config,
+    sync_map_state_streaming_with_config, sync_retained_state_history_streaming_with_config,
 };
-use crate::transport::TransportCapabilities;
+
+use crate::proto::message::{Envelope, ReplayCache, felrax_bus_client::FelraxBusClient};
+use crate::transport::{REPLAY_CACHE_SCHEMA_VERSION, TransportCapabilities};
 use anyhow::{Context, Result};
 use prost::Message as _;
 use std::{
-    collections::{HashMap, HashSet},
-    fmt::Write as _,
+    collections::HashSet,
     path::PathBuf,
     sync::Arc,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use tokio::sync::mpsc;
 use tokio::sync::watch;
@@ -19,34 +28,57 @@ use tokio_stream::wrappers::ReceiverStream;
 use tonic::transport::{Channel, Endpoint};
 use tonic::{Request, metadata::MetadataValue};
 
-const FETCH_PAGE_SIZE: u32 = 1_000;
-const FETCH_MAX_BYTES: u32 = 256 * 1024;
-const DISCOVERY_CACHE_SCHEMA_VERSION: u32 = 3;
+const FETCH_PAGE_SIZE: u32 = 5_000;
+const FETCH_MAX_BYTES: u32 = 2 * 1024 * 1024;
+const SNAPSHOT_DELIVERY_BATCH: usize = 1_000;
 const PRESENCE_GROUPS_PER_PACKET: usize = 16;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub enum HistoryFilter {
+    #[default]
+    ExcludeRetainedState,
+    RetainedStateOnly,
+    ExcludeState,
+    All,
+}
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct TransportConfig {
     pub endpoint: String,
-    pub access_token: String,
-    pub subscription_token: String,
+    pub group_ids: Vec<Vec<u8>>,
+    pub device_signing_public_key: Vec<u8>,
+    pub group_access_tokens: Vec<Vec<u8>>,
+    pub device_auth: Vec<u8>,
 }
 
 impl TransportConfig {
     pub fn new(endpoint: impl Into<String>) -> Self {
         Self {
             endpoint: normalize_endpoint(&endpoint.into()),
-            access_token: String::new(),
-            subscription_token: String::new(),
+            group_ids: Vec::new(),
+            device_signing_public_key: Vec::new(),
+            group_access_tokens: Vec::new(),
+            device_auth: Vec::new(),
         }
     }
 
-    pub fn with_access_token(mut self, access_token: impl Into<String>) -> Self {
-        self.access_token = access_token.into();
+    pub fn with_group_filter(
+        mut self,
+        group_ids: Vec<Vec<u8>>,
+        device_signing_public_key: Vec<u8>,
+    ) -> Self {
+        self.group_ids = group_ids;
+        self.device_signing_public_key = device_signing_public_key;
         self
     }
 
-    pub fn with_subscription_token(mut self, subscription_token: impl Into<String>) -> Self {
-        self.subscription_token = subscription_token.into();
+    pub fn with_access_proofs(
+        mut self,
+        group_access_tokens: Vec<Vec<u8>>,
+        device_auth: Vec<u8>,
+    ) -> Self {
+        self.group_access_tokens = group_access_tokens;
+        self.device_auth = device_auth;
         self
     }
 }
@@ -87,11 +119,11 @@ impl ReplayCacheStore {
             })
             .ok()?;
         let cache = ReplayCache::decode(bytes.as_slice()).ok()?;
-        if cache.discovery_schema_version != DISCOVERY_CACHE_SCHEMA_VERSION {
+        if cache.discovery_schema_version != REPLAY_CACHE_SCHEMA_VERSION {
             log::info!(
                 "resetting server replay cache schema={} expected={}",
                 cache.discovery_schema_version,
-                DISCOVERY_CACHE_SCHEMA_VERSION
+                REPLAY_CACHE_SCHEMA_VERSION
             );
             return None;
         }
@@ -99,11 +131,11 @@ impl ReplayCacheStore {
     }
 
     pub fn save(&self, cache: &ReplayCache) {
-        if let Some(parent) = self.path.parent() {
-            if let Err(error) = std::fs::create_dir_all(parent) {
-                log::warn!("failed to create replay cache directory: {error}");
-                return;
-            }
+        if let Some(parent) = self.path.parent()
+            && let Err(error) = std::fs::create_dir_all(parent)
+        {
+            log::warn!("failed to create replay cache directory: {error}");
+            return;
         }
         let temp = self.path.with_extension("tmp");
         let bytes = cache.encode_to_vec();
@@ -140,7 +172,7 @@ pub fn default_replay_cache_store() -> Option<ReplayCacheStore> {
     }
     #[cfg(target_os = "windows")]
     {
-        return std::env::var_os("LOCALAPPDATA")
+        std::env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .map(|path| {
                 ReplayCacheStore::at(
@@ -148,7 +180,7 @@ pub fn default_replay_cache_store() -> Option<ReplayCacheStore> {
                         .join("network-plugin")
                         .join("map-replay.pb"),
                 )
-            });
+            })
     }
     #[cfg(not(target_os = "windows"))]
     {
@@ -175,508 +207,6 @@ pub fn ordered_replay(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Enve
         .into_iter()
         .filter(|envelope| seen.insert(envelope.encode_to_vec()))
         .collect()
-}
-
-pub async fn sync_history<F>(
-    addr: &str,
-    cached: Option<ReplayCache>,
-    on_progress: F,
-) -> Result<HistorySync>
-where
-    F: FnMut(usize, u64) + Send,
-{
-    sync_history_with_config(&TransportConfig::new(addr), cached, on_progress).await
-}
-
-pub async fn sync_history_with_config<F>(
-    config: &TransportConfig,
-    cached: Option<ReplayCache>,
-    mut on_progress: F,
-) -> Result<HistorySync>
-where
-    F: FnMut(usize, u64) + Send,
-{
-    let channel = configured_endpoint(config.endpoint.clone())?
-        .connect()
-        .await
-        .context("failed to connect for fetch")?;
-    let mut client = FelraxBusClient::new(channel);
-
-    if let Some(cache) = cached {
-        let cached_replay = compact_discovery(cache.snapshot.clone());
-        let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay.clone());
-        let mut history_discovery = DiscoverySnapshot::default();
-        let first = fetch_page(&mut client, config, cache.cursor, 0, false).await?;
-        if first.store_id == cache.store_id {
-            let mut replay = Vec::new();
-            let mut replay_seen = HashSet::new();
-            let mut scanned = 0;
-            let mut after = cache.cursor;
-            let high_watermark = first.high_watermark;
-            let total = high_watermark.saturating_sub(cache.cursor);
-            let server_total = first.message_count;
-            let mut page = first;
-            loop {
-                scanned += page.items.len();
-                on_progress(scanned, total);
-                for envelope in history_replay(&page) {
-                    if is_discovery(&envelope) {
-                        discovery_snapshot.push(envelope.clone());
-                        history_discovery.push(envelope);
-                    } else if replay_seen.insert(envelope.encode_to_vec()) {
-                        replay.push(envelope);
-                    }
-                }
-                let next_after = page.items.last().map(|item| item.cursor).unwrap_or(after);
-                if page.has_more && next_after == after {
-                    return Err(anyhow::anyhow!(
-                        "history fetch made no cursor progress at {}",
-                        after
-                    ));
-                }
-                after = next_after;
-                if !page.has_more {
-                    break;
-                }
-                page = fetch_page(
-                    &mut client,
-                    config,
-                    after,
-                    high_watermark.saturating_add(1),
-                    false,
-                )
-                .await?;
-            }
-            let snapshot = discovery_snapshot.into_vec();
-            let mut ordered_replay = history_discovery.into_vec();
-            ordered_replay.extend(replay);
-            return Ok(HistorySync {
-                cached_replay,
-                replay: ordered_replay,
-                cache: ReplayCache {
-                    store_id: page.store_id,
-                    cursor: high_watermark,
-                    snapshot,
-                    discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
-                },
-                scanned,
-                total,
-                server_total,
-            });
-        }
-        log::info!("server store changed; rebuilding replay cache");
-    }
-
-    let mut after = 0;
-    let mut replay = Vec::new();
-    let mut scanned = 0;
-    let mut store_id = String::new();
-    let mut high_watermark = 0;
-    let mut server_total = 0;
-    let mut discovery_snapshot = DiscoverySnapshot::default();
-    let mut history_discovery = DiscoverySnapshot::default();
-    let mut replay_seen = HashSet::new();
-    loop {
-        let page = fetch_page(&mut client, config, after, 0, false).await?;
-        if store_id.is_empty() {
-            store_id = page.store_id.clone();
-            high_watermark = page.high_watermark;
-            server_total = page.message_count;
-        }
-        scanned += page.items.len();
-        on_progress(scanned, high_watermark);
-        for envelope in history_replay(&page) {
-            if is_discovery(&envelope) {
-                discovery_snapshot.push(envelope.clone());
-                history_discovery.push(envelope);
-            } else if replay_seen.insert(envelope.encode_to_vec()) {
-                replay.push(envelope);
-            }
-        }
-        let next_after = page.items.last().map(|item| item.cursor).unwrap_or(after);
-        if page.has_more && next_after == after {
-            return Err(anyhow::anyhow!(
-                "history fetch made no cursor progress at {}",
-                after
-            ));
-        }
-        after = next_after;
-        if !page.has_more {
-            break;
-        }
-    }
-
-    let snapshot = discovery_snapshot.into_vec();
-    let mut ordered_replay = history_discovery.into_vec();
-    ordered_replay.extend(replay);
-    Ok(HistorySync {
-        cached_replay: Vec::new(),
-        replay: ordered_replay,
-        cache: ReplayCache {
-            store_id,
-            cursor: high_watermark,
-            snapshot,
-            discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
-        },
-        scanned,
-        total: high_watermark,
-        server_total,
-    })
-}
-
-pub async fn sync_history_streaming_with_config<F, P>(
-    config: &TransportConfig,
-    cached: Option<ReplayCache>,
-    mut on_progress: P,
-    mut on_batch: F,
-) -> Result<HistoryBatchSync>
-where
-    F: FnMut(Vec<Envelope>, bool) -> bool + Send,
-    P: FnMut(usize, u64) + Send,
-{
-    let channel = configured_endpoint(config.endpoint.clone())?
-        .connect()
-        .await
-        .context("failed to connect for fetch")?;
-    let mut client = FelraxBusClient::new(channel);
-
-    if let Some(cache) = cached {
-        let cached_replay = compact_discovery(cache.snapshot.clone());
-        let mut discovery_snapshot = DiscoverySnapshot::from(cached_replay.clone());
-        let first = fetch_page(&mut client, config, cache.cursor, 0, false).await?;
-        if first.store_id == cache.store_id {
-            let cached_delivered = cached_replay.len() as u64;
-            if !cached_replay.is_empty() && !on_batch(cached_replay, true) {
-                return Err(anyhow::anyhow!("history delivery rejected cached replay"));
-            }
-            let mut replay_seen = HashSet::new();
-            let mut replay_delivered: u64 = 0;
-            let mut scanned = 0;
-            let mut after = cache.cursor;
-            let high_watermark = first.high_watermark;
-            let total = high_watermark.saturating_sub(cache.cursor);
-            let server_total = first.message_count;
-            let mut page = first;
-            loop {
-                scanned += page.items.len();
-                on_progress(scanned, total);
-                let mut batch = Vec::new();
-                for envelope in history_replay(&page) {
-                    if is_discovery(&envelope) {
-                        discovery_snapshot.push(envelope.clone());
-                    }
-                    if remember_replay(&mut replay_seen, &envelope) {
-                        batch.push(envelope);
-                    }
-                }
-                let delivered = batch.len() as u64;
-                if delivered > 0 && !on_batch(batch, false) {
-                    return Err(anyhow::anyhow!("history delivery rejected replay batch"));
-                }
-                replay_delivered = replay_delivered.saturating_add(delivered);
-                let next_after = page.items.last().map(|item| item.cursor).unwrap_or(after);
-                if page.has_more && next_after == after {
-                    return Err(anyhow::anyhow!(
-                        "history fetch made no cursor progress at {}",
-                        after
-                    ));
-                }
-                after = next_after;
-                if !page.has_more {
-                    return Ok(HistoryBatchSync {
-                        cached_delivered,
-                        replay_delivered,
-                        cache: ReplayCache {
-                            store_id: page.store_id,
-                            cursor: high_watermark,
-                            snapshot: discovery_snapshot.into_vec(),
-                            discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
-                        },
-                        scanned,
-                        total,
-                        server_total,
-                    });
-                }
-                page = fetch_page(
-                    &mut client,
-                    config,
-                    after,
-                    high_watermark.saturating_add(1),
-                    false,
-                )
-                .await?;
-            }
-        }
-        log::info!("server store changed; rebuilding replay cache");
-    }
-
-    let mut after = 0;
-    let mut scanned = 0;
-    let mut store_id = String::new();
-    let mut high_watermark = 0;
-    let mut server_total = 0;
-    let mut discovery_snapshot = DiscoverySnapshot::default();
-    let mut replay_seen = HashSet::new();
-    let mut replay_delivered: u64 = 0;
-    loop {
-        let page = fetch_page(&mut client, config, after, 0, false).await?;
-        if store_id.is_empty() {
-            store_id = page.store_id.clone();
-            high_watermark = page.high_watermark;
-            server_total = page.message_count;
-        }
-        scanned += page.items.len();
-        on_progress(scanned, high_watermark);
-        let mut batch = Vec::new();
-        for envelope in history_replay(&page) {
-            if is_discovery(&envelope) {
-                discovery_snapshot.push(envelope.clone());
-            }
-            if remember_replay(&mut replay_seen, &envelope) {
-                batch.push(envelope);
-            }
-        }
-        let delivered = batch.len() as u64;
-        if delivered > 0 && !on_batch(batch, false) {
-            return Err(anyhow::anyhow!("history delivery rejected replay batch"));
-        }
-        replay_delivered = replay_delivered.saturating_add(delivered);
-        let next_after = page.items.last().map(|item| item.cursor).unwrap_or(after);
-        if page.has_more && next_after == after {
-            return Err(anyhow::anyhow!(
-                "history fetch made no cursor progress at {}",
-                after
-            ));
-        }
-        after = next_after;
-        if !page.has_more {
-            return Ok(HistoryBatchSync {
-                cached_delivered: 0,
-                replay_delivered,
-                cache: ReplayCache {
-                    store_id,
-                    cursor: high_watermark,
-                    snapshot: discovery_snapshot.into_vec(),
-                    discovery_schema_version: DISCOVERY_CACHE_SCHEMA_VERSION,
-                },
-                scanned,
-                total: high_watermark,
-                server_total,
-            });
-        }
-    }
-}
-
-fn history_replay(page: &FetchPage) -> impl Iterator<Item = Envelope> + '_ {
-    page.items.iter().filter_map(|item| {
-        item.envelope
-            .clone()
-            .filter(|envelope| match envelope.body.as_ref() {
-                Some(
-                    envelope::Body::Mls(_)
-                    | envelope::Body::StaticGroup(_)
-                    | envelope::Body::Transport(_),
-                ) => true,
-                Some(envelope::Body::Discovery(_)) => {
-                    !discovery_snapshot_keys(envelope, unix_seconds()).is_empty()
-                }
-                _ => false,
-            })
-    })
-}
-
-fn remember_replay(seen: &mut HashSet<Vec<u8>>, envelope: &Envelope) -> bool {
-    if envelope.transport_uid.is_empty() {
-        return true;
-    }
-    seen.insert(envelope.transport_uid.clone())
-}
-
-fn is_discovery(envelope: &Envelope) -> bool {
-    matches!(envelope.body.as_ref(), Some(envelope::Body::Discovery(_)))
-}
-
-fn compact_discovery(envelopes: impl IntoIterator<Item = Envelope>) -> Vec<Envelope> {
-    let mut snapshot = DiscoverySnapshot::default();
-    for envelope in envelopes {
-        snapshot.push(envelope);
-    }
-    snapshot.into_vec()
-}
-
-struct DiscoverySnapshot {
-    positions: HashMap<String, usize>,
-    entries: Vec<DiscoverySnapshotEntry>,
-}
-
-struct DiscoverySnapshotEntry {
-    envelope: Envelope,
-    active_keys: usize,
-}
-
-impl Default for DiscoverySnapshot {
-    fn default() -> Self {
-        Self {
-            positions: HashMap::new(),
-            entries: Vec::new(),
-        }
-    }
-}
-
-impl FromIterator<Envelope> for DiscoverySnapshot {
-    fn from_iter<T: IntoIterator<Item = Envelope>>(iter: T) -> Self {
-        let mut snapshot = Self::default();
-        for envelope in iter {
-            snapshot.push(envelope);
-        }
-        snapshot
-    }
-}
-
-impl DiscoverySnapshot {
-    fn from(envelopes: impl IntoIterator<Item = Envelope>) -> Self {
-        envelopes.into_iter().collect()
-    }
-
-    fn push(&mut self, envelope: Envelope) {
-        let keys = discovery_snapshot_keys(&envelope, unix_seconds());
-        if keys.is_empty() {
-            return;
-        }
-        let index = self.entries.len();
-        let mut active_keys = 0;
-        for key in keys {
-            if let Some(previous) = self.positions.insert(key, index) {
-                self.entries[previous].active_keys =
-                    self.entries[previous].active_keys.saturating_sub(1);
-            }
-            active_keys += 1;
-        }
-        self.entries.push(DiscoverySnapshotEntry {
-            envelope,
-            active_keys,
-        });
-    }
-
-    fn into_vec(self) -> Vec<Envelope> {
-        self.entries
-            .into_iter()
-            .filter_map(|entry| (entry.active_keys != 0).then_some(entry.envelope))
-            .collect()
-    }
-}
-
-fn unix_seconds() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
-fn discovery_snapshot_keys(envelope: &Envelope, now: u64) -> Vec<String> {
-    let Some(envelope::Body::Discovery(payload)) = envelope.body.as_ref() else {
-        return Vec::new();
-    };
-    let Ok(packet) = DiscoveryPacket::decode(payload.packet.as_slice()) else {
-        return Vec::new();
-    };
-    match packet.body {
-        Some(discovery_packet::Body::Announcement(value)) if value.expires_at >= now => {
-            vec![format!(
-                "announcement:{}",
-                binary_id(&value.signing_public_key)
-            )]
-        }
-        Some(discovery_packet::Body::Presence(value))
-            if value.expires_at >= now
-                && !value.group_ids.is_empty()
-                && value.group_ids.len() <= PRESENCE_GROUPS_PER_PACKET
-                && value.group_ids.iter().all(|group_id| {
-                    group_id.len() == 16 && group_id.iter().any(|byte| *byte != 0)
-                })
-                && value.group_ids.windows(2).all(|pair| pair[0] < pair[1]) =>
-        {
-            value
-                .group_ids
-                .iter()
-                .map(|group_id| {
-                    format!(
-                        "presence:{}:{}",
-                        binary_id(group_id),
-                        binary_id(&value.member_id)
-                    )
-                })
-                .collect()
-        }
-        Some(discovery_packet::Body::Invite(value))
-            if value.invite_id.len() == 16 && value.expires_at >= now =>
-        {
-            vec![format!("invite:{}", binary_id(&value.invite_id))]
-        }
-        Some(discovery_packet::Body::KeyPackageRequest(value)) if value.expires_at >= now => {
-            vec![format!(
-                "key-package-request:{}",
-                binary_id(&value.request_id)
-            )]
-        }
-        Some(discovery_packet::Body::KeyPackageResponse(value)) if value.expires_at >= now => {
-            vec![format!(
-                "key-package-response:{}",
-                binary_id(&value.request_id)
-            )]
-        }
-        Some(discovery_packet::Body::InviteDecision(value)) if value.expires_at >= now => {
-            vec![format!(
-                "invite-decision:{}:{}",
-                binary_id(&value.invite_id),
-                binary_id(&value.signing_public_key)
-            )]
-        }
-        _ => Vec::new(),
-    }
-}
-
-fn binary_id(bytes: &[u8]) -> String {
-    let mut result = String::with_capacity(bytes.len() * 2);
-    for byte in bytes {
-        let _ = write!(result, "{byte:02x}");
-    }
-    result
-}
-
-async fn fetch_page(
-    client: &mut FelraxBusClient<Channel>,
-    config: &TransportConfig,
-    after_cursor: u64,
-    before_cursor: u64,
-    newest_first: bool,
-) -> Result<FetchPage> {
-    Ok(client
-        .fetch(authenticated_request(
-            FetchRequest {
-                after_cursor,
-                before_cursor,
-                limit: FETCH_PAGE_SIZE,
-                newest_first,
-                max_bytes: FETCH_MAX_BYTES,
-            },
-            config,
-        )?)
-        .await?
-        .into_inner())
-}
-
-pub async fn fetch_history_page(addr: &str, request: FetchRequest) -> Result<FetchPage> {
-    let config = TransportConfig::new(addr);
-    let channel = configured_endpoint(config.endpoint.clone())?
-        .connect()
-        .await
-        .context("failed to connect for fetch")?;
-    let mut client = FelraxBusClient::new(channel);
-    Ok(client
-        .fetch(authenticated_request(request, &config)?)
-        .await?
-        .into_inner())
 }
 
 pub struct TransportClient {
@@ -752,7 +282,7 @@ impl TransportClient {
                     let mut client = FelraxBusClient::new(channel);
                     let (stream_tx, stream_rx) = mpsc::channel::<Envelope>(128);
                     let request =
-                        match authenticated_request(ReceiverStream::new(stream_rx), &config) {
+                        match group_filtered_request(ReceiverStream::new(stream_rx), &config) {
                             Ok(request) => request,
                             Err(error) => {
                                 log::error!("grpc authorization setup failed: {error:#}");
@@ -771,15 +301,15 @@ impl TransportClient {
                     log::info!("grpc stream established");
                     generation = generation.saturating_add(1);
                     on_connected(generation);
-                    let connected_at = std::time::Instant::now();
-                    if let Some(envelope) = pending.take() {
-                        if let Err(error) = stream_tx.send(envelope).await {
-                            pending = Some(error.0);
-                            on_disconnected(generation);
-                            reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(5));
-                            sleep(reconnect_delay).await;
-                            continue;
-                        }
+                    let connected_at = Instant::now();
+                    if let Some(envelope) = pending.take()
+                        && let Err(error) = stream_tx.send(envelope).await
+                    {
+                        pending = Some(error.0);
+                        on_disconnected(generation);
+                        reconnect_delay = (reconnect_delay * 2).min(Duration::from_secs(5));
+                        sleep(reconnect_delay).await;
+                        continue;
                     }
                     loop {
                         tokio::select! {
@@ -826,6 +356,7 @@ impl TransportClient {
         let _ = self.tx.send(envelope).await;
     }
 
+    #[allow(clippy::result_large_err)]
     pub fn try_send(&self, envelope: Envelope) -> Result<(), Envelope> {
         self.tx
             .try_send(envelope)
@@ -838,7 +369,7 @@ impl TransportClient {
 }
 
 async fn connect_with_retry(config: &TransportConfig, timeout: Duration) -> Result<Channel> {
-    let started = std::time::Instant::now();
+    let started = Instant::now();
     let mut last_error = None;
     while started.elapsed() < timeout {
         match configured_endpoint(config.endpoint.clone())?
@@ -875,76 +406,61 @@ fn normalize_endpoint(endpoint: &str) -> String {
     }
 }
 
-fn authenticated_request<T>(value: T, config: &TransportConfig) -> Result<Request<T>> {
+fn group_filtered_request<T>(value: T, config: &TransportConfig) -> Result<Request<T>> {
     let mut request = Request::new(value);
-    if !config.access_token.is_empty() {
-        let value = MetadataValue::try_from(format!("Bearer {}", config.access_token))
-            .context("invalid access token")?;
-        request.metadata_mut().insert("authorization", value);
-    }
-    if !config.subscription_token.is_empty() {
-        let value = MetadataValue::try_from(config.subscription_token.as_str())
-            .context("invalid subscription token")?;
+    let group_ids = config
+        .group_ids
+        .iter()
+        .enumerate()
+        .map(|(index, group_id)| {
+            match config
+                .group_access_tokens
+                .get(index)
+                .filter(|token| !token.is_empty())
+            {
+                Some(token) => format!("{}:{}", binary_id(group_id), binary_id(token)),
+                None => binary_id(group_id),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let group_value =
+        MetadataValue::try_from(group_ids.as_str()).context("invalid group filter metadata")?;
+    request
+        .metadata_mut()
+        .insert("x-felrax-groups", group_value);
+    if !config.device_signing_public_key.is_empty() {
+        let device_key = binary_id(&config.device_signing_public_key);
+        let device_value = MetadataValue::try_from(device_key.as_str())
+            .context("invalid device signing key metadata")?;
         request
             .metadata_mut()
-            .insert("x-felrax-subscription", value);
+            .insert("x-felrax-device-key", device_value);
+        if !config.device_auth.is_empty() {
+            let auth_value = MetadataValue::try_from(binary_id(&config.device_auth).as_str())
+                .context("invalid device auth metadata")?;
+            request
+                .metadata_mut()
+                .insert("x-felrax-device-auth", auth_value);
+        }
     }
     Ok(request)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::discovery::{compact_discovery, unix_seconds};
+    use super::{Envelope, REPLAY_CACHE_SCHEMA_VERSION, ReplayCache, ReplayCacheStore};
     use crate::proto::{
-        discovery::{DeviceAnnouncement, GroupPresence},
-        message::{DiscoveryPayload, MlsMessageKind, MlsPayload, Version},
+        discovery::{DeviceAnnouncement, DiscoveryPacket, GroupPresence, discovery_packet},
+        message::{DiscoveryPayload, Version, envelope},
     };
+    use prost::Message as _;
+    use std::time::{SystemTime, UNIX_EPOCH};
 
     #[test]
-    fn replay_preserves_mls_ratchet_order() {
-        let envelopes = (0_u64..450).map(|index| Envelope {
-            version: Version::Version1 as i32,
-            transport_uid: format!("history-{index}").into_bytes(),
-            group_id: vec![7; 16],
-            body: Some(envelope::Body::Mls(MlsPayload {
-                kind: MlsMessageKind::MlsApplication as i32,
-                epoch: 1,
-                message: index.to_le_bytes().to_vec(),
-            })),
-        });
-        let ordered = ordered_replay(envelopes);
-        assert_eq!(ordered.len(), 450);
-        assert_eq!(ordered[0].transport_uid, b"history-0");
-        assert_eq!(ordered[449].transport_uid, b"history-449");
-    }
-
-    #[test]
-    fn replay_deduplicates_exact_echoes_without_dropping_distinct_messages() {
-        let envelope = Envelope {
-            version: Version::Version1 as i32,
-            transport_uid: b"same-id".to_vec(),
-            group_id: vec![7; 16],
-            body: Some(envelope::Body::Mls(MlsPayload {
-                kind: MlsMessageKind::MlsApplication as i32,
-                epoch: 1,
-                message: vec![1, 2, 3],
-            })),
-        };
-        let mut distinct = envelope.clone();
-        if let Some(envelope::Body::Mls(payload)) = distinct.body.as_mut() {
-            payload.message = vec![4, 5, 6];
-        }
-
-        let replay = ordered_replay([envelope.clone(), envelope, distinct]);
-        assert_eq!(replay.len(), 2);
-        let messages: Vec<_> = replay
-            .iter()
-            .filter_map(|envelope| match envelope.body.as_ref() {
-                Some(envelope::Body::Mls(payload)) => Some(payload.message.clone()),
-                _ => None,
-            })
-            .collect();
-        assert_eq!(messages, vec![vec![1, 2, 3], vec![4, 5, 6]]);
+    fn https_endpoint_has_an_explicit_tls_provider() {
+        assert!(super::configured_endpoint("https://example.org:443".into()).is_ok());
     }
 
     #[test]
@@ -1000,6 +516,7 @@ mod tests {
                     member_id: vec![9; 8],
                     observed_at: now,
                     expires_at: now + 600,
+                    display_name: String::new(),
                     signature: vec![3; 64],
                 })),
             };
@@ -1046,7 +563,7 @@ mod tests {
     }
 
     #[test]
-    fn replay_cache_store_keeps_cursor_but_resets_an_incompatible_discovery_snapshot() {
+    fn replay_cache_store_rejects_incompatible_discovery_schema() {
         let path = std::env::temp_dir().join(format!(
             "felrax-replay-cache-{}-{}.pb",
             std::process::id(),
@@ -1068,14 +585,19 @@ mod tests {
         )
         .unwrap();
 
+        assert!(store.load().is_none());
+        store.save(&ReplayCache {
+            store_id: "store".to_owned(),
+            cursor: 1,
+            snapshot: Vec::new(),
+            discovery_schema_version: REPLAY_CACHE_SCHEMA_VERSION,
+        });
         let cache = store.load().unwrap();
         assert_eq!(cache.store_id, "store");
         assert_eq!(cache.cursor, 1);
         assert!(cache.snapshot.is_empty());
-        assert_eq!(
-            cache.discovery_schema_version,
-            DISCOVERY_CACHE_SCHEMA_VERSION
-        );
+        assert_eq!(cache.discovery_schema_version, REPLAY_CACHE_SCHEMA_VERSION);
+        std::fs::remove_file(path.with_extension("pb.bak")).unwrap();
         std::fs::remove_file(path).unwrap();
     }
 }

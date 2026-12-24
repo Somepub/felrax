@@ -1,19 +1,24 @@
+//! Runtime state types and access for the map model.
+
+use crate::map;
 use crate::{
-    felrax_message::{Feature, StreamAnnounce, WebRtcSignal},
+    felrax_message::{CameraSignal, Feature, StreamAnnounce},
     group::GroupId,
     map::{
         chat::ChatHandle,
         handler::{DrawingStateHandle, GraphicMetaHandle, MarkerStateHandle},
         object_info::MapObjectInfoStore,
         pli::PliStateHandle,
+        route::RouteHistoryStore,
+        route::RouteStateHandle,
     },
-    platform::gps::{
+    platform::location::{
         GpsStateHandle, LocationReportState, LocationReportStateHandle, LocationStatusHandle,
     },
 };
-use egui::ahash::{HashMap, HashMapExt as _, HashSet};
+use ahash::HashSet;
 use galileo_types::cartesian::Point2;
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
 use std::collections::VecDeque;
 use std::sync::{
     Arc,
@@ -45,6 +50,100 @@ pub type DrawingInProgressHandle = Arc<RwLock<DrawingInProgress>>;
 
 pub type MapStateHandle = Arc<RwLock<MapState>>;
 
+#[derive(Debug, Clone)]
+pub enum CameraUiEvent {
+    Stream {
+        group_id: GroupId,
+        stream: StreamAnnounce,
+        callsign: String,
+        sent_at: u64,
+    },
+    IrohOffer {
+        group_id: GroupId,
+        signal: CameraSignal,
+        callsign: String,
+    },
+}
+
+#[derive(Clone, Default)]
+pub(crate) struct CameraUiEventQueue {
+    events: Arc<Mutex<VecDeque<CameraUiEvent>>>,
+}
+
+impl CameraUiEventQueue {
+    pub(crate) fn push(&self, event: CameraUiEvent) {
+        const CAMERA_EVENT_LIMIT: usize = 64;
+        let mut events = self.events.lock();
+
+        match &event {
+            CameraUiEvent::Stream {
+                group_id,
+                stream,
+                sent_at,
+                ..
+            } => {
+                if events.iter().any(|queued| {
+                    matches!(queued, CameraUiEvent::Stream { group_id: queued_group, stream: queued_stream, sent_at: queued_at, .. }
+                        if queued_group == group_id && queued_stream.stream_uid == stream.stream_uid && queued_at > sent_at)
+                }) {
+                    return;
+                }
+                events.retain(|queued| {
+                    !matches!(queued, CameraUiEvent::Stream { group_id: queued_group, stream: queued_stream, .. }
+                        if queued_group == group_id && queued_stream.stream_uid == stream.stream_uid)
+                });
+            }
+            CameraUiEvent::IrohOffer {
+                group_id, signal, ..
+            } => {
+                events.retain(|queued| {
+                    !matches!(queued, CameraUiEvent::IrohOffer { group_id: queued_group, signal: queued_signal, .. }
+                        if queued_group == group_id
+                            && queued_signal.from_uid == signal.from_uid
+                            && queued_signal.to_uid == signal.to_uid
+                            && queued_signal.r#type == signal.r#type
+                            && queued_signal.payload == signal.payload)
+                });
+            }
+        }
+
+        if events.len() >= CAMERA_EVENT_LIMIT {
+            events.pop_front();
+        }
+        events.push_back(event);
+    }
+
+    fn take_all(&self) -> VecDeque<CameraUiEvent> {
+        std::mem::take(&mut *self.events.lock())
+    }
+}
+
+#[cfg(test)]
+mod camera_event_tests {
+    use super::{CameraUiEvent, MapState, StreamAnnounce};
+    #[test]
+    fn queued_stream_keeps_newest_announcement() {
+        let state = MapState::default();
+        let event = |sent_at, active| CameraUiEvent::Stream {
+            group_id: 1,
+            stream: StreamAnnounce {
+                stream_uid: "camera".to_owned(),
+                active,
+                ..Default::default()
+            },
+            callsign: String::new(),
+            sent_at,
+        };
+        state.queue_camera_ui_event(event(100, true));
+        state.queue_camera_ui_event(event(99, false));
+        let events = state.take_camera_ui_events();
+        assert_eq!(events.len(), 1);
+        assert!(
+            matches!(events.front(), Some(CameraUiEvent::Stream { stream, sent_at: 100, .. }) if stream.active)
+        );
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct MapClickContext {
     pub screen_position: Point2,
@@ -52,8 +151,35 @@ pub struct MapClickContext {
     pub longitude: f64,
 }
 
+#[derive(Clone)]
+pub(crate) struct MapSelectionHandles {
+    pub selected_features: Arc<RwLock<Vec<String>>>,
+    pub selection_screen_position: Arc<RwLock<Option<Point2>>>,
+    pub selection_coordinates: Arc<RwLock<Option<(f64, f64)>>>,
+    pub pending_selection_position: Arc<RwLock<Option<Point2>>>,
+    pub add_menu_request: Arc<RwLock<Option<MapClickContext>>>,
+    pub empty_map_click: Arc<RwLock<Option<MapClickContext>>>,
+    pub object_info: Arc<RwLock<MapObjectInfoStore>>,
+    pub hidden_feature_uids: Arc<RwLock<HashSet<String>>>,
+}
+
+#[derive(Clone)]
+pub struct MapSelectionUiHandles {
+    pub selected_features: Arc<RwLock<Vec<String>>>,
+    pub selection_screen_position: Arc<RwLock<Option<Point2>>>,
+    pub selection_coordinates: Arc<RwLock<Option<(f64, f64)>>>,
+    pub pending_selection_position: Arc<RwLock<Option<Point2>>>,
+    pub object_info: Arc<RwLock<MapObjectInfoStore>>,
+    pub pli: PliStateHandle,
+    pub chat: ChatHandle,
+    pub current_gps: GpsStateHandle,
+    pub pending_feature_shares: Arc<RwLock<VecDeque<Feature>>>,
+}
+
 pub struct MapState {
     pub pli: PliStateHandle,
+    pub routes: RouteStateHandle,
+    pub route_history: RouteHistoryStore,
     pub chat: ChatHandle,
     pub draw_meta: DrawingStateHandle,
     pub marker_meta: MarkerStateHandle,
@@ -63,11 +189,11 @@ pub struct MapState {
     pub current_gps_cached: Arc<AtomicBool>,
     pub location_status: LocationStatusHandle,
     pub location_report: LocationReportStateHandle,
-    pub active_streams: HashMap<(GroupId, String), StreamAnnounce>,
-    pub pending_iroh_signals: Vec<(GroupId, WebRtcSignal)>,
+    pub(crate) camera_ui_events: CameraUiEventQueue,
     pub selected_features: Arc<RwLock<Vec<String>>>,
     pub selection_screen_position: Arc<RwLock<Option<Point2>>>,
     pub selection_coordinates: Arc<RwLock<Option<(f64, f64)>>>,
+    pub pending_selection_position: Arc<RwLock<Option<Point2>>>,
     pub add_menu_request: Arc<RwLock<Option<MapClickContext>>>,
     pub empty_map_click: Arc<RwLock<Option<MapClickContext>>>,
     pub manual_location_mode: Arc<AtomicBool>,
@@ -77,9 +203,38 @@ pub struct MapState {
 }
 
 impl MapState {
+    pub(crate) fn selection_handles(&self) -> MapSelectionHandles {
+        MapSelectionHandles {
+            selected_features: self.selected_features.clone(),
+            selection_screen_position: self.selection_screen_position.clone(),
+            selection_coordinates: self.selection_coordinates.clone(),
+            pending_selection_position: self.pending_selection_position.clone(),
+            add_menu_request: self.add_menu_request.clone(),
+            empty_map_click: self.empty_map_click.clone(),
+            object_info: self.object_info.clone(),
+            hidden_feature_uids: self.hidden_feature_uids.clone(),
+        }
+    }
+
+    pub fn selection_ui_handles(&self) -> MapSelectionUiHandles {
+        MapSelectionUiHandles {
+            selected_features: self.selected_features.clone(),
+            selection_screen_position: self.selection_screen_position.clone(),
+            selection_coordinates: self.selection_coordinates.clone(),
+            pending_selection_position: self.pending_selection_position.clone(),
+            object_info: self.object_info.clone(),
+            pli: self.pli.clone(),
+            chat: self.chat.clone(),
+            current_gps: self.current_gps.clone(),
+            pending_feature_shares: self.pending_feature_shares.clone(),
+        }
+    }
+
     pub fn new() -> Self {
         Self {
             pli: PliStateHandle::default(),
+            routes: RouteStateHandle::default(),
+            route_history: RouteHistoryStore::default(),
             chat: ChatHandle::default(),
             draw_meta: DrawingStateHandle::default(),
             marker_meta: MarkerStateHandle::default(),
@@ -89,11 +244,11 @@ impl MapState {
             current_gps_cached: Arc::new(AtomicBool::new(false)),
             location_status: LocationStatusHandle::default(),
             location_report: Arc::new(RwLock::new(LocationReportState::default())),
-            active_streams: HashMap::new(),
-            pending_iroh_signals: Vec::new(),
+            camera_ui_events: CameraUiEventQueue::default(),
             selected_features: Arc::new(RwLock::new(Vec::new())),
             selection_screen_position: Arc::new(RwLock::new(None)),
             selection_coordinates: Arc::new(RwLock::new(None)),
+            pending_selection_position: Arc::new(RwLock::new(None)),
             add_menu_request: Arc::new(RwLock::new(None)),
             empty_map_click: Arc::new(RwLock::new(None)),
             manual_location_mode: Arc::new(AtomicBool::new(false)),
@@ -105,12 +260,58 @@ impl MapState {
 }
 
 impl MapState {
+    pub fn queue_camera_ui_event(&self, event: CameraUiEvent) {
+        self.camera_ui_events.push(event);
+    }
+
+    pub fn take_camera_ui_events(&self) -> VecDeque<CameraUiEvent> {
+        self.camera_ui_events.take_all()
+    }
+
+    pub fn attach_route_history(&mut self, history: RouteHistoryStore) {
+        self.route_history = history;
+    }
+
+    pub fn record_route(&self, update: &map::pli::PliLocationUpdate) {
+        self.record_route_with_source(update, map::route::RoutePointSource::Live);
+    }
+
+    pub fn record_route_with_source(
+        &self,
+        update: &map::pli::PliLocationUpdate,
+        source: map::route::RoutePointSource,
+    ) {
+        self.routes.write().record_with_source(update, source);
+        self.route_history.queue();
+    }
+
+    pub fn record_routes_with_source(
+        &self,
+        updates: &[map::pli::PliLocationUpdate],
+        source: map::route::RoutePointSource,
+    ) {
+        if updates.is_empty() {
+            return;
+        }
+        self.routes.write().record_many_with_source(updates, source);
+        self.route_history.queue();
+    }
+
     pub fn mark_empty_map_clicked(&self, context: MapClickContext) {
         *self.empty_map_click.write() = Some(context);
     }
 
     pub fn take_empty_map_clicked(&self) -> Option<MapClickContext> {
         self.empty_map_click.write().take()
+    }
+
+    /// Take queued map clicks without waiting for another thread.
+    pub fn try_take_map_requests(
+        &self,
+    ) -> Option<(Option<MapClickContext>, Option<MapClickContext>)> {
+        let mut empty_map_click = self.empty_map_click.try_write()?;
+        let mut add_menu_request = self.add_menu_request.try_write()?;
+        Some((empty_map_click.take(), add_menu_request.take()))
     }
 
     pub fn set_manual_location_mode(&self, active: bool) {

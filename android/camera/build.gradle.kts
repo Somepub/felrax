@@ -2,13 +2,12 @@ import org.gradle.api.publish.maven.MavenPublication
 
 plugins {
     id("com.android.library")
-    id("org.jetbrains.kotlin.android")
     id("maven-publish")
 }
 
 android {
-    namespace = "ee.felrax.android.camera"
-    compileSdk = 36
+    namespace = "app.felrax.camera"
+    compileSdk = 37
 
     defaultConfig {
         minSdk = 24
@@ -16,21 +15,26 @@ android {
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlin.compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8)
-        freeCompilerArgs.add("-Xmetadata-version=1.9.0")
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
-    publishing { singleVariant("release") { withSourcesJar() } }
+    publishing { singleVariant("release") }
 }
 
 dependencies {
-    implementation("androidx.core:core-ktx:1.10.1")
-    implementation("androidx.annotation:annotation:1.9.1")
-    implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.annotation)
+    implementation(libs.play.services.code.scanner)
+    implementation(platform(libs.kotlinx.coroutines.bom))
+    constraints {
+        implementation(libs.play.services.base)
+        implementation(libs.play.services.basement)
+        implementation(libs.play.services.tasks)
+    }
 }
 
 afterEvaluate {
@@ -38,7 +42,7 @@ afterEvaluate {
         publications {
             create<MavenPublication>("release") {
                 from(components["release"])
-                groupId = "ee.felrax"
+                groupId = project.group.toString()
                 artifactId = "felrax-android-camera"
                 version = project.version.toString()
             }

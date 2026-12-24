@@ -1,0 +1,29 @@
+[package]
+name = "felrax-desktop-network-plugin"
+authors.workspace = true
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "felrax-desktop-network-plugin"
+path = "src/main.rs"
+
+[dependencies]
+felrax-network-engine = { workspace = true }
+felrax-network-plugin = { workspace = true }
+
+anyhow = { workspace = true }
+env_logger = { workspace = true }
+log = { workspace = true }
+prost = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
+tokio = { workspace = true, features = ["rt", "macros", "sync", "time", "signal"] }
+uuid = { workspace = true }
+
+base64 = "0.23.0"
+crossbeam-channel = "0.5.17"
+
+[build-dependencies]
+bindgen = { version = "0.73.2", default-features = false, features = ["runtime"] }

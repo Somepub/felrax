@@ -1,7 +1,8 @@
-use super::{
-    LocalProfile, PROFILE_FORMAT_VERSION, PROFILE_SCHEMA_VERSION,
-    settings::default_location_api_url,
-};
+//! Protected profile persistence, backup recovery, and sender sequence reservations.
+//! Native loads can recover from a validated backup. If both copies are unreadable,
+//! persistence stays disabled unless the old files can be archived.
+
+use super::{LocalProfile, PROFILE_FORMAT_VERSION, PROFILE_SCHEMA_VERSION};
 use crate::plugin::PluginCommand;
 use crate::profile::ProfileHandle;
 use parking_lot::{Mutex, RwLock};
@@ -9,6 +10,9 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+
+#[cfg(target_arch = "wasm32")]
+use crate::platform;
 
 #[cfg(not(target_arch = "wasm32"))]
 use std::{
@@ -26,18 +30,17 @@ use zeroize::Zeroizing;
 pub type ProfileStoreHandle = Arc<ProfileStore>;
 
 #[cfg(target_arch = "wasm32")]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum WasmProfileStorage {
-    Memory,
-    LocalStorage,
-    SessionStorage,
+thread_local! {
+    static BROWSER_PROFILE_SAVED: std::cell::Cell<Option<fn()>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(target_arch = "wasm32")]
-impl Default for WasmProfileStorage {
-    fn default() -> Self {
-        Self::LocalStorage
-    }
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum WasmProfileStorage {
+    Memory,
+    #[default]
+    LocalStorage,
+    SessionStorage,
 }
 
 pub struct ProfileStore {
@@ -68,20 +71,54 @@ enum ProfileStoreBackend {
     },
 
     #[cfg(target_arch = "wasm32")]
-    Web { key: String },
+    Web { key: String, writable: bool },
 
     #[cfg(target_arch = "wasm32")]
     Memory,
 }
 
 impl ProfileStore {
+    #[cfg(target_arch = "wasm32")]
+    pub fn set_browser_save_hook(&self, hook: Option<fn()>) {
+        BROWSER_PROFILE_SAVED.with(|slot| slot.set(hook));
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub fn load(dir: impl AsRef<Path>) -> Self {
         let protected_path = dir.as_ref().join("profile.enc");
         let backup_path = protected_path.with_extension("enc.bak");
+        let existing_data = protected_path.exists() || backup_path.exists();
         log::debug!("ProfileStore::load: reading {}", protected_path.display());
         let (mut profile, writable) = match load_profile_file(&protected_path) {
             Ok(profile) => (profile, true),
+            Err(primary_error) if is_unsupported_profile_version(&primary_error) => {
+                let writable = if existing_data {
+                    match archive_unreadable_profile_files(&protected_path, &backup_path) {
+                        Ok(archived_paths) => {
+                            log::warn!(
+                                "Unsupported profile version ({}); archived old profile files to [{}] and starting a fresh profile",
+                                primary_error,
+                                archived_paths
+                                    .iter()
+                                    .map(|path| path.display().to_string())
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            );
+                            true
+                        }
+                        Err(error) => {
+                            log::error!(
+                                "Unsupported profile version ({}); could not archive old profile files: {error}; disabling persistence",
+                                primary_error
+                            );
+                            false
+                        }
+                    }
+                } else {
+                    true
+                };
+                (LocalProfile::default(), writable)
+            }
             Err(primary_error) => match load_profile_file(&backup_path) {
                 Ok(profile) => {
                     log::warn!(
@@ -89,9 +126,6 @@ impl ProfileStore {
                         primary_error,
                         backup_path.display()
                     );
-                    if protected_path.exists() {
-                        recover_damaged_profile(&protected_path);
-                    }
                     if let Err(error) = fs::copy(&backup_path, &protected_path) {
                         log::error!(
                             "Unable to restore profile backup {}: {error}",
@@ -101,13 +135,31 @@ impl ProfileStore {
                     (profile, true)
                 }
                 Err(backup_error) => {
-                    log::error!(
-                        "Unable to load profile or backup (primary: {primary_error}; backup: {backup_error}); starting fresh"
-                    );
-                    if protected_path.exists() {
-                        recover_damaged_profile(&protected_path);
-                    }
-                    (LocalProfile::default(), true)
+                    let writable = if existing_data {
+                        match archive_unreadable_profile_files(&protected_path, &backup_path) {
+                            Ok(archived_paths) => {
+                                log::warn!(
+                                    "Unable to load existing profile or backup (primary: {primary_error}; backup: {backup_error}); archived unreadable files to [{}] and starting a fresh profile",
+                                    archived_paths
+                                        .iter()
+                                        .map(|path| path.display().to_string())
+                                        .collect::<Vec<_>>()
+                                        .join(", ")
+                                );
+                                true
+                            }
+                            Err(error) => {
+                                log::error!(
+                                    "Unable to load existing profile or backup (primary: {primary_error}; backup: {backup_error}); could not archive unreadable profile files: {error}; disabling persistence"
+                                );
+                                false
+                            }
+                        }
+                    } else {
+                        log::info!("No existing profile found; creating a new profile");
+                        true
+                    };
+                    (LocalProfile::default(), writable)
                 }
             },
         };
@@ -116,7 +168,6 @@ impl ProfileStore {
             profile.identity.callsign,
             profile.identity.uid.chars().take(8).collect::<String>(),
         );
-        migrate_profile(&mut profile);
         if profile.identity.normalize_uid() {
             log::warn!("Repaired profile UID to match its signing public key");
         }
@@ -134,38 +185,36 @@ impl ProfileStore {
             hosted_ready: AtomicBool::new(false),
         };
 
-        store.save();
+        if writable {
+            store.save();
+        }
 
         store
     }
 
     #[cfg(target_arch = "wasm32")]
-    pub async fn load_wasm(key: impl Into<String>, storage: WasmProfileStorage) -> Self {
+    pub async fn load_wasm(
+        key: impl Into<String>,
+        storage: WasmProfileStorage,
+    ) -> Result<Self, String> {
         let key = key.into();
-
         let stored = if storage == WasmProfileStorage::Memory {
             None
-        } else {
-            match crate::platform::web_store::load(&key).await {
-                Some(bytes) => match serde_json::from_slice::<LocalProfile>(&bytes) {
-                    Ok(profile) => {
-                        log::info!("loaded profile from IndexedDB ({} bytes)", bytes.len());
-                        Some(profile)
-                    }
-                    Err(error) => {
-                        log::error!("stored profile is invalid; refusing to use it: {error}");
-                        None
-                    }
-                },
-                None => None,
+        } else if let Some(bytes) = platform::web_store::load_checked(&key).await? {
+            match decode_profile(&bytes) {
+                Ok(profile) => Some(profile),
+                Err(error) => {
+                    let backup_key = format!("{key}.bak");
+                    platform::web_store::save_checked(&backup_key, bytes).await?;
+                    log::warn!(
+                        "Browser profile is unusable ({error}); preserved it as {backup_key:?} and starting a fresh profile"
+                    );
+                    None
+                }
             }
+        } else {
+            None
         };
-
-        let stored = stored.or_else(|| {
-            read_wasm_profile(&key, storage).inspect(|_| {
-                log::info!("migrating profile out of web storage into IndexedDB");
-            })
-        });
 
         let mut profile = stored.unwrap_or_else(|| {
             if storage == WasmProfileStorage::Memory {
@@ -175,16 +224,23 @@ impl ProfileStore {
             }
             LocalProfile::default()
         });
-        migrate_profile(&mut profile);
         if profile.identity.normalize_uid() {
             log::warn!("Repaired profile UID to match its signing public key");
         }
+        log::debug!(
+            "Loaded browser profile callsign={:?} uid={}",
+            profile.identity.callsign,
+            profile.identity.uid.chars().take(8).collect::<String>(),
+        );
         let sequence = reserve_sequence_block(&mut profile);
 
         let backend = if storage == WasmProfileStorage::Memory {
             ProfileStoreBackend::Memory
         } else {
-            ProfileStoreBackend::Web { key }
+            ProfileStoreBackend::Web {
+                key,
+                writable: true,
+            }
         };
         let store = Self {
             backend,
@@ -195,9 +251,13 @@ impl ProfileStore {
             hosted_ready: AtomicBool::new(false),
         };
 
-        store.save();
+        if let ProfileStoreBackend::Web { key, .. } = &store.backend {
+            let payload = serde_json::to_vec(&*store.profile.read())
+                .map_err(|error| format!("unable to encode browser profile: {error}"))?;
+            platform::web_store::save_checked(key, payload).await?;
+        }
 
-        store
+        Ok(store)
     }
 
     pub fn profile(&self) -> ProfileHandle {
@@ -227,27 +287,7 @@ impl ProfileStore {
         }
     }
 
-    /// Returns a user-facing recovery notice when a damaged profile was preserved.
-    #[cfg(not(target_arch = "wasm32"))]
-    pub fn recovery_notice(&self) -> Option<String> {
-        let directory = self.data_dir()?;
-        let found = std::fs::read_dir(&directory).ok()?.flatten().any(|entry| {
-            entry
-                .file_name()
-                .to_string_lossy()
-                .starts_with("profile.recovery.")
-        });
-        found.then(|| {
-            "A damaged profile was preserved as a recovery copy. Review it before deleting it."
-                .to_owned()
-        })
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub fn recovery_notice(&self) -> Option<String> {
-        None
-    }
-
+    /// Allocate a sender sequence, reserving another persisted block when needed.
     pub fn next_sequence(&self) -> u64 {
         let mut state = self.sequence.lock();
         if state.next >= state.reserved_until {
@@ -331,7 +371,7 @@ impl ProfileStore {
         {
             let _ = sender.send(PluginCommand::UpdateUiProfile {
                 callsign,
-                settings,
+                settings: Box::new(settings),
                 map_camera,
             });
         }
@@ -339,20 +379,20 @@ impl ProfileStore {
     }
 
     pub fn save(&self) {
+        #[cfg(target_arch = "wasm32")]
+        BROWSER_PROFILE_SAVED.with(|slot| {
+            if let Some(hook) = slot.get() {
+                hook();
+            }
+        });
         let _save_guard = self.save_lock.lock();
-        let (json, group_count, epoch_count) = {
+        let json = {
             let profile = self.profile.read();
             let Ok(json) = serde_json::to_string(&*profile) else {
                 return;
             };
-            (
-                json,
-                profile.identity.mls_storage_group_count(),
-                profile.identity.mls_storage_epoch_count(),
-            )
+            json
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        let _ = (group_count, epoch_count);
         #[cfg(not(target_arch = "wasm32"))]
         let json = Zeroizing::new(json);
 
@@ -376,7 +416,6 @@ impl ProfileStore {
                                 protected_path.display(),
                                 error
                             );
-                            return;
                         }
                     }
                     Err(error) => log::error!(
@@ -387,14 +426,12 @@ impl ProfileStore {
             }
 
             #[cfg(target_arch = "wasm32")]
-            ProfileStoreBackend::Web { key } => {
-                log::trace!(
-                    "queueing profile write ({} bytes, {} group state(s), {} retained epoch blob(s))",
-                    json.len(),
-                    group_count,
-                    epoch_count
-                );
-                crate::platform::web_store::queue_save(key, json);
+            ProfileStoreBackend::Web { key, writable } => {
+                if !writable {
+                    return;
+                }
+                log::trace!("queueing profile write ({} bytes)", json.len());
+                platform::web_store::queue_save(key, json);
             }
 
             #[cfg(target_arch = "wasm32")]
@@ -411,13 +448,77 @@ fn load_profile_file(path: &Path) -> Result<LocalProfile, String> {
         protected.len(),
         path.display()
     );
-    unprotect(&protected)
-        .map_err(|error| format!("unable to decrypt {}: {error}", path.display()))
-        .and_then(|plaintext| {
-            let plaintext = Zeroizing::new(plaintext);
-            serde_json::from_slice::<LocalProfile>(&plaintext)
-                .map_err(|error| format!("invalid profile {}: {error}", path.display()))
-        })
+    let plaintext = unprotect(&protected)
+        .map_err(|error| format!("unable to decrypt {}: {error}", path.display()))?;
+    let plaintext = Zeroizing::new(plaintext);
+    decode_profile(&plaintext)
+        .map_err(|error| format!("invalid profile {}: {error}", path.display()))
+}
+
+fn decode_profile(bytes: &[u8]) -> Result<LocalProfile, String> {
+    let value = serde_json::from_slice::<serde_json::Value>(bytes)
+        .map_err(|error| format!("profile data is invalid: {error}"))?;
+    let format_version = value
+        .get("format_version")
+        .and_then(serde_json::Value::as_u64);
+    let schema_version = value
+        .get("schema_version")
+        .and_then(serde_json::Value::as_u64);
+    if format_version != Some(u64::from(PROFILE_FORMAT_VERSION))
+        || schema_version != Some(u64::from(PROFILE_SCHEMA_VERSION))
+    {
+        return Err(format!(
+            "Unsupported profile version format={format_version:?} schema={schema_version:?} (expected format={PROFILE_FORMAT_VERSION} schema={PROFILE_SCHEMA_VERSION})"
+        ));
+    }
+    serde_json::from_slice::<LocalProfile>(bytes)
+        .map_err(|error| format!("profile data is invalid: {error}"))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn is_unsupported_profile_version(error: &str) -> bool {
+    error.starts_with("Unsupported Linux profile version ")
+        || error.contains("Unsupported profile version ")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn archive_unreadable_profile_files(
+    protected_path: &Path,
+    backup_path: &Path,
+) -> Result<Vec<PathBuf>, std::io::Error> {
+    let mut archived = Vec::new();
+    for path in [protected_path, backup_path] {
+        let archive_path = match archive_unreadable_profile_file(path)? {
+            Some(archive_path) => archive_path,
+            None => continue,
+        };
+        archived.push(archive_path);
+    }
+    Ok(archived)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn archive_unreadable_profile_file(path: &Path) -> Result<Option<PathBuf>, std::io::Error> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    }
+
+    let mut archive_path = path.with_extension("unreadable");
+    let mut suffix = 2_u32;
+    while fs::symlink_metadata(&archive_path).is_ok() {
+        archive_path = path.with_extension(format!("unreadable.{suffix}"));
+        suffix = suffix.checked_add(1).ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                "no free profile archive suffix remains",
+            )
+        })?;
+    }
+
+    fs::rename(path, &archive_path)?;
+    Ok(Some(archive_path))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -442,7 +543,6 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
             }
             return Err(error);
         }
-        // Retain the previous generation as a recoverable backup.
         Ok(())
     })();
 
@@ -452,61 +552,8 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), std::io::Error> {
     result
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-fn recover_damaged_profile(path: &Path) {
-    if !path.exists() {
-        return;
-    }
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|duration| duration.as_secs())
-        .unwrap_or_default();
-    let recovery = path.with_extension(format!("recovery.{stamp}"));
-    match fs::rename(path, &recovery) {
-        Ok(()) => log::warn!(
-            "Moved damaged profile to {} and created fresh state",
-            recovery.display()
-        ),
-        Err(error) => log::error!(
-            "Unable to preserve damaged profile {}: {error}",
-            path.display()
-        ),
-    }
-}
-
-fn migrate_profile(profile: &mut LocalProfile) {
-    profile.settings.ensure_public_felrax_server();
-    let location_api_url = profile.settings.linux_location_api_url.trim();
-    if location_api_url.is_empty()
-        || (!location_api_url.starts_with("http://") && !location_api_url.starts_with("https://"))
-    {
-        profile.settings.linux_location_api_url = default_location_api_url();
-    }
-    if profile.settings.radio_gnss_port == 0 {
-        profile.settings.radio_gnss_port = 4349;
-    }
-    if profile.format_version == 0 {
-        profile.format_version = PROFILE_FORMAT_VERSION;
-    }
-    if profile.schema_version == 0 {
-        profile.schema_version = PROFILE_SCHEMA_VERSION;
-    }
-    if profile.format_version != PROFILE_FORMAT_VERSION
-        || profile.schema_version != PROFILE_SCHEMA_VERSION
-    {
-        log::warn!(
-            "Migrating profile format/schema {} / {} to {} / {}",
-            profile.format_version,
-            profile.schema_version,
-            PROFILE_FORMAT_VERSION,
-            PROFILE_SCHEMA_VERSION
-        );
-        profile.format_version = PROFILE_FORMAT_VERSION;
-        profile.schema_version = PROFILE_SCHEMA_VERSION;
-    }
-}
-
 fn reserve_sequence_block(profile: &mut LocalProfile) -> SequenceState {
+    // Resume at the saved upper bound to skip sequence numbers the last process may have used.
     let next = profile.identity.sequence_reservation.max(1);
     let reserved_until = next.saturating_add(SEQUENCE_BLOCK_SIZE);
     if reserved_until == u64::MAX {
@@ -528,35 +575,72 @@ pub fn load_profile_store(dir: impl AsRef<Path>) -> ProfileStoreHandle {
 pub async fn load_profile_store_wasm(
     key: impl Into<String>,
     storage: WasmProfileStorage,
-) -> ProfileStoreHandle {
-    Arc::new(ProfileStore::load_wasm(key, storage).await)
+) -> Result<ProfileStoreHandle, String> {
+    Ok(Arc::new(ProfileStore::load_wasm(key, storage).await?))
 }
 
-#[cfg(target_arch = "wasm32")]
-fn read_wasm_profile(key: &str, storage: WasmProfileStorage) -> Option<LocalProfile> {
-    if storage == WasmProfileStorage::Memory {
-        return None;
+#[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
+mod recovery_tests {
+    use super::{ProfileStore, fs, load_profile_file};
+    use uuid::Uuid;
+
+    #[test]
+    fn unreadable_existing_profile_is_archived_and_replaced_with_fresh_profile() {
+        let directory =
+            std::env::temp_dir().join(format!("felrax-profile-recovery-{}", Uuid::new_v4()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("profile.enc");
+        let original = b"damaged profile data";
+        fs::write(&path, original).unwrap();
+
+        let store = ProfileStore::load(&directory);
+        store.edit(|profile| profile.identity.callsign = "temporary recovery".to_owned());
+        drop(store);
+
+        assert!(load_profile_file(&path).is_ok());
+        assert_eq!(
+            fs::read(directory.join("profile.unreadable")).unwrap(),
+            original
+        );
+        assert_eq!(
+            ProfileStore::load(&directory)
+                .profile()
+                .read()
+                .identity
+                .callsign,
+            "temporary recovery"
+        );
+        fs::remove_dir_all(directory).unwrap();
     }
-    let storage = wasm_storage(storage)?;
-    let json = storage.get_item(key).ok().flatten()?;
-
-    serde_json::from_str::<LocalProfile>(&json).ok()
 }
 
-#[cfg(target_arch = "wasm32")]
-fn wasm_storage(kind: WasmProfileStorage) -> Option<web_sys::Storage> {
-    let window = web_sys::window()?;
+#[cfg(all(test, target_os = "android"))]
+mod android_recovery_tests {
+    use super::{archive_unreadable_profile_files, fs};
+    use uuid::Uuid;
 
-    match kind {
-        WasmProfileStorage::Memory => None,
-        WasmProfileStorage::LocalStorage => window.local_storage().ok().flatten(),
-        WasmProfileStorage::SessionStorage => window.session_storage().ok().flatten(),
+    #[test]
+    fn unreadable_profile_is_archived() {
+        let directory =
+            std::env::temp_dir().join(format!("felrax-profile-recovery-{}", Uuid::new_v4()));
+        fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("profile.enc");
+        let original = b"damaged profile data";
+        fs::write(&path, original).unwrap();
+
+        let archived =
+            archive_unreadable_profile_files(&path, &path.with_extension("enc.bak")).unwrap();
+
+        assert_eq!(archived.len(), 1);
+        assert_eq!(fs::read(&archived[0]).unwrap(), original);
+        assert!(!path.exists());
+        fs::remove_dir_all(directory).unwrap();
     }
 }
 
 #[cfg(all(test, target_os = "windows"))]
 mod tests {
-    use super::*;
+    use super::{ProfileStore, SEQUENCE_BLOCK_SIZE, fs};
     use uuid::Uuid;
 
     #[test]

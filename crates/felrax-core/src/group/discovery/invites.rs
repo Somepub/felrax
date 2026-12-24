@@ -1,10 +1,26 @@
-use super::*;
+//! Invites handling for group discovery.
+
+mod roster;
+
+use super::presence::publish_packet;
+use super::{
+    BTreeMap, BTreeSet, GroupId, GroupMember, INVITE_DECISION_TTL_SECONDS, Identity,
+    InviteDecision, MemberRole, MemberStatus, NearbyDevice, NearbyInviteRequest,
+    OUTBOUND_INVITE_MANUAL_RETRY_AFTER_SECONDS, OUTBOUND_INVITE_TTL_SECONDS, OutboundInviteRetry,
+    PendingOutboundInvite, ProfileStoreHandle, ResolvedInvite, SealedDiscovery, SharedGroupKey,
+    Signature, StaticGroupKeyPackage, VerifyingKey, active_service, discovery_packet, group,
+    short_binary_id, time, uid_for_public_key, uuid_bytes, uuid_string,
+};
+use crate::felrax_discovery;
+use ed25519_dalek::Verifier as _;
+use prost::Message as _;
 
 pub fn publish_invite_decision(
     identity: &Identity,
     invite_id: &str,
     group_id: GroupId,
     accepted: bool,
+    inviter_signing_public_key: &[u8; 32],
     now: u64,
 ) {
     if let Some(service) = active_service() {
@@ -26,54 +42,61 @@ pub fn publish_invite_decision(
         signing_public_key: identity.signing_public_key().to_vec(),
         signature: Vec::new(),
     };
-    sign_invite_decision(identity, &mut decision);
-    publish_packet(discovery_packet::Body::InviteDecision(decision));
-}
-
-pub(super) fn sign_invite_decision(identity: &Identity, decision: &mut InviteDecision) {
-    decision.signing_public_key = identity.signing_public_key().to_vec();
-    decision.signature.clear();
-    decision.signature = identity.sign_bytes(&decision.encode_to_vec()).to_vec();
-}
-
-pub fn verify_invite_decision(decision: &InviteDecision, now: u64) -> bool {
-    if decision.invite_id.len() != 16
-        || decision.group_id.len() != group::GROUP_ID_LEN
-        || decision.decided_at > now.saturating_add(30)
-        || decision.expires_at < now
-        || decision.expires_at
-            > decision
-                .decided_at
-                .saturating_add(INVITE_DECISION_TTL_SECONDS)
-    {
-        return false;
+    decision.sign(identity);
+    match SealedDiscovery::for_device(
+        discovery_packet::Body::InviteDecision(decision),
+        inviter_signing_public_key,
+    ) {
+        Some(body) => {
+            publish_packet(body);
+        }
+        None => log::warn!("Unable to seal an invite decision for its inviter"),
     }
-    let Ok(key): Result<[u8; 32], _> = decision.signing_public_key.as_slice().try_into() else {
-        return false;
-    };
-    let Ok(verifying) = VerifyingKey::from_bytes(&key) else {
-        return false;
-    };
-    let Ok(signature): Result<[u8; 64], _> = decision.signature.as_slice().try_into() else {
-        return false;
-    };
-    let mut unsigned = decision.clone();
-    unsigned.signature.clear();
-    verifying
-        .verify(
-            &unsigned.encode_to_vec(),
-            &Signature::from_bytes(&signature),
-        )
-        .is_ok()
 }
 
-pub fn invite_decision_id(decision: &InviteDecision) -> Option<String> {
-    uuid_string(&decision.invite_id)
-}
+impl InviteDecision {
+    pub fn sign(&mut self, identity: &Identity) {
+        self.signing_public_key = identity.signing_public_key().to_vec();
+        self.signature.clear();
+        self.signature = identity.sign_bytes(&self.encode_to_vec()).to_vec();
+    }
 
-pub fn invite_decision_device_id(decision: &InviteDecision) -> Option<String> {
-    let key: [u8; 32] = decision.signing_public_key.as_slice().try_into().ok()?;
-    Some(uid_for_public_key(&key))
+    pub fn verify(&self, now: u64) -> bool {
+        if self.invite_id.len() != 16
+            || self.group_id.len() != group::GROUP_ID_LEN
+            || self.decided_at > now.saturating_add(30)
+            || self.expires_at < now
+            || self.expires_at > self.decided_at.saturating_add(INVITE_DECISION_TTL_SECONDS)
+        {
+            return false;
+        }
+        let Ok(key): Result<[u8; 32], _> = self.signing_public_key.as_slice().try_into() else {
+            return false;
+        };
+        let Ok(verifying) = VerifyingKey::from_bytes(&key) else {
+            return false;
+        };
+        let Ok(signature): Result<[u8; 64], _> = self.signature.as_slice().try_into() else {
+            return false;
+        };
+        let mut unsigned = self.clone();
+        unsigned.signature.clear();
+        verifying
+            .verify(
+                &unsigned.encode_to_vec(),
+                &Signature::from_bytes(&signature),
+            )
+            .is_ok()
+    }
+
+    pub fn invite_id(&self) -> Option<String> {
+        uuid_string(&self.invite_id)
+    }
+
+    pub fn sender_device_id(&self) -> Option<String> {
+        let key: [u8; 32] = self.signing_public_key.as_slice().try_into().ok()?;
+        Some(uid_for_public_key(&key))
+    }
 }
 
 pub fn complete_outbound_invite(invite_id: &str) {
@@ -95,7 +118,7 @@ pub fn outbound_invite_retry_at(invite_id: &str, now: u64) -> Option<u64> {
 }
 
 pub fn retry_outbound_invite(invite_id: &str, now: u64) -> OutboundInviteRetry {
-    let (packet, retry_at) = {
+    let packet = {
         let Some(service) = active_service() else {
             return OutboundInviteRetry::Missing;
         };
@@ -116,19 +139,24 @@ pub fn retry_outbound_invite(invite_id: &str, now: u64) -> OutboundInviteRetry {
         let Some(packet) = invite.request.to_proto() else {
             return OutboundInviteRetry::Missing;
         };
-        invite.manual_retry_at = now.saturating_add(OUTBOUND_INVITE_MANUAL_RETRY_AFTER_SECONDS);
-        (packet, invite.manual_retry_at)
+        packet
     };
 
     if publish_packet(discovery_packet::Body::Invite(packet)) {
+        let retry_at = now.saturating_add(OUTBOUND_INVITE_MANUAL_RETRY_AFTER_SECONDS);
+        if let Some(service) = active_service()
+            && let Some(invite) = service.state.lock().outbound_invites.get_mut(invite_id)
+        {
+            invite.manual_retry_at = retry_at;
+        }
         log::info!(
-            "Resent MLS invite invite={} retry_after={}s",
+            "Resent invite invite={} retry_after={}s",
             short_binary_id(invite_id.as_bytes()),
             retry_at.saturating_sub(now)
         );
         OutboundInviteRetry::Sent
     } else {
-        OutboundInviteRetry::Waiting { retry_at }
+        OutboundInviteRetry::Failed
     }
 }
 
@@ -138,17 +166,48 @@ pub fn invite_workflow_pending(discovery_id: &str, group_id: GroupId) -> bool {
     };
     let now = time::now_ts().seconds.max(0) as u64;
     let state = service.state.lock();
-    let awaiting_key_package = state.pending_key_packages.values().any(|request| {
-        request.request.expires_at >= now
-            && request.group_id == group_id
-            && request.device.discovery_id == discovery_id
-    });
-    awaiting_key_package
-        || state.outbound_invites.values().any(|invite| {
-            invite.manual_retry_at > now
-                && invite.request.group_id == group_id
-                && invite.request.discovery_id == discovery_id
-        })
+    state.outbound_invites.values().any(|invite| {
+        invite.manual_retry_at > now
+            && invite.request.group_id == group_id
+            && invite.request.discovery_id == discovery_id
+    })
+}
+
+#[derive(Default)]
+pub struct InviteWorkflowSnapshot {
+    pending_discovery_ids: std::collections::HashSet<String>,
+    retry_at: std::collections::HashMap<String, u64>,
+}
+
+impl InviteWorkflowSnapshot {
+    pub fn is_pending(&self, discovery_id: &str) -> bool {
+        self.pending_discovery_ids.contains(discovery_id)
+    }
+
+    pub fn retry_at(&self, invite_id: &str) -> Option<u64> {
+        self.retry_at.get(invite_id).copied()
+    }
+}
+
+pub fn invite_workflow_snapshot(group_id: GroupId, now: u64) -> InviteWorkflowSnapshot {
+    let Some(service) = active_service() else {
+        return InviteWorkflowSnapshot::default();
+    };
+    let state = service.state.lock();
+    let mut pending_discovery_ids = std::collections::HashSet::new();
+    let mut retry_at = std::collections::HashMap::new();
+    for (invite_id, invite) in &state.outbound_invites {
+        if invite.manual_retry_at > now && invite.request.group_id == group_id {
+            pending_discovery_ids.insert(invite.request.discovery_id.clone());
+        }
+        if invite.expires_at >= now {
+            retry_at.insert(invite_id.clone(), invite.manual_retry_at);
+        }
+    }
+    InviteWorkflowSnapshot {
+        pending_discovery_ids,
+        retry_at,
+    }
 }
 
 pub fn register_local_discovery_id(discovery_id: String) {
@@ -211,6 +270,111 @@ pub fn start_outbound_invite(request: NearbyInviteRequest) {
     }
 }
 
+pub fn begin_static_invite(
+    profile_store: &ProfileStoreHandle,
+    device: NearbyDevice,
+    group_id: GroupId,
+    now: u64,
+) -> anyhow::Result<()> {
+    let request = profile_store.edit(|profile| {
+        let identity = profile.identity.clone();
+        let group = profile
+            .groups
+            .entries
+            .values_mut()
+            .find(|group| group.id == group_id)
+            .ok_or_else(|| anyhow::anyhow!("group not found"))?;
+        anyhow::ensure!(
+            group
+                .members
+                .get(identity.device_id())
+                .is_some_and(|member| {
+                    member.role.can_manage_members() && member.status == MemberStatus::Active
+                }),
+            "not authorized to invite"
+        );
+        let invite_id = uuid::Uuid::new_v4().to_string();
+        let member = GroupMember {
+            device_id: device.device_id.clone(),
+            display_name: device.display_name.clone(),
+            signing_public_key: device.signing_public_key,
+            encryption_public_key: device.encryption_public_key,
+            role: MemberRole::Member,
+            status: MemberStatus::Pending,
+            joined_at: now,
+            invite_id: Some(invite_id.clone()),
+            revoked_at: None,
+            last_seen: None,
+            live_until: None,
+        };
+        let package = if group.protocol.requires_group_key() {
+            let key = group
+                .shared_key()
+                .ok_or_else(|| anyhow::anyhow!("static key missing"))?;
+            Some(key.wrap_for(
+                &identity,
+                group_id,
+                device.device_id.as_bytes().to_vec(),
+                &device.encryption_public_key,
+            )?)
+        } else {
+            None
+        };
+        group.add_or_update_member(member);
+        group.record_member_invited(identity.device_id(), &device.device_id);
+        let members = [
+            group.owner_device_id.as_str(),
+            identity.device_id(),
+            device.device_id.as_str(),
+        ]
+        .into_iter()
+        .filter_map(|device_id| {
+            group
+                .members
+                .get(device_id)
+                .cloned()
+                .map(|member| (device_id.to_owned(), member))
+        })
+        .collect();
+        let mut request = NearbyInviteRequest {
+            request_id: invite_id.clone(),
+            invite_id,
+            discovery_id: device.discovery_id,
+            group_id,
+            welcome: Vec::new(),
+            group_name: group.name.clone(),
+            owner_device_id: group.owner_device_id.clone(),
+            members,
+            sender_device_id: String::new(),
+            sender_signing_public_key: [0; 32],
+            target_signing_public_key: device.signing_public_key,
+            expires_at: now.saturating_add(OUTBOUND_INVITE_TTL_SECONDS),
+            protocol: group.protocol,
+            static_key_packages: package.into_iter().map(Into::into).collect(),
+            roster_sync: false,
+            audit_log: Vec::new(),
+            full_roster: false,
+            removed_device_ids: Vec::new(),
+            roster_epoch: Vec::new(),
+            roster_revision: 0,
+            signature: Vec::new(),
+        };
+        request.sign(&identity);
+        anyhow::Ok(request)
+    })?;
+    start_outbound_invite(request);
+    if let Err(error) = publish_group_roster(profile_store, group_id, now) {
+        log::warn!(
+            "Unable to publish group roster after inviting a member group={}: {error}",
+            group::display_group_id(group_id)
+        );
+    }
+    Ok(())
+}
+
+pub use roster::publish_group_roster;
+pub(crate) use roster::publish_group_roster_to_device;
+
 pub fn stage_inbound_invite(request: NearbyInviteRequest) {
     if !request.protocol.is_available() {
         log::warn!(
@@ -267,6 +431,10 @@ pub fn pending_inbound_invites() -> Vec<NearbyInviteRequest> {
     active_service().map_or_else(Vec::new, |service| service.pending_inbound_invites())
 }
 
+pub fn pending_inbound_invite_count() -> Option<usize> {
+    active_service()?.pending_inbound_invite_count()
+}
+
 pub fn take_inbound_invite(request_id: &str) -> Option<NearbyInviteRequest> {
     active_service()?.take_inbound_invite(request_id)
 }
@@ -314,13 +482,7 @@ pub fn accept_invite(
     );
 
     let result = profile_store.edit(|profile| -> anyhow::Result<(u64, Identity)> {
-        let state = if request.protocol.is_mls() {
-            let state = group::mls::join_group(&mut profile.identity, &request.welcome)?;
-            anyhow::ensure!(state.group_id == group_id, "MLS Welcome group ID mismatch");
-            state.epoch
-        } else {
-            1
-        };
+        let state = 1;
         let identity = profile.identity.clone();
         let local_group_id = profile.groups.add_with_id_and_protocol(
             group_id,
@@ -358,6 +520,7 @@ pub fn accept_invite(
                 Some(SharedGroupKey::unwrap_from(&identity, group_id, &package)?);
         }
         joined.owner_device_id = request.owner_device_id.clone();
+        joined.audit_log = request.audit_log.clone();
 
         joined.enabled = true;
         joined.send = true;
@@ -376,25 +539,47 @@ pub fn accept_invite(
     match result {
         Ok((epoch, identity)) => {
             log::trace!(
-                "Accepted inbound MLS invite group={} epoch={}",
+                "Accepted inbound group invite group={} epoch={}",
                 group::display_group_id(group_id),
                 epoch
             );
-            publish_invite_decision(
-                &identity,
-                &request.invite_id,
+            if let Err(error) = felrax_discovery::GroupEvent::member_joined(
+                profile_store,
                 group_id,
-                true,
-                time::now_ts().seconds.max(0) as u64,
-            );
-            publish_group_presence(&identity, group_id, time::now_ts().seconds.max(0) as u64);
+                &request.invite_id,
+            ) {
+                log::warn!("Unable to publish group joined event: {error}");
+            }
+            if let Err(error) = felrax_discovery::GroupEvent::roster_request(
+                profile_store,
+                group_id,
+                &request.sender_device_id,
+            ) {
+                log::warn!("Unable to request group roster after joining: {error}");
+            }
+            if let Some(service) = active_service() {
+                let profile = profile_store.profile();
+                let profile = profile.read();
+                if let Some(group) = profile
+                    .groups
+                    .entries
+                    .values()
+                    .find(|group| group.id == group_id)
+                {
+                    service.publish_group_presence(
+                        &identity,
+                        group,
+                        time::now_ts().seconds.max(0) as u64,
+                    );
+                }
+            }
 
             Ok(group_id)
         }
 
         Err(error) => {
             log::warn!(
-                "Failed to accept inbound MLS invite group={}: {}",
+                "Failed to accept inbound group invite group={}: {}",
                 group::display_group_id(group_id),
                 error
             );

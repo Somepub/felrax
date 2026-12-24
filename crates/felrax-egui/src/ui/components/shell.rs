@@ -1,17 +1,27 @@
-use super::tokens::*;
+//! Application shell layout for reusable UI components.
+
+#[cfg(all(test, not(target_os = "android")))]
+mod tests;
+
+use super::tokens::{F9, FHEADER, FS, HEADER_ICON, ICON_BOX, R8, S6, S8, S10, S12, S16, SW};
 use super::{ComponentButtons, UiIcon, UiTheme, phosphor_icon};
-use crate::ui::platform::margin::keyboard_safe_rect;
+use crate::ui::components::ButtonSpec;
+use crate::ui::platform::margin::panel_screen_geometry;
 use eframe::egui::{
     Align, Align2, Area, Color32, FontId, Frame, Id, Layout, Margin, Order, Rect, ScrollArea,
     Stroke, Ui, UiBuilder, pos2, vec2,
 };
+use felrax_core::ui_profile;
+
+#[cfg(target_os = "android")]
+use crate::ui::platform::keyboard::keyboard_inset_bottom_px;
 
 pub const DEFAULT_PANEL_W: f32 = 572.0;
 pub const DEFAULT_LANDSCAPE_WIDTH_FRACTION: f32 = 0.55;
 
 pub fn landscape_panel_width(ctx: &eframe::egui::Context) -> f32 {
-    let screen = keyboard_safe_rect(ctx.content_rect(), ctx.pixels_per_point());
-    if felrax_core::platform::ui_profile::compact_ui() {
+    let (screen, _) = panel_screen_geometry(ctx.content_rect(), ctx.pixels_per_point());
+    if ui_profile::compact_ui() {
         screen.width() * DEFAULT_LANDSCAPE_WIDTH_FRACTION
     } else {
         DEFAULT_PANEL_W.min(screen.width())
@@ -19,27 +29,15 @@ pub fn landscape_panel_width(ctx: &eframe::egui::Context) -> f32 {
 }
 
 pub fn default_header_h() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() {
-        62.0
-    } else {
-        76.0
-    }
+    if ui_profile::compact_ui() { 62.0 } else { 76.0 }
 }
 
 pub fn default_portrait_height_fraction() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() {
-        0.50
-    } else {
-        0.55
-    }
+    if ui_profile::compact_ui() { 0.50 } else { 0.55 }
 }
 
 pub fn default_footer_h() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() {
-        56.0
-    } else {
-        64.0
-    }
+    if ui_profile::compact_ui() { 56.0 } else { 64.0 }
 }
 pub const DEFAULT_RIGHT_MARGIN: i8 = 12;
 
@@ -86,7 +84,7 @@ pub(crate) fn show_panel_header<H>(
 where
     H: FnOnce(&mut Ui, UiTheme),
 {
-    let (icon_box, icon_size, close_size) = if felrax_core::platform::ui_profile::compact_ui() {
+    let (icon_box, icon_size, close_size) = if ui_profile::compact_ui() {
         (28.0, 13.0, 32.0)
     } else {
         (ICON_BOX, HEADER_ICON, 36.0)
@@ -126,8 +124,13 @@ where
         icon_size,
     );
 
+    let subtitle = if ui_profile::compact_ui() {
+        ""
+    } else {
+        spec.subtitle
+    };
     let has_header_actions = add_header_actions.is_some();
-    let title_y = if spec.subtitle.is_empty() {
+    let title_y = if subtitle.is_empty() {
         rect.center().y
     } else {
         rect.center().y - 8.0
@@ -196,11 +199,11 @@ where
         }
     }
 
-    if !spec.subtitle.is_empty() {
+    if !subtitle.is_empty() {
         title_painter.text(
             pos2(icon_rect.right() + S10, rect.center().y + 10.0),
             Align2::LEFT_CENTER,
-            spec.subtitle,
+            subtitle,
             FontId::proportional(FS),
             theme.text_muted,
         );
@@ -248,21 +251,23 @@ where
     } else {
         ComponentButtons::button(
             &mut header_ui,
-            close_rect,
-            theme,
-            "",
-            spec.id.with("close"),
-            super::ButtonVariant::Secondary,
-            super::ButtonContent::IconOnly(UiIcon::Close),
-            true,
+            ButtonSpec {
+                rect: close_rect,
+                theme,
+                label: "",
+                id: spec.id.with("close"),
+                variant: super::ButtonVariant::Secondary,
+                content: super::ButtonContent::IconOnly(UiIcon::Close),
+                enabled: true,
+            },
         )
     }
 }
 
 impl PanelShell {
-    pub fn new(id: impl std::hash::Hash) -> Self {
+    pub fn new(id: impl std::hash::Hash + std::fmt::Debug) -> Self {
         Self {
-            id: Id::new(id),
+            id: Id::unique(id),
             title: String::new(),
             title_badge: String::new(),
             subtitle: String::new(),
@@ -484,6 +489,7 @@ impl PanelShell {
                 .max_rect(rect)
                 .layout(Layout::top_down(Align::Min)),
         );
+        body_ui.shrink_clip_rect(rect);
 
         body_ui.painter().rect_filled(rect, 0.0, theme.bg);
 
@@ -493,7 +499,7 @@ impl PanelShell {
                 left: 16,
                 right: self.right_margin,
                 top: 14,
-                bottom: 18,
+                bottom: 0,
             })
             .show(&mut body_ui, |ui| {
                 let horizontal_margin = 16.0 + self.right_margin as f32;
@@ -506,16 +512,18 @@ impl PanelShell {
                 if self.body_scroll {
                     ScrollArea::vertical()
                         .id_salt(self.id.with("scroll"))
+                        .min_scrolled_height(0.0)
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             add_body(ui, theme);
                             #[cfg(target_os = "android")]
                             {
-                                if crate::ui::platform::keyboard::keyboard_inset_bottom_px() > 0
+                                if keyboard_inset_bottom_px() > 0
                                     && let Some(focused_id) = ui.memory(|memory| memory.focused())
                                     && let Some(focused) = ui.ctx().read_response(focused_id)
-                                    && ui.min_rect().intersects(focused.rect)
+                                    && (focused.rect.top() < ui.clip_rect().top() + 16.0
+                                        || focused.rect.bottom() > ui.clip_rect().bottom() - 16.0)
                                 {
                                     ui.scroll_to_rect(
                                         focused.rect.expand2(vec2(0.0, 16.0)),
@@ -591,9 +599,9 @@ pub struct ResponsivePanel {
 }
 
 impl ResponsivePanel {
-    pub fn new(id: impl std::hash::Hash) -> Self {
+    pub fn new(id: impl std::hash::Hash + std::fmt::Debug) -> Self {
         Self {
-            id: Id::new(id),
+            id: Id::unique(id),
             width: DEFAULT_PANEL_W,
             portrait_height_fraction: default_portrait_height_fraction(),
         }
@@ -611,17 +619,16 @@ impl ResponsivePanel {
 
     pub fn show(self, ui: &mut Ui, add_contents: impl FnOnce(&mut Ui, ResponsivePanelContext)) {
         let ctx = ui.ctx().clone();
-        // Areas are positioned against the context and do not inherit the
-        // CentralPanel frame margin. Apply platform safe-area insets here so
-        // every PanelShell stays clear of Android system bars.
-        let screen = keyboard_safe_rect(ctx.content_rect(), ctx.pixels_per_point());
-        let portrait = screen.height() > screen.width();
+        let (screen, portrait) = panel_screen_geometry(ctx.content_rect(), ctx.pixels_per_point());
         let theme = UiTheme::tactical_dark();
 
         let panel_rect = self.panel_rect(screen, portrait);
 
         Area::new(self.id)
             .order(Order::Foreground)
+            .constrain_to(panel_rect)
+            .constrain(false)
+            .default_size(panel_rect.size())
             .fixed_pos(panel_rect.min)
             .show(&ctx, |ui| {
                 ui.set_min_size(panel_rect.size());
@@ -660,7 +667,7 @@ impl ResponsivePanel {
                 pos2(screen.right(), screen.bottom()),
             )
         } else {
-            let width = if felrax_core::platform::ui_profile::compact_ui() {
+            let width = if ui_profile::compact_ui() {
                 screen.width() * DEFAULT_LANDSCAPE_WIDTH_FRACTION
             } else {
                 self.width.min(screen.width())

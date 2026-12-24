@@ -1,16 +1,25 @@
+//! Windows named pipe framing for IPC transport.
+
 use std::io::{self, Read, Write};
 use std::ptr;
 use std::thread;
 use web_time::{Duration, Instant};
-use windows_sys::Win32::Foundation::*;
-use windows_sys::Win32::Storage::FileSystem::*;
-use windows_sys::Win32::System::IO::*;
-use windows_sys::Win32::System::Pipes::*;
-use windows_sys::Win32::System::Threading::*;
+use windows_sys::Win32::Foundation::{
+    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_BROKEN_PIPE, ERROR_IO_PENDING,
+    ERROR_PIPE_CONNECTED, ERROR_PIPE_NOT_CONNECTED, GENERIC_READ, GENERIC_WRITE, GetLastError,
+    HANDLE, INVALID_HANDLE_VALUE,
+};
+use windows_sys::Win32::Storage::FileSystem::{
+    CreateFileW, FILE_FLAG_OVERLAPPED, FlushFileBuffers, OPEN_EXISTING, PIPE_ACCESS_DUPLEX,
+    ReadFile, WriteFile,
+};
+use windows_sys::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
+use windows_sys::Win32::System::Pipes::{
+    ConnectNamedPipe, CreateNamedPipeW, PIPE_READMODE_BYTE, PIPE_TYPE_BYTE,
+    PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
+};
+use windows_sys::Win32::System::Threading::{CreateEventW, GetCurrentProcess, ResetEvent};
 
-// Overlapped I/O wrapper for Win32 named pipes.
-// Gives us a PipeReader + PipeWriter pair that can be used on separate threads
-// to do concurrent read/write on the same pipe.
 struct Handle(HANDLE);
 
 unsafe impl Send for Handle {}
@@ -110,7 +119,7 @@ impl Read for PipeReader {
 
         match unsafe { GetLastError() } {
             ERROR_IO_PENDING => {
-                if unsafe { GetOverlappedResult(self.handle.0, &mut ov, &mut n, 1) } != 0 {
+                if unsafe { GetOverlappedResult(self.handle.0, &ov, &mut n, 1) } != 0 {
                     Ok(n as usize)
                 } else {
                     let error = unsafe { GetLastError() };
@@ -153,7 +162,7 @@ impl Write for PipeWriter {
 
         match unsafe { GetLastError() } {
             ERROR_IO_PENDING => {
-                if unsafe { GetOverlappedResult(self.handle.0, &mut ov, &mut n, 1) } != 0 {
+                if unsafe { GetOverlappedResult(self.handle.0, &ov, &mut n, 1) } != 0 {
                     Ok(n as usize)
                 } else {
                     Err(io::Error::last_os_error())
@@ -242,7 +251,7 @@ impl PipeServer {
             match unsafe { GetLastError() } {
                 ERROR_IO_PENDING => {
                     let mut dummy: u32 = 0;
-                    if unsafe { GetOverlappedResult(handle.0, &mut ov, &mut dummy, 1) } == 0 {
+                    if unsafe { GetOverlappedResult(handle.0, &ov, &mut dummy, 1) } == 0 {
                         return Err(io::Error::last_os_error());
                     }
                 }

@@ -1,15 +1,32 @@
-use super::*;
+//! Favorite object preview.
+
+use super::{
+    AddMapAction, AddMapDrawing, Color32, ComponentIcons, ComponentMedia, Id, MilSymbol,
+    MilSymbolOptions, Rect, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, UiIcon, UiTheme,
+    paint_named_phosphor_icon, rasterize_symbol_rgba_contained,
+};
+use felrax_core::map::VehicleModelIdentity;
 
 pub(super) fn action_label(action: &AddMapAction) -> &str {
     match action {
         AddMapAction::AddObject => "Add object",
         AddMapAction::QuickMarker { .. } => "Dot",
         AddMapAction::QuickText { .. } => "Text",
+        AddMapAction::ImagePreset => "Image",
         AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => "MilSymbol",
+        AddMapAction::PhosphorIconPreset { name, .. }
+            if VehicleModelIdentity::is_icon_identifier(name) =>
+        {
+            "Vehicles"
+        }
         AddMapAction::PhosphorIconPreset { name, .. } => name,
         AddMapAction::DrawingPreset { drawing, .. } => match drawing {
             AddMapDrawing::Rectangle => "Rectangle",
             AddMapDrawing::Circle => "Circle",
+            AddMapDrawing::Ellipse => "Ellipse",
+            AddMapDrawing::Shape => "Shape",
+            AddMapDrawing::Freehand => "Freehand",
+            AddMapDrawing::Line => "Line",
         },
         #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset { label, .. } => label,
@@ -40,6 +57,14 @@ pub(super) fn paint_sidebar_action_preview(
         AddMapAction::QuickText { .. } => {
             ComponentIcons::paint(ui, rect.center(), UiIcon::Text, color, 20.0);
         }
+        AddMapAction::ImagePreset => {
+            ComponentIcons::paint(ui, rect.center(), UiIcon::Image, color, 20.0);
+        }
+        AddMapAction::PhosphorIconPreset { name, .. }
+            if VehicleModelIdentity::is_icon_identifier(name) =>
+        {
+            ComponentIcons::paint(ui, rect.center(), UiIcon::Cube, color, 20.0);
+        }
         AddMapAction::PhosphorIconPreset { name, .. } => {
             paint_named_phosphor_icon(ui, rect.center(), name, color, 20.0);
         }
@@ -64,6 +89,18 @@ pub(super) fn paint_sidebar_action_preview(
                 }
                 ui.painter()
                     .circle_stroke(rect.center(), radius, Stroke::new(1.5, color));
+            }
+            AddMapDrawing::Ellipse => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Circle, color, 20.0);
+            }
+            AddMapDrawing::Shape => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Hexagon, color, 20.0);
+            }
+            AddMapDrawing::Freehand => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Pencil, color, 20.0);
+            }
+            AddMapDrawing::Line => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Line, color, 20.0);
             }
         },
         #[cfg(feature = "milgraphics")]
@@ -94,8 +131,8 @@ pub(super) fn paint_sidebar_action_preview(
 }
 
 pub(super) fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
-    let cache_id = Id::new(("smart_sidebar_thumb", sidc));
-    let budget_id = Id::new("smart_sidebar_thumb_budget");
+    let cache_id = Id::unique(("smart_sidebar_thumb", sidc));
+    let budget_id = Id::unique("smart_sidebar_thumb_budget");
 
     if let Some(texture) = ui
         .ctx()
@@ -117,23 +154,22 @@ pub(super) fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
 
     let options = MilSymbolOptions {
         size: render_size as f64,
-        standard: DStandard::App6D,
         ..Default::default()
     };
 
     let symbol = MilSymbol::with_options(sidc, options);
     let svg = symbol.as_svg();
 
-    let image = rasterize_symbol_rgba_contained(
-        &svg,
-        render_size,
-        render_size,
-        ui.ctx().pixels_per_point(),
-    )
-    .map(|rendered| {
-        ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba)
-    })
-    .unwrap_or_else(|| ComponentMedia::transparent_color_image(render_size, render_size));
+    let image =
+        rasterize_symbol_rgba_contained(svg, render_size, render_size, ui.ctx().pixels_per_point())
+            .map(|rendered| {
+                ComponentMedia::color_image_from_rgba(
+                    rendered.width,
+                    rendered.height,
+                    &rendered.rgba,
+                )
+            })
+            .unwrap_or_else(|| ComponentMedia::transparent_color_image(render_size, render_size));
 
     let texture = ui.ctx().load_texture(
         format!("smart_sidebar_thumb:{sidc}"),

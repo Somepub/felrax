@@ -1,4 +1,11 @@
-use super::*;
+//! Local map source handling for map tile application panels.
+
+use super::{
+    Align2, ButtonContent, ButtonVariant, Color32, ComponentButtons, FM, FMONO, FontId, Id,
+    LocalTileFormat, LocalTileSource, R7, R8, Rect, SW, Sense, Stroke, StrokeKind, Ui, UiIcon,
+    UiTheme, phosphor_icon, pos2, short_path, size_label, tile_card_width, vec2,
+};
+use crate::ui::components::ButtonSpec;
 
 pub(super) enum LocalTileAction {
     None,
@@ -73,12 +80,21 @@ pub(super) fn local_tile_row(
         theme.text,
     );
 
+    let source_description = if tile.format == LocalTileFormat::Directory {
+        "XYZ folder import is temporarily unavailable"
+    } else {
+        &short_path(&tile.path, 44)
+    };
     painter.with_clip_rect(clip).text(
         pos2(text_left, rect.top() + 38.0),
         Align2::LEFT_CENTER,
-        short_path(&tile.path, 44),
+        source_description,
         FontId::monospace(11.0),
-        theme.text_muted,
+        if tile.format == LocalTileFormat::Directory {
+            theme.danger
+        } else {
+            theme.text_muted
+        },
     );
 
     let tag_width = match tile.format {
@@ -114,7 +130,7 @@ pub(super) fn local_tile_row(
 
     let remove_response = ui.interact(
         rect,
-        ui.id().with(("tiles_remove_local", &tile.id)),
+        ui.scope_id().with(("tiles_remove_local", &tile.id)),
         Sense::click(),
     );
 
@@ -151,12 +167,14 @@ pub(super) fn add_local_button(ui: &mut Ui, theme: UiTheme) -> bool {
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 40.0));
     ComponentButtons::button(
         ui,
-        rect,
-        theme,
-        "Add local tile source",
-        Id::new("add_local_tile_source"),
-        ButtonVariant::Secondary,
-        ButtonContent::IconLeading(UiIcon::Plus),
-        true,
+        ButtonSpec {
+            rect,
+            theme,
+            label: "Add local tile source",
+            id: Id::unique("add_local_tile_source"),
+            variant: ButtonVariant::Secondary,
+            content: ButtonContent::IconLeading(UiIcon::Plus),
+            enabled: true,
+        },
     )
 }

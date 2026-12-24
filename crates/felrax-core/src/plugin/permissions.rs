@@ -1,3 +1,5 @@
+//! Check plugin capabilities before running commands.
+
 use super::PluginError;
 use std::collections::BTreeSet;
 

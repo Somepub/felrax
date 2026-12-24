@@ -1,10 +1,15 @@
+//! Map handling for the WebAssembly SDK.
+
+use crate::{hosted, logging, web_store};
+use felrax_core::map::FeatureInput;
+use felrax_core::plugin::PluginCommand;
+use felrax_core::ui_profile;
 use felrax_core::{
     map::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
         create_selection_handler,
     },
-    platform::{PlatformConfig, init_platform_wasm},
-    profile::WasmProfileStorage,
+    platform::{init_hosted_platform_wasm, init_platform_wasm},
     runtime::wasm::WasmRuntime,
     text::init_fonts,
 };
@@ -14,11 +19,17 @@ use galileo::{
 };
 use galileo_egui::InitBuilder;
 use std::{cell::RefCell, path::PathBuf, rc::Rc};
-use wasm_bindgen::{JsCast, closure::Closure, prelude::*};
+use wasm_bindgen::{
+    JsCast,
+    closure::Closure,
+    prelude::{JsValue, wasm_bindgen},
+};
 
 thread_local! {
-    static RUNTIME_GENERATION: std::cell::Cell<u64> = std::cell::Cell::new(0);
+    static RUNTIME_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
+
+type RuntimeFrameCallback = Rc<RefCell<Option<Closure<dyn FnMut()>>>>;
 
 fn next_runtime_generation() -> u64 {
     RUNTIME_GENERATION.with(|generation| {
@@ -35,12 +46,12 @@ fn is_current_runtime_generation(generation: u64) -> bool {
 fn start_runtime_loop(
     runtime: WasmRuntime,
     generation: u64,
-    forwarded_features: Option<crossbeam_channel::Receiver<felrax_core::map::FeatureInput>>,
-    forwarded_commands: Option<crossbeam_channel::Receiver<felrax_core::plugin::PluginCommand>>,
+    forwarded_features: Option<crossbeam_channel::Receiver<FeatureInput>>,
+    forwarded_commands: Option<crossbeam_channel::Receiver<PluginCommand>>,
 ) {
     let runtime = Rc::new(RefCell::new(runtime));
 
-    let callback: Rc<RefCell<Option<Closure<dyn FnMut()>>>> = Rc::new(RefCell::new(None));
+    let callback: RuntimeFrameCallback = Rc::new(RefCell::new(None));
 
     let callback_for_loop = callback.clone();
     let runtime_for_loop = runtime.clone();
@@ -57,14 +68,14 @@ fn start_runtime_loop(
         runtime_for_loop.borrow_mut().tick();
         if let Some(receiver) = forwarded_for_loop.as_ref() {
             while let Ok(event) = receiver.try_recv() {
-                if let Err(error) = crate::hosted::forward_feature(event) {
+                if let Err(error) = hosted::forward_feature(event) {
                     log::error!("Unable to forward hosted canvas command: {error:?}");
                 }
             }
         }
         if let Some(receiver) = commands_for_loop.as_ref() {
             while let Ok(command) = receiver.try_recv() {
-                if let Err(error) = crate::hosted::forward_command(command) {
+                if let Err(error) = hosted::forward_command(command) {
                     log::error!("Unable to forward hosted UI command: {error:?}");
                 }
             }
@@ -122,42 +133,33 @@ fn configure_touch_surface() -> Result<(), JsValue> {
 
 #[wasm_bindgen(js_name = setCompactUi)]
 pub fn set_compact_ui(compact: bool) {
-    felrax_core::platform::ui_profile::set_compact_ui(compact);
+    ui_profile::set_compact_ui(compact);
 }
 
 #[wasm_bindgen]
 pub async fn start_map() -> Result<(), JsValue> {
-    start_map_with_config(PlatformConfig::default(), false).await
+    start_map_with_hosted(false).await
 }
 
 #[wasm_bindgen]
 pub async fn start_hosted_map() -> Result<(), JsValue> {
-    start_map_with_config(
-        PlatformConfig {
-            gps: true,
-            defer_gps_start: true,
-            ipc: false,
-            discovery: false,
-            ipc_namespace: "default".to_owned(),
-            default_protocol: felrax_core::group::GroupProtocol::StaticGroupKey,
-            wasm_storage: WasmProfileStorage::Memory,
-        },
-        true,
-    )
-    .await
+    start_map_with_hosted(true).await
 }
 
-async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(), JsValue> {
-    crate::web_store::install();
+async fn start_map_with_hosted(hosted: bool) -> Result<(), JsValue> {
+    web_store::install();
     console_error_panic_hook::set_once();
-    crate::logging::init();
+    logging::init();
     configure_touch_surface()?;
 
-    let _ = init_fonts();
+    init_fonts();
 
-    let mut platform = init_platform_wasm(config)
-        .await
-        .map_err(|err| JsValue::from_str(&err))?;
+    let mut platform = if hosted {
+        init_hosted_platform_wasm().await
+    } else {
+        init_platform_wasm().await
+    }
+    .map_err(|err| JsValue::from_str(&err))?;
 
     let forwarded_features = hosted.then(|| {
         let (sender, receiver) = crossbeam_channel::unbounded();
@@ -181,8 +183,8 @@ async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(
     tile.set_fade_in_duration(web_time::Duration::ZERO);
 
     let map = MapBuilder::default()
-        .with_latlon(59.437, 24.7536)
-        .with_z_level(8)
+        .with_latlon(20.0, 0.0)
+        .with_z_level(2)
         .with_layer(tile)
         .build();
 
@@ -192,12 +194,11 @@ async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(
         WasmRuntime::start(platform, shared_map.clone()).map_err(|err| JsValue::from_str(&err))?;
 
     let core_state = handle.map_state();
-    let renderer_handle = handle.renderer();
     let dispatcher_handle = handle.dispatcher();
     let profile = handle.profile();
 
     if hosted {
-        crate::hosted::install(
+        hosted::install(
             dispatcher_handle.clone(),
             handle.profile(),
             core_state.clone(),
@@ -226,7 +227,6 @@ async fn start_map_with_config(config: PlatformConfig, hosted: bool) -> Result<(
         )),
         Box::new(create_selection_handler(
             dispatcher_handle,
-            renderer_handle,
             core_state,
             profile,
         )),

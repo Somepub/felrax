@@ -1,6 +1,8 @@
+//! Protocol handling for the plugin system.
+
 use crate::{
     group::{
-        Group, GroupMember, GroupProtocol, MemberRole, MemberStatus,
+        Group, GroupAuditEntry, GroupMember, GroupProtocol, MemberRole, MemberStatus,
         discovery::{NearbyDevice, NearbyInviteRequest},
         display_group_id,
         presence::GroupPresence,
@@ -9,7 +11,7 @@ use crate::{
     network::monitor::{
         NetworkEventWire, NetworkIngressSource, NetworkMonitorSnapshotWire, NetworkTotals,
     },
-    platform::gps::{GpsLocation, LocationReportState, LocationStatus},
+    platform::location::{GpsLocation, LocationReportState, LocationStatus},
     profile::{MapCamera, Settings},
 };
 use serde::{Deserialize, Serialize};
@@ -112,7 +114,7 @@ pub enum PluginCommand {
     GetUiSnapshot,
     UpdateUiProfile {
         callsign: String,
-        settings: Settings,
+        settings: Box<Settings>,
         map_camera: Option<MapCamera>,
     },
     DispatchGps {
@@ -132,6 +134,10 @@ pub enum PluginCommand {
     },
     SendChatMessage {
         to_uid: String,
+        text: String,
+    },
+    SendGroupChatMessage {
+        group_id: String,
         text: String,
     },
     ClearLocalMapObjects,
@@ -166,10 +172,10 @@ pub enum PluginCommand {
     RemoveGroup {
         id: String,
     },
-    UpdateGroupEpoch {
+    ListGroupMembers {
         id: String,
     },
-    ListGroupMembers {
+    ListGroupAudit {
         id: String,
     },
     RemoveGroupMember {
@@ -189,10 +195,10 @@ pub enum PluginCommand {
         discovery_id: String,
     },
     AcceptNearbyInvite {
-        request: NearbyInviteRequest,
+        request: Box<NearbyInviteRequest>,
     },
     StageNearbyInvite {
-        request: NearbyInviteRequest,
+        request: Box<NearbyInviteRequest>,
     },
     ListGroupPresence {
         id: String,
@@ -224,6 +230,10 @@ pub enum PluginCommand {
         data_base64: String,
         source: NetworkIngressSource,
     },
+    SendNetworkEnvelopes {
+        data_base64: Vec<String>,
+        source: NetworkIngressSource,
+    },
     ReportReplayStatus {
         active: bool,
         scanned: u64,
@@ -231,6 +241,7 @@ pub enum PluginCommand {
         #[serde(default)]
         server_total: u64,
     },
+    ServerAccess,
     Heartbeat,
     Disconnect,
 }
@@ -268,7 +279,7 @@ pub enum PluginResult {
         map_objects: Option<Vec<PluginMapObject>>,
     },
     UiSnapshot {
-        snapshot: PluginUiSnapshot,
+        snapshot: Box<PluginUiSnapshot>,
     },
     Groups {
         groups: Vec<PluginGroup>,
@@ -278,6 +289,9 @@ pub enum PluginResult {
     },
     GroupMembers {
         members: Vec<GroupMember>,
+    },
+    GroupAudit {
+        entries: Vec<GroupAuditEntry>,
     },
     NearbyDevices {
         devices: Vec<NearbyDevice>,
@@ -292,13 +306,18 @@ pub enum PluginResult {
         objects: Vec<PluginMapObject>,
     },
     MapObject {
-        object: PluginMapObject,
+        object: Box<PluginMapObject>,
     },
     NetworkAck {
         data_base64: String,
     },
     PublishAccepted {
         operation_id: String,
+    },
+    ServerAccess {
+        groups: Vec<String>,
+        device_key: String,
+        device_auth: String,
     },
     Heartbeat {
         server_time: u64,
@@ -342,16 +361,16 @@ pub enum PluginEvent {
         context: PluginEventContext,
     },
     MapObjectAdded {
-        object: PluginMapObject,
+        object: Box<PluginMapObject>,
         context: PluginEventContext,
     },
     MapObjectUpdated {
-        before: PluginMapObject,
-        object: PluginMapObject,
+        before: Box<PluginMapObject>,
+        object: Box<PluginMapObject>,
         context: PluginEventContext,
     },
     MapObjectRemoved {
-        object: PluginMapObject,
+        object: Box<PluginMapObject>,
         context: PluginEventContext,
     },
     MapObjectPublishQueued {
@@ -384,7 +403,7 @@ pub enum PluginEvent {
         discovery_id: String,
     },
     NearbyInviteUpdated {
-        invite: NearbyInviteRequest,
+        invite: Box<NearbyInviteRequest>,
     },
     NearbyInviteRemoved {
         request_id: String,
@@ -393,7 +412,7 @@ pub enum PluginEvent {
         presence: GroupPresence,
     },
     UiProfileUpdated {
-        profile: PluginUiProfile,
+        profile: Box<PluginUiProfile>,
     },
     LocationUpdated {
         status: LocationStatus,
@@ -450,6 +469,7 @@ pub struct PluginGroupSnapshot {
     #[serde(flatten)]
     pub group: PluginGroup,
     pub members: Vec<GroupMember>,
+    pub audit_log: Vec<GroupAuditEntry>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -622,6 +642,21 @@ pub enum PluginGeometry {
     Circle {
         radius_m: f64,
     },
+    Ellipse {
+        width_m: f64,
+        height_m: f64,
+        #[serde(default)]
+        rotation_degrees: f64,
+    },
+    Shape {
+        points: Vec<PluginPoint>,
+    },
+    Freehand {
+        points: Vec<PluginPoint>,
+    },
+    Line {
+        points: Vec<PluginPoint>,
+    },
     Text {
         value: String,
         size: u32,
@@ -630,8 +665,6 @@ pub enum PluginGeometry {
         sidc: String,
         #[serde(default)]
         text_fields: BTreeMap<String, String>,
-        #[serde(default)]
-        standard: u32,
     },
     MilGraphic {
         sidc: String,
@@ -645,6 +678,8 @@ pub enum PluginGeometry {
         label_color: Option<PluginColor>,
         #[serde(default)]
         label_size: u32,
+        #[serde(default)]
+        size_points: u32,
     },
 }
 

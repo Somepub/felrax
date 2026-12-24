@@ -1,18 +1,60 @@
+//! Map object chooser for map interaction.
+
 use crate::ui::app::FelraxUi;
 use crate::ui::{
-    components::{ComponentButtons, ComponentIcons, UiIcon, UiTheme, tokens::*},
+    components::{
+        ComponentButtons, ComponentIcons, UiIcon, UiTheme,
+        tokens::{
+            F9, F13, FM, MAP_CHOOSER_ADD_ROW_H, MAP_CHOOSER_BADGE_SIZE, MAP_CHOOSER_HEADER_H,
+            MAP_CHOOSER_MAX_W, MAP_CHOOSER_MIN_W, MAP_CHOOSER_PREVIEW_BORDER_W,
+            MAP_CHOOSER_PREVIEW_SIZE, MAP_CHOOSER_ROW_H, R11, R14, S11, S12, SW,
+        },
+    },
     format::short_object_id,
-    panels::paint_object_preview,
+    platform::margin::safe_rect,
 };
 use eframe::egui::{
-    Align2, Area, Color32, FontId, Frame as EguiFrame, Id, Margin, Order, Rect, ScrollArea, Sense,
+    Align2, Area, Color32, FontId, Frame as EguiFrame, Margin, Order, Rect, ScrollArea, Sense,
     Stroke, Ui, Vec2, pos2, vec2,
 };
+use felrax_core::coordinates::format_coordinates;
+use felrax_core::felrax_message::drawing::Kind;
+use felrax_core::felrax_message::feature::Geom;
+use felrax_core::profile::CoordinateFormat;
+use felrax_core::time::format_device_last_report;
+use felrax_core::ui_profile;
 use felrax_core::{
     dispatcher::DispatcherHandle,
     map::{InteractionInput, MapClickContext, MapObjectInfo, MapObjectPayload},
 };
 use galileo_types::cartesian::Point2;
+
+const OBJECT_CHOOSER_PROFILE_SNAPSHOT_ID: &str = "felrax_object_chooser_profile_snapshot";
+const OBJECT_CHOOSER_CHOICES_SNAPSHOT_ID: &str = "felrax_object_chooser_choices_snapshot";
+
+type ObjectChooserChoice = (
+    String,
+    String,
+    String,
+    String,
+    String,
+    bool,
+    bool,
+    UiIcon,
+    Color32,
+);
+
+#[derive(Clone, Default)]
+struct ObjectChooserProfileSnapshot {
+    group_names: Vec<(u128, String)>,
+    coordinate_format: CoordinateFormat,
+}
+
+#[derive(Clone)]
+struct ObjectChooserChoicesSnapshot {
+    uids: Vec<String>,
+    choices: Vec<ObjectChooserChoice>,
+}
 
 impl FelraxUi {
     pub(crate) fn show_object_chooser(
@@ -24,88 +66,115 @@ impl FelraxUi {
         click_coordinates: Option<(f64, f64)>,
         self_uid: &str,
     ) {
-        let map_state = self.runtime.map_state();
         let theme = UiTheme::tactical_dark();
-        let group_names = {
-            let profile = self.runtime.profile();
-            let profile = profile.read();
-            profile
-                .groups
-                .entries
-                .values()
-                .map(|group| (group.id, group.name.clone()))
-                .collect::<Vec<_>>()
+        let profile_snapshot_id = ui.make_persistent_id(OBJECT_CHOOSER_PROFILE_SNAPSHOT_ID);
+        let profile_snapshot = if let Some(profile) = self.runtime.profile().try_read() {
+            let snapshot = ObjectChooserProfileSnapshot {
+                group_names: profile
+                    .groups
+                    .entries
+                    .values()
+                    .map(|group| (group.id, group.name.clone()))
+                    .collect(),
+                coordinate_format: profile.settings.coordinate_format,
+            };
+            ui.ctx().data_mut(|data| {
+                data.insert_temp(profile_snapshot_id, snapshot.clone());
+            });
+            snapshot
+        } else {
+            ui.ctx()
+                .request_repaint_after(web_time::Duration::from_millis(16));
+            ui.ctx()
+                .data(|data| data.get_temp::<ObjectChooserProfileSnapshot>(profile_snapshot_id))
+                .unwrap_or_default()
         };
-        let choices = {
-            let state = map_state.read();
-            let info = state.object_info.read();
-            uids.iter()
+        let group_names = profile_snapshot.group_names;
+        let coordinate_format = profile_snapshot.coordinate_format;
+        let updated_choices = self.selection_ui.object_info.try_read().map(|info| {
+            let choices = uids
+                .iter()
                 .map(|uid| {
                     let entry = info.get(uid);
-                    let (name, kind, icon, accent, report_ts) =
-                        match entry.map(|entry| &entry.payload) {
-                            Some(MapObjectPayload::SelfMarker(pli)) => (
-                                pli.callsign.clone(),
-                                "Self marker".to_owned(),
-                                UiIcon::Crosshair,
-                                theme.map.self_marker,
-                                entry.map_or(pli.ts, MapObjectInfo::last_report_at),
-                            ),
-                            Some(MapObjectPayload::Pli(pli)) => (
-                                pli.callsign.clone(),
-                                "PLI".to_owned(),
-                                UiIcon::Compass,
-                                theme.map.pli,
-                                entry.map_or(pli.ts, MapObjectInfo::last_report_at),
-                            ),
-                            Some(MapObjectPayload::Feature(feature)) => {
-                                let (kind, icon, accent) = match feature.geom.as_ref() {
-                                    Some(
-                                        felrax_core::felrax_message::feature::Geom::Milsymbol(_),
-                                    ) => ("Military symbol", UiIcon::MapPin, theme.map.marker),
-                                    Some(
-                                        felrax_core::felrax_message::feature::Geom::Milgraphic(_),
-                                    ) => ("Military graphic", UiIcon::Line, theme.map.drawing),
-                                    Some(felrax_core::felrax_message::feature::Geom::Dot(_)) => {
-                                        ("Marker", UiIcon::MapPin, theme.map.marker)
+                    let (name, kind, icon, accent, report_ts) = match entry
+                        .map(|entry| &entry.payload)
+                    {
+                        Some(MapObjectPayload::SelfMarker(pli)) => (
+                            pli.callsign.clone(),
+                            "Self marker".to_owned(),
+                            UiIcon::Crosshair,
+                            theme.map.self_marker,
+                            entry.map_or(pli.ts, MapObjectInfo::last_report_at),
+                        ),
+                        Some(MapObjectPayload::Pli(pli)) => (
+                            pli.callsign.clone(),
+                            "PLI".to_owned(),
+                            UiIcon::Compass,
+                            theme.map.pli,
+                            entry.map_or(pli.ts, MapObjectInfo::last_report_at),
+                        ),
+                        Some(MapObjectPayload::Feature(feature)) => {
+                            let (kind, icon, accent) = match feature.geom.as_ref() {
+                                Some(Geom::Milsymbol(_)) => {
+                                    ("Military symbol", UiIcon::MapPin, theme.map.marker)
+                                }
+                                Some(Geom::Milgraphic(_)) => {
+                                    ("Military graphic", UiIcon::Line, theme.map.drawing)
+                                }
+                                Some(Geom::Dot(_)) => ("Marker", UiIcon::MapPin, theme.map.marker),
+                                Some(Geom::PhosphorIcon(_)) => {
+                                    ("Icon marker", UiIcon::Star, theme.map.marker)
+                                }
+                                Some(Geom::Image(_)) => ("Image", UiIcon::Image, theme.map.marker),
+                                Some(Geom::Rectangle(_)) => {
+                                    ("Rectangle", UiIcon::Rect, theme.map.drawing)
+                                }
+                                Some(Geom::Circle(_)) => {
+                                    ("Circle", UiIcon::Circle, theme.map.drawing)
+                                }
+                                Some(Geom::Drawing(drawing)) => {
+                                    match Kind::try_from(drawing.kind).ok() {
+                                        Some(Kind::Ellipse) => {
+                                            ("Ellipse", UiIcon::Circle, theme.map.drawing)
+                                        }
+                                        Some(Kind::Shape) => {
+                                            ("Shape", UiIcon::Hexagon, theme.map.drawing)
+                                        }
+                                        Some(Kind::Freehand) => {
+                                            ("Freehand", UiIcon::Pencil, theme.map.drawing)
+                                        }
+                                        Some(Kind::Line) => {
+                                            ("Line", UiIcon::Line, theme.map.drawing)
+                                        }
+                                        _ => ("Drawing", UiIcon::Line, theme.map.drawing),
                                     }
-                                    Some(
-                                        felrax_core::felrax_message::feature::Geom::PhosphorIcon(_),
-                                    ) => ("Icon marker", UiIcon::Star, theme.map.marker),
-                                    Some(
-                                        felrax_core::felrax_message::feature::Geom::Rectangle(_),
-                                    ) => ("Rectangle", UiIcon::Rect, theme.map.drawing),
-                                    Some(felrax_core::felrax_message::feature::Geom::Circle(_)) => {
-                                        ("Circle", UiIcon::Circle, theme.map.drawing)
-                                    }
-                                    Some(felrax_core::felrax_message::feature::Geom::Text(_)) => {
-                                        ("Text", UiIcon::Text, theme.map.drawing)
-                                    }
-                                    None => ("Feature", UiIcon::Cube, theme.map.marker),
-                                };
-                                (
-                                    kind.to_owned(),
-                                    kind.to_owned(),
-                                    icon,
-                                    accent,
-                                    entry.map_or(0, |entry| entry.updated_at),
-                                )
-                            }
-                            None if uid == self_uid => (
-                                "My location".to_owned(),
-                                "Self marker".to_owned(),
-                                UiIcon::Crosshair,
-                                theme.map.self_marker,
-                                0,
-                            ),
-                            None => (
-                                short_object_id(uid),
-                                "Map object".to_owned(),
-                                UiIcon::MapPin,
-                                theme.map.marker,
-                                0,
-                            ),
-                        };
+                                }
+                                Some(Geom::Text(_)) => ("Text", UiIcon::Text, theme.map.drawing),
+                                None => ("Feature", UiIcon::Cube, theme.map.marker),
+                            };
+                            (
+                                kind.to_owned(),
+                                kind.to_owned(),
+                                icon,
+                                accent,
+                                entry.map_or(0, |entry| entry.updated_at),
+                            )
+                        }
+                        None if uid == self_uid => (
+                            "My location".to_owned(),
+                            "Self marker".to_owned(),
+                            UiIcon::Crosshair,
+                            theme.map.self_marker,
+                            0,
+                        ),
+                        None => (
+                            short_object_id(uid),
+                            "Map object".to_owned(),
+                            UiIcon::MapPin,
+                            theme.map.marker,
+                            0,
+                        ),
+                    };
                     let group = entry
                         .and_then(|entry| entry.groups.first())
                         .and_then(|id| {
@@ -118,9 +187,10 @@ impl FelraxUi {
                     let last_report = if report_ts == 0 {
                         "just now".to_owned()
                     } else {
-                        felrax_core::time::format_device_last_report(report_ts).0
+                        format_device_last_report(report_ts).0
                     };
                     let is_mine = entry.is_some_and(|entry| entry.internal) || uid == self_uid;
+                    let can_focus = entry.is_some_and(|entry| entry.focus_position().is_some());
                     (
                         uid.clone(),
                         name,
@@ -128,19 +198,72 @@ impl FelraxUi {
                         group,
                         last_report,
                         is_mine,
+                        can_focus,
                         icon,
                         accent,
-                        entry.cloned(),
                     )
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            let complete = uids
+                .iter()
+                .all(|uid| uid == self_uid || info.get(uid).is_some());
+            (choices, complete)
+        });
+        let choices_snapshot_id = ui.make_persistent_id(OBJECT_CHOOSER_CHOICES_SNAPSHOT_ID);
+        let cached_choices = || {
+            ui.ctx().data(|data| {
+                data.get_temp::<ObjectChooserChoicesSnapshot>(choices_snapshot_id)
+                    .filter(|snapshot| snapshot.uids == uids)
+                    .map(|snapshot| snapshot.choices)
+            })
+        };
+        let choices = match updated_choices {
+            Some((choices, true)) => {
+                ui.ctx().data_mut(|data| {
+                    data.insert_temp(
+                        choices_snapshot_id,
+                        ObjectChooserChoicesSnapshot {
+                            uids: uids.to_vec(),
+                            choices: choices.clone(),
+                        },
+                    );
+                });
+                choices
+            }
+            Some((choices, false)) => {
+                ui.ctx()
+                    .request_repaint_after(web_time::Duration::from_millis(16));
+                cached_choices().unwrap_or(choices)
+            }
+            None => {
+                ui.ctx()
+                    .request_repaint_after(web_time::Duration::from_millis(16));
+                cached_choices().unwrap_or_else(|| {
+                    uids.iter()
+                        .map(|uid| {
+                            (
+                                uid.clone(),
+                                short_object_id(uid),
+                                "Map object".to_owned(),
+                                "Loading".to_owned(),
+                                "Loading object details".to_owned(),
+                                false,
+                                false,
+                                UiIcon::Cube,
+                                theme.map.marker,
+                            )
+                        })
+                        .collect()
+                })
+            }
         };
 
         ui.ctx()
             .request_repaint_after(web_time::Duration::from_secs(1));
-        let width = (self.map_rect.width() - S12 * 2.0).clamp(MAP_CHOOSER_MIN_W, MAP_CHOOSER_MAX_W);
+        let safe_map_rect = safe_rect(ui.ctx().content_rect(), ui.ctx().pixels_per_point());
+        let width = (safe_map_rect.width() - S12 * 2.0).clamp(MAP_CHOOSER_MIN_W, MAP_CHOOSER_MAX_W);
 
-        let visible_choice_count = if felrax_core::platform::ui_profile::compact_ui() {
+        let visible_choice_count = if ui_profile::compact_ui() {
             choices.len() + 1
         } else {
             choices.len()
@@ -148,29 +271,25 @@ impl FelraxUi {
 
         let desired_list_height = (visible_choice_count.min(5) as f32 * 72.0).max(72.0);
         let height = (84.0 + desired_list_height)
-            .min(self.map_rect.height() - 24.0)
+            .min(safe_map_rect.height() - 24.0)
             .max(156.0);
         let list_height = (height - 84.0).max(72.0);
-        let card_rect = Rect::from_center_size(self.map_rect.center(), vec2(width, height));
+        let card_rect = Rect::from_center_size(safe_map_rect.center(), vec2(width, height));
         let mut close = false;
-        let mut chosen_uid = None;
+        let mut chosen = None;
 
-        let mut add_here = if felrax_core::platform::ui_profile::compact_ui() {
-            false
-        } else {
-            false
-        };
+        let mut add_here = false;
 
-        Area::new(Id::new("map_object_chooser"))
+        Area::new(ui.make_persistent_id("map_object_chooser"))
             .order(Order::Foreground)
-            .fixed_pos(self.map_rect.min)
+            .fixed_pos(safe_map_rect.min)
             .show(ui.ctx(), |ui| {
-                let full_rect = self.map_rect;
+                let full_rect = safe_map_rect;
                 ui.set_min_size(full_rect.size());
                 ui.painter().rect_filled(full_rect, 0.0, theme.map.scrim);
                 let scrim = ui.interact(
                     full_rect,
-                    ui.id().with("object_chooser_scrim"),
+                    ui.scope_id().with("object_chooser_scrim"),
                     Sense::click(),
                 );
 
@@ -226,17 +345,7 @@ impl FelraxUi {
                                 Align2::LEFT_CENTER,
                                 click_coordinates.map_or_else(
                                     || "Choose an object to inspect".to_owned(),
-                                    |(lat, lon)| {
-                                        let format = self
-                                            .profile_store
-                                            .profile()
-                                            .read()
-                                            .settings
-                                            .coordinate_format;
-                                        felrax_core::coordinates::format_coordinates(
-                                            format, lat, lon,
-                                        )
-                                    },
+                                    |(lat, lon)| format_coordinates(coordinate_format, lat, lon),
                                 ),
                                 FontId::proportional(S11),
                                 theme.text_muted,
@@ -250,7 +359,7 @@ impl FelraxUi {
                                 close_rect,
                                 theme,
                                 UiIcon::Close,
-                                ui.id().with("close_map_object_chooser"),
+                                ui.scope_id().with("close_map_object_chooser"),
                             );
 
                             EguiFrame::new()
@@ -266,9 +375,9 @@ impl FelraxUi {
                                                 group,
                                                 last_report,
                                                 is_mine,
+                                                can_focus,
                                                 icon,
                                                 accent,
-                                                preview,
                                             ) in &choices
                                             {
                                                 let (rect, response) = ui.allocate_exact_size(
@@ -294,38 +403,32 @@ impl FelraxUi {
                                                     pos2(rect.left() + 33.0, rect.center().y),
                                                     Vec2::splat(MAP_CHOOSER_PREVIEW_SIZE),
                                                 );
-                                                if let Some(preview) = preview {
-                                                    paint_object_preview(
-                                                        ui, theme, type_icon, preview, true,
-                                                    );
-                                                } else {
-                                                    ui.painter().rect_filled(
-                                                        type_icon,
-                                                        9.0,
-                                                        Color32::from_rgba_unmultiplied(
-                                                            accent.r(),
-                                                            accent.g(),
-                                                            accent.b(),
-                                                            38,
-                                                        ),
-                                                    );
-                                                    ui.painter().rect_stroke(
-                                                        type_icon,
-                                                        9.0,
-                                                        Stroke::new(
-                                                            MAP_CHOOSER_PREVIEW_BORDER_W,
-                                                            *accent,
-                                                        ),
-                                                        eframe::egui::StrokeKind::Inside,
-                                                    );
-                                                    ComponentIcons::paint(
-                                                        ui,
-                                                        type_icon.center(),
-                                                        *icon,
+                                                ui.painter().rect_filled(
+                                                    type_icon,
+                                                    9.0,
+                                                    Color32::from_rgba_unmultiplied(
+                                                        accent.r(),
+                                                        accent.g(),
+                                                        accent.b(),
+                                                        38,
+                                                    ),
+                                                );
+                                                ui.painter().rect_stroke(
+                                                    type_icon,
+                                                    9.0,
+                                                    Stroke::new(
+                                                        MAP_CHOOSER_PREVIEW_BORDER_W,
                                                         *accent,
-                                                        22.0,
-                                                    );
-                                                }
+                                                    ),
+                                                    eframe::egui::StrokeKind::Inside,
+                                                );
+                                                ComponentIcons::paint(
+                                                    ui,
+                                                    type_icon.center(),
+                                                    *icon,
+                                                    *accent,
+                                                    22.0,
+                                                );
                                                 let text_x = rect.left() + 63.0;
                                                 let badge_rect = is_mine.then(|| {
                                                     Rect::from_min_size(
@@ -384,12 +487,12 @@ impl FelraxUi {
                                                     *accent,
                                                 );
                                                 if response.clicked() {
-                                                    chosen_uid = Some(uid.clone());
+                                                    chosen = Some((uid.clone(), *can_focus));
                                                 }
                                                 ui.add_space(8.0);
                                             }
 
-                                            if felrax_core::platform::ui_profile::compact_ui() {
+                                            if ui_profile::compact_ui() {
                                                 let (rect, response) = ui.allocate_exact_size(
                                                     vec2(
                                                         ui.available_width(),
@@ -440,20 +543,12 @@ impl FelraxUi {
                 });
             }
             dispatcher.dispatch_interaction(InteractionInput::ClearSelection);
-        } else if let Some(uid) = chosen_uid {
+        } else if let Some((uid, can_focus)) = chosen {
             log::trace!("Map object chooser selected uid={uid}");
-            let object_center = {
-                let map_state = self.runtime.map_state();
-                let state = map_state.read();
-                let info = state.object_info.read();
-                info.get(&uid).and_then(MapObjectInfo::position)
-            };
             let mut radial_position = position;
 
-            if object_center.is_some() {
-                let map = self.runtime.map();
-                let map = map.read();
-                let view_size = map.view().size();
+            if can_focus && let Some(view) = self.map_state.last_rendered_view() {
+                let view_size = view.size();
                 radial_position = Point2::new(view_size.half_width(), view_size.half_height());
             }
 

@@ -2,60 +2,93 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
+}
+
+val generatedThirdPartyNotices = layout.buildDirectory.dir("generated/assets/third-party-notices")
+val copyThirdPartyNotices = tasks.register<Copy>("copyThirdPartyNotices") {
+    from(rootProject.file("../LICENSE"))
+    from(rootProject.file("../THIRD_PARTY_NOTICES.md"))
+    from(rootProject.file("../third_party_licenses")) {
+        into("third_party_licenses")
+    }
+    into(generatedThirdPartyNotices)
 }
 
 android {
-    namespace = "ee.felrax.android"
-    compileSdk = 36
+    namespace = "app.felrax"
+    compileSdk = 37
 
     defaultConfig {
-        applicationId = "ee.felrax.android"
+        applicationId = "app.felrax"
         minSdk = 24
-        targetSdk = 34
-        versionCode = 1
-        versionName = "1.0"
+        targetSdk = 37
+        versionCode = providers.gradleProperty("androidVersionCode").orNull?.toIntOrNull() ?: 1
+        versionName = providers.gradleProperty("felraxVersion").orElse(project.version.toString()).get()
 
-        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
-        vectorDrawables { useSupportLibrary = true }
+    }
+
+    splits {
+        abi {
+            isEnable = true
+            reset()
+            include("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+            isUniversalApk = true
+        }
+    }
+
+    sourceSets {
+        getByName("main") {
+            jniLibs.directories.clear()
+            assets.directories.add(generatedThirdPartyNotices.get().asFile.absolutePath)
+        }
+    }
+
+    val releaseKeystore = providers.environmentVariable("FELRAX_ANDROID_KEYSTORE").orNull
+    if (!releaseKeystore.isNullOrBlank()) {
+        signingConfigs {
+            create("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = providers.environmentVariable("FELRAX_ANDROID_STORE_PASSWORD").orNull
+                keyAlias = providers.environmentVariable("FELRAX_ANDROID_KEY_ALIAS").orNull
+                keyPassword = providers.environmentVariable("FELRAX_ANDROID_KEY_PASSWORD").orNull
+            }
+        }
     }
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            signingConfig = signingConfigs.findByName("release")
             proguardFiles(
                     getDefaultProguardFile("proguard-android-optimize.txt"),
                     "proguard-rules.pro"
             )
         }
     }
+
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlin {
         compilerOptions {
-            jvmTarget.set(JvmTarget.JVM_11)
+            jvmTarget.set(JvmTarget.JVM_17)
         }
     }
 
-    packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }
+    packaging {
+        resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn(copyThirdPartyNotices)
 }
 
 dependencies {
     implementation(project(":native-host"))
-    implementation(project(":camera"))
-    implementation("androidx.core:core-ktx:1.10.1")
-    implementation("androidx.annotation:annotation:1.9.1")
-    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.4.1")
-    implementation("androidx.documentfile:documentfile:1.0.1")
-    implementation("io.grpc:grpc-okhttp:1.78.0")
-    implementation("io.grpc:grpc-protobuf-lite:1.78.0")
-    implementation("io.grpc:grpc-stub:1.78.0")
-    implementation("com.google.protobuf:protobuf-javalite:4.33.4")
-
-    testImplementation("junit:junit:4.13.2")
-    androidTestImplementation("androidx.test.ext:junit:1.3.0")
-    androidTestImplementation("androidx.test.espresso:espresso-core:3.7.0")
+    constraints {
+        implementation(libs.androidx.fragment)
+    }
 }

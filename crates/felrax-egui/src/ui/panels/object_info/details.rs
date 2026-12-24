@@ -1,4 +1,16 @@
-use super::*;
+//! Detail rows and metadata shown for the selected map object.
+
+use super::{
+    Align2, ButtonContent, ButtonSize, ButtonVariant, Color32, ComponentButtons, ComponentDisplay,
+    F10, F11, F13, FS, FontFamily, FontId, Frame, GroupId, Id, Label, MapObjectInfo,
+    MapObjectInfoStore, MapObjectPayload, Margin, Rgba, RichText, Sense, Stroke, UNSET, Ui, UiIcon,
+    UiTheme, Vec2, vec2,
+};
+use crate::ui::components::{ActionButtonSpec, ButtonSpec};
+use felrax_core::coordinates::format_coordinates;
+use felrax_core::map::VehicleModelIdentity;
+use felrax_core::profile::CoordinateFormat;
+use felrax_core::text::ellipsize;
 
 pub(super) fn detail_row(
     ui: &mut Ui,
@@ -63,7 +75,7 @@ pub(super) fn copy_row_display(
 ) {
     detail_row(ui, theme, label, |ui| {
         ui.horizontal(|ui| {
-            let copy_id = Id::new(("copy_info_value", label, copy_value));
+            let copy_id = Id::unique(("copy_info_value", label, copy_value));
             let copied = copy_feedback_active(ui, copy_id);
             let feedback_width = if copied { 48.0 } else { 0.0 };
             let value_width = (ui.available_width() - feedback_width - 34.0).max(40.0);
@@ -111,7 +123,7 @@ pub(super) fn group_chips(
         return;
     }
 
-    let expanded_id = eframe::egui::Id::new(("object_groups_expanded", object_id));
+    let expanded_id = eframe::egui::Id::unique(("object_groups_expanded", object_id));
     let expanded = ui
         .ctx()
         .data(|data| data.get_temp::<bool>(expanded_id).unwrap_or(false));
@@ -123,7 +135,7 @@ pub(super) fn group_chips(
     ui.horizontal_wrapped(|ui| {
         for id in visible_groups {
             let name = group_name(*id, names);
-            let max_width = ui.available_width().min(150.0).max(56.0);
+            let max_width = ui.available_width().clamp(56.0, 150.0);
             let desired = (name.chars().count() as f32 * 6.5 + 18.0).min(max_width);
             let (rect, response) = ui.allocate_exact_size(vec2(desired, 24.0), Sense::click());
             ui.painter().rect_filled(rect, 5.0, theme.secondary);
@@ -134,10 +146,7 @@ pub(super) fn group_chips(
                 eframe::egui::StrokeKind::Inside,
             );
             let text_rect = rect.shrink2(vec2(8.0, 0.0));
-            let display = felrax_core::text::ellipsize(
-                &name,
-                ((text_rect.width() / 6.5).floor() as usize).max(2),
-            );
+            let display = ellipsize(&name, ((text_rect.width() / 6.5).floor() as usize).max(2));
             ui.painter().with_clip_rect(text_rect).text(
                 text_rect.left_center(),
                 Align2::LEFT_CENTER,
@@ -148,7 +157,7 @@ pub(super) fn group_chips(
             ComponentDisplay::hover_or_tap_tooltip(
                 ui,
                 &response,
-                Id::new(("object_group", object_id, id)),
+                Id::unique(("object_group", object_id, id)),
                 &name,
             );
         }
@@ -156,13 +165,15 @@ pub(super) fn group_chips(
             let remaining = groups.len() - visible_groups.len();
             if ComponentButtons::action_button(
                 ui,
-                theme,
-                &format!("+{remaining} more"),
-                expanded_id.with("more"),
-                ButtonVariant::Secondary,
-                ButtonContent::Text,
-                ButtonSize::Compact,
-                true,
+                ActionButtonSpec {
+                    theme,
+                    label: &format!("+{remaining} more"),
+                    id: expanded_id.with("more"),
+                    variant: ButtonVariant::Secondary,
+                    content: ButtonContent::Text,
+                    size: ButtonSize::Compact,
+                    enabled: true,
+                },
             ) {
                 ui.ctx()
                     .data_mut(|data| data.insert_temp(expanded_id, true));
@@ -208,26 +219,25 @@ pub(super) fn coordinate_actions(
     lat: f64,
     lon: f64,
     uid: &str,
-    format: felrax_core::profile::CoordinateFormat,
+    format: CoordinateFormat,
 ) {
     let available_width = ui.available_width();
-    let copy_id = Id::new(("copy_coordinates", uid));
+    let copy_id = Id::unique(("copy_coordinates", uid));
     let copied = copy_feedback_active(ui, copy_id);
     let (_, copy_rect) = ui.allocate_space(vec2(available_width, 38.0));
     if ComponentButtons::button(
         ui,
-        copy_rect,
-        theme,
-        if copied { "Copied" } else { "Copy coordinates" },
-        copy_id,
-        ButtonVariant::Secondary,
-        ButtonContent::IconLeading(if copied { UiIcon::Check } else { UiIcon::Copy }),
-        true,
+        ButtonSpec {
+            rect: copy_rect,
+            theme,
+            label: if copied { "Copied" } else { "Copy coordinates" },
+            id: copy_id,
+            variant: ButtonVariant::Secondary,
+            content: ButtonContent::IconLeading(if copied { UiIcon::Check } else { UiIcon::Copy }),
+            enabled: true,
+        },
     ) {
-        ui.ctx()
-            .copy_text(felrax_core::coordinates::format_coordinates(
-                format, lat, lon,
-            ));
+        ui.ctx().copy_text(format_coordinates(format, lat, lon));
         mark_copied(ui, copy_id);
     }
 }
@@ -286,6 +296,14 @@ pub(super) fn color_row(ui: &mut Ui, theme: UiTheme, label: &str, rgba: Option<&
 pub(super) fn object_type(payload: &MapObjectPayload) -> &'static str {
     match payload {
         MapObjectPayload::Feature(_) => "Feature",
+        MapObjectPayload::Pli(pli)
+            if pli
+                .symbol_icon
+                .as_deref()
+                .is_some_and(VehicleModelIdentity::is_icon_identifier) =>
+        {
+            "Vehicle"
+        }
         MapObjectPayload::Pli(_) => "PLI",
         MapObjectPayload::SelfMarker(_) => "Self marker",
     }
@@ -296,14 +314,21 @@ pub(super) fn resolve_sender_callsign(
     objects: &MapObjectInfoStore,
     own_uid: &str,
     own_callsign: &str,
-) -> String {
+) -> Option<String> {
     if info.sender_uid == own_uid || info.internal {
-        return own_callsign.to_owned();
+        return Some(own_callsign.to_owned());
+    }
+    if let Some(callsign) = info
+        .sender_callsign
+        .as_deref()
+        .filter(|callsign| !callsign.trim().is_empty())
+    {
+        return Some(callsign.to_owned());
     }
     if let MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) = &info.payload
         && !pli.callsign.is_empty()
     {
-        return pli.callsign.clone();
+        return Some(pli.callsign.clone());
     }
 
     objects
@@ -317,7 +342,6 @@ pub(super) fn resolve_sender_callsign(
             }
             _ => None,
         })
-        .unwrap_or_else(|| "Unknown sender".to_owned())
 }
 
 pub(super) fn group_name(id: GroupId, names: &[(GroupId, String)]) -> String {

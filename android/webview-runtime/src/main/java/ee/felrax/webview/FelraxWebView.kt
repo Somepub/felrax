@@ -25,7 +25,6 @@ import android.widget.TextView
 import androidx.webkit.WebViewAssetLoader
 import ee.felrax.runtime.FelraxRuntime
 import ee.felrax.runtime.FelraxConfig
-import ee.felrax.runtime.FelraxRestTransport
 import ee.felrax.runtime.FelraxRuntimeHandle
 import ee.felrax.runtime.FelraxGroupProtocol
 import ee.felrax.sdk.FelraxBusConnection
@@ -47,7 +46,6 @@ class FelraxWebView @JvmOverloads constructor(
     }
     private var started = false
     private var pageLoaded = false
-    private var lastServerUrl: String? = null
     private var lastRuntime: FelraxRuntimeHandle? = null
     private var lastStartRuntime = true
     private var lastGroupProtocol = FelraxGroupProtocol.STATIC_GROUP_KEY
@@ -142,21 +140,18 @@ class FelraxWebView @JvmOverloads constructor(
         addView(statusView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         statusView.setOnClickListener {
             started = false
-            start(lastServerUrl, lastRuntime, lastStartRuntime, lastGroupProtocol)
+            start(runtime = lastRuntime, startRuntime = lastStartRuntime, groupProtocol = lastGroupProtocol)
         }
     }
 
     @JvmOverloads
     fun start(
-        serverUrl: String? = null,
         runtime: FelraxRuntimeHandle? = null,
         startRuntime: Boolean = true,
         groupProtocol: FelraxGroupProtocol = FelraxGroupProtocol.STATIC_GROUP_KEY,
     ) {
         if (started) return
         started = true
-        val endpoint = serverUrl?.takeIf(String::isNotBlank) ?: DEFAULT_SERVER_URL
-        lastServerUrl = endpoint
         lastRuntime = runtime
         lastStartRuntime = startRuntime
         lastGroupProtocol = groupProtocol
@@ -165,7 +160,7 @@ class FelraxWebView @JvmOverloads constructor(
             when {
                 runtime != null -> "Hosted runtime attaching to host-supplied transport"
                 !startRuntime -> "Hosted runtime attaching to an out-of-process host runtime"
-                else -> "Hosted runtime starting nativeTransport=REST endpoint=$endpoint"
+                else -> "Hosted runtime starting without a server transport"
             },
         )
         statusView.text = "Starting Felrax…"
@@ -176,13 +171,7 @@ class FelraxWebView @JvmOverloads constructor(
             else -> try {
                 FelraxRuntime.start(
                     context,
-                    FelraxConfig(
-                        FelraxRestTransport(
-                            endpoint,
-                            cacheFile = replayCacheFile(groupProtocol),
-                        ),
-                        defaultProtocol = groupProtocol,
-                    ),
+                    FelraxConfig(defaultProtocol = groupProtocol),
                 )
             } catch (error: Throwable) {
                 started = false
@@ -263,15 +252,6 @@ class FelraxWebView @JvmOverloads constructor(
         )
     }
 
-    private fun replayCacheFile(protocol: FelraxGroupProtocol): java.io.File =
-        if (protocol == FelraxGroupProtocol.MLS) {
-            context.filesDir.resolve("rest-replay.pb")
-        } else {
-            context.filesDir.resolve("protocols")
-                .resolve(protocol.storageNamespace)
-                .resolve("rest-replay.pb")
-        }
-
     fun pause() {
         webView.onPause()
     }
@@ -293,8 +273,6 @@ class FelraxWebView @JvmOverloads constructor(
     }
 
     companion object {
-        const val EXTRA_SERVER_URL = "felrax.serverUrl"
-        const val DEFAULT_SERVER_URL = "http://212.227.39.208:8080"
         private const val ENTRY_URL = "https://appassets.androidplatform.net/assets/index.html"
         private const val LOG_TAG = "felrax-webview"
     }

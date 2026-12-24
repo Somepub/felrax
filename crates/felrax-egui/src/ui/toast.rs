@@ -1,11 +1,14 @@
+//! Transient UI notifications with optional actions.
+
 #![allow(dead_code)]
 
-use crate::ui::components::tokens::{FM, FS};
+use crate::ui::components::{ActionButtonSpec, tokens};
 use crate::ui::components::{
     ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, UiIcon, UiTheme,
 };
 use eframe::egui::{Align2, Area, Color32, Frame, Order, Pos2, RichText, Stroke, Ui};
 use std::collections::{HashSet, VecDeque};
+use tokens::{FM, FS};
 
 const DEFAULT_TOAST_SECONDS: f32 = 1.2;
 const MAX_VISIBLE_TOASTS: usize = 3;
@@ -118,10 +121,10 @@ impl Toasts {
         if self.known.contains(&key) {
             return self;
         }
-        if self.queued.len() >= MAX_QUEUED_TOASTS {
-            if let Some(dropped) = self.queued.pop_front() {
-                self.known.remove(&dropped.key());
-            }
+        if self.queued.len() >= MAX_QUEUED_TOASTS
+            && let Some(dropped) = self.queued.pop_front()
+        {
+            self.known.remove(&dropped.key());
         }
         self.known.insert(key);
         self.queued.push_back(toast);
@@ -144,7 +147,7 @@ impl Toasts {
             let palette = toast_palette(active.toast.kind);
             let action = active.toast.action.clone();
             let mut action_clicked = None;
-            let slot_id = ui.id().with(("felrax_toast", index));
+            let slot_id = ui.scope_id().with(("felrax_toast", index));
             let response = Area::new(slot_id)
                 .anchor(self.anchor, offset.to_vec2())
                 .order(Order::Tooltip)
@@ -159,7 +162,9 @@ impl Toasts {
                         .show(ui, |ui| {
                             ui.horizontal_wrapped(|ui| {
                                 ui.label(
-                                    RichText::new(palette.icon)
+                                    palette
+                                        .icon
+                                        .rich_text()
                                         .size(FM)
                                         .strong()
                                         .color(palette.accent),
@@ -172,13 +177,15 @@ impl Toasts {
                                 if let Some(action) = action.as_ref()
                                     && ComponentButtons::action_button(
                                         ui,
-                                        UiTheme::tactical_dark(),
-                                        &action.label,
-                                        ui.id().with(("felrax_toast_action", index)),
-                                        ButtonVariant::Secondary,
-                                        ButtonContent::IconLeading(UiIcon::CaretRight),
-                                        ButtonSize::Tiny,
-                                        true,
+                                        ActionButtonSpec {
+                                            theme: UiTheme::tactical_dark(),
+                                            label: &action.label,
+                                            id: ui.scope_id().with(("felrax_toast_action", index)),
+                                            variant: ButtonVariant::Secondary,
+                                            content: ButtonContent::IconLeading(UiIcon::CaretRight),
+                                            size: ButtonSize::Tiny,
+                                            enabled: true,
+                                        },
                                     )
                                 {
                                     action_clicked = Some(action.action);
@@ -236,7 +243,7 @@ impl Toasts {
 }
 
 struct ToastPalette {
-    icon: &'static str,
+    icon: UiIcon,
     accent: Color32,
     background: Color32,
     border: Color32,
@@ -244,10 +251,10 @@ struct ToastPalette {
 
 fn toast_palette(kind: ToastKind) -> ToastPalette {
     let (icon, accent) = match kind {
-        ToastKind::Error => ("!", Color32::from_rgb(255, 132, 140)),
-        ToastKind::Warning => ("!", Color32::from_rgb(235, 184, 100)),
-        ToastKind::Info => ("i", Color32::from_rgb(103, 190, 232)),
-        ToastKind::Success => ("✓", Color32::from_rgb(103, 232, 199)),
+        ToastKind::Error => (UiIcon::Alert, Color32::from_rgb(255, 132, 140)),
+        ToastKind::Warning => (UiIcon::Alert, Color32::from_rgb(235, 184, 100)),
+        ToastKind::Info => (UiIcon::Info, Color32::from_rgb(103, 190, 232)),
+        ToastKind::Success => (UiIcon::Check, Color32::from_rgb(103, 232, 199)),
     };
     ToastPalette {
         icon,
@@ -259,7 +266,7 @@ fn toast_palette(kind: ToastKind) -> ToastPalette {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{MAX_VISIBLE_TOASTS, Toast, Toasts};
 
     #[test]
     fn duplicate_toasts_are_coalesced_and_overflow_waits() {

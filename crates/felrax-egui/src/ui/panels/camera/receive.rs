@@ -1,33 +1,26 @@
-use crate::ui::components::tokens::*;
-pub use decode::decode_loop_software;
+//! Receive handling for camera application panels.
+
+use crate::ui::components::tokens::FMONO;
+use crate::ui::components::{
+    ActionButtonSpec, ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentMedia,
+    TextureFit, UiIcon, UiTheme,
+};
 use eframe::egui::{
     Align, Area, Color32, ColorImage, Context, Frame, Layout, Order, RichText, TextureHandle,
     TextureOptions, Ui,
 };
 pub use felrax_core::camera::RgbaFrame;
-pub use felrax_core::camera::decode;
-use felrax_core::camera::iroh::IrohStream;
-use felrax_core::camera::rtp::RtpStream;
-use felrax_core::camera::viewer::StreamViewer;
-use std::collections::{HashMap, HashSet};
+use felrax_core::camera::{CameraStreamManager, StreamInfo, StreamViewStatus};
+use felrax_core::profile::Identity;
+use felrax_core::ui_profile;
+use felrax_core::{group::GroupId, map::MapStateHandle};
+use std::collections::HashMap;
 use web_time::Instant;
 
-use crate::ui::components::{
-    ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentMedia, TextureFit, UiIcon,
-    UiTheme,
-};
-
-#[derive(Clone)]
-pub struct StreamInfo {
-    pub stream_uid: String,
-    pub is_rtp: bool,
-    pub multicast_group: String,
-    pub rtp_port: i32,
-    pub callsign: String,
-}
+const STREAM_TEXTURE_UPDATE_INTERVAL: std::time::Duration = std::time::Duration::from_millis(50);
 
 struct StreamTile {
-    viewer: StreamViewer,
+    generation: u64,
     texture: Option<TextureHandle>,
     frame_count: u64,
     start: Instant,
@@ -35,180 +28,138 @@ struct StreamTile {
     last_fps_time: Instant,
     last_fps_count: u64,
     display_fps: f64,
+    last_texture_update: Instant,
+    last_slow_upload_log: Option<Instant>,
+}
+
+impl StreamTile {
+    fn new(generation: u64) -> Self {
+        let now = Instant::now();
+        Self {
+            generation,
+            texture: None,
+            frame_count: 0,
+            start: now,
+            last_frame_time: now,
+            last_fps_time: now,
+            last_fps_count: 0,
+            display_fps: 0.0,
+            last_texture_update: now,
+            last_slow_upload_log: None,
+        }
+    }
 }
 
 pub struct StreamPanel {
-    pub streams: HashMap<String, StreamInfo>,
+    sessions: CameraStreamManager,
     tiles: HashMap<String, StreamTile>,
-    start_attempted: HashSet<String>,
-    start_failed: HashMap<String, String>,
-    callsigns: HashMap<String, String>,
-    pending_removal: HashMap<String, Instant>,
     pub fullscreen_uid: Option<String>,
 }
 
-#[expect(
-    dead_code,
-    reason = "stream announcements and IROH offers are injected by platform integrations"
-)]
 impl StreamPanel {
     pub fn new() -> Self {
         Self {
-            streams: HashMap::new(),
+            sessions: CameraStreamManager::default(),
             tiles: HashMap::new(),
-            start_attempted: HashSet::new(),
-            start_failed: HashMap::new(),
-            callsigns: HashMap::new(),
-            pending_removal: HashMap::new(),
             fullscreen_uid: None,
         }
     }
 
-    pub fn set_callsign(&mut self, uid: &str, callsign: &str) {
-        self.callsigns.insert(uid.to_owned(), callsign.to_owned());
-
-        if let Some(stream) = self.streams.get_mut(uid) {
-            stream.callsign = callsign.to_owned();
-        }
-    }
-
-    pub fn open_rtp(&mut self, uid: &str, group: &str, port: u16) {
-        let transport = Box::new(RtpStream::new(group, port));
-        let viewer = StreamViewer::start(transport, uid);
-
-        self.tiles.insert(
-            uid.to_owned(),
-            StreamTile {
-                viewer,
-                texture: None,
-                frame_count: 0,
-                start: Instant::now(),
-                last_frame_time: Instant::now(),
-                last_fps_time: Instant::now(),
-                last_fps_count: 0,
-                display_fps: 0.0,
-            },
-        );
-    }
-
-    pub fn open_iroh(&mut self, ticket_bytes: Vec<u8>, sender_uid: &str) {
-        let transport = Box::new(IrohStream::new(ticket_bytes, sender_uid.to_owned()));
-        let viewer = StreamViewer::start(transport, sender_uid);
-
-        self.tiles.insert(
-            sender_uid.to_owned(),
-            StreamTile {
-                viewer,
-                texture: None,
-                frame_count: 0,
-                start: Instant::now(),
-                last_frame_time: Instant::now(),
-                last_fps_time: Instant::now(),
-                last_fps_count: 0,
-                display_fps: 0.0,
-            },
-        );
-    }
-
-    pub fn close(&mut self, uid: &str) {
-        if let Some(tile) = self.tiles.remove(uid) {
-            tile.viewer.stop();
-        }
-    }
-
-    pub fn poll_frames(&mut self, ctx: &Context) -> bool {
-        let mut changed = false;
-
-        for (uid, tile) in &mut self.tiles {
-            let mut last = None;
-            let mut drained = 0;
-
-            while let Ok(frame) = tile.viewer.frame_rx.try_recv() {
-                last = Some(frame);
-                drained += 1;
+    pub fn poll_frames(&mut self, ctx: &Context, display_frames: bool) -> bool {
+        let mut changed = self.sessions.set_watching(display_frames);
+        let updates = self.sessions.poll_frames();
+        for update in updates {
+            if !display_frames {
+                continue;
             }
-
-            if let Some(frame) = last {
-                tile.frame_count += drained;
-                tile.last_frame_time = Instant::now();
-
-                let elapsed = tile.last_fps_time.elapsed().as_secs_f64();
-
-                if elapsed >= 2.0 && tile.frame_count > tile.last_fps_count {
-                    tile.display_fps = (tile.frame_count - tile.last_fps_count) as f64 / elapsed;
-
-                    tile.last_fps_time = Instant::now();
-                    tile.last_fps_count = tile.frame_count;
-                }
-
+            let tile = self
+                .tiles
+                .entry(update.stream_uid.clone())
+                .or_insert_with(|| StreamTile::new(update.generation));
+            if tile.generation != update.generation {
+                *tile = StreamTile::new(update.generation);
+            }
+            tile.frame_count += update.frames_received;
+            tile.last_frame_time = Instant::now();
+            let elapsed = tile.last_fps_time.elapsed().as_secs_f64();
+            if elapsed >= 2.0 && tile.frame_count > tile.last_fps_count {
+                tile.display_fps = (tile.frame_count - tile.last_fps_count) as f64 / elapsed;
+                tile.last_fps_time = Instant::now();
+                tile.last_fps_count = tile.frame_count;
+            }
+            if tile.texture.is_some()
+                && tile.last_texture_update.elapsed() < STREAM_TEXTURE_UPDATE_INTERVAL
+            {
+                continue;
+            }
+            let upload_started = Instant::now();
+            let image = ColorImage::from_rgba_unmultiplied(
+                [update.frame.width, update.frame.height],
+                &update.frame.rgba,
+            );
+            if let Some(texture) = tile.texture.as_mut() {
+                texture.set(image, TextureOptions::LINEAR);
+            } else {
                 tile.texture = Some(ctx.load_texture(
-                    format!("stream_{uid}"),
-                    ColorImage::from_rgba_unmultiplied([frame.width, frame.height], &frame.rgba),
+                    format!("stream_{}", update.stream_uid),
+                    image,
                     TextureOptions::LINEAR,
                 ));
-
-                changed = true;
             }
+            tile.last_texture_update = Instant::now();
+            let upload_ms = upload_started.elapsed().as_millis();
+            if upload_ms >= 16
+                && tile
+                    .last_slow_upload_log
+                    .is_none_or(|last_log| last_log.elapsed().as_secs() >= 5)
+            {
+                log::warn!(
+                    "Slow camera texture update uid={} size={}x{} elapsed_ms={}",
+                    update.stream_uid,
+                    update.frame.width,
+                    update.frame.height,
+                    upload_ms
+                );
+                tile.last_slow_upload_log = Some(Instant::now());
+            }
+            changed = true;
         }
-
+        self.tiles.retain(|uid, tile| {
+            self.sessions
+                .viewer_generation(uid)
+                .is_some_and(|generation| generation == tile.generation)
+        });
         changed
     }
 
     pub fn streams_empty(&self) -> bool {
-        self.streams.is_empty()
+        self.sessions.streams_empty()
     }
 
-    pub fn streams_len(&self) -> usize {
-        self.streams.len()
+    pub fn stream_count(&self) -> usize {
+        self.sessions.stream_count()
     }
 
-    pub fn upsert_stream(&mut self, stream: &felrax_core::felrax_message::StreamAnnounce) {
-        if stream.active {
-            self.upsert_active_stream(stream);
-        } else {
-            self.pending_removal
-                .entry(stream.stream_uid.clone())
-                .or_insert_with(Instant::now);
-        }
+    pub fn has_active_viewers(&self) -> bool {
+        self.sessions.has_active_viewers()
     }
 
-    pub fn on_iroh_offer(&mut self, ticket_bytes: Vec<u8>, from_uid: &str, callsign: &str) {
-        self.pending_removal.remove(from_uid);
-
-        log::info!("IROH offer from={from_uid}");
-
-        if let Some(existing) = self.tiles.remove(from_uid) {
-            existing.viewer.stop();
-            log::info!("IROH stopping old stream from {from_uid}");
-        }
-
-        self.callsigns
-            .insert(from_uid.to_owned(), callsign.to_owned());
-
-        self.open_iroh(ticket_bytes, from_uid);
+    pub fn set_watching(&mut self, watching: bool) -> bool {
+        self.sessions.set_watching(watching)
     }
 
-    pub fn tick_removals(&mut self) {
-        let now = Instant::now();
+    pub fn poll_network_events(
+        &mut self,
+        map_state: &MapStateHandle,
+        identity: Identity,
+        static_group_ids: &std::collections::HashSet<GroupId>,
+    ) -> Option<bool> {
+        self.sessions
+            .poll_network_events(map_state, identity, static_group_ids)
+    }
 
-        self.pending_removal.retain(|uid, since| {
-            if now.duration_since(*since).as_secs() < 1 {
-                return true;
-            }
-
-            if let Some(tile) = self.tiles.get(uid) {
-                tile.viewer.stop();
-            }
-
-            self.streams.remove(uid);
-            self.tiles.remove(uid);
-            self.start_attempted.remove(uid);
-            self.start_failed.remove(uid);
-
-            log::info!("Stream {uid} deactivated removed");
-
-            false
-        });
+    pub fn tick_removals(&mut self) -> bool {
+        self.sessions.tick_removals()
     }
 
     pub fn show(&mut self, ui: &mut Ui, own_uid: &str) {
@@ -216,7 +167,7 @@ impl StreamPanel {
             return;
         }
 
-        if self.streams.is_empty() {
+        if self.sessions.streams_empty() {
             ui.label(
                 RichText::new("No streams available.")
                     .small()
@@ -226,79 +177,29 @@ impl StreamPanel {
             return;
         }
 
-        for stream in self.streams.values().cloned().collect::<Vec<_>>() {
+        ui.label(
+            RichText::new(format!(
+                "Decoding up to {} incoming streams at once; choosing another replaces the oldest selection.",
+                self.sessions.max_active_viewers()
+            ))
+            .small()
+            .color(Color32::GRAY),
+        );
+
+        let mut streams = self.sessions.streams().cloned().collect::<Vec<_>>();
+        streams.sort_by(|left, right| {
+            left.callsign
+                .to_lowercase()
+                .cmp(&right.callsign.to_lowercase())
+                .then_with(|| left.stream_uid.cmp(&right.stream_uid))
+        });
+        for stream in streams {
             if stream.stream_uid == own_uid {
                 continue;
             }
 
             self.show_stream_group(ui, &stream);
             ui.add_space(2.0);
-        }
-    }
-
-    fn upsert_active_stream(&mut self, stream: &felrax_core::felrax_message::StreamAnnounce) {
-        self.pending_removal.remove(&stream.stream_uid);
-
-        use felrax_core::felrax_message::StreamTransport;
-
-        let is_rtp = stream.transport == StreamTransport::RtpUdp as i32;
-
-        let multicast_group = if stream.multicast_group.is_empty() {
-            "239.1.1.100".to_owned()
-        } else {
-            stream.multicast_group.clone()
-        };
-
-        let rtp_port = if stream.rtp_port == 0 {
-            5004
-        } else {
-            stream.rtp_port
-        };
-
-        let callsign = self
-            .callsigns
-            .get(&stream.stream_uid)
-            .cloned()
-            .unwrap_or_else(|| stream.stream_uid.clone());
-
-        self.streams.insert(
-            stream.stream_uid.clone(),
-            StreamInfo {
-                stream_uid: stream.stream_uid.clone(),
-                is_rtp,
-                multicast_group: multicast_group.clone(),
-                rtp_port,
-                callsign: callsign.clone(),
-            },
-        );
-
-        if !is_rtp {
-            return;
-        }
-
-        let receiver_dead = matches!(
-            self.tiles
-                .get(&stream.stream_uid)
-                .map(|tile| tile.viewer.frame_rx.try_recv()),
-            Some(Err(crossbeam_channel::TryRecvError::Disconnected))
-        );
-
-        if receiver_dead {
-            log::info!(
-                "RTP receiver for {} is dead, cleaning up for restart",
-                stream.stream_uid
-            );
-
-            self.tiles.remove(&stream.stream_uid);
-            self.start_attempted.remove(&stream.stream_uid);
-        }
-
-        if !self.tiles.contains_key(&stream.stream_uid)
-            && !self.start_attempted.contains(&stream.stream_uid)
-        {
-            self.start_attempted.insert(stream.stream_uid.clone());
-
-            self.open_rtp(&stream.stream_uid, &multicast_group, rtp_port as u16);
         }
     }
 
@@ -310,14 +211,14 @@ impl StreamPanel {
         let screen = ui.ctx().content_rect();
         let theme = UiTheme::tactical_dark();
 
-        Area::new("fullscreen_stream".into())
+        Area::new(eframe::egui::Id::unique("fullscreen_stream"))
             .fixed_pos(screen.min)
             .order(Order::Foreground)
             .show(ui.ctx(), |ui| {
                 Frame::dark_canvas(ui.style()).show(ui, |ui| {
                     ui.set_min_size(screen.size());
 
-                    if felrax_core::platform::ui_profile::compact_ui() {
+                    if ui_profile::compact_ui() {
                         ui.add_space(32.0);
                     }
 
@@ -325,13 +226,15 @@ impl StreamPanel {
                         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                             if ComponentButtons::action_button(
                                 ui,
-                                theme,
-                                "Close",
-                                eframe::egui::Id::new("camera_fullscreen_close"),
-                                ButtonVariant::Secondary,
-                                ButtonContent::IconLeading(UiIcon::Close),
-                                ButtonSize::Regular,
-                                true,
+                                ActionButtonSpec {
+                                    theme,
+                                    label: "Close",
+                                    id: eframe::egui::Id::unique("camera_fullscreen_close"),
+                                    variant: ButtonVariant::Secondary,
+                                    content: ButtonContent::IconLeading(UiIcon::Close),
+                                    size: ButtonSize::Regular,
+                                    enabled: true,
+                                },
                             ) {
                                 self.fullscreen_uid = None;
                             }
@@ -347,26 +250,31 @@ impl StreamPanel {
 
     fn show_fullscreen_texture(&self, ui: &mut Ui, uid: &str) {
         let Some(tile) = self.tiles.get(uid) else {
+            show_view_status(ui, self.sessions.view_status(uid), false);
             return;
         };
 
         let Some(texture) = &tile.texture else {
+            show_view_status(ui, self.sessions.view_status(uid), false);
             return;
         };
 
         ComponentMedia::texture(ui, texture, TextureFit::contain(ui.available_size()));
+        let status = self.sessions.view_status(uid);
+        if status != StreamViewStatus::Live {
+            show_view_status(ui, status, false);
+        }
     }
 
     fn show_stream_group(&mut self, ui: &mut Ui, stream: &StreamInfo) {
         let theme = UiTheme::tactical_dark();
-        let display_name = if stream.callsign != stream.stream_uid {
-            format!("{} Stream", stream.callsign)
-        } else {
-            format!(
-                "{} Stream",
-                &stream.stream_uid[..stream.stream_uid.len().min(8)]
-            )
-        };
+        let watched = self.sessions.is_watched(&stream.stream_uid);
+        let display_name =
+            if stream.callsign.trim().is_empty() || stream.callsign == stream.stream_uid {
+                "Camera Stream".to_owned()
+            } else {
+                format!("{} Stream", stream.callsign)
+            };
 
         ui.group(|ui| {
             ui.set_min_width(ui.available_width() - 16.0);
@@ -377,24 +285,51 @@ impl StreamPanel {
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     if ComponentButtons::action_button(
                         ui,
-                        theme,
-                        "Fullscreen",
-                        eframe::egui::Id::new(("camera_fullscreen", &stream.stream_uid)),
-                        ButtonVariant::Secondary,
-                        ButtonContent::Text,
-                        ButtonSize::Compact,
-                        true,
+                        ActionButtonSpec {
+                            theme,
+                            label: "Fullscreen",
+                            id: eframe::egui::Id::unique(("camera_fullscreen", &stream.stream_uid)),
+                            variant: ButtonVariant::Secondary,
+                            content: ButtonContent::Text,
+                            size: ButtonSize::Compact,
+                            enabled: true,
+                        },
                     ) {
+                        self.sessions.set_watched(&stream.stream_uid, true);
                         self.fullscreen_uid = Some(stream.stream_uid.clone());
                     }
 
+                    if ComponentButtons::action_button(
+                        ui,
+                        ActionButtonSpec {
+                            theme,
+                            label: if watched { "Stop" } else { "Watch" },
+                            id: eframe::egui::Id::unique(("camera_watch", &stream.stream_uid)),
+                            variant: if watched {
+                                ButtonVariant::Danger
+                            } else {
+                                ButtonVariant::Primary
+                            },
+                            content: ButtonContent::Text,
+                            size: ButtonSize::Compact,
+                            enabled: true,
+                        },
+                    ) {
+                        self.sessions.set_watched(&stream.stream_uid, !watched);
+                    }
+
                     let (label, color) = if stream.is_rtp {
-                        ("Local", Color32::from_rgb(100, 200, 100))
+                        ("LAN · SRTP", Color32::from_rgb(100, 190, 150))
                     } else {
-                        ("Public", Color32::from_rgb(100, 150, 255))
+                        ("Iroh", Color32::from_rgb(100, 150, 255))
                     };
 
                     ui.label(RichText::new(label).size(FMONO).color(color));
+                    ui.label(
+                        RichText::new(stream.codec.label())
+                            .size(FMONO)
+                            .color(theme.text_muted),
+                    );
                 });
             });
 
@@ -407,90 +342,82 @@ impl StreamPanel {
     }
 
     fn show_rtp_stream(&mut self, ui: &mut Ui, stream: &StreamInfo) {
-        let theme = UiTheme::tactical_dark();
         if let Some(tile) = self.tiles.get(&stream.stream_uid) {
-            show_tile_texture(ui, tile, "active");
-            return;
-        }
-
-        if let Some(error) = self.start_failed.get(&stream.stream_uid).cloned() {
-            ui.label(
-                RichText::new(format!("Err: {error}"))
-                    .size(FMONO)
-                    .color(Color32::from_rgb(220, 80, 80)),
-            );
-
-            if ComponentButtons::action_button(
-                ui,
-                theme,
-                "Retry",
-                eframe::egui::Id::new(("camera_retry", &stream.stream_uid)),
-                ButtonVariant::Secondary,
-                ButtonContent::IconLeading(UiIcon::Refresh),
-                ButtonSize::Regular,
-                true,
-            ) {
-                self.start_attempted.remove(&stream.stream_uid);
-                self.start_failed.remove(&stream.stream_uid);
-
-                self.open_rtp(
-                    &stream.stream_uid,
-                    &stream.multicast_group,
-                    stream.rtp_port as u16,
-                );
+            let error = self.sessions.decoder_error(&stream.stream_uid);
+            show_tile_texture(ui, tile, "active", error.as_deref());
+            let status = self.sessions.view_status(&stream.stream_uid);
+            if error.is_none() && status != StreamViewStatus::Live {
+                show_view_status(ui, status, true);
             }
-
-            return;
-        }
-
-        if ComponentButtons::action_button(
-            ui,
-            theme,
-            "Watch",
-            eframe::egui::Id::new(("camera_watch", &stream.stream_uid)),
-            ButtonVariant::Primary,
-            ButtonContent::IconLeading(UiIcon::Eye),
-            ButtonSize::Regular,
-            true,
-        ) {
-            self.start_attempted.insert(stream.stream_uid.clone());
-
-            self.open_rtp(
-                &stream.stream_uid,
-                &stream.multicast_group,
-                stream.rtp_port as u16,
-            );
+        } else {
+            show_view_status(ui, self.sessions.view_status(&stream.stream_uid), true);
         }
     }
 
     fn show_iroh_stream(&mut self, ui: &mut Ui, stream: &StreamInfo) {
         if let Some(tile) = self.tiles.get(&stream.stream_uid) {
-            show_tile_texture(ui, tile, "active");
+            let error = self.sessions.decoder_error(&stream.stream_uid);
+            show_tile_texture(ui, tile, "active", error.as_deref());
+            let status = self.sessions.view_status(&stream.stream_uid);
+            if error.is_none() && status != StreamViewStatus::Live {
+                show_view_status(ui, status, false);
+            }
         } else {
-            ui.label(
-                RichText::new("Waiting for connection...")
-                    .size(FMONO)
-                    .color(Color32::GRAY),
-            );
+            show_view_status(ui, self.sessions.view_status(&stream.stream_uid), false);
         }
     }
 }
 
-fn show_tile_texture(ui: &mut Ui, tile: &StreamTile, active_label: &str) {
+fn show_view_status(ui: &mut Ui, status: StreamViewStatus, is_rtp: bool) {
+    let (text, color) = match status {
+        StreamViewStatus::NotWatching => (
+            "Not watching. Select Watch to start this stream.".to_owned(),
+            Color32::GRAY,
+        ),
+        StreamViewStatus::WaitingForOffer => (
+            if is_rtp {
+                "Waiting for the encrypted stream key...".to_owned()
+            } else {
+                "Waiting for the sender's connection offer...".to_owned()
+            },
+            Color32::GRAY,
+        ),
+        StreamViewStatus::Connecting => ("Connecting to sender...".to_owned(), Color32::LIGHT_BLUE),
+        StreamViewStatus::Connected => (
+            "Connected; waiting for video data...".to_owned(),
+            Color32::LIGHT_BLUE,
+        ),
+        StreamViewStatus::WaitingForKeyframe => (
+            "Receiving connection; waiting for a keyframe...".to_owned(),
+            Color32::LIGHT_BLUE,
+        ),
+        StreamViewStatus::Receiving => (
+            "Receiving video; waiting for the first decoded frame...".to_owned(),
+            Color32::LIGHT_BLUE,
+        ),
+        StreamViewStatus::Live => ("Live".to_owned(), Color32::LIGHT_GREEN),
+        StreamViewStatus::Stalled => (
+            "No video frames recently; checking the connection...".to_owned(),
+            Color32::YELLOW,
+        ),
+        StreamViewStatus::Retrying(error) => (format!("Reconnecting: {error}"), Color32::YELLOW),
+        StreamViewStatus::Failed(error) => (format!("Stream failed: {error}"), Color32::LIGHT_RED),
+    };
+    ui.label(RichText::new(text).size(FMONO).color(color));
+}
+
+fn show_tile_texture(ui: &mut Ui, tile: &StreamTile, active_label: &str, error: Option<&str>) {
     let duration = tile.start.elapsed();
     let frozen = tile.last_frame_time.elapsed().as_secs() > 5;
 
     if let Some(texture) = &tile.texture {
         ComponentMedia::texture_width(ui, texture, ui.available_width());
-
-        let state = if frozen { "FREEZED" } else { active_label };
-
+        let state = if frozen { "FROZEN" } else { active_label };
         let color = if frozen {
             Color32::from_rgb(220, 80, 80)
         } else {
             Color32::GRAY
         };
-
         ui.label(
             RichText::new(format!(
                 "{} fr ({:.0} fps) {state} {}",
@@ -501,7 +428,14 @@ fn show_tile_texture(ui: &mut Ui, tile: &StreamTile, active_label: &str) {
             .size(FMONO)
             .color(color),
         );
-    } else {
+    }
+    if let Some(error) = error {
+        ui.label(
+            RichText::new(error)
+                .size(FMONO)
+                .color(Color32::from_rgb(230, 110, 100)),
+        );
+    } else if tile.texture.is_none() {
         ui.label(RichText::new("Waiting...").size(FMONO).color(Color32::GRAY));
     }
 }
@@ -510,7 +444,6 @@ fn format_duration(secs: u64) -> String {
     let hours = secs / 3600;
     let minutes = (secs % 3600) / 60;
     let seconds = secs % 60;
-
     if hours > 0 {
         format!("{hours}h{minutes:02}m{seconds:02}s")
     } else if minutes > 0 {

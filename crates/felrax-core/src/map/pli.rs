@@ -1,3 +1,10 @@
+//! PLI state and updates for the map model.
+
+use crate::{
+    felrax_message::PliSymbolKind,
+    map::renderer::{VehicleModelCategory, VehicleModelIdentity},
+    profile::{PliSymbolSettings, PliSymbolStyle},
+};
 use parking_lot::RwLock;
 use std::{collections::HashMap, sync::Arc};
 use web_time::{SystemTime, UNIX_EPOCH};
@@ -15,7 +22,7 @@ pub enum PliFreshness {
 impl PliFreshness {
     pub fn at(timestamp: u64, now: u64) -> Self {
         match now.saturating_sub(timestamp) {
-            age if age > PLI_REMOVE_AFTER_SECS => Self::Expired,
+            age if age >= PLI_REMOVE_AFTER_SECS => Self::Expired,
             age if age >= PLI_STALE_AFTER_SECS => Self::Stale,
             _ => Self::Fresh,
         }
@@ -30,6 +37,110 @@ pub struct PliLocationUpdate {
     pub lon: f64,
     pub ts: u64,
     pub received_at: u64,
+    pub accuracy: Option<f64>,
+    pub speed_mps: Option<f64>,
+    pub course_degrees: Option<f64>,
+    pub provider: Option<String>,
+    pub elapsed_realtime_ns: Option<u64>,
+    pub symbol: Option<PliSymbolAppearance>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PliSymbolAppearance {
+    pub style: PliSymbolStyle,
+    pub milsymbol_sidc: String,
+    pub phosphor_icon: String,
+}
+
+impl From<&PliSymbolSettings> for PliSymbolAppearance {
+    fn from(settings: &PliSymbolSettings) -> Self {
+        let phosphor_icon = match settings.style {
+            PliSymbolStyle::VehicleModel => vehicle_icon_without_heading(&settings.vehicle_model)
+                .unwrap_or_else(default_pli_vehicle_icon),
+            _ => settings.phosphor_icon.clone(),
+        };
+        Self {
+            style: settings.style,
+            milsymbol_sidc: settings.milsymbol_builder.to_sidc(),
+            phosphor_icon,
+        }
+    }
+}
+
+impl PliSymbolAppearance {
+    pub fn from_wire(
+        style: i32,
+        milsymbol_sidc: Option<String>,
+        phosphor_icon: Option<String>,
+    ) -> Self {
+        let phosphor_icon = phosphor_icon.unwrap_or_default();
+        let style = PliSymbolKind::try_from(style)
+            .map(PliSymbolStyle::from)
+            .unwrap_or_default();
+        let style = if VehicleModelIdentity::is_icon_identifier(&phosphor_icon) {
+            PliSymbolStyle::VehicleModel
+        } else {
+            style
+        };
+        let phosphor_icon = vehicle_icon_without_heading(&phosphor_icon).unwrap_or(phosphor_icon);
+        Self {
+            style,
+            milsymbol_sidc: milsymbol_sidc.unwrap_or_default(),
+            phosphor_icon,
+        }
+    }
+
+    pub fn with_course_degrees(&self, course_degrees: Option<f64>) -> Self {
+        let Some(mut model) = VehicleModelIdentity::from_icon_identifier(&self.phosphor_icon)
+        else {
+            return self.clone();
+        };
+        model.course_degrees = course_degrees
+            .filter(|course| course.is_finite())
+            .map(|course| course.round().rem_euclid(360.0) as u16);
+        let mut appearance = self.clone();
+        appearance.phosphor_icon = model.icon_identifier();
+        appearance
+    }
+}
+
+fn vehicle_icon_without_heading(value: &str) -> Option<String> {
+    let mut model = VehicleModelIdentity::from_icon_identifier(value)?;
+    model.course_degrees = None;
+    Some(model.icon_identifier())
+}
+
+fn default_pli_vehicle_icon() -> String {
+    VehicleModelIdentity {
+        category: VehicleModelCategory::Aircraft,
+        name: "A-10".to_owned(),
+        course_degrees: None,
+    }
+    .icon_identifier()
+}
+
+impl From<PliSymbolKind> for PliSymbolStyle {
+    fn from(style: PliSymbolKind) -> Self {
+        match style {
+            PliSymbolKind::Hexagon => Self::Hexagon,
+            PliSymbolKind::Milsymbol => Self::Milsymbol,
+            PliSymbolKind::Dot => Self::Dot,
+            PliSymbolKind::PhosphorIcon => Self::PhosphorIcon,
+            PliSymbolKind::VehicleModel => Self::VehicleModel,
+        }
+    }
+}
+
+impl From<PliSymbolStyle> for PliSymbolKind {
+    fn from(style: PliSymbolStyle) -> Self {
+        match style {
+            PliSymbolStyle::Hexagon => Self::Hexagon,
+            PliSymbolStyle::Milsymbol => Self::Milsymbol,
+            PliSymbolStyle::Dot => Self::Dot,
+            PliSymbolStyle::PhosphorIcon => Self::PhosphorIcon,
+            PliSymbolStyle::VehicleModel => Self::VehicleModel,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -214,8 +325,9 @@ impl PliState {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{
+        PLI_REMOVE_AFTER_SECS, PLI_STALE_AFTER_SECS, PliFreshness, PliLocationUpdate, PliState,
+    };
     fn update(ts: u64) -> PliLocationUpdate {
         PliLocationUpdate {
             uid: "peer".to_owned(),
@@ -224,6 +336,12 @@ mod tests {
             lon: 24.0,
             ts,
             received_at: ts,
+            accuracy: None,
+            speed_mps: None,
+            course_degrees: None,
+            provider: None,
+            elapsed_realtime_ns: None,
+            symbol: None,
         }
     }
 
@@ -240,10 +358,6 @@ mod tests {
         );
         assert_eq!(
             PliFreshness::at(now - PLI_REMOVE_AFTER_SECS, now),
-            PliFreshness::Stale
-        );
-        assert_eq!(
-            PliFreshness::at(now - PLI_REMOVE_AFTER_SECS - 1, now),
             PliFreshness::Expired
         );
     }
@@ -257,7 +371,7 @@ mod tests {
         assert_eq!(stale.stale_changed, vec![("peer".to_owned(), true)]);
         assert!(stale.removed.is_empty());
 
-        let expired = state.tick_at(10_000 + PLI_REMOVE_AFTER_SECS + 1);
+        let expired = state.tick_at(10_000 + PLI_REMOVE_AFTER_SECS);
         assert_eq!(expired.removed, vec!["peer".to_owned()]);
         assert!(state.get("peer").is_none());
     }

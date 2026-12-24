@@ -1,12 +1,21 @@
-use super::*;
+//! Online map source handling for map tile application panels.
+
+use super::{
+    Align2, BaseTile, ButtonContent, ButtonVariant, Color32, ComponentButtons, FM, FS, FontId,
+    Frame, Id, LocalTileSource, Margin, ONLINE_TILES, OnlineTile, R4, R8, R12, Rect, RichText, S4,
+    S8, SW, Sense, Stroke, StrokeKind, Ui, UiIcon, UiTheme, default_local_tiles, phosphor_icon,
+    pos2, tile_card_width, vec2,
+};
+use crate::ui::components::ButtonSpec;
 
 pub(super) fn online_tile_card(
     ui: &mut Ui,
     theme: UiTheme,
-    tile: OnlineTile,
+    tile: OnlineTile<'_>,
     active: bool,
     cache_label: Option<&str>,
-) -> bool {
+    editable: bool,
+) -> (bool, bool) {
     let width = tile_card_width(ui);
     let (rect, response) = ui.allocate_exact_size(vec2(width, 82.0), Sense::click());
     let painter = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
@@ -57,7 +66,10 @@ pub(super) fn online_tile_card(
     let text_top = rect.top() + 12.0;
     let text_clip = Rect::from_min_max(
         pos2(text_left, text_top),
-        pos2(rect.right() - 12.0, rect.bottom() - 8.0),
+        pos2(
+            rect.right() - if editable { 48.0 } else { 12.0 },
+            rect.bottom() - 8.0,
+        ),
     );
 
     painter.with_clip_rect(text_clip).text(
@@ -76,26 +88,30 @@ pub(super) fn online_tile_card(
         theme.text_muted,
     );
 
-    let tag_font = FontId::proportional(9.0);
-    let tag_galley = painter.layout_no_wrap(
-        tile.attribution.to_uppercase(),
-        tag_font.clone(),
-        theme.text_muted,
-    );
-    let tag_rect = Rect::from_min_size(
-        pos2(text_left, text_top + 42.0),
-        vec2(tag_galley.size().x + 10.0, 16.0),
-    );
-    painter.rect_filled(tag_rect, R4, theme.input);
-    painter.galley(
-        tag_rect.min + vec2(5.0, (tag_rect.height() - tag_galley.size().y) * 0.5),
-        tag_galley,
-        theme.text_muted,
-    );
+    let badge_y = text_top + 50.0;
+    let attribution = tile.attribution.trim();
+    if !attribution.is_empty() {
+        let tag_galley = painter.layout_no_wrap(
+            attribution.to_uppercase(),
+            FontId::proportional(9.0),
+            theme.text_muted,
+        );
+        let tag_rect = Rect::from_min_size(
+            pos2(text_left, text_top + 42.0),
+            vec2(tag_galley.size().x + 10.0, 16.0),
+        );
+        let tag_painter = painter.with_clip_rect(text_clip);
+        tag_painter.rect_filled(tag_rect, R4, theme.input);
+        tag_painter.galley(
+            tag_rect.min + vec2(5.0, (tag_rect.height() - tag_galley.size().y) * 0.5),
+            tag_galley,
+            theme.text_muted,
+        );
+    }
 
     if active && let Some(cache_label) = cache_label {
         painter.text(
-            pos2(rect.right() - 12.0, tag_rect.center().y),
+            pos2(rect.right() - 12.0, badge_y),
             Align2::RIGHT_CENTER,
             cache_label,
             FontId::monospace(9.0),
@@ -103,7 +119,23 @@ pub(super) fn online_tile_card(
         );
     }
 
-    response.clicked()
+    let edit_clicked = editable
+        && ComponentButtons::button(
+            ui,
+            ButtonSpec {
+                rect: Rect::from_min_size(
+                    pos2(rect.right() - 40.0, rect.top() + 8.0),
+                    vec2(32.0, 32.0),
+                ),
+                theme,
+                label: "Edit map",
+                id: ui.scope_id().with("edit_online_map"),
+                variant: ButtonVariant::Ghost,
+                content: ButtonContent::IconOnly(UiIcon::Settings),
+                enabled: true,
+            },
+        );
+    (response.clicked() && !edit_clicked, edit_clicked)
 }
 
 pub(super) fn active_tile_info(
@@ -113,7 +145,7 @@ pub(super) fn active_tile_info(
 ) -> (String, UiIcon) {
     let local = local_id.and_then(|id| {
         ui.ctx().data_mut(|data| {
-            data.get_temp::<Vec<LocalTileSource>>(Id::new("tiles_panel_local_tiles"))
+            data.get_temp::<Vec<LocalTileSource>>(Id::unique("tiles_panel_local_tiles"))
                 .unwrap_or_else(default_local_tiles)
                 .into_iter()
                 .find(|tile| tile.id == id)
@@ -122,6 +154,13 @@ pub(super) fn active_tile_info(
     if let Some(local) = local {
         (local.name, UiIcon::Local)
     } else {
+        if matches!(online, BaseTile::Custom(_) | BaseTile::CustomOverlay(_))
+            && let Some(name) = ui
+                .ctx()
+                .data(|data| data.get_temp::<String>(Id::unique("active_server_map_name")))
+        {
+            return (name, UiIcon::NetworkWeb);
+        }
         let tile = ONLINE_TILES
             .iter()
             .find(|tile| tile.tile == online)
@@ -181,7 +220,7 @@ pub(super) fn local_empty_state(ui: &mut Ui, theme: UiTheme) {
 
                 ui.label(
                     RichText::new(
-                        "Add an MBTiles, PMTiles, or XYZ tile directory to view maps offline.",
+                        "Add an MBTiles or PMTiles file to view maps offline. XYZ folder import is temporarily unavailable.",
                     )
                     .size(FS)
                     .color(theme.text_muted),

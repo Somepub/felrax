@@ -3,6 +3,9 @@ import java.nio.file.StandardCopyOption
 import java.util.jar.JarEntry
 import java.util.jar.JarFile
 import java.util.jar.JarOutputStream
+import org.gradle.api.publish.PublishingExtension
+import org.gradle.api.publish.maven.MavenPublication
+import org.gradle.api.tasks.bundling.Jar
 import org.objectweb.asm.ClassReader
 import org.objectweb.asm.ClassVisitor
 import org.objectweb.asm.ClassWriter
@@ -15,15 +18,14 @@ buildscript {
         mavenCentral()
     }
     dependencies {
-        classpath("org.ow2.asm:asm:9.9")
+        classpath("org.ow2.asm:asm:9.11.1")
     }
 }
 
 plugins {
-    id("com.android.library") version "8.13.0" apply false
-    id("com.android.application") version "8.13.0" apply false
-    id("org.jetbrains.kotlin.android") version "2.3.0" apply false
-    id("com.google.protobuf") version "0.9.5" apply false
+    id("com.android.library") version "9.5.1" apply false
+    id("com.android.application") version "9.5.1" apply false
+    id("com.google.protobuf") version "0.10.0" apply false
 }
 
 fun stripMethodParameters(file: java.io.File) {
@@ -80,11 +82,63 @@ subprojects {
             }
         }
     }
+
+    plugins.withId("maven-publish") {
+        val artifactTitle = when (name) {
+            "sdk" -> "Felrax Android Plugin API"
+            "ime-glue" -> "Felrax Android IME Glue"
+            "camera" -> "Felrax Android Camera"
+            "runtime" -> "Felrax Android Runtime"
+            "native-host" -> "Felrax Android Native Host"
+            "native-sdk" -> "Felrax Android Full SDK"
+            "webview-runtime" -> "Felrax Android WebView Runtime"
+            else -> "Felrax Android $name"
+        }
+        val centralSourcesJar = tasks.register<Jar>("centralSourcesJar") {
+            archiveClassifier.set("sources")
+            from(rootProject.file("../LICENSE"))
+            from(rootProject.file("../scripts/release/MAVEN_ARTIFACTS_README.md"))
+        }
+        val centralJavadocJar = tasks.register<Jar>("centralJavadocJar") {
+            archiveClassifier.set("javadoc")
+            from(rootProject.file("../scripts/release/MAVEN_ARTIFACTS_README.md"))
+        }
+        extensions.configure<PublishingExtension> {
+            publications.withType<MavenPublication>().configureEach {
+                artifact(centralSourcesJar)
+                artifact(centralJavadocJar)
+                pom {
+                    name.set(artifactTitle)
+                    description.set("$artifactTitle binary component")
+                    url.set("https://github.com/Somepub/felrax")
+                    licenses {
+                        license {
+                            name.set("GNU Affero General Public License v3.0 only")
+                            url.set("https://www.gnu.org/licenses/agpl-3.0.html")
+                            distribution.set("repo")
+                        }
+                    }
+                    developers {
+                        developer {
+                            id.set("Somepub")
+                            name.set("Felrax")
+                            url.set("https://github.com/Somepub")
+                        }
+                    }
+                    scm {
+                        connection.set("scm:git:https://github.com/Somepub/felrax.git")
+                        developerConnection.set("scm:git:ssh://git@github.com/Somepub/felrax.git")
+                        url.set("https://github.com/Somepub/felrax")
+                    }
+                }
+            }
+        }
+    }
 }
 
 allprojects {
     group = "ee.felrax"
-    version = providers.environmentVariable("FELRAX_VERSION").orElse("0.1.0-beta1").get()
+    version = "0.1.0"
 }
 
 tasks.register("publishAndroidPluginSdk") {
@@ -102,7 +156,7 @@ tasks.register("publishAndroidFullSdk") {
         ":camera:publishReleasePublicationToFelraxRepository",
         ":runtime:publishReleasePublicationToFelraxRepository",
         ":native-host:publishReleasePublicationToFelraxRepository",
-        ":felrax-android:publishReleasePublicationToFelraxRepository",
+        ":native-sdk:publishReleasePublicationToFelraxRepository",
     )
 }
 
@@ -125,8 +179,8 @@ tasks.register("publishAndroidSdk") {
 
 tasks.register("publishAllAndroidSdks") {
     group = "felrax sdk"
-    description = "Publish plugin, full native and optional WebView Android SDKs"
-    dependsOn("publishAndroidFullSdk", "publishAndroidWebViewSdk")
+    description = "Publish all supported Android SDK artifacts"
+    dependsOn("publishAndroidFullSdk")
 }
 
 tasks.register("installAndroidNativeDemo") {

@@ -1,9 +1,13 @@
-use super::tokens::*;
+//! Panel controls handling for reusable UI components.
+
+use super::tokens::{F8, F11, HEADER_ICON, R8, SW};
 use super::{
     ButtonContent, ButtonVariant, ComponentButtons, ComponentDisplay, ComponentIcons, UiIcon,
     UiTheme,
 };
+use crate::ui::components::ButtonSpec;
 use eframe::egui::{Align2, FontId, Id, Layout, Rect, Sense, Stroke, Ui, UiBuilder, pos2, vec2};
+use felrax_core::text::ellipsize;
 
 pub const PANEL_CONTROL_SIZE: f32 = 36.0;
 pub const PANEL_CONTROL_GAP: f32 = 6.0;
@@ -21,12 +25,12 @@ impl ComponentPanelControls {
     pub fn selection<T>(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         selected: &mut T,
         items: &[PanelControlItem<T>],
     ) -> bool
     where
-        T: Copy + PartialEq + std::hash::Hash,
+        T: Copy + PartialEq + std::hash::Hash + std::fmt::Debug,
     {
         if items.is_empty() {
             return false;
@@ -42,7 +46,7 @@ impl ComponentPanelControls {
         );
         controls_ui.spacing_mut().item_spacing.x = PANEL_CONTROL_GAP;
 
-        let base_id = Id::new(id);
+        let base_id = Id::unique(id);
         let mut changed = false;
         for item in items {
             if Self::button(
@@ -63,26 +67,28 @@ impl ComponentPanelControls {
     pub fn button(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         icon: UiIcon,
         active: bool,
         tooltip: &str,
     ) -> bool {
         let (_, rect) = ui.allocate_space(vec2(PANEL_CONTROL_SIZE, PANEL_CONTROL_SIZE));
-        let control_id = Id::new(id);
+        let control_id = Id::unique(id);
         let response = ComponentButtons::button_response(
             ui,
-            rect,
-            theme,
-            "",
-            control_id,
-            if active {
-                ButtonVariant::Selected
-            } else {
-                ButtonVariant::Secondary
+            ButtonSpec {
+                rect,
+                theme,
+                label: "",
+                id: control_id,
+                variant: if active {
+                    ButtonVariant::Selected
+                } else {
+                    ButtonVariant::Secondary
+                },
+                content: ButtonContent::IconOnly(icon),
+                enabled: true,
             },
-            ButtonContent::IconOnly(icon),
-            true,
         );
         response.on_hover_text(tooltip).clicked()
     }
@@ -90,24 +96,26 @@ impl ComponentPanelControls {
     pub fn button_without_tooltip(
         ui: &mut Ui,
         theme: UiTheme,
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         icon: UiIcon,
         active: bool,
     ) -> bool {
         let (_, rect) = ui.allocate_space(vec2(PANEL_CONTROL_SIZE, PANEL_CONTROL_SIZE));
         let response = ComponentButtons::button_response(
             ui,
-            rect,
-            theme,
-            "",
-            Id::new(id),
-            if active {
-                ButtonVariant::Selected
-            } else {
-                ButtonVariant::Secondary
+            ButtonSpec {
+                rect,
+                theme,
+                label: "",
+                id: Id::unique(id),
+                variant: if active {
+                    ButtonVariant::Selected
+                } else {
+                    ButtonVariant::Secondary
+                },
+                content: ButtonContent::IconOnly(icon),
+                enabled: true,
             },
-            ButtonContent::IconOnly(icon),
-            true,
         );
         response.clicked()
     }
@@ -148,10 +156,7 @@ impl ComponentPanelControls {
             pos2(rect.right() - 8.0, rect.bottom() - 3.0),
         );
         let painter = ui.painter().with_clip_rect(text_clip);
-        let display_label = felrax_core::text::ellipsize(
-            label,
-            ((text_clip.width() / 6.5).floor() as usize).max(2),
-        );
+        let display_label = ellipsize(label, ((text_clip.width() / 6.5).floor() as usize).max(2));
         if !eyebrow.is_empty() {
             painter.text(
                 pos2(text_left, rect.center().y - 7.0),

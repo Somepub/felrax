@@ -1,4 +1,79 @@
-use super::*;
+//! Feature preview display for feature tool application panels.
+
+#[cfg(feature = "milgraphics")]
+mod graphic;
+#[cfg(all(test, feature = "milgraphics"))]
+mod tests {
+    use super::build_tool_graphic_preview;
+    use felrax_core::milgraphics::GraphicSidc;
+
+    #[test]
+    fn every_milgraphic_preview_is_finite_centered_and_inset() {
+        for graphic in GraphicSidc::all() {
+            let preview = build_tool_graphic_preview(graphic.sidc())
+                .unwrap_or_else(|| panic!("{} has no preview", graphic.name()));
+            let points = preview
+                .paths
+                .iter()
+                .flat_map(|path| path.points.iter())
+                .collect::<Vec<_>>();
+            assert!(
+                !points.is_empty(),
+                "{} has no preview points",
+                graphic.name()
+            );
+
+            let min_x = points
+                .iter()
+                .map(|point| point.x)
+                .fold(f32::INFINITY, f32::min);
+            let min_y = points
+                .iter()
+                .map(|point| point.y)
+                .fold(f32::INFINITY, f32::min);
+            let max_x = points
+                .iter()
+                .map(|point| point.x)
+                .fold(f32::NEG_INFINITY, f32::max);
+            let max_y = points
+                .iter()
+                .map(|point| point.y)
+                .fold(f32::NEG_INFINITY, f32::max);
+
+            assert!(
+                min_x >= 0.079 && min_y >= 0.079 && max_x <= 0.921 && max_y <= 0.921,
+                "{} escaped its preview inset: ({min_x}, {min_y})-({max_x}, {max_y})",
+                graphic.name()
+            );
+            assert!(
+                (min_x + max_x - 1.0).abs() < 0.001 && (min_y + max_y - 1.0).abs() < 0.001,
+                "{} is not centered: ({min_x}, {min_y})-({max_x}, {max_y})",
+                graphic.name()
+            );
+        }
+    }
+}
+
+#[cfg(feature = "milgraphics")]
+use graphic::{ToolGraphicPreview, build_tool_graphic_preview};
+
+use super::{
+    AddMapAction, AddMapDrawing, Affiliation, Align, Align2, Color32, ComponentIcons,
+    ComponentMedia, FontId, Id, Layout, MilSymbol, Rect, RichText, Sense, Stroke, TOOL_CHIP_H, Ui,
+    UiBuilder, UiIcon, UiTheme, egui, paint_named_phosphor_icon, pos2, vec2,
+};
+use crate::ui::components::paint_contrast_outlined_galley;
+use crate::ui::panels::map_objects;
+use felrax_core::felrax_message::MilSymbol as WireMilSymbol;
+use felrax_core::map::{MarkerLabelSize, VehicleModelIdentity};
+use felrax_core::map::{rasterize_symbol_rgba_with_outline, vehicle_model_svg};
+use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
+use felrax_core::text::ellipsize;
+
+#[cfg(feature = "milgraphics")]
+use eframe::egui::Shape;
+#[cfg(feature = "milgraphics")]
+use felrax_core::milgraphics::GraphicSidc;
 
 pub(super) fn style_row(
     ui: &mut Ui,
@@ -35,10 +110,20 @@ pub(super) fn action_display_label(action: &AddMapAction) -> &str {
         AddMapAction::QuickMarker { .. } => "Dot",
         AddMapAction::QuickText { .. } => "Text",
         AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => "MilSymbol",
+        AddMapAction::PhosphorIconPreset { name, .. }
+            if VehicleModelIdentity::is_icon_identifier(name) =>
+        {
+            "Vehicles"
+        }
         AddMapAction::PhosphorIconPreset { name, .. } => name,
+        AddMapAction::ImagePreset => "Image",
         AddMapAction::DrawingPreset { drawing, .. } => match drawing {
             AddMapDrawing::Rectangle => "Rectangle",
             AddMapDrawing::Circle => "Circle",
+            AddMapDrawing::Ellipse => "Ellipse",
+            AddMapDrawing::Shape => "Shape",
+            AddMapDrawing::Freehand => "Freehand",
+            AddMapDrawing::Line => "Line",
         },
         #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset { label, .. } => label,
@@ -53,7 +138,13 @@ pub(super) fn action_icon_fallback(action: &AddMapAction) -> UiIcon {
         AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => {
             UiIcon::MilSymbolInfantry
         }
+        AddMapAction::PhosphorIconPreset { name, .. }
+            if VehicleModelIdentity::is_icon_identifier(name) =>
+        {
+            UiIcon::Cube
+        }
         AddMapAction::PhosphorIconPreset { .. } => UiIcon::Star,
+        AddMapAction::ImagePreset => UiIcon::Image,
         AddMapAction::DrawingPreset {
             drawing: AddMapDrawing::Rectangle,
             ..
@@ -62,6 +153,22 @@ pub(super) fn action_icon_fallback(action: &AddMapAction) -> UiIcon {
             drawing: AddMapDrawing::Circle,
             ..
         } => UiIcon::Circle,
+        AddMapAction::DrawingPreset {
+            drawing: AddMapDrawing::Ellipse,
+            ..
+        } => UiIcon::Circle,
+        AddMapAction::DrawingPreset {
+            drawing: AddMapDrawing::Shape,
+            ..
+        } => UiIcon::Hexagon,
+        AddMapAction::DrawingPreset {
+            drawing: AddMapDrawing::Freehand,
+            ..
+        } => UiIcon::Pencil,
+        AddMapAction::DrawingPreset {
+            drawing: AddMapDrawing::Line,
+            ..
+        } => UiIcon::Line,
         #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset { min_points: 1, .. } => UiIcon::Target,
         #[cfg(feature = "milgraphics")]
@@ -71,19 +178,37 @@ pub(super) fn action_icon_fallback(action: &AddMapAction) -> UiIcon {
     }
 }
 
-pub(super) fn feature_preview_chip(
-    ui: &mut Ui,
-    theme: UiTheme,
-    label: &str,
-    fallback_icon: UiIcon,
-    active: bool,
-    width: f32,
-    action: &AddMapAction,
-    favorites_enabled: bool,
-) -> bool {
-    let action_id = add_map_action_id(action);
+pub(super) struct FeaturePreviewChip<'a> {
+    pub(super) theme: UiTheme,
+    pub(super) chip_id: Id,
+    pub(super) label: &'a str,
+    pub(super) fallback_icon: UiIcon,
+    pub(super) active: bool,
+    pub(super) width: f32,
+    pub(super) action: &'a AddMapAction,
+    pub(super) favorites_enabled: bool,
+}
+
+pub(super) fn feature_preview_chip(ui: &mut Ui, chip: FeaturePreviewChip<'_>) -> bool {
+    let FeaturePreviewChip {
+        theme,
+        chip_id,
+        label,
+        fallback_icon,
+        active,
+        width,
+        action,
+        favorites_enabled,
+    } = chip;
+    let favorites_enabled = favorites_enabled
+        && !matches!(action, AddMapAction::ImagePreset)
+        && !matches!(action, AddMapAction::QuickText { value, .. } if !felrax_core::text::has_map_text(value));
     let (rect, _) = ui.allocate_exact_size(vec2(width, TOOL_CHIP_H), Sense::hover());
-    let response = ui.interact(rect, ui.id().with(action_id.with("chip")), Sense::click());
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(chip_id.with("chip")),
+        Sense::click(),
+    );
     let fill = if active {
         theme.primary
     } else if response.hovered() {
@@ -116,7 +241,7 @@ pub(super) fn feature_preview_chip(
                 .max_rect(grip_rect)
                 .layout(Layout::top_down(Align::Min)),
         );
-        let drag_id = action_id.with("sidebar_grip");
+        let drag_id = chip_id.with("sidebar_grip");
         let drag = grip_ui.dnd_drag_source(drag_id, action.clone(), |ui| {
             if ui.ctx().is_being_dragged(drag_id) {
                 let (preview_rect, _) = ui.allocate_exact_size(vec2(76.0, 76.0), Sense::hover());
@@ -153,59 +278,6 @@ pub(super) fn feature_preview_chip(
         text_color,
     );
     response.clicked() || grip_clicked
-}
-
-fn add_map_action_id(action: &AddMapAction) -> Id {
-    match action {
-        AddMapAction::AddObject => Id::new(("feature_tool_action", "add_object")),
-        AddMapAction::QuickMarker { rgba } => {
-            Id::new(("feature_tool_action", "quick_marker", *rgba))
-        }
-        AddMapAction::QuickText { rgba, value, size } => {
-            Id::new(("feature_tool_action", "quick_text", *rgba, value, *size))
-        }
-        AddMapAction::QuickMilSymbol => Id::new(("feature_tool_action", "quick_milsymbol")),
-        AddMapAction::PhosphorIconPreset { name, rgba, .. } => {
-            Id::new(("feature_tool_action", "phosphor", name, *rgba))
-        }
-        AddMapAction::DrawingPreset {
-            drawing,
-            rgba,
-            fill,
-            stroke_width,
-        } => {
-            let drawing = match drawing {
-                AddMapDrawing::Rectangle => "rectangle",
-                AddMapDrawing::Circle => "circle",
-            };
-            Id::new((
-                "feature_tool_action",
-                "drawing",
-                drawing,
-                *rgba,
-                *fill,
-                stroke_width.to_bits(),
-            ))
-        }
-        #[cfg(feature = "milgraphics")]
-        AddMapAction::MilGraphicPreset {
-            sidc,
-            label,
-            min_points,
-        } => Id::new((
-            "feature_tool_action",
-            "milgraphic",
-            sidc,
-            label,
-            *min_points,
-        )),
-        AddMapAction::MilSymbolPreset {
-            sidc,
-            label,
-            standard,
-            ..
-        } => Id::new(("feature_tool_action", "milsymbol", sidc, label, *standard)),
-    }
 }
 
 pub(super) fn paint_sidebar_drag_grip(ui: &Ui, rect: Rect, color: Color32) {
@@ -291,14 +363,42 @@ pub(super) fn paint_feature_preview(
                 Stroke::new(1.0, color.gamma_multiply(0.5)),
             );
         }
-        AddMapAction::QuickText { .. } => {
-            ComponentIcons::paint(
-                ui,
-                rect.center(),
-                UiIcon::Text,
-                color,
-                (extent * 0.58).clamp(14.0, 34.0),
-            );
+        AddMapAction::QuickText { value, size, .. } => {
+            let display = ellipsize(value, MAP_TEXT_DISPLAY_MAX_CHARS);
+            if display.trim().is_empty() {
+                ComponentIcons::paint(
+                    ui,
+                    rect.center(),
+                    UiIcon::Text,
+                    color,
+                    (extent * 0.58).clamp(14.0, 34.0),
+                );
+            } else if extent < 48.0 {
+                let first_character = display.chars().next().unwrap_or('T').to_string();
+                let galley = painter.layout_no_wrap(
+                    first_character,
+                    FontId::proportional((extent * 0.68).clamp(12.0, 34.0)),
+                    color,
+                );
+                paint_contrast_outlined_galley(
+                    ui,
+                    rect.center() - galley.size() * 0.5,
+                    galley,
+                    color,
+                );
+            } else {
+                let font_size = MarkerLabelSize::from_wire_value(*size)
+                    .points()
+                    .min((extent * 0.34).clamp(14.0, 32.0));
+                let galley = painter.layout(
+                    display,
+                    FontId::proportional(font_size),
+                    color,
+                    (rect.width() - 12.0).max(1.0),
+                );
+                let position = rect.center() - galley.size() * 0.5;
+                paint_contrast_outlined_galley(ui, position, galley, color);
+            }
         }
         AddMapAction::PhosphorIconPreset {
             name,
@@ -307,23 +407,66 @@ pub(super) fn paint_feature_preview(
             label_size,
             ..
         } => {
-            paint_named_phosphor_icon(
-                ui,
-                rect.center(),
-                name,
-                color,
-                (extent * 0.76).clamp(18.0, 48.0),
-            );
-            if !label.trim().is_empty() && extent >= 48.0 {
-                let display = felrax_core::text::ellipsize(
-                    label,
-                    felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS,
+            let vehicle_texture =
+                VehicleModelIdentity::from_icon_identifier(name).and_then(|model| {
+                    let cache_id = Id::unique(("vehicle_action_preview", name, color.to_array()));
+                    if let Some(texture) = ui
+                        .ctx()
+                        .data(|data| data.get_temp::<egui::TextureHandle>(cache_id))
+                    {
+                        return Some(texture);
+                    }
+                    let svg = vehicle_model_svg(
+                        &model,
+                        galileo::Color::rgba(color.r(), color.g(), color.b(), color.a()),
+                    );
+                    let image = rasterize_symbol_rgba_with_outline(
+                        &svg,
+                        96,
+                        96,
+                        1.0,
+                        2.0,
+                        [255, 255, 255, 230],
+                    )?;
+                    let color_image = ComponentMedia::color_image_from_rgba(
+                        image.width,
+                        image.height,
+                        &image.rgba,
+                    );
+                    let texture = ui.ctx().load_texture(
+                        "vehicle_action_preview",
+                        color_image,
+                        egui::TextureOptions::LINEAR,
+                    );
+                    ui.ctx()
+                        .data_mut(|data| data.insert_temp(cache_id, texture.clone()));
+                    Some(texture)
+                });
+            if let Some(texture) = vehicle_texture {
+                let size = texture.size_vec2();
+                let scale = (extent * 0.72 / size.x).min(extent * 0.72 / size.y);
+                let size = size * scale;
+                ui.painter().image(
+                    texture.id(),
+                    egui::Rect::from_center_size(rect.center(), size),
+                    egui::Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)),
+                    Color32::WHITE,
                 );
+            } else {
+                paint_named_phosphor_icon(
+                    ui,
+                    rect.center(),
+                    name,
+                    color,
+                    (extent * 0.76).clamp(18.0, 48.0),
+                );
+            }
+            if !label.trim().is_empty() && extent >= 48.0 {
+                let display = ellipsize(label, MAP_TEXT_DISPLAY_MAX_CHARS);
                 let label_color = label_rgba.map_or(color, |rgba| {
                     Color32::from_rgba_unmultiplied(rgba[0], rgba[1], rgba[2], rgba[3])
                 });
-                let font_size =
-                    felrax_core::map::MarkerLabelSize::from_wire_value(*label_size).points();
+                let font_size = MarkerLabelSize::from_wire_value(*label_size).points();
                 ui.painter().text(
                     pos2(rect.center().x, rect.top()),
                     Align2::CENTER_TOP,
@@ -333,18 +476,23 @@ pub(super) fn paint_feature_preview(
                 );
             }
         }
+        AddMapAction::ImagePreset => {
+            ComponentIcons::paint(
+                ui,
+                rect.center(),
+                UiIcon::Image,
+                color,
+                (extent * 0.76).clamp(18.0, 48.0),
+            );
+        }
         AddMapAction::MilSymbolPreset {
-            sidc,
-            text_fields,
-            standard,
-            ..
+            sidc, text_fields, ..
         } => {
-            let symbol = felrax_core::felrax_message::MilSymbol {
+            let symbol = WireMilSymbol {
                 sidc: sidc.clone(),
                 text_fields: text_fields.clone(),
-                standard: *standard,
             };
-            if let Some(texture) = super::super::map_objects::milsymbol_texture(ui, &symbol) {
+            if let Some(texture) = map_objects::milsymbol_texture(ui, &symbol) {
                 ComponentMedia::paint_texture_contained(
                     ui,
                     texture.id(),
@@ -385,6 +533,18 @@ pub(super) fn paint_feature_preview(
                 }
                 painter.circle_stroke(rect.center(), radius, stroke);
             }
+            AddMapDrawing::Ellipse => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Circle, color, extent * 0.82);
+            }
+            AddMapDrawing::Shape => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Hexagon, color, extent * 0.82);
+            }
+            AddMapDrawing::Freehand => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Pencil, color, extent * 0.82);
+            }
+            AddMapDrawing::Line => {
+                ComponentIcons::paint(ui, rect.center(), UiIcon::Line, color, extent * 0.82);
+            }
         },
         #[cfg(feature = "milgraphics")]
         AddMapAction::MilGraphicPreset {
@@ -411,7 +571,7 @@ pub(super) fn paint_milgraphic_tool_preview(
         return;
     }
 
-    let cache_id = Id::new(("feature_tools_milgraphic_vector_preview", sidc));
+    let cache_id = Id::unique(("feature_tools_milgraphic_vector_preview", sidc));
     let preview = ui
         .ctx()
         .data(|data| data.get_temp::<std::sync::Arc<ToolGraphicPreview>>(cache_id))
@@ -469,174 +629,6 @@ pub(super) fn paint_milgraphic_tool_preview(
             ui.painter().add(Shape::closed_line(points, stroke));
         } else {
             ui.painter().add(Shape::line(points, stroke));
-        }
-    }
-}
-
-#[derive(Clone)]
-#[cfg(feature = "milgraphics")]
-struct ToolGraphicPath {
-    points: Vec<egui::Pos2>,
-    closed: bool,
-    filled: bool,
-    stroke_width_ratio: f32,
-}
-
-#[derive(Clone)]
-#[cfg(feature = "milgraphics")]
-struct ToolGraphicPreview {
-    paths: Vec<ToolGraphicPath>,
-}
-
-#[cfg(feature = "milgraphics")]
-fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPreview> {
-    use felrax_core::milgraphics::{Cp, GraphicKind, MilGraphic as RenderMilGraphic};
-
-    let graphic = GraphicSidc::from_code(sidc)?;
-    let points = match graphic.kind() {
-        GraphicKind::Point => vec![Cp::new(0.0, 0.0), Cp::new(100.0, 0.0)],
-        GraphicKind::Line => vec![
-            Cp::new(-100.0, 20.0),
-            Cp::new(0.0, -20.0),
-            Cp::new(100.0, 20.0),
-        ],
-        GraphicKind::Area => vec![
-            Cp::new(0.0, -100.0),
-            Cp::new(95.0, -31.0),
-            Cp::new(59.0, 81.0),
-            Cp::new(-59.0, 81.0),
-            Cp::new(-95.0, -31.0),
-        ],
-    };
-    let rendered = RenderMilGraphic::new(sidc, points);
-    let vector = rendered.as_vector()?;
-    // Derive the fit from the geometry being painted. Renderer metadata bounds can
-    // include control points, labels, or padding and made small previews visibly
-    // off-center (and zero-sized bounds made them disappear entirely).
-    let mut min = (f64::INFINITY, f64::INFINITY);
-    let mut max = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for point in vector
-        .paths
-        .iter()
-        .flat_map(|path| path.contours.iter())
-        .flat_map(|contour| contour.points.iter())
-    {
-        if point.0.is_finite() && point.1.is_finite() {
-            min.0 = min.0.min(point.0);
-            min.1 = min.1.min(point.1);
-            max.0 = max.0.max(point.0);
-            max.1 = max.1.max(point.1);
-        }
-    }
-    if !min.0.is_finite() || !min.1.is_finite() || !max.0.is_finite() || !max.1.is_finite() {
-        return None;
-    }
-    let width = max.0 - min.0;
-    let height = max.1 - min.1;
-    let largest_span = width.max(height);
-    if !largest_span.is_finite() || largest_span <= f64::EPSILON {
-        return None;
-    }
-
-    const PREVIEW_INSET: f32 = 0.08;
-    let scale = (1.0 - PREVIEW_INSET * 2.0) / largest_span as f32;
-    let center_x = (min.0 + max.0) as f32 * 0.5;
-    let center_y = (min.1 + max.1) as f32 * 0.5;
-    let mut paths = Vec::new();
-    for path in vector.paths {
-        for contour in path.contours {
-            let filled = path.fill.is_some() && contour.closed && is_convex(&contour.points);
-            paths.push(ToolGraphicPath {
-                points: contour
-                    .points
-                    .into_iter()
-                    .map(|point| {
-                        pos2(
-                            0.5 + (point.0 as f32 - center_x) * scale,
-                            0.5 + (point.1 as f32 - center_y) * scale,
-                        )
-                    })
-                    .collect(),
-                closed: contour.closed,
-                // Egui only supports convex path fills. Treat hatch/concave paths
-                // as outlines instead of producing large triangular artifacts.
-                filled,
-                stroke_width_ratio: path.stroke_width_ratio as f32,
-            });
-        }
-    }
-    (!paths.is_empty()).then_some(ToolGraphicPreview { paths })
-}
-
-#[cfg(feature = "milgraphics")]
-fn is_convex(points: &[(f64, f64)]) -> bool {
-    if points.len() < 3 {
-        return false;
-    }
-    let mut sign = 0.0_f64;
-    for index in 0..points.len() {
-        let a = points[index];
-        let b = points[(index + 1) % points.len()];
-        let c = points[(index + 2) % points.len()];
-        let cross = (b.0 - a.0) * (c.1 - b.1) - (b.1 - a.1) * (c.0 - b.0);
-        if cross.abs() <= f64::EPSILON {
-            continue;
-        }
-        if sign != 0.0 && sign.signum() != cross.signum() {
-            return false;
-        }
-        sign = cross;
-    }
-    sign != 0.0
-}
-
-#[cfg(all(test, feature = "milgraphics"))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn every_milgraphic_preview_is_finite_centered_and_inset() {
-        for graphic in GraphicSidc::all() {
-            let preview = build_tool_graphic_preview(graphic.sidc())
-                .unwrap_or_else(|| panic!("{} has no preview", graphic.name()));
-            let points = preview
-                .paths
-                .iter()
-                .flat_map(|path| path.points.iter())
-                .collect::<Vec<_>>();
-            assert!(
-                !points.is_empty(),
-                "{} has no preview points",
-                graphic.name()
-            );
-
-            let min_x = points
-                .iter()
-                .map(|point| point.x)
-                .fold(f32::INFINITY, f32::min);
-            let min_y = points
-                .iter()
-                .map(|point| point.y)
-                .fold(f32::INFINITY, f32::min);
-            let max_x = points
-                .iter()
-                .map(|point| point.x)
-                .fold(f32::NEG_INFINITY, f32::max);
-            let max_y = points
-                .iter()
-                .map(|point| point.y)
-                .fold(f32::NEG_INFINITY, f32::max);
-
-            assert!(
-                min_x >= 0.079 && min_y >= 0.079 && max_x <= 0.921 && max_y <= 0.921,
-                "{} escaped its preview inset: ({min_x}, {min_y})-({max_x}, {max_y})",
-                graphic.name()
-            );
-            assert!(
-                (min_x + max_x - 1.0).abs() < 0.001 && (min_y + max_y - 1.0).abs() < 0.001,
-                "{} is not centered: ({min_x}, {min_y})-({max_x}, {max_y})",
-                graphic.name()
-            );
         }
     }
 }

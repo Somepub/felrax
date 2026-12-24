@@ -1,4 +1,15 @@
-use super::*;
+//! Service handling for group discovery.
+
+use super::{
+    ANNOUNCEMENT_INTERVAL_SECONDS, Arc, BTreeMap, BTreeSet, DiscoveryPacket, DiscoveryPayload,
+    DiscoveryRegistry, Envelope, Group, GroupId, GroupMember, Groups, INVITE_DECISION_TTL_SECONDS,
+    Identity, InviteDecision, MemberStatus, Mutex, NearbyDevice, NearbyInviteRequest, NetworkBus,
+    OUTBOUND_INVITE_MANUAL_RETRY_AFTER_SECONDS, OUTBOUND_INVITE_TTL_SECONDS,
+    PRESENCE_REFRESH_INTERVAL_SECS, PendingOutboundInvite, PublishDisposition, SealedDiscovery,
+    Version, discovery_packet, envelope, group, random_message_id, short_binary_id,
+};
+use crate::platform;
+use prost::Message as _;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) struct ResolvedInvite {
@@ -25,16 +36,34 @@ pub(super) struct DiscoveryState {
     pub(super) nearby_devices: DiscoveryRegistry,
     pub(super) inbound_invites: BTreeMap<String, NearbyInviteRequest>,
     pub(super) local_discovery_ids: BTreeSet<String>,
-    pub(super) pending_key_packages: BTreeMap<Vec<u8>, PendingKeyPackageRequest>,
-    pub(super) key_package_responses: BTreeMap<Vec<u8>, KeyPackageResponse>,
     pub(super) outbound_invites: BTreeMap<String, PendingOutboundInvite>,
     pub(super) resolved_inbound_invites: BTreeMap<String, ResolvedInvite>,
     pub(super) local_schedule: LocalDiscoverySchedule,
+    pub(super) latest_rosters: BTreeMap<GroupId, BTreeMap<String, GroupMember>>,
+    pub(super) roster_revisions: BTreeMap<GroupId, u64>,
+    pub(super) published_rosters: BTreeMap<(GroupId, String), PublishedRoster>,
+    pub(super) received_roster_revisions: BTreeMap<(GroupId, [u8; 32], [u8; 16]), u64>,
+    pub(super) last_roster_requests: BTreeMap<GroupId, u64>,
+    pub(super) last_roster_responses: BTreeMap<(GroupId, String), u64>,
+}
+
+#[derive(Clone)]
+pub(super) struct PublishedRoster {
+    pub(super) revision: u64,
+    pub(super) members: BTreeMap<String, GroupMember>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RosterRevisionStatus {
+    Accept,
+    Duplicate,
+    Gap,
 }
 
 pub struct DiscoveryService {
     pub(super) state: Mutex<DiscoveryState>,
     pub(super) network: Arc<NetworkBus>,
+    pub(super) roster_epoch: [u8; 16],
 }
 
 pub type DiscoveryServiceHandle = Arc<DiscoveryService>;
@@ -44,7 +73,136 @@ impl DiscoveryService {
         Self {
             state: Mutex::new(DiscoveryState::default()),
             network,
+            roster_epoch: *uuid::Uuid::new_v4().as_bytes(),
         }
+    }
+
+    pub(crate) fn request_server_history_reset(&self) {
+        self.network.request_server_history_reset();
+    }
+
+    pub(super) fn next_roster_revision(
+        &self,
+        group_id: GroupId,
+        members: &BTreeMap<String, GroupMember>,
+    ) -> u64 {
+        let mut state = self.state.lock();
+        if state.latest_rosters.get(&group_id) != Some(members) {
+            let revision = state
+                .roster_revisions
+                .get(&group_id)
+                .copied()
+                .unwrap_or_default()
+                .saturating_add(1)
+                .max(1);
+            state.roster_revisions.insert(group_id, revision);
+            state.latest_rosters.insert(group_id, members.clone());
+        }
+        state.roster_revisions.get(&group_id).copied().unwrap_or(1)
+    }
+
+    pub(super) fn published_roster(
+        &self,
+        group_id: GroupId,
+        target_device_id: &str,
+    ) -> Option<PublishedRoster> {
+        self.state
+            .lock()
+            .published_rosters
+            .get(&(group_id, target_device_id.to_owned()))
+            .cloned()
+    }
+
+    pub(super) fn record_published_roster(
+        &self,
+        group_id: GroupId,
+        target_device_id: String,
+        revision: u64,
+        members: BTreeMap<String, GroupMember>,
+    ) {
+        self.state.lock().published_rosters.insert(
+            (group_id, target_device_id),
+            PublishedRoster { revision, members },
+        );
+    }
+
+    pub(crate) fn check_roster_revision(
+        &self,
+        group_id: GroupId,
+        sender_key: [u8; 32],
+        epoch: [u8; 16],
+        revision: u64,
+        full_roster: bool,
+    ) -> RosterRevisionStatus {
+        let state = self.state.lock();
+        let key = (group_id, sender_key, epoch);
+        let previous = state.received_roster_revisions.get(&key).copied();
+        if full_roster {
+            // A full snapshot establishes the baseline. A delta below is useful
+            // only when it follows the last accepted revision without a gap.
+            if previous.is_some_and(|previous| revision < previous) {
+                return RosterRevisionStatus::Duplicate;
+            }
+            return RosterRevisionStatus::Accept;
+        }
+        if previous.is_some_and(|previous| revision <= previous) {
+            return RosterRevisionStatus::Duplicate;
+        }
+        if previous.is_some_and(|previous| previous.saturating_add(1) == revision) {
+            return RosterRevisionStatus::Accept;
+        }
+        RosterRevisionStatus::Gap
+    }
+
+    pub(crate) fn record_roster_revision(
+        &self,
+        group_id: GroupId,
+        sender_key: [u8; 32],
+        epoch: [u8; 16],
+        revision: u64,
+        full_roster: bool,
+    ) {
+        let mut state = self.state.lock();
+        let key = (group_id, sender_key, epoch);
+        let previous = state.received_roster_revisions.get(&key).copied();
+        if previous.is_none_or(|previous| revision > previous) {
+            state.received_roster_revisions.insert(key, revision);
+        }
+        if full_roster {
+            state.last_roster_requests.remove(&group_id);
+        }
+    }
+
+    pub(crate) fn allow_roster_request(&self, group_id: GroupId, now: u64) -> bool {
+        const ROSTER_REQUEST_RETRY_SECONDS: u64 = 60;
+        let mut state = self.state.lock();
+        let allowed = state
+            .last_roster_requests
+            .get(&group_id)
+            .is_none_or(|last| now.saturating_sub(*last) >= ROSTER_REQUEST_RETRY_SECONDS);
+        if allowed {
+            state.last_roster_requests.insert(group_id, now);
+        }
+        allowed
+    }
+
+    pub(crate) fn allow_roster_response(
+        &self,
+        group_id: GroupId,
+        requester_device_id: &str,
+        now: u64,
+    ) -> bool {
+        const ROSTER_RESPONSE_RETRY_SECONDS: u64 = 30;
+        let mut state = self.state.lock();
+        let key = (group_id, requester_device_id.to_owned());
+        let allowed = state
+            .last_roster_responses
+            .get(&key)
+            .is_none_or(|last| now.saturating_sub(*last) >= ROSTER_RESPONSE_RETRY_SECONDS);
+        if allowed {
+            state.last_roster_responses.insert(key, now);
+        }
+        allowed
     }
 
     pub fn announce(&self, device: NearbyDevice) {
@@ -91,6 +249,11 @@ impl DiscoveryService {
         self.state.lock().local_discovery_ids.insert(discovery_id);
     }
 
+    /// Schedule an announcement when a new relay stream becomes available.
+    pub fn request_local_announcement(&self) {
+        self.state.lock().local_schedule.response_pending = true;
+    }
+
     pub fn is_local_discovery_id(&self, discovery_id: &str) -> bool {
         self.state.lock().local_discovery_ids.contains(discovery_id)
     }
@@ -104,6 +267,12 @@ impl DiscoveryService {
             .collect()
     }
 
+    pub fn pending_inbound_invite_count(&self) -> Option<usize> {
+        self.state
+            .try_lock()
+            .map(|state| state.inbound_invites.len())
+    }
+
     pub fn take_inbound_invite(&self, request_id: &str) -> Option<NearbyInviteRequest> {
         self.state.lock().inbound_invites.remove(request_id)
     }
@@ -112,92 +281,18 @@ impl DiscoveryService {
         self.state.lock().outbound_invites.remove(invite_id);
     }
 
-    pub fn request_key_package(
-        &self,
-        identity: &Identity,
-        device: NearbyDevice,
-        group_id: GroupId,
-        now: u64,
-    ) -> KeyPackageRequest {
-        self.queue_key_package_request(identity, device, group_id, now)
-            .0
-    }
-
-    pub(super) fn queue_key_package_request(
-        &self,
-        identity: &Identity,
-        device: NearbyDevice,
-        group_id: GroupId,
-        now: u64,
-    ) -> (KeyPackageRequest, bool) {
-        let mut state = self.state.lock();
-        let pending = &mut state.pending_key_packages;
-        if let Some(existing) = pending.values().find(|request| {
-            request.request.expires_at >= now
-                && request.group_id == group_id
-                && request.device.device_id == device.device_id
-        }) {
-            return (existing.request.clone(), false);
-        }
-        let request = super::new_key_package_request(identity, &device, group_id, now);
-        pending.insert(
-            request.request_id.clone(),
-            PendingKeyPackageRequest {
-                device,
-                group_id,
-                request: request.clone(),
-                attempts: 1,
-                next_retry_at: now.saturating_add(KEY_PACKAGE_RETRY_DELAYS_SECONDS[0]),
-            },
-        );
-        (request, true)
-    }
-
-    pub fn take_key_package_response(
-        &self,
-        response: &KeyPackageResponse,
-        now: u64,
-    ) -> Option<PendingKeyPackageRequest> {
-        let mut state = self.state.lock();
-        let requests = &mut state.pending_key_packages;
-        let pending = requests.get(&response.request_id)?.clone();
-        if response.expires_at < now
-            || pending.request.expires_at < now
-            || response.expires_at > pending.request.expires_at
-            || response.key_package.is_empty()
-        {
-            return None;
-        }
-        let key: [u8; 32] = response
-            .responder_signing_public_key
-            .as_slice()
-            .try_into()
-            .ok()?;
-        if key != pending.device.signing_public_key {
-            return None;
-        }
-        let verifying = VerifyingKey::from_bytes(&key).ok()?;
-        let signature: [u8; 64] = response.signature.as_slice().try_into().ok()?;
-        let mut unsigned = response.clone();
-        unsigned.signature.clear();
-        verifying
-            .verify(
-                &unsigned.encode_to_vec(),
-                &Signature::from_bytes(&signature),
-            )
-            .ok()?;
-        requests.remove(&response.request_id);
-        Some(pending)
-    }
-
     pub fn publish_packet(&self, body: discovery_packet::Body) -> bool {
+        let Some(body) = SealedDiscovery::wrap(body) else {
+            log::warn!("Refusing to publish a targeted discovery packet that cannot be sealed");
+            return false;
+        };
         let kind = match &body {
             discovery_packet::Body::Announcement(_) => "announcement",
             discovery_packet::Body::Invite(_) => "invite",
             discovery_packet::Body::Presence(_) => "presence",
-            discovery_packet::Body::KeyPackageRequest(_) => "key-package-request",
-            discovery_packet::Body::KeyPackageResponse(_) => "key-package-response",
             discovery_packet::Body::InviteDecision(_) => "invite-decision",
+            discovery_packet::Body::GroupEvent(_) => "group-event",
+            discovery_packet::Body::Sealed(_) => "sealed",
         };
         let packet = DiscoveryPacket {
             version: 1,
@@ -224,55 +319,13 @@ impl DiscoveryService {
         )
     }
 
-    pub fn key_package_response(
-        &self,
-        profile_store: &ProfileStoreHandle,
-        request: &KeyPackageRequest,
-        now: u64,
-    ) -> anyhow::Result<Option<KeyPackageResponse>> {
-        if !uuid_string(&request.target_discovery_id)
-            .is_some_and(|id| self.is_local_discovery_id(&id))
-            || !verify_key_package_request(request, now)
-        {
-            return Ok(None);
-        }
-        {
-            let mut state = self.state.lock();
-            state
-                .key_package_responses
-                .retain(|_, response| response.expires_at >= now);
-            if let Some(response) = state.key_package_responses.get(&request.request_id) {
-                return Ok(Some(response.clone()));
-            }
-        }
-        let response = profile_store.edit(|profile| {
-            let key_package = group::mls::generate_key_package(&mut profile.identity)?;
-            let mut response = KeyPackageResponse {
-                request_id: request.request_id.clone(),
-                key_package,
-                expires_at: request.expires_at,
-                responder_signing_public_key: Vec::new(),
-                signature: Vec::new(),
-            };
-            sign_key_package_response(&profile.identity, &mut response);
-            anyhow::Ok(response)
-        })?;
-        let mut state = self.state.lock();
-        Ok(Some(
-            state
-                .key_package_responses
-                .entry(request.request_id.clone())
-                .or_insert(response)
-                .clone(),
-        ))
-    }
-
-    pub fn publish_group_presence(&self, identity: &Identity, group_id: GroupId, now: u64) -> bool {
-        let mut published = true;
-        for presence in super::group_presence_packets(identity, [group_id], now) {
-            published &= self.publish_packet(discovery_packet::Body::Presence(presence));
-        }
-        published
+    pub fn publish_group_presence(&self, identity: &Identity, group: &Group, now: u64) -> bool {
+        super::group_presence_packets(identity, [group.id], now)
+            .into_iter()
+            .all(|presence| {
+                SealedDiscovery::for_group(discovery_packet::Body::Presence(presence), group)
+                    .is_some_and(|body| self.publish_packet(body))
+            })
     }
 
     pub fn start_outbound_invite(&self, request: NearbyInviteRequest, now: u64) {
@@ -351,6 +404,7 @@ impl DiscoveryService {
         invite_id: &str,
         group_id: GroupId,
         accepted: bool,
+        inviter_signing_public_key: &[u8; 32],
         now: u64,
     ) {
         self.state.lock().resolved_inbound_invites.insert(
@@ -370,38 +424,23 @@ impl DiscoveryService {
             signing_public_key: identity.signing_public_key().to_vec(),
             signature: Vec::new(),
         };
-        super::sign_invite_decision(identity, &mut decision);
-        self.publish_packet(discovery_packet::Body::InviteDecision(decision));
-    }
-
-    pub fn retry_key_package_requests(&self, now: u64) -> Vec<KeyPackageRequest> {
-        let mut state = self.state.lock();
-        let pending = &mut state.pending_key_packages;
-        pending.retain(|_, request| request.request.expires_at >= now);
-        let mut retries = Vec::new();
-        for request in pending.values_mut() {
-            if request.attempts > KEY_PACKAGE_RETRY_DELAYS_SECONDS.len()
-                || now < request.next_retry_at
-            {
-                continue;
+        decision.sign(identity);
+        match SealedDiscovery::for_device(
+            discovery_packet::Body::InviteDecision(decision),
+            inviter_signing_public_key,
+        ) {
+            Some(body) => {
+                self.publish_packet(body);
             }
-            retries.push(request.request.clone());
-            request.attempts += 1;
-            request.next_retry_at = request.next_retry_at.saturating_add(
-                KEY_PACKAGE_RETRY_DELAYS_SECONDS
-                    .get(request.attempts - 1)
-                    .copied()
-                    .unwrap_or(KEY_PACKAGE_REQUEST_TTL_SECONDS),
-            );
+            None => log::warn!("Unable to seal an invite decision for its inviter"),
         }
-        retries
     }
 
     pub fn maintain_local(
         &self,
         identity: &Identity,
         groups: &Groups,
-        location_reporting_enabled: bool,
+        _location_reporting_enabled: bool,
         now: u64,
     ) {
         let (announcement, presence_groups, presence_due, response_due) = {
@@ -417,8 +456,8 @@ impl DiscoveryService {
             let announcement_due = identity_changed
                 || now.saturating_sub(schedule.last_announcement_at)
                     >= ANNOUNCEMENT_INTERVAL_SECONDS;
-            let presence_due =
-                now.saturating_sub(schedule.last_presence_at) >= PRESENCE_REFRESH_INTERVAL_SECS;
+            let presence_due = identity_changed
+                || now.saturating_sub(schedule.last_presence_at) >= PRESENCE_REFRESH_INTERVAL_SECS;
             let response_due =
                 schedule.response_pending && now.saturating_sub(schedule.last_response_at) >= 2;
             if !(announcement_due || response_due || presence_due) {
@@ -435,22 +474,15 @@ impl DiscoveryService {
                     .values()
                     .filter_map(|group| {
                         let member = group.members.get(identity.device_id())?;
-                        if member.status != MemberStatus::Active
-                            || (location_reporting_enabled
-                                && group.enabled
-                                && group.send
-                                && group.location_send)
-                            || schedule.last_group_activity.get(&group.id).is_some_and(
-                                |observed_at| {
-                                    now.saturating_sub(*observed_at)
-                                        < PRESENCE_REFRESH_INTERVAL_SECS
-                                },
-                            )
-                        {
-                            None
-                        } else {
-                            Some(group.id)
-                        }
+                        (member.status == MemberStatus::Active
+                            && (identity_changed
+                                || !schedule.last_group_activity.get(&group.id).is_some_and(
+                                    |observed_at| {
+                                        now.saturating_sub(*observed_at)
+                                            < PRESENCE_REFRESH_INTERVAL_SECS
+                                    },
+                                )))
+                        .then_some(group)
                     })
                     .collect()
             } else {
@@ -482,10 +514,9 @@ impl DiscoveryService {
             false
         };
         let presence_published = if presence_due {
-            let packets = super::group_presence_packets(identity, presence_groups, now);
-            packets.into_iter().fold(true, |published, presence| {
-                published && self.publish_packet(discovery_packet::Body::Presence(presence))
-            })
+            presence_groups
+                .into_iter()
+                .all(|group| self.publish_group_presence(identity, group, now))
         } else {
             false
         };
@@ -505,5 +536,5 @@ impl DiscoveryService {
 }
 
 pub(super) fn active_service() -> Option<DiscoveryServiceHandle> {
-    crate::platform::try_get_platform_context().map(|context| context.discovery.clone())
+    platform::try_get_platform_context().map(|context| context.discovery.clone())
 }

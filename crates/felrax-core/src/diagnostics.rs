@@ -1,3 +1,5 @@
+//! Runtime diagnostics for Felrax core.
+
 use crate::felrax_message::{Feature, feature::Geom};
 
 pub fn short_id(value: &str) -> String {
@@ -48,9 +50,11 @@ pub fn feature_kind(feature: &Feature) -> &'static str {
         Some(Geom::Dot(_)) => "marker",
         Some(Geom::Milsymbol(_)) => "milsymbol",
         Some(Geom::PhosphorIcon(_)) => "phosphor_icon",
+        Some(Geom::Image(_)) => "image",
         Some(Geom::Milgraphic(_)) => "milgraphic",
         Some(Geom::Rectangle(_)) => "rectangle",
         Some(Geom::Circle(_)) => "circle",
+        Some(Geom::Drawing(_)) => "drawing",
         Some(Geom::Text(_)) => "text",
         None => "feature",
     }
@@ -58,8 +62,7 @@ pub fn feature_kind(feature: &Feature) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{short_binary_id, short_id};
     #[test]
     fn ids_are_compact_and_not_debug_byte_arrays() {
         assert_eq!(short_id("short"), "short");

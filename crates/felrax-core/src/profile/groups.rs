@@ -1,25 +1,23 @@
+//! Persisted group collection and selection of send, receive, and location destinations.
+//! Entries are stored under display names but matched on the wire by group ID.
+//! Auto-send selection changes as groups are added or removed; membership mutation
+//! and remote lifecycle publication are handled by the group/controller layers.
+
 use crate::{
     group::{
-        GROUP_NAME_MAX_CHARS, Group, GroupId, GroupProtocol, mls, random_group_id,
-        validate_group_name,
+        GROUP_NAME_MAX_CHARS, Group, GroupId, GroupProtocol, MemberRole, MemberStatus,
+        random_group_id, validate_group_name,
     },
     profile::Identity,
 };
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::HashMap;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Groups {
     #[serde(default)]
     pub entries: HashMap<String, Group>,
-}
-
-impl Default for Groups {
-    fn default() -> Self {
-        Self {
-            entries: HashMap::new(),
-        }
-    }
 }
 
 impl Groups {
@@ -44,17 +42,7 @@ impl Groups {
         }
         let name = name.into();
         let name = validate_group_name(&name)?.to_owned();
-        let epoch = if protocol.is_mls() {
-            Some(mls::create_group(identity, id)?)
-        } else {
-            None
-        };
         let id = self.add_with_id_and_protocol(id, name.clone(), identity, protocol);
-        if let Some(epoch) = epoch
-            && let Some(group) = self.entries.get_mut(&name)
-        {
-            group.key_epoch = epoch;
-        }
         Ok(id)
     }
 
@@ -85,7 +73,6 @@ impl Groups {
         identity: &Identity,
         protocol: GroupProtocol,
     ) -> GroupId {
-        let had_one_group = self.entries.len() == 1;
         let name = name.into();
         let name = name.trim();
         let name = if name.is_empty() {
@@ -94,6 +81,9 @@ impl Groups {
             name
         };
         let name: String = name.chars().take(GROUP_NAME_MAX_CHARS).collect();
+        self.entries
+            .retain(|_, group| !group.name.eq_ignore_ascii_case(&name));
+        let had_one_group = self.entries.len() == 1;
         let mut group = Group::new_with_protocol(id, &name, identity, protocol);
         group.auto_send = self.entries.is_empty();
         let id = group.id;
@@ -109,25 +99,61 @@ impl Groups {
 
     pub fn remove(&mut self, name: &str) {
         self.entries.remove(name);
-        if self.entries.len() == 1 {
-            if let Some(group) = self.entries.values_mut().next() {
-                group.auto_send = true;
-            }
+        if self.entries.len() == 1
+            && let Some(group) = self.entries.values_mut().next()
+        {
+            group.auto_send = true;
         }
     }
 
     pub fn active_send_groups(&self) -> Vec<GroupId> {
         self.entries
             .values()
-            .filter(|g| g.enabled && g.send)
+            .filter(|g| g.enabled)
             .map(|g| g.id)
             .collect()
+    }
+
+    /// Fingerprint the group keys and rosters that are needed to apply server history.
+    pub fn server_replay_fingerprint(&self) -> Vec<u8> {
+        let mut groups = self
+            .entries
+            .values()
+            .filter(|group| group.enabled)
+            .collect::<Vec<_>>();
+        groups.sort_unstable_by_key(|group| group.id);
+        let mut hasher = Sha256::new();
+        for group in groups {
+            hash_group_replay_state(&mut hasher, group);
+        }
+        hasher.finalize().to_vec()
+    }
+
+    pub fn server_claims(&self) -> Vec<String> {
+        let mut claims = self
+            .entries
+            .values()
+            .filter(|group| group.enabled)
+            .map(|group| match group.shared_key() {
+                Some(key) => format!(
+                    "{:032x}:{}",
+                    group.id,
+                    key.access_token(group.id)
+                        .iter()
+                        .map(|byte| format!("{byte:02x}"))
+                        .collect::<String>()
+                ),
+                None => format!("{:032x}", group.id),
+            })
+            .collect::<Vec<_>>();
+        claims.sort();
+        claims
     }
 
     pub fn active_receive_groups(&self) -> Vec<GroupId> {
         self.entries
             .values()
-            .filter(|g| g.enabled && g.receive)
+            .filter(|g| g.enabled)
             .map(|g| g.id)
             .collect()
     }
@@ -135,13 +161,13 @@ impl Groups {
     pub fn auto_send_group(&self) -> Option<&Group> {
         self.entries
             .values()
-            .find(|group| group.enabled && group.send && group.auto_send)
+            .find(|group| group.enabled && group.auto_send)
     }
 
     pub fn active_location_groups(&self) -> Vec<&Group> {
         self.entries
             .values()
-            .filter(|group| group.enabled && group.send && group.location_send)
+            .filter(|group| group.enabled && group.location_send)
             .collect()
     }
 
@@ -160,20 +186,51 @@ impl Groups {
     pub fn send_group(&self, group_id: GroupId) -> Option<&Group> {
         self.entries
             .values()
-            .find(|group| group.id == group_id && group.enabled && group.send)
+            .find(|group| group.id == group_id && group.enabled)
     }
 
     pub fn receive_group(&self, group_id: GroupId) -> Option<&Group> {
         self.entries
             .values()
-            .find(|group| group.id == group_id && group.enabled && group.receive)
+            .find(|group| group.id == group_id && group.enabled)
+    }
+}
+
+fn hash_group_replay_state(hasher: &mut Sha256, group: &Group) {
+    hasher.update(group.id.to_be_bytes());
+    hasher.update((group.owner_device_id.len() as u64).to_be_bytes());
+    hasher.update(group.owner_device_id.as_bytes());
+    hasher.update(group.key_epoch.to_be_bytes());
+    hasher.update(group.protocol.code().to_be_bytes());
+    if let Some(key) = group.shared_key() {
+        hasher.update([1]);
+        hasher.update(key.id());
+    } else {
+        hasher.update([0]);
+    }
+    for member in group.members.values() {
+        hasher.update((member.device_id.len() as u64).to_be_bytes());
+        hasher.update(member.device_id.as_bytes());
+        hasher.update(member.signing_public_key);
+        hasher.update(member.encryption_public_key);
+        hasher.update(member.joined_at.to_be_bytes());
+        hasher.update([match member.role {
+            MemberRole::Owner => 0,
+            MemberRole::Admin => 1,
+            MemberRole::Member => 2,
+            MemberRole::Observer => 3,
+        }]);
+        hasher.update([match member.status {
+            MemberStatus::Pending => 0,
+            MemberStatus::Active => 1,
+            MemberStatus::Revoked => 2,
+        }]);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{GROUP_NAME_MAX_CHARS, Groups, Identity};
     #[test]
     fn default_has_no_plaintext_public_group() {
         assert!(Groups::default().entries.is_empty());
@@ -214,7 +271,7 @@ mod tests {
     }
 
     #[test]
-    fn sending_requires_tx_and_an_enabled_group() {
+    fn sending_requires_an_enabled_group() {
         let mut groups = Groups::default();
         let mut identity = Identity::generate();
         let alpha = groups.add("Alpha", &mut identity).unwrap();
@@ -224,8 +281,6 @@ mod tests {
 
         assert!(groups.send_group(alpha).is_none());
         groups.entries.get_mut("Alpha").unwrap().enabled = true;
-        assert!(groups.send_group(alpha).is_none());
-        groups.entries.get_mut("Alpha").unwrap().send = true;
         assert_eq!(groups.send_group(alpha).map(|group| group.id), Some(alpha));
     }
 

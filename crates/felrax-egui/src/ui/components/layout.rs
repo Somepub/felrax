@@ -1,4 +1,6 @@
-use super::tokens::*;
+//! Layout components for reusable UI components.
+
+use super::tokens::{FS, R10, SW};
 use super::{UiIcon, UiTheme, phosphor_icon};
 use eframe::egui::{Frame, Margin, RichText, Sense, Stroke, Ui, vec2};
 

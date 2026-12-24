@@ -1,12 +1,27 @@
-use super::*;
+//! Main content shown in the selected map object panel.
+
+use super::{
+    ComponentIcons, ComponentLayout, F13, FS, Frame, Geom, GroupId, Label, MapObjectInfo,
+    MapObjectPayload, Margin, RichText, SectionHeader, Sense, Stroke, Style, Ui, UiIcon, UiTheme,
+    badge, color_row, coordinate_actions, copy_row, copy_row_display, detail_row, format_bytes,
+    format_device_last_report, format_sidc, format_timestamp_local, group_chips, object_type,
+    short_object_id, value_row, vec2, yes_no,
+};
+use crate::ui::panels::map_objects;
+use felrax_core::coordinates::format_coordinates;
+use felrax_core::felrax_message::Feature;
+use felrax_core::felrax_message::drawing::Kind;
+use felrax_core::map::VehicleModelIdentity;
+use felrax_core::profile::CoordinateFormat;
 
 pub(super) fn show_object_info(
     ui: &mut Ui,
     info: &MapObjectInfo,
     sender_callsign: &str,
     group_names: &[(GroupId, String)],
+    tak_delivery: &[String],
     theme: UiTheme,
-    coordinate_format: felrax_core::profile::CoordinateFormat,
+    coordinate_format: CoordinateFormat,
 ) {
     let (updated_age, repaint_after) = format_device_last_report(info.last_report_at());
     ui.ctx().request_repaint_after(repaint_after);
@@ -38,32 +53,71 @@ pub(super) fn show_object_info(
         detail_row(ui, theme, "Mine", |ui| {
             badge(ui, theme, yes_no(info.internal), info.internal);
         });
-        if info.internal
-            && info.groups.is_empty()
-            && matches!(info.payload, MapObjectPayload::Feature(_))
-        {
-            detail_row(ui, theme, "Delivery", |ui| {
-                ui.horizontal(|ui| {
-                    let (icon_rect, _) = ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
-                    ComponentIcons::paint(
-                        ui,
-                        icon_rect.center(),
-                        UiIcon::CloudOff,
-                        theme.danger,
-                        15.0,
-                    );
-                    ui.label(
-                        RichText::new("Mine · Not sent to any group")
-                            .size(12.0)
-                            .strong()
-                            .color(theme.danger),
-                    );
+        if info.internal && matches!(info.payload, MapObjectPayload::Feature(_)) {
+            if !tak_delivery.is_empty() {
+                detail_row(ui, theme, "Delivery", |ui| {
+                    ui.horizontal(|ui| {
+                        let (icon_rect, _) =
+                            ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                        ComponentIcons::paint(
+                            ui,
+                            icon_rect.center(),
+                            UiIcon::NetworkWeb,
+                            theme.accent_green,
+                            15.0,
+                        );
+                        ui.label(
+                            RichText::new(format!("Sent to {}", tak_delivery.join(", ")))
+                                .size(12.0)
+                                .strong()
+                                .color(theme.accent_green),
+                        );
+                    });
                 });
+            } else if !info.has_delivery_history() {
+                detail_row(ui, theme, "Delivery", |ui| {
+                    ui.horizontal(|ui| {
+                        let (icon_rect, _) =
+                            ui.allocate_exact_size(vec2(18.0, 18.0), Sense::hover());
+                        ComponentIcons::paint(
+                            ui,
+                            icon_rect.center(),
+                            UiIcon::CloudOff,
+                            theme.danger,
+                            15.0,
+                        );
+                        ui.label(
+                            RichText::new("Mine · Not sent to any group or TAK server")
+                                .size(12.0)
+                                .strong()
+                                .color(theme.danger),
+                        );
+                    });
+                });
+            }
+        }
+        if !info.groups.is_empty() {
+            detail_row(ui, theme, "Felrax groups", |ui| {
+                group_chips(ui, theme, &info.object_id, &info.groups, group_names);
             });
         }
-        detail_row(ui, theme, "Groups", |ui| {
-            group_chips(ui, theme, &info.object_id, &info.groups, group_names);
-        });
+        if !tak_delivery.is_empty() {
+            detail_row(ui, theme, "TAK groups", |ui| {
+                ui.add(
+                    Label::new(
+                        RichText::new(tak_delivery.join(", "))
+                            .size(FS)
+                            .color(theme.text),
+                    )
+                    .wrap(),
+                );
+            });
+        }
+        if info.groups.is_empty() && tak_delivery.is_empty() {
+            detail_row(ui, theme, "Groups", |ui| {
+                ui.label(RichText::new("None").size(F13).color(theme.text));
+            });
+        }
         value_row(
             ui,
             theme,
@@ -109,16 +163,26 @@ pub(super) fn show_object_info(
                 ui.add_space(5.0);
 
                 value_row(ui, theme, "Callsign", &pli.callsign, false);
+                if let Some(model) = pli
+                    .symbol_icon
+                    .as_deref()
+                    .and_then(VehicleModelIdentity::from_icon_identifier)
+                {
+                    value_row(
+                        ui,
+                        theme,
+                        "Vehicle class",
+                        model.category.display_name(),
+                        false,
+                    );
+                    value_row(ui, theme, "Vehicle model", &model.name, false);
+                }
                 if let Some(pos) = &pli.pos {
                     copy_row(
                         ui,
                         theme,
                         "Coordinates",
-                        &felrax_core::coordinates::format_coordinates(
-                            coordinate_format,
-                            pos.lat,
-                            pos.lon,
-                        ),
+                        &format_coordinates(coordinate_format, pos.lat, pos.lon),
                         true,
                     );
                     value_row(
@@ -159,15 +223,15 @@ pub(super) fn show_object_info(
         let width = ui.available_width();
         let height = (width * 0.30).clamp(76.0, 112.0);
         let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
-        super::super::map_objects::paint_object_preview(ui, theme, rect, info, true);
+        map_objects::paint_object_preview(ui, theme, rect, info, true);
     });
 }
 
 pub(super) fn show_feature_card(
     ui: &mut Ui,
-    feature: &felrax_core::felrax_message::Feature,
+    feature: &Feature,
     theme: UiTheme,
-    coordinate_format: felrax_core::profile::CoordinateFormat,
+    coordinate_format: CoordinateFormat,
 ) {
     ComponentLayout::card(ui, theme, |ui| {
         ComponentLayout::section_header(
@@ -187,7 +251,7 @@ pub(super) fn show_feature_card(
                 ui,
                 theme,
                 "Coordinates",
-                &felrax_core::coordinates::format_coordinates(coordinate_format, pos.lat, pos.lon),
+                &format_coordinates(coordinate_format, pos.lat, pos.lon),
                 true,
             );
         } else {
@@ -217,6 +281,29 @@ pub(super) fn show_feature_card(
                 value_row(ui, theme, "Geometry", "Circle", false);
                 value_row(ui, theme, "Radius", &format!("{} m", circle.radius_m), true);
             }
+            Some(Geom::Drawing(drawing)) => {
+                let kind = Kind::try_from(drawing.kind).ok();
+                let label = match kind {
+                    Some(Kind::Ellipse) => "Ellipse",
+                    Some(Kind::Shape) => "Shape",
+                    Some(Kind::Freehand) => "Freehand",
+                    Some(Kind::Line) => "Line",
+                    _ => "Drawing",
+                };
+                value_row(ui, theme, "Geometry", label, false);
+                if kind == Some(Kind::Ellipse) {
+                    value_row(ui, theme, "Width", &format!("{} m", drawing.width_m), true);
+                    value_row(
+                        ui,
+                        theme,
+                        "Height",
+                        &format!("{} m", drawing.height_m),
+                        true,
+                    );
+                } else {
+                    value_row(ui, theme, "Points", &drawing.points.len().to_string(), true);
+                }
+            }
             Some(Geom::Text(text)) => {
                 value_row(ui, theme, "Geometry", "Text", false);
                 value_row(ui, theme, "Text", &text.value, false);
@@ -224,13 +311,47 @@ pub(super) fn show_feature_card(
             Some(Geom::Milsymbol(symbol)) => {
                 value_row(ui, theme, "Geometry", "Military symbol", false);
                 copy_row(ui, theme, "SIDC", &format_sidc(&symbol.sidc), true);
+                if let Some(callsign) = symbol
+                    .text_fields
+                    .get("unique_designation")
+                    .filter(|callsign| !callsign.trim().is_empty())
+                {
+                    value_row(ui, theme, "Callsign", callsign, false);
+                }
+                if let Some(remarks) = symbol
+                    .text_fields
+                    .get("additional_information")
+                    .filter(|remarks| !remarks.trim().is_empty())
+                {
+                    value_row(ui, theme, "REMARKS", remarks, false);
+                }
             }
             Some(Geom::PhosphorIcon(icon)) => {
-                value_row(ui, theme, "Geometry", "Phosphor icon", false);
-                value_row(ui, theme, "Icon", &icon.name, false);
-                if !icon.label.is_empty() {
-                    value_row(ui, theme, "Label", &icon.label, false);
+                if let Some(model) = VehicleModelIdentity::from_icon_identifier(&icon.name) {
+                    value_row(ui, theme, "Geometry", "Vehicle model", false);
+                    value_row(ui, theme, "Class", model.category.display_name(), false);
+                    value_row(ui, theme, "Model", &model.name, false);
+                    if let Some(course) = model.course_degrees {
+                        value_row(ui, theme, "Heading", &format!("{course}°"), false);
+                    }
+                } else {
+                    value_row(ui, theme, "Geometry", "Icon", false);
+                    value_row(ui, theme, "Icon", &icon.name, false);
+                    if !icon.label.is_empty() {
+                        value_row(ui, theme, "Label", &icon.label, false);
+                    }
                 }
+            }
+            Some(Geom::Image(image)) => {
+                value_row(ui, theme, "Geometry", "Image", false);
+                value_row(ui, theme, "Image", &image.title, false);
+                value_row(
+                    ui,
+                    theme,
+                    "Dimensions",
+                    &format!("{} × {}", image.width, image.height),
+                    true,
+                );
             }
             Some(Geom::Milgraphic(graphic)) => {
                 value_row(ui, theme, "Geometry", "Military graphic", false);
@@ -247,11 +368,7 @@ pub(super) fn show_feature_card(
                         ui,
                         theme,
                         &format!("Point {}", index + 1),
-                        &felrax_core::coordinates::format_coordinates(
-                            coordinate_format,
-                            point.lat,
-                            point.lon,
-                        ),
+                        &format_coordinates(coordinate_format, point.lat, point.lon),
                         true,
                     );
                 }

@@ -1,8 +1,9 @@
+//! Vector handling for the military graphics renderer.
+
+use crate::{bbox::BBox, text::usvg_fontdb};
 use resvg::usvg::{self, Node, Paint, Tree};
 use std::fmt::Write as _;
 use tiny_skia::PathSegment;
-
-use crate::{bbox::BBox, text::usvg_fontdb};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VectorRgba {
@@ -54,8 +55,10 @@ pub struct VectorMilGraphic {
 
 impl VectorMilGraphic {
     pub fn from_svg(svg: &str, base_stroke_width: f64, base_font_size: f64) -> Option<Self> {
-        let mut options = usvg::Options::default();
-        options.fontdb = usvg_fontdb();
+        let options = usvg::Options {
+            fontdb: usvg_fontdb(),
+            ..Default::default()
+        };
         let tree = Tree::from_str(svg, &options).ok()?;
         let mut graphic = Self::default();
         collect_group(

@@ -1,4 +1,8 @@
-use super::*;
+use super::{
+    Duration, Instant, PLUGIN_API_VERSION, PluginCommand, PluginEvent, PluginEventEnvelope,
+    PluginGroup, PluginHost, PluginRequestEnvelope, PluginResult, PluginSessionHealth,
+    PublishUpdate, SESSION_UNRESPONSIVE_AFTER, capability, namespaced_id,
+};
 use crate::{
     dispatcher::Dispatcher,
     felrax_message::{Ack, Dot, Envelope, Feature, Point, Version, envelope, feature},
@@ -236,6 +240,19 @@ fn map_object_snapshot_and_events_include_plugin_owner_and_revision() {
     assert_eq!(object.owner_plugin_id.as_deref(), Some("test.plugin"));
     assert_eq!(object.revision, 1);
     let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn session_ids_survive_json_number_parsing_in_java_and_javascript() {
+    for _ in 0..64 {
+        let (_, _, session_id, directory, _dispatcher, _protocol_worker) =
+            test_host(&[capability::GROUPS_READ]);
+        assert!(
+            session_id < (1 << 53),
+            "session id {session_id} exceeds 2^53 - 1"
+        );
+        let _ = std::fs::remove_dir_all(directory);
+    }
 }
 
 #[test]

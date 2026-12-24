@@ -4,7 +4,6 @@ import android.content.Context
 import java.util.concurrent.ConcurrentHashMap
 
 enum class FelraxGroupProtocol(val code: Int, val storageNamespace: String) {
-    MLS(0, "mls"),
     STATIC_GROUP_KEY(1, "static-group-key"),
     TRANSPORT_ONLY(2, "transport-only"),
 }
@@ -51,6 +50,17 @@ class FelraxRuntimeHandle internal constructor(
         LocationProvider.stop()
     }
 
+    fun requestRouteHistory() {
+        transports.values.forEach { it.requestRouteHistory() }
+    }
+
+    fun waitNotification(timeoutMillis: Long): FelraxNotification? =
+        FelraxNative.waitNotification(timeoutMillis)?.let(FelraxNotification::fromJson)
+
+    fun setUiVisible(visible: Boolean) {
+        LocationProvider.setForegroundActive(visible)
+    }
+
     fun stop() {
         transports.values.toList().forEach(FelraxTransportBinding::close)
         transports.clear()
@@ -62,9 +72,13 @@ class FelraxRuntimeHandle internal constructor(
 object FelraxRuntime {
     @Volatile
     private var handle: FelraxRuntimeHandle? = null
+    @Volatile
+    private var activeDataDirectory: String? = null
+    @Volatile
+    private var activeProtocol: FelraxGroupProtocol? = null
 
     val isRunning: Boolean
-        get() = runCatching(FelraxNative::isReady).getOrDefault(false)
+        get() = runCatching(FelraxNative::isRuntimeRunning).getOrDefault(false)
 
     @JvmStatic
     @JvmOverloads
@@ -73,19 +87,27 @@ object FelraxRuntime {
         context: Context,
         config: FelraxConfig = FelraxConfig(),
     ): FelraxRuntimeHandle {
+        val appContext = context.applicationContext
+        val namespace = config.dataNamespace?.trim()?.takeIf { it.isNotEmpty() }
+        val runtimeDataDir = when {
+            namespace != null -> appContext.filesDir.resolve("protocols").resolve(namespace)
+            config.defaultProtocol == FelraxGroupProtocol.STATIC_GROUP_KEY -> appContext.filesDir
+            else -> appContext.filesDir.resolve("protocols")
+                .resolve(config.defaultProtocol.storageNamespace)
+        }
         handle?.takeIf { isRunning }?.let { existing ->
+            check(
+                activeDataDirectory == runtimeDataDir.absolutePath &&
+                    activeProtocol == config.defaultProtocol,
+            ) {
+                "Felrax runtime is already running with a different data directory or group protocol"
+            }
             config.transport?.let(existing::attachTransport)
             return existing
         }
-        val appContext = context.applicationContext
-        val namespace = config.dataNamespace?.trim()?.takeIf { it.isNotEmpty() }
-            ?: config.defaultProtocol.storageNamespace
-        val runtimeDataDir = if (
-            config.defaultProtocol == FelraxGroupProtocol.MLS && config.dataNamespace == null
-        ) {
-            appContext.filesDir
-        } else {
-            appContext.filesDir.resolve("protocols").resolve(namespace)
+        handle?.let { stale ->
+            runCatching { stale.stop() }
+            handle = null
         }
         check(
             FelraxNative.startRuntimeWithProtocol(
@@ -99,6 +121,8 @@ object FelraxRuntime {
         }
         return FelraxRuntimeHandle(appContext).also { runtime ->
             handle = runtime
+            activeDataDirectory = runtimeDataDir.absolutePath
+            activeProtocol = config.defaultProtocol
             config.transport?.let(runtime::attachTransport)
         }
     }
@@ -111,6 +135,8 @@ object FelraxRuntime {
     fun stop() {
         handle?.close()
         handle = null
+        activeDataDirectory = null
+        activeProtocol = null
     }
 
 }

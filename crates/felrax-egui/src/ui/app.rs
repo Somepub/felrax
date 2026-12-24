@@ -1,105 +1,103 @@
+//! Application UI composition for the Felrax UI.
+
+use crate::map;
+use crate::ui::panels::show_first_launch_prompt;
 use crate::ui_runtime::UiRuntime;
 use crate::{
-    map::{BaseTile, LocalTileSource, switch_base_layer, switch_local_base_layer},
-    ui::format::short_object_id,
+    request_memory_trim, shutdown_requested,
     ui::{
-        components::ComponentIcons,
         get_main_frame,
         panels::{
-            ACTIVE_LOCAL_TILE_ID, AboutPanel, FeatureToolsPanel, GroupsPanel, LOCAL_TILES_ID,
-            MapObjectsPanel, NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel,
-            PowerProfilerPanel, SettingsPanel, TileSwitch,
+            AboutPanel, CodexPanel, FeatureToolsPanel, GroupsPanel, MapObjectsPanel,
+            NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel, SettingsPanel, TrackHistoryPanel,
         },
-        state::{Panel, UiSessionState, UiState, UiStateHandle},
-        toast::{Toast, ToastAction, Toasts},
+        state::{Panel, UiSessionState, UiStateHandle},
+        toast::{ToastAction, Toasts},
         widgets::{
-            Chat, FavoritesWidget, FavoritesWidgetResult, FpsCounter, GroupSendWidget, Info,
-            LoadingIndicator, MapControls, MenuToolbar, MovingObjectIndicator, ScaleBar,
+            Chat, FavoritesWidget, FpsCounter, FrameMeasurements, GroupSendWidget, LoadingIndicator,
         },
     },
 };
-use crate::{register_shutdown_context, shutdown_requested};
-use eframe::{
-    CreationContext,
-    egui::{self, Align2, CentralPanel, Id, Rect, Ui, pos2},
-};
+use eframe::egui::{CentralPanel, Event, NUM_POINTER_BUTTONS, Rect, Ui};
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::Point,
     map::{
-        FeatureInput, MaintenanceInput, MapClickContext, MapObjectPayload, MarkerStateHandle,
-        web_mercator_to_lat_lon,
+        FeatureInput, MaintenanceInput, MapCameraStartup, MapClickContext, MapObjectPayload,
+        MapSelectionUiHandles, MarkerStateHandle,
     },
-    platform::gps::{GpsLocation, GpsOrigin, GpsStateHandle, apply_profile_settings},
-    platform::plugins::PluginManager,
+    platform::location::{GpsLocation, GpsOrigin, GpsStateHandle, apply_profile_settings},
     plugin::PluginCommand,
-    profile::{Identity, LocationMode, MapCamera, MapTilePreference, ProfileStoreHandle},
+    profile::{LocationMode, MapCamera, ProfileStoreHandle},
     time::now_ts,
 };
-use galileo::Map;
 use galileo_egui::{EguiMap, EguiMapState};
-use parking_lot::RwLock;
-use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
+use std::{collections::BTreeSet, path::PathBuf};
 use web_time::{Duration, Instant};
 
-#[cfg(feature = "milgraphics")]
-use crate::ui::widgets::{MilGraphicPlacementAction, MilGraphicPlacementIndicator};
-#[cfg(feature = "milgraphics")]
-use felrax_core::map::InteractionInput;
-#[cfg(feature = "milgraphics")]
-use felrax_core::map::{GraphicMode, finish_graphic_placement};
+#[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+use crate::desktop_notifications::is_window_available;
+
+#[cfg(all(
+    feature = "desktop-tray",
+    not(target_os = "android"),
+    not(target_arch = "wasm32")
+))]
+use crate::desktop_tray::{ensure_tray, hide_on_close};
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::ui::panels::PowerProfilerPanel;
 
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::panels::CameraFeedPanel;
 
 #[cfg(not(target_arch = "wasm32"))]
-use crate::util::polling;
-#[cfg(not(target_arch = "wasm32"))]
-use sysinfo::{Pid, ProcessesToUpdate, System};
+use crate::ui::panels::NotificationsPanel;
 
 const DISPLAY_SCALE_EPSILON: f32 = 0.01;
-const PENDING_ONLINE_TILE_ID: &str = "tiles_pending_online";
-const PENDING_LOCAL_TILE_ID: &str = "tiles_pending_local";
-
 #[cfg(not(target_arch = "wasm32"))]
-fn process_memory_label() -> String {
-    let mut system = System::new();
-    let pid = Pid::from_u32(std::process::id());
-    system.refresh_processes(ProcessesToUpdate::Some(&[pid]), false);
-    system
-        .process(pid)
-        .map(|process| format!("{}B", process.memory()))
-        .unwrap_or_else(|| "n/a".to_owned())
-}
+static STARTUP_PROFILING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
-#[cfg(target_arch = "wasm32")]
-fn process_memory_label() -> String {
-    "n/a".to_owned()
-}
-
+/// Stateful egui application view for the Felrax map and its panels.
 pub struct FelraxUi {
     pub(super) map_state: EguiMapState,
     pub(super) runtime: UiRuntime,
+    pub(super) selection_ui: MapSelectionUiHandles,
     pub(super) storage: UiSessionState,
     pub(super) menu_state: UiStateHandle,
     pub(super) tile_cache_dir: PathBuf,
-    pub(super) base_tile: BaseTile,
+    pub(super) base_tile: map::BaseTile,
     pub(super) active_local_tile: Option<String>,
     pub(super) map_rect: Rect,
+    pub(super) map_pointer_buttons: [Option<PointerOwner>; NUM_POINTER_BUTTONS],
     pub(super) radial_menu_uid: Option<String>,
     pub(super) pending_map_object_delete: Option<String>,
     pub(super) pending_feature_move: Option<String>,
+    pub(super) pending_feature_move_context: Option<MapClickContext>,
+    pub(super) pending_map_focus: Option<(f64, f64)>,
     pub(super) editing_feature_uid: Option<String>,
     pub(super) add_map_context: Option<MapClickContext>,
     pub(super) add_map_flow: AddMapFlow,
     pub(super) profile_store: ProfileStoreHandle,
     pub(super) last_saved_camera: Option<MapCamera>,
-    pub(super) pending_camera_restore: Option<MapCamera>,
+    pub(super) camera_startup: MapCameraStartup,
+    pub(super) pending_startup_camera: Option<MapCamera>,
     pub(super) last_camera_save_at: Instant,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) camera_save_tx: std::sync::mpsc::Sender<MapCamera>,
     pub(super) last_map_dpi: f32,
-    pub(super) last_plugin_refresh_at: Instant,
+    pub(super) startup_started_at: Instant,
+    pub(super) last_ui_perf_log_at: Instant,
     pub(super) last_memory_log_at: Instant,
+    pub(super) last_invite_poll_at: Instant,
     pub(super) manual_location_placement: bool,
+    pub(super) cached_uid: String,
+    pub(super) cached_callsign: String,
+    pub(super) cached_show_map_grid: bool,
+    #[cfg(target_os = "android")]
+    pub(super) cached_edge_to_edge_map: bool,
+    pub(super) cached_marker_meta: MarkerStateHandle,
+    pub(super) cached_current_gps: GpsStateHandle,
 
     pub(super) feature_tools: FeatureToolsPanel,
     pub(super) plugins: PluginsPanel,
@@ -108,8 +106,14 @@ pub struct FelraxUi {
     pub(super) object_info: ObjectInfoPanel,
     pub(super) map_objects: MapObjectsPanel,
     pub(super) network_monitor: NetworkMonitorPanel,
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) power_profiler: PowerProfilerPanel,
+    pub(super) routes: TrackHistoryPanel,
     pub(super) about: AboutPanel,
+    pub(super) codex: CodexPanel,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) notifications: NotificationsPanel,
+    pub(super) guide_tour_prompt: bool,
     pub(super) favorites: FavoritesWidget,
     pub(super) group_send: GroupSendWidget,
     pub(super) loading_indicator: LoadingIndicator,
@@ -119,6 +123,7 @@ pub struct FelraxUi {
     pub(super) fps_counter: FpsCounter,
     pub(super) toasts: Toasts,
     pub(super) notified_group_invites: BTreeSet<String>,
+    pub(super) notified_group_events: BTreeSet<String>,
     pub(super) embedded_host: bool,
 }
 
@@ -130,398 +135,123 @@ pub(super) enum AddMapFlow {
 }
 
 impl FelraxUi {
-    pub fn create_initial_map_with_layers(map: Map) -> (Map, UiStateHandle) {
-        let menu_state: UiStateHandle = Arc::new(RwLock::new(UiState::new()));
-
-        (map, menu_state)
-    }
-
-    pub fn new(
-        map_state: EguiMapState,
-        runtime: UiRuntime,
-        cc: &CreationContext<'_>,
-        tile_cache_dir: PathBuf,
-        menu_state: UiStateHandle,
-    ) -> Self {
-        Self::new_with_context(
-            map_state,
-            runtime,
-            &cc.egui_ctx,
-            UiSessionState::default(),
-            tile_cache_dir,
-            menu_state,
-            false,
-            false,
-        )
-    }
-
-    pub fn new_hosted(
-        map_state: EguiMapState,
-        runtime: UiRuntime,
-        egui_ctx: &egui::Context,
-        tile_cache_dir: PathBuf,
-        menu_state: UiStateHandle,
-    ) -> Self {
-        Self::new_with_context(
-            map_state,
-            runtime,
-            egui_ctx,
-            UiSessionState::default(),
-            tile_cache_dir,
-            menu_state,
-            false,
-            true,
-        )
-    }
-
-    fn new_with_context(
-        mut map_state: EguiMapState,
-        runtime: UiRuntime,
-        egui_ctx: &egui::Context,
-        mut storage: UiSessionState,
-        tile_cache_dir: PathBuf,
-        menu_state: UiStateHandle,
-        embedded_host: bool,
-        embedded_layout: bool,
-    ) -> Self {
-        felrax_core::platform::ui_profile::set_embedded_host(embedded_layout);
-        log::info!("Starting Felrax UI");
-        register_shutdown_context(egui_ctx.clone());
-
-        egui_extras::install_image_loaders(egui_ctx);
-        ComponentIcons::install_fonts(egui_ctx);
-
-        let profile_store = runtime.context().profile_store.clone();
-        let saved_tile_preference = profile_store
-            .profile()
-            .read()
-            .settings
-            .active_map_tile
-            .clone();
-        let saved_online_tile = match saved_tile_preference.as_ref() {
-            Some(MapTilePreference::Online(tile)) => decode_base_tile(tile),
-            _ => None,
-        };
-        let saved_local_tile = match saved_tile_preference.as_ref() {
-            Some(MapTilePreference::Local(id)) => Some(id.clone()),
-            _ => None,
-        };
-        let has_profile_tile = saved_online_tile.is_some() || saved_local_tile.is_some();
-
-        let mut base_tile = saved_online_tile.unwrap_or(BaseTile::Osm);
-        let persisted_active_local = egui_ctx.data_mut(|data| {
-            data.get_temp::<Option<String>>(Id::new(ACTIVE_LOCAL_TILE_ID))
-                .flatten()
-        });
-        let mut active_local_tile = if has_profile_tile {
-            saved_local_tile
-        } else {
-            persisted_active_local
-        };
-        let restored_local = active_local_tile.as_deref().and_then(|active_id| {
-            egui_ctx.data_mut(|data| {
-                data.get_temp::<Vec<LocalTileSource>>(Id::new(LOCAL_TILES_ID))
-                    .unwrap_or_default()
-                    .into_iter()
-                    .find(|source| source.id == active_id)
-            })
-        });
-        let tile_restore = if let Some(source) = restored_local {
-            switch_local_base_layer(&mut map_state, &source).map_err(|error| error.to_string())
-        } else {
-            active_local_tile = None;
-            switch_base_layer(
-                &mut map_state,
-                base_tile,
-                Some(tile_cache_dir.as_path()),
-                profile_store.profile().read().settings.tile_cache_limit,
-            )
-            .map(|_| ())
-            .map_err(|error| error.to_string())
-        };
-        if let Err(error) = tile_restore {
-            log::error!("Failed to restore saved map tile: {error}");
-            base_tile = BaseTile::Osm;
-            active_local_tile = None;
-        }
-        let restored_preference = active_local_tile
-            .clone()
-            .map(MapTilePreference::Local)
-            .unwrap_or_else(|| MapTilePreference::Online(encode_base_tile(base_tile)));
-        if saved_tile_preference.as_ref() != Some(&restored_preference) {
-            profile_store.edit(|profile| {
-                profile.settings.active_map_tile = Some(restored_preference);
-            });
-        }
-
-        let toast_top = if embedded_layout {
-            16.0
-        } else if felrax_core::platform::ui_profile::compact_ui() {
-            112.0
-        } else {
-            16.0
-        };
-        let mut toasts = Toasts::new().anchor(Align2::RIGHT_TOP, pos2(-16.0, toast_top));
-        for plugin in PluginManager::discover() {
-            log::info!(
-                "startup plugin discovery: id={} development={} has_saved_choice={} enabled={}",
-                plugin.id,
-                plugin.development,
-                storage.plugin_has_saved_choice(&plugin.id),
-                storage.is_plugin_enabled(&plugin.id)
-            );
-            if plugin.development && !storage.plugin_has_saved_choice(&plugin.id) {
-                storage.enable_plugin(plugin.id.clone());
-            }
-            if plugin.development && storage.is_plugin_enabled(&plugin.id) {
-                match PluginManager::activate_development(&plugin) {
-                    Ok(()) => log::info!("activated development plugin {}", plugin.id),
-                    Err(error) => log::error!(
-                        "Failed to prepare development plugin {}: {error}",
-                        plugin.id
-                    ),
-                }
-            } else if storage.is_plugin_enabled(&plugin.id) {
-                if let Err(error) = PluginManager::start(&plugin) {
-                    log::error!("Failed to start enabled plugin {}: {error}", plugin.id);
-                    toasts.add(Toast::error(format!(
-                        "Failed to start {}: {error}",
-                        plugin.name
-                    )));
-                }
-            }
-        }
-
-        for plugin_id in storage.disabled_plugin_ids() {
-            if let Some(context) = felrax_core::platform::try_get_platform_context() {
-                context.plugins.set_plugin_enabled(&plugin_id, false);
-            }
-        }
-
-        let dispatcher = runtime.dispatcher();
-        let map_state_handle = runtime.map_state();
-        let platform = runtime.context();
-        let saved_camera = profile_store
-            .profile()
-            .read()
-            .map_camera
-            .filter(|camera| camera.is_valid());
-
-        {
-            let state = map_state_handle.read();
-            state
-                .hidden_feature_uids
-                .write()
-                .extend(storage.deleted_feature_uids.iter().cloned());
-        }
-        for uid in &storage.deleted_feature_uids {
-            dispatcher.dispatch_feature(FeatureInput::Remove { uid: uid.clone() });
-        }
-
-        let (drawing, marker_meta, graphic_meta) = {
-            let state = map_state_handle.read();
-
-            (
-                state.draw_meta.clone(),
-                state.marker_meta.clone(),
-                state.graphic_meta.clone(),
-            )
-        };
-
-        let feature_tools = FeatureToolsPanel::new(
-            menu_state.clone(),
-            drawing,
-            graphic_meta,
-            marker_meta,
-            dispatcher.clone(),
-        );
-
-        let plugins = PluginsPanel::new(menu_state.clone());
-
-        let settings = SettingsPanel::new(
-            menu_state.clone(),
-            platform.profile_store.clone(),
-            platform.gps.clone(),
-            dispatcher.clone(),
-            map_state_handle.read().location_status.clone(),
-            map_state_handle.read().current_gps.clone(),
-            map_state_handle.clone(),
-            storage.settings_open_sections,
-        );
-
-        let groups = GroupsPanel::new(menu_state.clone(), platform.profile_store.clone());
-        let object_info = ObjectInfoPanel::new(menu_state.clone());
-        let map_objects = MapObjectsPanel::new(menu_state.clone());
-        let network_monitor = NetworkMonitorPanel::new(
-            menu_state.clone(),
-            platform.network.monitor(),
-            platform.profile_store.clone(),
-            platform.protocol_worker.clone(),
-        );
-        let power_profiler = PowerProfilerPanel::new(
-            menu_state.clone(),
-            runtime.clone(),
-            platform.network.monitor(),
-            platform.protocol_worker.clone(),
-            map_state_handle.clone(),
-        );
-        let about = AboutPanel::new(menu_state.clone());
-
-        let chat = Chat::new(map_state_handle.clone(), dispatcher.clone());
-
-        #[cfg(not(target_arch = "wasm32"))]
-        let camera_feed = CameraFeedPanel::new(
-            dispatcher.clone(),
-            platform.profile_store.clone(),
-            menu_state.clone(),
-        );
-
-        let last_map_dpi = map_state.map().view().dpi_scale_factor();
-        dispatcher.dispatch_maintenance(MaintenanceInput::RefreshDisplayScale);
-
-        log::info!("UI initialized");
-
-        Self {
-            map_state,
-            runtime,
-            storage,
-            menu_state,
-            tile_cache_dir,
-            base_tile,
-            active_local_tile,
-            map_rect: Rect::NOTHING,
-            radial_menu_uid: None,
-            pending_map_object_delete: None,
-            pending_feature_move: None,
-            editing_feature_uid: None,
-            add_map_context: None,
-            add_map_flow: AddMapFlow::Radial,
-            profile_store,
-            last_saved_camera: saved_camera,
-            pending_camera_restore: saved_camera,
-            last_camera_save_at: Instant::now(),
-            last_map_dpi,
-            last_plugin_refresh_at: Instant::now(),
-            last_memory_log_at: Instant::now(),
-            manual_location_placement: false,
-            feature_tools,
-            plugins,
-            settings,
-            groups,
-            object_info,
-            map_objects,
-            network_monitor,
-            power_profiler,
-            about,
-            favorites: FavoritesWidget::default(),
-            group_send: GroupSendWidget::default(),
-            loading_indicator: LoadingIndicator::default(),
-            chat,
-            fps_counter: FpsCounter::default(),
-            toasts,
-            notified_group_invites: BTreeSet::new(),
-            embedded_host,
-            #[cfg(not(target_arch = "wasm32"))]
-            camera_feed,
+    /// Release map and tile caches in response to platform memory pressure.
+    pub fn trim_map_memory(&mut self, aggressive: bool) {
+        if !self.map_state.try_trim_memory(aggressive) {
+            request_memory_trim(aggressive);
         }
     }
 
+    /// Draw one UI frame into the host egui surface.
     pub fn show_ui(&mut self, ui: &mut Ui) {
+        #[cfg(all(
+            feature = "desktop-tray",
+            not(target_os = "android"),
+            not(target_arch = "wasm32")
+        ))]
+        ensure_tray();
+
         if shutdown_requested() {
             ui.ctx()
                 .send_viewport_cmd(eframe::egui::ViewportCommand::Close);
             return;
         }
-        self.apply_pending_tile_changes(ui.ctx());
-        if self.last_plugin_refresh_at.elapsed() >= Duration::from_secs(1) {
-            self.plugins.refresh_development(&mut self.storage);
-            self.last_plugin_refresh_at = Instant::now();
+        #[cfg(all(
+            feature = "desktop-tray",
+            not(target_os = "android"),
+            not(target_arch = "wasm32")
+        ))]
+        if hide_on_close(ui.ctx()) {
+            return;
         }
-
-        if self.last_memory_log_at.elapsed() >= Duration::from_secs(5) {
-            self.last_memory_log_at = Instant::now();
-            let stats = self.map_state.memory_stats();
-            log::trace!(
-                "MAP MEMORY rss={} layers={} raster_layers={} tile_states={}/{} tile_images={} decoded_bytes={}/{} active_tile_loads={} displayed_tiles={} gpu_textures={} gpu_live_textures={} gpu_image_bytes={} render_target_bytes={} packed_bundles={} packed_buffer_bytes={}",
-                process_memory_label(),
-                stats.layer_count,
-                stats.raster_layers,
-                stats.tile_states,
-                stats.tile_state_capacity,
-                stats.tile_images,
-                stats.decoded_image_bytes,
-                stats.decoded_image_capacity_bytes,
-                stats.active_tile_loads,
-                stats.displayed_tiles,
-                stats.gpu_texture_entries,
-                stats.gpu_live_texture_entries,
-                stats.gpu_image_bytes,
-                stats.gpu_render_target_bytes,
-                stats.gpu_packed_bundles,
-                stats.gpu_packed_buffer_bytes,
-            );
-        }
-
-        #[cfg(not(target_arch = "wasm32"))]
-        polling::poll_and_schedule(ui.ctx(), &mut self.camera_feed);
+        #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
+        self.runtime
+            .context()
+            .notifications
+            .set_app_foreground(is_window_available());
+        #[cfg(target_os = "android")]
+        self.runtime
+            .context()
+            .notifications
+            .set_app_foreground(true);
+        let frame_started_at = Instant::now();
+        self.apply_pending_map_focus(ui.ctx());
+        let (frame_time, frame_has_input) = ui
+            .ctx()
+            .input(|input| (input.time, !input.raw.events.is_empty()));
+        let maintenance_started_at = Instant::now();
+        let camera_poll_ms = self.run_maintenance(ui.ctx());
+        let maintenance_ms = maintenance_started_at.elapsed().as_millis();
 
         let dispatcher = self.runtime.dispatcher();
         let map_state_handle = self.runtime.map_state();
         let profile = self.runtime.profile();
 
-        self.notify_pending_group_invites();
+        // Reuse cached UI values while the runtime holds a write lock so the frame can proceed.
+        let (mut empty_map_click, mut add_menu_request) =
+            if let Some(state) = map_state_handle.try_read() {
+                self.manual_location_placement = state.is_manual_location_mode();
+                self.cached_marker_meta = state.marker_meta.clone();
+                self.cached_current_gps = state.current_gps.clone();
+                state.try_take_map_requests().unwrap_or_else(|| {
+                    ui.ctx().request_repaint_after(Duration::from_millis(16));
+                    (None, None)
+                })
+            } else {
+                ui.ctx().request_repaint_after(Duration::from_millis(16));
+                (None, None)
+            };
+        let (callsign, show_map_grid) = if let Some(profile) = profile.try_read() {
+            self.cached_uid.clone_from(&profile.identity.uid);
+            self.cached_callsign = profile.identity.callsign.clone();
+            self.cached_show_map_grid = profile.settings.show_map_grid;
+            #[cfg(target_os = "android")]
+            {
+                self.cached_edge_to_edge_map = profile.settings.edge_to_edge_map;
+            }
+            (self.cached_callsign.clone(), self.cached_show_map_grid)
+        } else {
+            ui.ctx().request_repaint_after(Duration::from_millis(16));
+            (self.cached_callsign.clone(), self.cached_show_map_grid)
+        };
 
-        self.manual_location_placement = map_state_handle.read().is_manual_location_mode();
-
-        {
-            let state = map_state_handle.read();
-            let hidden = state.hidden_feature_uids.read();
-            self.storage
-                .deleted_feature_uids
-                .retain(|uid| hidden.contains(uid));
+        // Keep the destination across frames if the feature is locked when the user clicks.
+        if self.pending_feature_move.is_some() && self.pending_feature_move_context.is_none() {
+            self.pending_feature_move_context = add_menu_request.or(empty_map_click);
+            if self.pending_feature_move_context.is_some() {
+                add_menu_request = None;
+                empty_map_click = None;
+            }
         }
-
-        let (identity, show_map_grid) = {
-            let profile = profile.read();
-            (profile.identity.clone(), profile.settings.show_map_grid)
-        };
-
-        let (marker_meta, current_gps, mut empty_map_click, mut add_menu_request) = {
-            let state = map_state_handle.read();
-
-            (
-                state.marker_meta.clone(),
-                state.current_gps.clone(),
-                state.take_empty_map_clicked(),
-                state.add_menu_request.write().take(),
-            )
-        };
-
-        if let Some(uid) = self.pending_feature_move.clone()
-            && let Some(context) = add_menu_request.or(empty_map_click)
-        {
-            let feature = {
-                let state = map_state_handle.read();
-                state
-                    .object_info
-                    .read()
-                    .get(&uid)
-                    .and_then(|info| match &info.payload {
+        if let (Some(uid), Some(context)) = (
+            self.pending_feature_move.clone(),
+            self.pending_feature_move_context,
+        ) {
+            if let Some(state) = map_state_handle.try_read() {
+                if let Some(objects) = state.object_info.try_read() {
+                    let feature = objects.get(&uid).and_then(|info| match &info.payload {
                         MapObjectPayload::Feature(feature) => Some(feature.clone()),
                         _ => None,
-                    })
-            };
-            if let Some(mut feature) = feature {
-                feature.pos = Some(Point {
-                    lat: context.latitude,
-                    lon: context.longitude,
-                });
-                dispatcher.dispatch_feature(FeatureInput::Update { feature });
+                    });
+                    if let Some(mut feature) = feature {
+                        feature.pos = Some(Point {
+                            lat: context.latitude,
+                            lon: context.longitude,
+                        });
+                        dispatcher.dispatch_feature(FeatureInput::Update { feature });
+                    }
+                    self.pending_feature_move = None;
+                    self.pending_feature_move_context = None;
+                } else {
+                    ui.ctx().request_repaint_after(Duration::from_millis(16));
+                }
+            } else {
+                ui.ctx().request_repaint_after(Duration::from_millis(16));
             }
-            self.pending_feature_move = None;
-            add_menu_request = None;
-            empty_map_click = None;
         }
+
+        let marker_meta = self.cached_marker_meta.clone();
+        let current_gps = self.cached_current_gps.clone();
 
         if empty_map_click.is_some() || add_menu_request.is_some() {
             self.object_info.close();
@@ -536,32 +266,144 @@ impl FelraxUi {
             self.add_map_flow = AddMapFlow::Radial;
         }
 
+        let mut map_widget_ms = 0_u128;
+        let mut map_widget_duration = Duration::ZERO;
+        let mut overlays_ms = 0_u128;
+        let mut map_overlay_ms = 0_u128;
+        let mut map_widgets_ms = 0_u128;
+        let mut panels_ms = 0_u128;
+        #[cfg(target_os = "android")]
+        let edge_to_edge_map = self.cached_edge_to_edge_map;
+        #[cfg(not(target_os = "android"))]
+        let edge_to_edge_map = false;
+        let prelude_ms = frame_started_at
+            .elapsed()
+            .as_millis()
+            .saturating_sub(maintenance_ms);
         CentralPanel::default()
-            .frame(get_main_frame())
-            .show_inside(ui, |ui| {
+            .frame(get_main_frame(
+                ui.ctx().pixels_per_point(),
+                edge_to_edge_map,
+            ))
+            .show(ui, |ui| {
+                let map_started_at = Instant::now();
                 self.show_map(ui);
-                self.restore_saved_camera();
+                map_widget_duration = map_started_at.elapsed();
+                map_widget_ms = map_widget_duration.as_millis();
+                let overlays_started_at = Instant::now();
+                self.restore_saved_camera(ui.ctx());
                 if show_map_grid {
                     self.paint_map_grid(ui);
                 }
-                self.paint_internal_feature_markers(ui);
-                self.paint_point_overlays(ui);
-                self.paint_selection_highlights(ui);
-                self.paint_marker_cursor_preview(ui, &marker_meta);
-                self.show_map_widgets(ui, current_gps, identity, marker_meta, dispatcher);
-                if !self.embedded_host {
-                    self.show_panels(ui);
+                if let Some(view) = self.map_state.last_rendered_view().cloned() {
+                    if self.routes.paint_overlay(ui, &view, self.map_rect) {
+                        self.map_state.request_redraw();
+                    }
+                } else {
+                    ui.ctx().request_repaint();
                 }
+                let map_overlay_started = Instant::now();
+                let arrow = self.self_marker_screen_points(ui);
+                self.paint_internal_feature_markers(ui, arrow.as_ref());
+                let text_bounds = self.paint_point_overlays(ui);
+                self.paint_marker_cursor_preview(ui, &marker_meta);
+                self.paint_selection_highlights(ui, &text_bounds, arrow);
+                map_overlay_ms = map_overlay_started.elapsed().as_millis();
+                let map_widgets_started = Instant::now();
+                self.show_map_widgets(ui, current_gps, callsign, marker_meta, dispatcher);
+                map_widgets_ms = map_widgets_started.elapsed().as_millis();
+                if !self.embedded_host {
+                    if let Some(mut menu_state) = self.menu_state.try_write() {
+                        if menu_state.return_to_codex_when_closed
+                            && menu_state.active_panel().is_none()
+                        {
+                            menu_state.return_to_codex_when_closed = false;
+                            menu_state.open_panel(Panel::Codex);
+                        }
+                    } else {
+                        ui.ctx().request_repaint();
+                    }
+                }
+                if !self.embedded_host {
+                    let panels_started = Instant::now();
+                    self.show_panels(ui);
+                    panels_ms = panels_started.elapsed().as_millis();
+                }
+                overlays_ms = overlays_started_at.elapsed().as_millis();
             });
 
+        let toast_started_at = Instant::now();
         for action in self.toasts.show(ui) {
             if matches!(action, ToastAction::OpenGroups) {
                 self.menu_state.write().open_panel(Panel::Groups);
             }
         }
+        if self.guide_tour_prompt
+            && show_first_launch_prompt(ui.ctx(), &self.profile_store, &self.menu_state)
+        {
+            self.guide_tour_prompt = false;
+        }
+        let toast_ms = toast_started_at.elapsed().as_millis();
+        let persist_started_at = Instant::now();
         self.persist_map_camera(false);
+        let persist_ms = persist_started_at.elapsed().as_millis();
+        let frame_duration = frame_started_at.elapsed();
+        let total_ms = frame_duration.as_millis();
+        let map_redraw_count = self.map_state.map_redraw_count();
+        if self.fps_counter.is_enabled() {
+            let (map_gpu_render_ms, map_gpu_sample_count) = self.map_state.renderer().gpu_timing();
+            self.fps_counter.record_frame(FrameMeasurements {
+                now: frame_time,
+                has_input: frame_has_input,
+                map_redraw_count,
+                map_gpu_sample_count,
+                map_gpu_ms: map_gpu_render_ms,
+                ui_ms: frame_duration
+                    .saturating_sub(map_widget_duration)
+                    .as_secs_f64()
+                    * 1000.0,
+                map_ms: map_widget_duration.as_secs_f64() * 1000.0,
+            });
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        let detailed_timing =
+            *STARTUP_PROFILING.get_or_init(|| std::env::var_os("FELRAX_PROFILE_STARTUP").is_some());
+        #[cfg(target_arch = "wasm32")]
+        let detailed_timing = false;
+        let startup_detailed_timing = self.startup_started_at.elapsed() < Duration::from_secs(10);
+        if total_ms >= 150
+            && (detailed_timing
+                || startup_detailed_timing
+                || self.last_ui_perf_log_at.elapsed() >= Duration::from_secs(5))
+        {
+            let (map_gpu_render_ms, map_gpu_sample_count) = self.map_state.renderer().gpu_timing();
+            let (map_render_cpu_ms, map_draw_batches, map_bundles, map_resolves) =
+                self.map_state.renderer().render_workload();
+            log::warn!(
+                "Felrax UI frame breakdown maintenance_ms={} camera_poll_ms={} prelude_ms={} map_ms={} map_render_cpu_ms={:.1} map_draw_batches={} map_bundles={} map_resolves={} map_gpu_ms={:?} map_gpu_samples={} overlays_ms={} map_overlay_ms={} map_widgets_ms={} panels_ms={} toast_ms={} camera_persist_ms={} total_ms={}",
+                maintenance_ms,
+                camera_poll_ms,
+                prelude_ms,
+                map_widget_ms,
+                map_render_cpu_ms,
+                map_draw_batches,
+                map_bundles,
+                map_resolves,
+                map_gpu_render_ms,
+                map_gpu_sample_count,
+                overlays_ms,
+                map_overlay_ms,
+                map_widgets_ms,
+                panels_ms,
+                toast_ms,
+                persist_ms,
+                total_ms
+            );
+            self.last_ui_perf_log_at = Instant::now();
+        }
     }
 
+    /// Draw one frame below a reserved inset, measured in egui points.
     pub fn show_ui_with_top_inset(&mut self, ui: &mut Ui, top_inset: f32) {
         if top_inset > 0.0 {
             ui.add_space(top_inset);
@@ -569,276 +411,22 @@ impl FelraxUi {
         self.show_ui(ui);
     }
 
-    fn notify_pending_group_invites(&mut self) {
-        for invite in felrax_core::group::discovery::pending_inbound_invites() {
-            if self
-                .notified_group_invites
-                .insert(invite.request_id.clone())
-            {
-                let group_name = if invite.group_name.is_empty() {
-                    "unnamed group"
-                } else {
-                    invite.group_name.as_str()
-                };
-                self.toasts.add(
-                    Toast::info(format!("New invite for {group_name}"))
-                        .with_duration_seconds(5.0)
-                        .with_action("Open Groups", ToastAction::OpenGroups),
-                );
-            }
-        }
-    }
-
     fn show_map(&mut self, ui: &mut Ui) {
         self.map_rect = ui.available_rect_before_wrap();
-        EguiMap::new(&mut self.map_state).show_ui(ui);
-        let dpi = self.map_state.map().view().dpi_scale_factor();
+        with_map_input(ui, self.map_rect, &mut self.map_pointer_buttons, |ui| {
+            EguiMap::new(&mut self.map_state).show_ui(ui);
+        });
+        let Some(view) = self.map_state.last_rendered_view() else {
+            ui.ctx().request_repaint();
+            return;
+        };
+        let dpi = view.dpi_scale_factor();
         if display_scale_changed(self.last_map_dpi, dpi) {
             self.last_map_dpi = dpi;
             self.runtime
                 .dispatcher()
                 .dispatch_maintenance(MaintenanceInput::RefreshDisplayScale);
         }
-    }
-
-    fn show_map_widgets(
-        &mut self,
-        ui: &mut Ui,
-        current_gps: GpsStateHandle,
-        identity: Identity,
-        marker_meta: MarkerStateHandle,
-        dispatcher: DispatcherHandle,
-    ) {
-        if let Some(notice) = self.profile_store.recovery_notice() {
-            egui::Area::new(Id::new("profile_recovery_notice"))
-                .anchor(Align2::CENTER_TOP, [0.0, 12.0])
-                .order(egui::Order::Foreground)
-                .show(ui.ctx(), |ui| {
-                    egui::Frame::new()
-                        .fill(egui::Color32::from_rgb(92, 62, 20))
-                        .inner_margin(egui::Margin::symmetric(12, 8))
-                        .show(ui, |ui| {
-                            ui.label(egui::RichText::new(notice).color(egui::Color32::WHITE));
-                        });
-                });
-        }
-        if !self.embedded_host {
-            MenuToolbar::new(
-                self.menu_state.clone(),
-                #[cfg(not(target_arch = "wasm32"))]
-                self.camera_feed.receive.streams.len(),
-            )
-            .show(ui);
-        }
-
-        if let Some(uid) = self.pending_feature_move.as_deref() {
-            let name = {
-                let state = self.runtime.map_state();
-                let state = state.read();
-                state
-                    .object_info
-                    .read()
-                    .get(uid)
-                    .map(|info| short_object_id(&info.object_id))
-                    .unwrap_or_else(|| short_object_id(uid))
-            };
-            if MovingObjectIndicator::show(ui, &name, MenuToolbar::map_rect(ui.ctx())) {
-                self.pending_feature_move = None;
-            }
-        } else if self.manual_location_placement
-            && MovingObjectIndicator::show(ui, &identity.callsign, MenuToolbar::map_rect(ui.ctx()))
-        {
-            self.manual_location_placement = false;
-            self.runtime
-                .map_state()
-                .read()
-                .set_manual_location_mode(false);
-        } else {
-            #[cfg(feature = "milgraphics")]
-            {
-                let graphic_meta = self.runtime.map_state().read().graphic_meta.clone();
-                let placement = {
-                    let meta = graphic_meta.read();
-                    (meta.mode != GraphicMode::None).then(|| {
-                        (
-                            meta.state.graphic.label().to_owned(),
-                            meta.pending.len(),
-                            meta.state.graphic.min_points(),
-                            meta.can_finish(),
-                        )
-                    })
-                };
-                if let Some((name, point_count, min_points, can_finish)) = placement {
-                    match MilGraphicPlacementIndicator::show(
-                        ui,
-                        &name,
-                        point_count,
-                        min_points,
-                        can_finish,
-                        MenuToolbar::map_rect(ui.ctx()),
-                    ) {
-                        MilGraphicPlacementAction::None => {}
-                        MilGraphicPlacementAction::Undo => {
-                            let points = {
-                                let mut meta = graphic_meta.write();
-                                meta.pending.pop();
-                                meta.pending.clone()
-                            };
-                            dispatcher.dispatch_interaction(InteractionInput::SetDraftPoints {
-                                points,
-                                graphic_sidc: None,
-                                graphic_label: None,
-                                graphic_stroke: None,
-                                graphic_fill: None,
-                                graphic_stroke_width: None,
-                            });
-                        }
-                        MilGraphicPlacementAction::Finish => {
-                            finish_graphic_placement(&dispatcher, &graphic_meta);
-                        }
-                        MilGraphicPlacementAction::Cancel => {
-                            {
-                                let mut meta = graphic_meta.write();
-                                meta.mode = GraphicMode::None;
-                                meta.reset();
-                            }
-                            dispatcher.dispatch_interaction(InteractionInput::ClearDraftPoints);
-                        }
-                    }
-                }
-            }
-        }
-
-        let panel_open = self.menu_state.read().active_panel().is_some();
-        let settings = self.profile_store.profile().read().settings.clone();
-        self.feature_tools
-            .set_favorites_enabled(settings.show_favorites);
-        let current_gps_cached = self.runtime.map_state().read().is_current_gps_cached();
-        if Info::new(
-            current_gps.clone(),
-            identity,
-            settings.coordinate_format,
-            current_gps_cached,
-        )
-        .show(
-            ui,
-            panel_open,
-            settings.show_info_overlay,
-            self.manual_location_placement,
-        ) {
-            self.manual_location_placement = !self.manual_location_placement;
-            self.runtime
-                .map_state()
-                .read()
-                .set_manual_location_mode(self.manual_location_placement);
-            self.add_map_context = None;
-            self.add_map_flow = AddMapFlow::Radial;
-        }
-
-        let replay = self.runtime.context().network.replay_status();
-        let runtime_snapshot = self.runtime.snapshot();
-        let (loading_text, loading_progress) = if replay.active {
-            let text = if replay.scanned == 0 {
-                "Syncing map history…".to_owned()
-            } else {
-                format!("Syncing map history · {} scanned", replay.scanned)
-            };
-            (
-                Some(text),
-                (replay.total > 0).then_some((replay.scanned, replay.total)),
-            )
-        } else if runtime_snapshot.local_restore_remaining > 0 {
-            (
-                Some(format!(
-                    "Restoring map objects · {} remaining",
-                    runtime_snapshot.local_restore_remaining
-                )),
-                (runtime_snapshot.local_restore_total > 0).then_some((
-                    runtime_snapshot
-                        .local_restore_total
-                        .saturating_sub(runtime_snapshot.local_restore_remaining)
-                        as u64,
-                    runtime_snapshot.local_restore_total as u64,
-                )),
-            )
-        } else {
-            (None, None)
-        };
-        self.loading_indicator
-            .show(ui, loading_text.as_deref(), loading_progress);
-
-        if settings.show_scale_bar {
-            let map = self.map_state.map();
-            ScaleBar::show(ui, &*map, panel_open);
-        }
-
-        if settings.show_map_controls {
-            let gps = current_gps.read().clone();
-            let mut map = self.map_state.map_mut();
-            MapControls::show(ui, &mut map, gps.as_ref(), panel_open);
-        }
-
-        if !settings.show_favorites && self.add_map_flow == AddMapFlow::SidebarPicker {
-            self.add_map_flow = AddMapFlow::Radial;
-        }
-        let favorites_selection_mode =
-            settings.show_favorites && self.add_map_flow == AddMapFlow::SidebarPicker;
-        let sidebar_result = if settings.show_favorites {
-            self.favorites
-                .show(ui, &marker_meta, panel_open, favorites_selection_mode)
-        } else {
-            self.favorites.hide(ui);
-            None
-        };
-        match sidebar_result {
-            Some(FavoritesWidgetResult::MapDrop {
-                action,
-                screen_position,
-            }) => {
-                let context = {
-                    let map = self.map_state.map();
-                    map.view().screen_to_map(screen_position).map(|position| {
-                        let (latitude, longitude) = web_mercator_to_lat_lon(position);
-                        MapClickContext {
-                            screen_position,
-                            latitude,
-                            longitude,
-                        }
-                    })
-                };
-                if let Some(context) = context {
-                    self.execute_add_map_action(action, context, &dispatcher, &marker_meta);
-                }
-            }
-            Some(FavoritesWidgetResult::Selected(action))
-                if self.add_map_flow == AddMapFlow::SidebarPicker =>
-            {
-                if let Some(context) = self.add_map_context {
-                    self.execute_add_map_action(action, context, &dispatcher, &marker_meta);
-                }
-                self.add_map_context = None;
-                self.add_map_flow = AddMapFlow::Radial;
-            }
-            Some(FavoritesWidgetResult::Cancelled)
-                if self.add_map_flow == AddMapFlow::SidebarPicker =>
-            {
-                self.add_map_flow = AddMapFlow::Radial;
-            }
-            _ => {}
-        }
-
-        self.show_radial_menu(ui, &dispatcher);
-        self.show_add_map_radial(ui, &dispatcher, &marker_meta);
-        self.group_send.show(
-            ui,
-            &self.runtime.map_state(),
-            &self.profile_store,
-            &self.menu_state,
-            &dispatcher,
-        );
-
-        self.fps_counter
-            .show(ui, panel_open, settings.show_fps_widget);
     }
 
     fn set_manual_location(&mut self, context: MapClickContext, dispatcher: &DispatcherHandle) {
@@ -864,14 +452,12 @@ impl FelraxUi {
                 self.profile_store
                     .forward_hosted_command(PluginCommand::UpdateUiProfile {
                         callsign,
-                        settings,
+                        settings: Box::new(settings.clone()),
                         map_camera,
                     });
             } else {
                 let context = self.runtime.context();
-                if let Some(gps) = &context.gps
-                    && let Err(error) = apply_profile_settings(gps, &settings)
-                {
+                if let Err(error) = apply_profile_settings(&context.location, &settings) {
                     log::warn!("Unable to pause device location for manual position: {error}");
                 }
                 self.profile_store.save();
@@ -893,150 +479,79 @@ impl FelraxUi {
         self.add_map_context = None;
         self.add_map_flow = AddMapFlow::Radial;
     }
-
-    fn show_panels(&mut self, ui: &mut Ui) {
-        self.feature_tools.show(ui);
-        self.show_tile_switch(ui);
-
-        self.plugins.show(ui, &mut self.storage, &mut self.toasts);
-        if let Some(limit) = self.settings.show(ui) {
-            self.apply_tile_cache_limit(limit);
-        }
-        self.groups.show(ui, &mut self.toasts);
-        let bulk_deleted = self
-            .map_objects
-            .show(ui, &self.runtime, &mut self.map_state);
-        if !bulk_deleted.is_empty() {
-            let dispatcher = self.runtime.dispatcher();
-            for uid in bulk_deleted {
-                self.delete_map_object(&uid, &dispatcher);
-            }
-        }
-        self.object_info.show(ui, &self.runtime);
-        self.network_monitor.show(ui);
-        self.power_profiler.show(ui);
-        self.about.show(ui);
-
-        if self.chat.is_open() {
-            let mut map = self.map_state.map_mut();
-            self.chat.show(ui, &mut *map);
-        }
-
-        #[cfg(not(target_arch = "wasm32"))]
-        self.camera_feed.show(ui);
-    }
-
-    fn show_tile_switch(&mut self, ui: &mut Ui) {
-        if !self.menu_state.read().show_tiles_overlay {
-            return;
-        }
-
-        let menu_state = self.menu_state.clone();
-        let current = self.base_tile;
-        let current_local = self.active_local_tile.clone();
-        let tile_cache_dir = self.tile_cache_dir.clone();
-
-        let online_ctx = ui.ctx().clone();
-        let local_ctx = ui.ctx().clone();
-
-        TileSwitch {
-            menu_state,
-            current,
-            current_local: current_local.as_deref(),
-            tile_cache_dir: Some(tile_cache_dir.clone()),
-            on_change: |tile| {
-                online_ctx.data_mut(|data| {
-                    data.insert_temp(Id::new(PENDING_ONLINE_TILE_ID), tile);
-                });
-                online_ctx.request_repaint();
-            },
-            on_local_change: |source| {
-                local_ctx.data_mut(|data| {
-                    data.insert_temp(Id::new(PENDING_LOCAL_TILE_ID), source.clone());
-                });
-                local_ctx.request_repaint();
-                Ok(())
-            },
-        }
-        .show(ui);
-    }
-
-    fn apply_pending_tile_changes(&mut self, ctx: &egui::Context) {
-        let pending_online =
-            ctx.data(|data| data.get_temp::<BaseTile>(Id::new(PENDING_ONLINE_TILE_ID)));
-        ctx.data_mut(|data| data.remove::<BaseTile>(Id::new(PENDING_ONLINE_TILE_ID)));
-        if let Some(tile) = pending_online {
-            let cache_limit = self
-                .profile_store
-                .profile()
-                .read()
-                .settings
-                .tile_cache_limit;
-            match switch_base_layer(
-                &mut self.map_state,
-                tile,
-                Some(self.tile_cache_dir.as_path()),
-                cache_limit,
-            ) {
-                Ok(tile) => {
-                    self.base_tile = tile;
-                    self.active_local_tile = None;
-                    ctx.data_mut(|data| {
-                        data.insert_temp(Id::new(ACTIVE_LOCAL_TILE_ID), None::<String>);
-                    });
-                    self.profile_store.edit(|profile| {
-                        profile.settings.active_map_tile =
-                            Some(MapTilePreference::Online(encode_base_tile(tile)));
-                    });
-                }
-                Err(error) => log::error!("Failed to switch base layer: {error}"),
-            }
-        }
-
-        let pending_local =
-            ctx.data(|data| data.get_temp::<LocalTileSource>(Id::new(PENDING_LOCAL_TILE_ID)));
-        ctx.data_mut(|data| data.remove::<LocalTileSource>(Id::new(PENDING_LOCAL_TILE_ID)));
-        if let Some(source) = pending_local {
-            match switch_local_base_layer(&mut self.map_state, &source) {
-                Ok(()) => {
-                    self.active_local_tile = Some(source.id.clone());
-                    ctx.data_mut(|data| {
-                        data.insert_temp(Id::new(ACTIVE_LOCAL_TILE_ID), Some(source.id.clone()));
-                    });
-                    self.profile_store.edit(|profile| {
-                        profile.settings.active_map_tile =
-                            Some(MapTilePreference::Local(source.id));
-                    });
-                }
-                Err(error) => log::error!("Failed to switch local base layer: {error}"),
-            }
-        }
-    }
-
-    fn apply_tile_cache_limit(&mut self, limit: felrax_core::profile::TileCacheLimit) {
-        if self.active_local_tile.is_some() {
-            return;
-        }
-        if let Err(error) = switch_base_layer(
-            &mut self.map_state,
-            self.base_tile,
-            Some(self.tile_cache_dir.as_path()),
-            limit,
-        ) {
-            log::error!("Failed to apply tile cache limit: {error}");
-        }
-    }
 }
 
-fn encode_base_tile(tile: BaseTile) -> String {
-    serde_json::to_value(tile)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .unwrap_or_default()
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum PointerOwner {
+    Map,
+    Overlay,
 }
 
-fn decode_base_tile(tile: &str) -> Option<BaseTile> {
-    serde_json::from_value(serde_json::Value::String(tile.to_owned())).ok()
+fn with_map_input(
+    ui: &mut Ui,
+    map_rect: Rect,
+    map_buttons: &mut [Option<PointerOwner>; NUM_POINTER_BUTTONS],
+    render: impl FnOnce(&mut Ui),
+) {
+    let ctx = ui.ctx().clone();
+    let map_layer = ui.layer_id();
+    let over_map =
+        |pos| map_rect.contains(pos) && ctx.layer_id_at(pos).is_none_or(|layer| layer == map_layer);
+    let events = ctx.input_mut(|input| std::mem::take(&mut input.events));
+    let mut pointer_pos = ctx.pointer_hover_pos();
+    // Walk the batch from its first known position. A move after a press must
+    // not change which surface owns that press.
+    let mut filtered = Vec::with_capacity(events.len());
+    for event in &events {
+        let forward = match *event {
+            Event::PointerMoved(pos) => {
+                pointer_pos = Some(pos);
+                map_buttons.contains(&Some(PointerOwner::Map))
+                    || !map_buttons.contains(&Some(PointerOwner::Overlay))
+            }
+            Event::PointerGone => {
+                pointer_pos = None;
+                true
+            }
+            Event::PointerButton {
+                pos,
+                button,
+                pressed,
+                ..
+            } => {
+                pointer_pos = Some(pos);
+                let owned = &mut map_buttons[button as usize];
+                if pressed {
+                    let on_map = over_map(pos);
+                    *owned = Some(if on_map {
+                        PointerOwner::Map
+                    } else {
+                        PointerOwner::Overlay
+                    });
+                    on_map
+                } else {
+                    owned.take() == Some(PointerOwner::Map)
+                }
+            }
+            Event::MouseWheel { .. } => {
+                !map_buttons.contains(&Some(PointerOwner::Overlay))
+                    && pointer_pos.is_some_and(over_map)
+            }
+            Event::WindowFocused(false) => {
+                map_buttons.fill(None);
+                true
+            }
+            _ => true,
+        };
+        if forward {
+            filtered.push(event.clone());
+        }
+    }
+
+    ctx.input_mut(|input| input.events = filtered);
+    render(ui);
+    // The filter applies only to the map. UI drawn afterward still needs the original events.
+    ctx.input_mut(|input| input.events = events);
 }
 
 fn display_scale_changed(previous: f32, current: f32) -> bool {
@@ -1045,7 +560,150 @@ fn display_scale_changed(previous: f32, current: f32) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{BaseTile, decode_base_tile, display_scale_changed, encode_base_tile};
+    use super::map::BaseTile;
+    use super::{display_scale_changed, with_map_input};
+    use crate::ui::components::ResponsivePanel;
+    use eframe::egui::{
+        CentralPanel, Context, Event, Modifiers, MouseWheelSource, MouseWheelUnit, RawInput, Rect,
+        ScrollArea, TouchPhase, pos2, vec2,
+    };
+
+    #[test]
+    fn wheel_over_a_panel_scrolls_only_the_panel() {
+        let ctx = Context::default();
+        let mut panel_rect = Rect::NOTHING;
+        let mut map_buttons = [None; eframe::egui::NUM_POINTER_BUTTONS];
+
+        for pointer in [
+            None,
+            None,
+            Some(pos2(700.0, 300.0)),
+            Some(pos2(100.0, 300.0)),
+        ] {
+            let mut input = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))),
+                ..Default::default()
+            };
+            if let Some(pointer) = pointer {
+                input.events.extend([
+                    Event::PointerMoved(pointer),
+                    Event::MouseWheel {
+                        unit: MouseWheelUnit::Point,
+                        delta: vec2(0.0, -100.0),
+                        phase: TouchPhase::Move,
+                        source: MouseWheelSource::Wheel,
+                        modifiers: Modifiers::NONE,
+                    },
+                ]);
+            }
+
+            let mut output = ctx.run_ui(input, |ui| {
+                let over_panel = pointer.is_some_and(|pointer| panel_rect.contains(pointer));
+                CentralPanel::default().show(ui, |ui| {
+                    let map_rect = ui.available_rect_before_wrap();
+                    with_map_input(ui, map_rect, &mut map_buttons, |ui| {
+                        ui.input(|input| {
+                            assert_eq!(
+                                input
+                                    .events
+                                    .iter()
+                                    .any(|e| matches!(e, Event::MouseWheel { .. })),
+                                pointer.is_some() && !over_panel,
+                            );
+                            if let Some(pointer) = pointer {
+                                assert!(input.events.contains(&Event::PointerMoved(pointer)));
+                            }
+                        });
+                    });
+                    ResponsivePanel::new("scroll_routing_panel").show(ui, |ui, panel| {
+                        panel_rect = panel.rect;
+                        let scroll =
+                            ScrollArea::vertical()
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    ui.allocate_space(vec2(1.0, 2000.0));
+                                });
+                        if over_panel {
+                            assert!(scroll.state.clamped_offset().y > 0.0);
+                        }
+                    });
+                });
+            });
+            output.textures_delta.clear();
+        }
+    }
+
+    #[test]
+    fn scrollbar_drag_keeps_its_press_and_release_out_of_the_map() {
+        use eframe::egui::{PointerButton, scroll_area::ScrollBarVisibility};
+
+        let ctx = Context::default();
+        let mut map_buttons = [None; eframe::egui::NUM_POINTER_BUTTONS];
+        let mut scroll_id = None;
+        let mut offset = 0.0;
+        let mut map_rect = Rect::NOTHING;
+        let mut panel_rect = Rect::NOTHING;
+        let mut frame = |events, map_button_events| {
+            let input = RawInput {
+                screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 600.0))),
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                CentralPanel::default().show(ui, |ui| {
+                    map_rect = ui.available_rect_before_wrap();
+                    with_map_input(ui, map_rect, &mut map_buttons, |ui| {
+                        assert_eq!(
+                            ui.input(|input| input
+                                .events
+                                .iter()
+                                .filter(|event| { matches!(event, Event::PointerButton { .. }) })
+                                .count()),
+                            map_button_events
+                        );
+                    });
+                    ResponsivePanel::new("scrollbar_drag_panel").show(ui, |ui, panel| {
+                        panel_rect = panel.rect;
+                        let scroll = ScrollArea::vertical()
+                            .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible)
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| ui.allocate_space(vec2(1.0, 2000.0)));
+                        scroll_id = Some(scroll.id);
+                        offset = scroll.state.clamped_offset().y;
+                    });
+                });
+            });
+            output.textures_delta.clear();
+            (scroll_id.unwrap(), offset, map_rect, panel_rect)
+        };
+
+        frame(vec![], 0);
+        let (id, _, map_area, panel_bounds) = frame(vec![], 0);
+        let bar = ctx.read_response(id.with(1_usize)).unwrap().interact_rect;
+        let start = pos2(bar.center().x, bar.top() + 30.0);
+        let end = pos2(start.x, start.y + 120.0);
+        let map = pos2(map_area.left() + 20.0, map_area.top() + 20.0);
+        assert!(map_area.contains(map));
+        assert!(!panel_bounds.contains(map));
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+
+        frame(vec![Event::PointerMoved(start), button(start, true)], 0);
+        assert!(frame(vec![Event::PointerMoved(end)], 0).1 > 0.0);
+        frame(vec![Event::PointerMoved(map), button(map, false)], 0);
+        frame(vec![button(map, true)], 1);
+        frame(vec![Event::PointerMoved(start), button(start, false)], 1);
+
+        // A release from before window focus loss cannot finish a later map gesture.
+        frame(vec![button(map, true)], 1);
+        frame(vec![Event::WindowFocused(false)], 0);
+        frame(vec![Event::WindowFocused(true), button(map, false)], 0);
+        frame(vec![button(map, true), button(map, false)], 2);
+    }
 
     #[test]
     fn display_scale_refresh_ignores_jitter_but_detects_real_dpi_change() {
@@ -1055,7 +713,35 @@ mod tests {
 
     #[test]
     fn base_tile_profile_key_round_trips() {
-        let tile = BaseTile::GoogleHybrid;
-        assert_eq!(decode_base_tile(&encode_base_tile(tile)), Some(tile));
+        let tile = BaseTile::NasaGibsHybrid;
+        assert_eq!(
+            BaseTile::from_preference_key(&tile.preference_key()),
+            Some(tile)
+        );
+    }
+
+    #[test]
+    fn custom_base_and_overlay_preferences_round_trip() {
+        let id = uuid::Uuid::new_v4();
+        for tile in [BaseTile::Custom(id), BaseTile::CustomOverlay(id)] {
+            assert_eq!(
+                BaseTile::from_preference_key(&tile.preference_key()),
+                Some(tile)
+            );
+        }
+    }
+
+    #[test]
+    fn removed_tile_sources_cannot_be_restored() {
+        for source in [
+            "GoogleHybrid",
+            "GoogleSatelliteOnly",
+            "BingMaps",
+            "BingHybrid",
+            "OpenAerialMap",
+        ] {
+            assert_eq!(BaseTile::from_preference_key(source), None);
+        }
+        assert_eq!(BaseTile::default(), BaseTile::Osm);
     }
 }

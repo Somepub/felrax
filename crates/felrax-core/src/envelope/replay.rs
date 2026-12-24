@@ -1,3 +1,5 @@
+//! A 128-sequence sliding replay window for each group and full sender public key.
+
 use crate::group::GroupId;
 use std::collections::HashMap;
 
@@ -15,6 +17,9 @@ pub struct ReplayGuard {
 }
 
 impl ReplayGuard {
+    /// Mark a sequence seen, accepting reordered messages once within the window. Bit zero
+    /// represents the highest sequence; older values move toward bit 127 as the window advances.
+    /// Call only after authenticating the sender.
     pub fn accept(&mut self, group: GroupId, sender: [u8; 32], sequence: u64) -> bool {
         if sequence == 0 {
             return false;

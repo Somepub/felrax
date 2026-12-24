@@ -1,3 +1,5 @@
+//! Linux host handling for IPC transport.
+
 use crate::platform::ipc::linux_socket::SocketStream;
 use crate::plugin::PluginHost;
 use std::io;

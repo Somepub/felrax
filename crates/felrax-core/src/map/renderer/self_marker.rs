@@ -1,11 +1,15 @@
+//! Self marker handling for map renderer.
+
+use crate::map;
 use crate::map::{
     MapSymbolSize,
     renderer::{
-        distance_to_screen_polygon,
+        hit_test::distance_to_screen_polygon,
         layers::{LayerRegistry, SelfMarkerLayer},
-        symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx},
+        symbols::arrow_point::{ArrowPointSymbol, heading_rad_to_idx, screen_arrow},
     },
 };
+use crate::ui_profile::{embedded_host, map_render_target_scale};
 use galileo::{
     Map as GalileoMap,
     layer::{FeatureId, feature_layer::Feature},
@@ -16,8 +20,10 @@ use galileo_types::{
 };
 use std::sync::{
     Arc,
-    atomic::{AtomicU16, Ordering},
+    atomic::{AtomicU16, AtomicU32, Ordering},
 };
+
+const MIN_VISIBLE_MOVEMENT_PX: f64 = 0.5;
 
 #[derive(Debug, Clone)]
 pub struct SelfMarkerFeature {
@@ -36,6 +42,8 @@ pub struct SelfMarkerRenderer {
     layer: Option<SelfMarkerLayer>,
     feature_id: Option<FeatureId>,
     heading_idx: Arc<AtomicU16>,
+    size_px: Arc<AtomicU32>,
+    playback_position: Option<Geom<Point2>>,
 }
 
 impl SelfMarkerRenderer {
@@ -44,6 +52,8 @@ impl SelfMarkerRenderer {
             layer: None,
             feature_id: None,
             heading_idx: Arc::new(AtomicU16::new(0)),
+            size_px: Arc::new(AtomicU32::new(0.0_f32.to_bits())),
+            playback_position: None,
         }
     }
 
@@ -52,8 +62,18 @@ impl SelfMarkerRenderer {
             return false;
         }
 
-        let size_px = MapSymbolSize::GpsMarker.physical_pixels(map);
-        let symbol = ArrowPointSymbol::new(size_px, self.heading_idx.clone());
+        let render_pixels = MapSymbolSize::GpsMarker.render_pixels(map);
+        self.size_px
+            .store(render_pixels.to_bits(), Ordering::Relaxed);
+        log::debug!(
+            "Self marker sizing points={} dpi={} target_scale={} texture_pixels={} embedded={}",
+            MapSymbolSize::GpsMarker.display_points(),
+            map.view().dpi_scale_factor(),
+            map_render_target_scale(),
+            render_pixels,
+            embedded_host(),
+        );
+        let symbol = ArrowPointSymbol::new(self.size_px.clone(), self.heading_idx.clone());
 
         let layer = layers.ensure_self_marker_layer(map, symbol);
 
@@ -62,25 +82,64 @@ impl SelfMarkerRenderer {
         true
     }
 
-    pub fn update_position(&mut self, lat: f64, lon: f64, heading_rad: f64) -> bool {
+    pub fn refresh_display_scale(&mut self, map: &GalileoMap) -> bool {
         let Some(layer) = &self.layer else {
             return false;
         };
 
-        self.heading_idx
-            .store(heading_rad_to_idx(heading_rad), Ordering::Relaxed);
+        self.size_px.store(
+            MapSymbolSize::GpsMarker.render_pixels(map).to_bits(),
+            Ordering::Relaxed,
+        );
+        layer.write().update_all_features();
 
-        let geom = Geom::Point(crate::map::lat_lon_to_web_mercator(lat, lon));
+        true
+    }
+
+    pub fn update_position(
+        &mut self,
+        map: &GalileoMap,
+        lat: f64,
+        lon: f64,
+        heading_rad: Option<f64>,
+    ) -> bool {
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+
+        let heading_changed = heading_rad
+            .filter(|value| value.is_finite())
+            .map(heading_rad_to_idx)
+            .is_some_and(|heading_idx| {
+                self.heading_idx.swap(heading_idx, Ordering::Relaxed) != heading_idx
+            });
+
+        let geom = self
+            .playback_position
+            .clone()
+            .unwrap_or_else(|| Geom::Point(map::lat_lon_to_web_mercator(lat, lon)));
 
         let mut layer = layer.write();
 
         match self.feature_id {
             Some(id) => {
-                if let Some(feature) = layer.features_mut().get_mut(id) {
-                    feature.geom = geom;
+                let position_changed = {
+                    let Some(feature) = layer.features_mut().get_mut(id) else {
+                        return false;
+                    };
+                    let changed =
+                        feature.geom != geom && visible_movement(map, &feature.geom, &geom);
+                    if changed {
+                        feature.geom = geom.clone();
+                    }
+                    changed
+                };
+
+                if position_changed || heading_changed {
+                    layer.update_feature(id);
                 }
 
-                layer.update_feature(id);
+                position_changed || heading_changed
             }
 
             None => {
@@ -88,10 +147,9 @@ impl SelfMarkerRenderer {
 
                 layer.update_feature(id);
                 self.feature_id = Some(id);
+                true
             }
         }
-
-        true
     }
 
     pub fn invalidate(&mut self) -> bool {
@@ -106,6 +164,63 @@ impl SelfMarkerRenderer {
         layer.write().update_feature(id);
 
         true
+    }
+
+    pub fn set_position_if_present(&mut self, lat: f64, lon: f64) -> bool {
+        let geom = Geom::Point(map::lat_lon_to_web_mercator(lat, lon));
+        self.playback_position = Some(geom.clone());
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+        let Some(id) = self.feature_id else {
+            return false;
+        };
+        let mut layer = layer.write();
+        let Some(feature) = layer.features_mut().get_mut(id) else {
+            return false;
+        };
+        if feature.geom == geom {
+            return false;
+        }
+        feature.geom = geom;
+        layer.update_feature(id);
+        true
+    }
+
+    pub fn clear_position_override(&mut self, lat: f64, lon: f64) -> bool {
+        self.playback_position = None;
+        let Some(layer) = &self.layer else {
+            return false;
+        };
+        let Some(id) = self.feature_id else {
+            return false;
+        };
+        let mut layer = layer.write();
+        let Some(feature) = layer.features_mut().get_mut(id) else {
+            return false;
+        };
+        let geom = self
+            .playback_position
+            .clone()
+            .unwrap_or_else(|| Geom::Point(map::lat_lon_to_web_mercator(lat, lon)));
+        if feature.geom == geom {
+            return false;
+        }
+        feature.geom = geom;
+        layer.update_feature(id);
+        true
+    }
+
+    pub fn selection_geometry(&self) -> Option<(Point2, [(f32, f32); 4])> {
+        let layer = self.layer.as_ref()?.try_read()?;
+        let feature = layer.features().get(self.feature_id?)?;
+        let Geom::Point(point) = feature.geom else {
+            return None;
+        };
+        Some((
+            point,
+            screen_arrow(self.heading_idx.load(Ordering::Relaxed)),
+        ))
     }
 
     pub fn hit_test(&self, map: &GalileoMap, screen_pos: Point2<f64>) -> bool {
@@ -126,14 +241,11 @@ impl SelfMarkerRenderer {
             return false;
         };
 
-        let size = MapSymbolSize::GpsMarker.points() as f64;
-        let angle =
-            self.heading_idx.load(Ordering::Relaxed) as f64 * (std::f64::consts::TAU / 256.0);
-        let (sin, cos) = angle.sin_cos();
-        let polygon = [(0.0, -1.55), (1.05, 1.35), (0.0, 1.05), (-1.05, 1.35)].map(|(x, y)| {
+        let size = MapSymbolSize::GpsMarker.render_points() as f64;
+        let polygon = screen_arrow(self.heading_idx.load(Ordering::Relaxed)).map(|(x, y)| {
             Point2::new(
-                screen_anchor.x() + (x * cos - y * sin) * size,
-                screen_anchor.y() + (x * sin + y * cos) * size,
+                screen_anchor.x() + f64::from(x) * size,
+                screen_anchor.y() + f64::from(y) * size,
             )
         });
         let distance = distance_to_screen_polygon(screen_pos, &polygon);
@@ -147,4 +259,19 @@ impl SelfMarkerRenderer {
             false
         }
     }
+}
+
+fn visible_movement(map: &GalileoMap, old: &Geom<Point2>, new: &Geom<Point2>) -> bool {
+    let (Geom::Point(old), Geom::Point(new)) = (old, new) else {
+        return true;
+    };
+    let Some(old) = map.view().map_to_screen(*old) else {
+        return true;
+    };
+    let Some(new) = map.view().map_to_screen(*new) else {
+        return true;
+    };
+    let dx = old.x() - new.x();
+    let dy = old.y() - new.y();
+    (dx * dx + dy * dy).sqrt() >= MIN_VISIBLE_MOVEMENT_PX
 }

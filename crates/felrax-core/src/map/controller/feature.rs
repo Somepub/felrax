@@ -1,3 +1,5 @@
+//! Feature handling for map controller.
+
 use crate::{
     envelope::EnvelopeError,
     felrax_message::Feature,

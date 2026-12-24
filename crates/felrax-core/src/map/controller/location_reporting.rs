@@ -1,5 +1,9 @@
-use super::*;
+//! Location reporting for map controller.
 
+use super::{
+    GpsLocation, GpsOrigin, GroupId, MapController, MemberStatus, PRESENCE_LIVE_WINDOW_SECS,
+    display_group_id, distance_meters, now_ts,
+};
 impl MapController {
     pub(super) fn same_pli_fix(left: &GpsLocation, right: &GpsLocation) -> bool {
         left.origin == right.origin
@@ -13,6 +17,7 @@ impl MapController {
         group_id: GroupId,
         device_id: &str,
         signing_public_key: [u8; 32],
+        display_name: Option<&str>,
         seen_at: u64,
     ) -> Option<bool> {
         let member_state = self
@@ -30,7 +35,7 @@ impl MapController {
         }
 
         if member_state.0 == MemberStatus::Active {
-            if let Some(member) = self
+            let changed = if let Some(member) = self
                 .profile
                 .write()
                 .groups
@@ -39,9 +44,25 @@ impl MapController {
                 .find(|group| group.id == group_id)
                 .and_then(|group| group.members.get_mut(device_id))
             {
+                let callsign_changed = display_name
+                    .filter(|display_name| !display_name.is_empty())
+                    .is_some_and(|display_name| member.display_name != display_name);
+                let live_until = seen_at.saturating_add(PRESENCE_LIVE_WINDOW_SECS);
+                let presence_changed = member.live_until != Some(live_until);
+                if let Some(display_name) =
+                    display_name.filter(|display_name| !display_name.is_empty())
+                {
+                    member.display_name = display_name.to_owned();
+                }
+                let changed =
+                    callsign_changed || member.last_seen != Some(seen_at) || presence_changed;
                 member.last_seen = Some(seen_at);
-            }
-            return Some(false);
+                member.live_until = Some(live_until);
+                changed
+            } else {
+                false
+            };
+            return Some(changed);
         }
 
         let invite_id = self.profile_store.edit(|profile| {
@@ -60,6 +81,7 @@ impl MapController {
             member.status = MemberStatus::Active;
             member.revoked_at = None;
             member.last_seen = Some(seen_at);
+            member.live_until = Some(seen_at.saturating_add(PRESENCE_LIVE_WINDOW_SECS));
             Some(invite_id)
         })?;
 
@@ -93,9 +115,8 @@ impl MapController {
     pub(super) fn pli_should_report(&self, location: &GpsLocation) -> bool {
         let (enabled, interval, movement_threshold, max_silence) = {
             let profile = self.profile.read();
-            let manual = location.origin == GpsOrigin::Manual;
             (
-                (manual || profile.settings.location_enabled)
+                profile.settings.location_enabled
                     && !profile.groups.active_location_groups().is_empty(),
                 profile.settings.location_interval_seconds() as u64,
                 profile.settings.location_movement_threshold_meters(),
@@ -108,6 +129,7 @@ impl MapController {
         }
 
         let now = now_ts().seconds.max(0) as u64;
+        // Report the first fix after a manual/GPS switch without waiting for the interval.
         if self.last_pli_origin != Some(location.origin) {
             return true;
         }
@@ -118,6 +140,7 @@ impl MapController {
         if elapsed < interval {
             return false;
         }
+        // Keep peer markers fresh even when the device is stationary.
         if elapsed >= max_silence {
             return true;
         }
@@ -138,7 +161,7 @@ impl MapController {
 
     pub(crate) fn pli_skip_reason(&self, location: &GpsLocation) -> &'static str {
         let profile = self.profile.read();
-        if location.origin != GpsOrigin::Manual && !profile.settings.location_enabled {
+        if !profile.settings.location_enabled {
             return "location disabled";
         }
         if profile.groups.active_location_groups().is_empty() {

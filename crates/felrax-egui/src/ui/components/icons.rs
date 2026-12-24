@@ -1,8 +1,10 @@
+//! Icon components for reusable UI components.
+
 use eframe::egui::{
     Color32, Context, FontDefinitions, FontFamily, Pos2, Rect, RichText, Stroke, StrokeKind,
     TextStyle, TextWrapMode, Ui, WidgetText, vec2,
 };
-use egui_phosphor_icons::{Icon, add_fonts, icons};
+use egui_phosphor_icons::{Icon, icons};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum UiIcon {
@@ -12,15 +14,19 @@ pub enum UiIcon {
     Pin,
     MapPin,
     Camera,
+    CameraPhoto,
+    Image,
     Stack,
     Puzzle,
     Users,
+    Bell,
     Radio,
     NetworkWeb,
     Local,
     Rect,
     Line,
     Circle,
+    Hexagon,
     Text,
     Shield,
     MilSymbolInfantry,
@@ -72,75 +78,81 @@ pub enum UiIcon {
     Pulse,
     Pause,
     Play,
+    Guide,
 }
 
 impl UiIcon {
     pub fn rich_text(self) -> RichText {
         match self {
-            Self::Settings => icons::GEAR_SIX.regular(),
-            Self::Close => icons::X.regular(),
-            Self::Check => icons::CHECK.regular(),
-            Self::Pin | Self::MapPin => icons::MAP_PIN.regular(),
-            Self::Camera => icons::VIDEO_CAMERA.regular(),
-            Self::Stack => icons::STACK.regular(),
-            Self::Puzzle => icons::PUZZLE_PIECE.regular(),
-            Self::Users => icons::USERS_THREE.regular(),
-            Self::Radio => icons::BROADCAST.regular(),
-            Self::NetworkWeb => icons::GLOBE_HEMISPHERE_EAST.regular(),
-            Self::Local => icons::HARD_DRIVES.regular(),
-            Self::Rect => icons::RECTANGLE.regular(),
-            Self::Line => icons::LINE_SEGMENT.regular(),
-            Self::Circle => icons::CIRCLE.regular(),
-            Self::Text => icons::TEXT_T.regular(),
-            Self::Shield | Self::MilSymbolInfantry => icons::SHIELD.regular(),
-            Self::Target => icons::TARGET.regular(),
-            Self::Cbrn => icons::BIOHAZARD.regular(),
-            Self::Power => icons::POWER.regular(),
-            Self::Refresh => icons::ARROWS_CLOCKWISE.regular(),
-            Self::Eye => icons::EYE.regular(),
-            Self::EyeSlash => icons::EYE_SLASH.regular(),
-            Self::Plus => icons::PLUS.regular(),
-            Self::Minus => icons::MINUS.regular(),
-            Self::Info => icons::INFO.regular(),
-            Self::Chat => icons::CHAT_CIRCLE_TEXT.regular(),
-            Self::Copy => icons::COPY.regular(),
-            Self::Cube => icons::CUBE.regular(),
-            Self::Identification => icons::IDENTIFICATION_CARD.regular(),
-            Self::UserFocus => icons::USER_FOCUS.regular(),
-            Self::Trash => icons::TRASH.regular(),
-            Self::Alert => icons::WARNING.regular(),
-            Self::Map => icons::MAP_TRIFOLD.regular(),
-            Self::Navigation => icons::NAVIGATION_ARROW.regular(),
-            Self::Compass => icons::COMPASS.regular(),
-            Self::Crosshair => icons::CROSSHAIR.regular(),
-            Self::Search => icons::MAGNIFYING_GLASS.regular(),
-            Self::Funnel => icons::FUNNEL.regular(),
-            Self::CaretRight => icons::CARET_RIGHT.regular(),
-            Self::CaretDown => icons::CARET_DOWN.regular(),
-            Self::Clock => icons::CLOCK.regular(),
-            Self::Star => icons::STAR.regular(),
-            Self::Send => icons::PAPER_PLANE_TILT.regular(),
-            Self::QrCode => icons::QR_CODE.regular(),
-            Self::Download => icons::DOWNLOAD_SIMPLE.regular(),
-            Self::Upload => icons::UPLOAD_SIMPLE.regular(),
-            Self::Hash => icons::HASH.regular(),
-            Self::Key => icons::KEY.regular(),
-            Self::Share => icons::SHARE_NETWORK.regular(),
-            Self::ArrowLeft => icons::ARROW_LEFT.regular(),
-            Self::ArrowUp => icons::ARROW_UP.regular(),
-            Self::ArrowDown => icons::ARROW_DOWN.regular(),
-            Self::CloudOff => icons::CLOUD_SLASH.regular(),
-            Self::Pencil => icons::PENCIL_SIMPLE.regular(),
-            Self::Move => icons::ARROWS_OUT_CARDINAL.regular(),
-            Self::Envelope => icons::ENVELOPE.regular(),
-            Self::Crown => icons::CROWN.regular(),
-            Self::ShieldCheck => icons::SHIELD_CHECK.regular(),
-            Self::WifiHigh => icons::WIFI_HIGH.regular(),
-            Self::UserPlus => icons::USER_PLUS.regular(),
-            Self::DotsThree => icons::DOTS_THREE.regular(),
-            Self::Pulse => icons::PULSE.regular(),
-            Self::Pause => icons::PAUSE.regular(),
-            Self::Play => icons::PLAY.regular(),
+            Self::Settings => regular_icon(icons::GEAR_SIX),
+            Self::Close => regular_icon(icons::X),
+            Self::Check => regular_icon(icons::CHECK),
+            Self::Pin | Self::MapPin => regular_icon(icons::MAP_PIN),
+            Self::Camera => regular_icon(icons::VIDEO_CAMERA),
+            Self::CameraPhoto => regular_icon(icons::CAMERA),
+            Self::Image => regular_icon(icons::IMAGE),
+            Self::Stack => regular_icon(icons::STACK),
+            Self::Puzzle => regular_icon(icons::PUZZLE_PIECE),
+            Self::Users => regular_icon(icons::USERS_THREE),
+            Self::Bell => regular_icon(icons::BELL),
+            Self::Radio => regular_icon(icons::BROADCAST),
+            Self::NetworkWeb => regular_icon(icons::GLOBE_HEMISPHERE_EAST),
+            Self::Local => regular_icon(icons::HARD_DRIVES),
+            Self::Rect => regular_icon(icons::RECTANGLE),
+            Self::Line => regular_icon(icons::LINE_SEGMENT),
+            Self::Circle => regular_icon(icons::CIRCLE),
+            Self::Hexagon => regular_icon(icons::HEXAGON),
+            Self::Text => regular_icon(icons::TEXT_T),
+            Self::Shield | Self::MilSymbolInfantry => regular_icon(icons::SHIELD),
+            Self::Target => regular_icon(icons::TARGET),
+            Self::Cbrn => regular_icon(icons::BIOHAZARD),
+            Self::Power => regular_icon(icons::POWER),
+            Self::Refresh => regular_icon(icons::ARROWS_CLOCKWISE),
+            Self::Eye => regular_icon(icons::EYE),
+            Self::EyeSlash => regular_icon(icons::EYE_SLASH),
+            Self::Plus => regular_icon(icons::PLUS),
+            Self::Minus => regular_icon(icons::MINUS),
+            Self::Info => regular_icon(icons::INFO),
+            Self::Chat => regular_icon(icons::CHAT_CIRCLE_TEXT),
+            Self::Copy => regular_icon(icons::COPY),
+            Self::Cube => regular_icon(icons::CUBE),
+            Self::Identification => regular_icon(icons::IDENTIFICATION_CARD),
+            Self::UserFocus => regular_icon(icons::USER_FOCUS),
+            Self::Trash => regular_icon(icons::TRASH),
+            Self::Alert => regular_icon(icons::WARNING),
+            Self::Map => regular_icon(icons::MAP_TRIFOLD),
+            Self::Navigation => regular_icon(icons::NAVIGATION_ARROW),
+            Self::Compass => regular_icon(icons::COMPASS),
+            Self::Crosshair => regular_icon(icons::CROSSHAIR),
+            Self::Search => regular_icon(icons::MAGNIFYING_GLASS),
+            Self::Funnel => regular_icon(icons::FUNNEL),
+            Self::CaretRight => regular_icon(icons::CARET_RIGHT),
+            Self::CaretDown => regular_icon(icons::CARET_DOWN),
+            Self::Clock => regular_icon(icons::CLOCK),
+            Self::Star => regular_icon(icons::STAR),
+            Self::Send => regular_icon(icons::PAPER_PLANE_TILT),
+            Self::QrCode => regular_icon(icons::QR_CODE),
+            Self::Download => regular_icon(icons::DOWNLOAD_SIMPLE),
+            Self::Upload => regular_icon(icons::UPLOAD_SIMPLE),
+            Self::Hash => regular_icon(icons::HASH),
+            Self::Key => regular_icon(icons::KEY),
+            Self::Share => regular_icon(icons::SHARE_NETWORK),
+            Self::ArrowLeft => regular_icon(icons::ARROW_LEFT),
+            Self::ArrowUp => regular_icon(icons::ARROW_UP),
+            Self::ArrowDown => regular_icon(icons::ARROW_DOWN),
+            Self::CloudOff => regular_icon(icons::CLOUD_SLASH),
+            Self::Pencil => regular_icon(icons::PENCIL_SIMPLE),
+            Self::Move => regular_icon(icons::ARROWS_OUT_CARDINAL),
+            Self::Envelope => regular_icon(icons::ENVELOPE),
+            Self::Crown => regular_icon(icons::CROWN),
+            Self::ShieldCheck => regular_icon(icons::SHIELD_CHECK),
+            Self::WifiHigh => regular_icon(icons::WIFI_HIGH),
+            Self::UserPlus => regular_icon(icons::USER_PLUS),
+            Self::DotsThree => regular_icon(icons::DOTS_THREE),
+            Self::Pulse => regular_icon(icons::PULSE),
+            Self::Pause => regular_icon(icons::PAUSE),
+            Self::Play => regular_icon(icons::PLAY),
+            Self::Guide => regular_icon(icons::BOOK_OPEN_TEXT),
         }
     }
 }
@@ -155,7 +167,16 @@ impl ComponentIcons {
             .get(&FontFamily::Proportional)
             .cloned()
             .unwrap_or_default();
-        add_fonts(&mut fonts);
+        fonts.font_data.insert(
+            "phosphor-regular".into(),
+            std::sync::Arc::new(eframe::egui::FontData::from_static(include_bytes!(
+                "../../../../felrax-core/assets/fonts/Phosphor.ttf"
+            ))),
+        );
+        fonts.families.insert(
+            FontFamily::Name("phosphor-regular".into()),
+            vec!["phosphor-regular".into()],
+        );
         for (family, font_names) in &mut fonts.families {
             let FontFamily::Name(name) = family else {
                 continue;
@@ -208,7 +229,7 @@ pub fn paint_named_phosphor_icon(ui: &mut Ui, center: Pos2, name: &str, color: C
     let Some(icon) = Icon::from_name(name) else {
         return;
     };
-    let text = WidgetText::from(icon.regular().color(color).size(size));
+    let text = WidgetText::from(regular_icon(icon).color(color).size(size));
     let galley = text.into_galley(
         ui,
         Some(TextWrapMode::Extend),
@@ -217,4 +238,8 @@ pub fn paint_named_phosphor_icon(ui: &mut Ui, center: Pos2, name: &str, color: C
     );
     ui.painter()
         .galley(center - galley.size() * 0.5, galley, color);
+}
+
+fn regular_icon(icon: Icon) -> RichText {
+    RichText::new(icon.0).family(FontFamily::Name("phosphor-regular".into()))
 }

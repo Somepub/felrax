@@ -1,4 +1,9 @@
-use crate::ui::components::{ComponentButtons, ComponentIcons, UiIcon, UiTheme, tokens::*};
+//! Confirmation dialogs shared by UI panels.
+
+use crate::ui::components::{
+    ComponentButtons, ComponentIcons, UiIcon, UiTheme,
+    tokens::{FL, FM, R14, S8, S12, S16, SW},
+};
 use eframe::egui::{
     Align2, Area, Context, Frame, Id, Margin, Order, RichText, Sense, Stroke, pos2, vec2,
 };
@@ -19,11 +24,19 @@ pub enum ConfirmationResult {
 
 impl Confirmation<'_> {
     pub fn show(&self, ctx: &Context) -> Option<ConfirmationResult> {
+        self.show_with_options(ctx, |_| {})
+    }
+
+    pub(crate) fn show_with_options(
+        &self,
+        ctx: &Context,
+        options: impl FnOnce(&mut eframe::egui::Ui),
+    ) -> Option<ConfirmationResult> {
         let theme = UiTheme::tactical_dark();
         let screen = ctx.content_rect();
         let mut result = None;
 
-        Area::new(Id::new((self.id, "backdrop")))
+        Area::new(Id::unique((self.id, "backdrop")))
             .order(Order::Foreground)
             .fixed_pos(screen.min)
             .show(ctx, |ui| {
@@ -34,7 +47,7 @@ impl Confirmation<'_> {
                 }
             });
 
-        Area::new(Id::new((self.id, "dialog")))
+        Area::new(Id::unique((self.id, "dialog")))
             .order(Order::Tooltip)
             .anchor(Align2::CENTER_CENTER, vec2(0.0, 0.0))
             .show(ctx, |ui| {
@@ -82,6 +95,7 @@ impl Confirmation<'_> {
                         });
                         ui.add_space(S12);
                         ui.label(RichText::new(self.message).size(FM).color(theme.text_muted));
+                        options(ui);
                         ui.add_space(S16);
                         let width = ui.available_width();
                         let gap = S8;
@@ -101,7 +115,7 @@ impl Confirmation<'_> {
                             cancel_rect,
                             theme,
                             "Cancel",
-                            Id::new((self.id, "cancel")),
+                            Id::unique((self.id, "cancel")),
                         ) {
                             result = Some(ConfirmationResult::Cancelled);
                         }
@@ -111,7 +125,7 @@ impl Confirmation<'_> {
                                 confirm_rect,
                                 theme,
                                 self.confirm_label,
-                                Id::new((self.id, "confirm")),
+                                Id::unique((self.id, "confirm")),
                             )
                         } else {
                             ComponentButtons::primary_button(
@@ -119,7 +133,7 @@ impl Confirmation<'_> {
                                 confirm_rect,
                                 theme,
                                 self.confirm_label,
-                                Id::new((self.id, "confirm")),
+                                Id::unique((self.id, "confirm")),
                             )
                         };
                         if confirmed {

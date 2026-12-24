@@ -1,24 +1,50 @@
 {
   "name": "@felrax/wasm-sdk-web",
-  "version": "0.1.0-beta1",
+  "version": "0.1.0",
   "private": false,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "exports": {
     ".": "./felrax-plugin.js",
     "./plugin": "./felrax-plugin.js",
     "./host": "./felrax-host.js",
     "./runtime": "./felrax-runtime.js",
-    "./rest-transport": "./felrax-rest-transport.js"
+    "./websocket-transport": "./felrax-websocket-transport.js",
+    "./wasm": "./pkg/felrax_wasm_sdk.js",
+    "./wasm-binary": "./pkg/felrax_wasm_sdk_bg.wasm"
   },
   "types": "./felrax-plugin.d.ts",
   "files": [
+    "README.md",
+    "LICENSE",
     "felrax-plugin.js",
     "felrax-plugin.d.ts",
     "felrax-host.js",
     "felrax-runtime.js",
-    "felrax-rest-transport.js"
+    "felrax-websocket-transport.js",
+    "pkg/"
   ],
   "scripts": {
     "test": "node --test web-tests/*.test.js"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Somepub/felrax.git",
+    "directory": "crates/felrax-wasm-sdk"
+  },
+  "description": "Embed Felrax maps in a browser and connect web plugins to a Felrax host using JavaScript and WebAssembly.",
+  "keywords": [
+    "felrax",
+    "webassembly",
+    "wasm",
+    "gis",
+    "mapping",
+    "geospatial",
+    "webview",
+    "sdk"
+  ],
+  "homepage": "https://felrax.app",
+  "bugs": {
+    "url": "https://github.com/Somepub/felrax/issues"
   }
 }

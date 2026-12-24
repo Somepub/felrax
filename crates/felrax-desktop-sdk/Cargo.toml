@@ -1,37 +1,74 @@
 [package]
 name = "felrax-desktop-sdk"
+authors.workspace = true
 version.workspace = true
 edition.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "Desktop SDK for Felrax applications"
 
 [lib]
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = []
-mls = ["felrax-core/mls", "felrax-egui/mls"]
+default = ["native", "codec-av1", "codec-vp8"]
+native = ["felrax-core/native", "felrax-egui/native"]
+codec-av1 = ["felrax-core/codec-av1", "felrax-egui/codec-av1"]
+codec-vp8 = ["felrax-core/codec-vp8", "felrax-egui/codec-vp8"]
+codec-h264 = ["felrax-core/codec-h264", "felrax-egui/codec-h264"]
 transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
 
 [dependencies]
-felrax-core = { workspace = true }
-felrax-egui = { workspace = true }
+felrax-native-ui-abi = { workspace = true }
+felrax-core = { workspace = true, default-features = false }
+felrax-egui = { workspace = true, default-features = false }
+
+egui = {
+    workspace = true,
+    features = ["default", "bytemuck", "default_fonts", "persistence", "experimental"],
+}
 galileo = { workspace = true }
 galileo-egui = { workspace = true }
-eframe = { workspace = true, features = ["wgpu"] }
-egui-wgpu = { workspace = true }
 
+ecolor = { workspace = true }
+eframe = { workspace = true, features = ["wgpu"] }
+egui-wgpu = {
+    workspace = true,
+    features = ["default", "winit", "capture", "x11", "wayland"],
+}
+wgpu-core = { workspace = true }
+wgpu-hal = { workspace = true }
+wgpu-types = { workspace = true }
+naga = { workspace = true }
+naga-types = { workspace = true }
+wgpu-naga-bridge = { workspace = true }
+emath = { workspace = true }
+epaint = { workspace = true }
+
+env_logger = { workspace = true }
+log = { workspace = true }
+parking_lot = { workspace = true }
 prost = { workspace = true }
 prost-types = { workspace = true }
-parking_lot = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true }
 uuid = { workspace = true }
 
-crossbeam-channel = "0.5"
-log = "0.4"
-env_logger = "0.11.8"
-serde_json = { workspace = true }
-serde = { workspace = true, features = ["derive"] }
-base64 = "0.22"
-reqwest = { version = "0.12.8", default-features = false, features = ["blocking", "json", "rustls-tls"] }
-sysinfo = "0.37"
+crossbeam-channel = "0.5.0"
+raw-window-handle = "0.6.2"
+sysinfo = "0.40.0"
 
 [target.'cfg(windows)'.dependencies]
-named_pipe = "0.4"
+winit = { workspace = true, features = ["rwh_06"] }
+
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+] }
+wgpu-core-deps-windows-linux-android = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+winit = { workspace = true, features = ["rwh_06", "x11", "wayland"] }
+wgpu-core-deps-windows-linux-android = { workspace = true }
+
+x11-dl = "2.21.0"

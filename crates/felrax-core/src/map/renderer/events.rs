@@ -1,4 +1,8 @@
-use crate::{felrax_message::Feature, map::pli::PliLocationUpdate, platform::gps::GpsLocation};
+//! Events handling for map renderer.
+
+use crate::{
+    felrax_message::Feature, map::pli::PliLocationUpdate, platform::location::GpsLocation,
+};
 use galileo_types::cartesian::Point2;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -30,11 +34,11 @@ pub enum RenderEvent {
     TickPli,
     SetDraftPoints {
         points: Vec<Point2>,
+        connect_draft_points: bool,
         draft_graphic_sidc: Option<String>,
-        draft_graphic_label: Option<String>,
-        draft_graphic_stroke: Option<String>,
-        draft_graphic_fill: Option<String>,
-        draft_graphic_stroke_width: Option<f32>,
+    },
+    SetDraftPreview {
+        feature: Option<Feature>,
     },
     ClearDraftPoints,
 }

@@ -8,8 +8,8 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
-import ee.felrax.android.ipc.IFelraxBus
-import ee.felrax.android.ipc.IFelraxPluginEventCallback
+import app.felrax.ipc.IFelraxBus
+import app.felrax.ipc.IFelraxPluginEventCallback
 
 class FelraxBusConnection internal constructor(
     private val appContext: Context,
@@ -118,7 +118,6 @@ class FelraxBusClient internal constructor(
     fun registerTrustedWebUi(pluginId: String): Boolean =
         bus.registerTrustedWebUi(busHandle, pluginId)
 
-    /** Sends one UTF-8 JSON request using Felrax Plugin API v1. */
     fun pluginRequest(json: String): String {
         val response = bus.sendPluginRequest(busHandle, json.toByteArray(Charsets.UTF_8))
         return response.toString(Charsets.UTF_8)

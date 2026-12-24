@@ -1,4 +1,13 @@
-use super::*;
+//! State persistence for map controller.
+
+use super::{
+    ControllerResult, FeatureSource, GpsLocation, GroupId, LocalMapCheckpointStore,
+    LocalPersistenceSnapshot, Map, MapController, MapError, MapObjectInfo, MapObjectPayload,
+    PliFreshness, PliLocationUpdate, RenderEvent, feature_kind, now_ts, prepare_local_restore,
+    short_id,
+};
+use crate::map;
+use crate::map::renderer::RenderReceiver as _;
 
 #[derive(Debug, Clone)]
 pub(crate) struct RestoredMapObject {
@@ -18,7 +27,6 @@ impl MapController {
         self.renderer
             .write()
             .render(map, &self.map_state, RenderEvent::InitLayers)?;
-
         if let Some(location) = self.last_known_location.location() {
             let state = self.map_state.read();
             *state.current_gps.write() = Some(location.clone());
@@ -39,18 +47,58 @@ impl MapController {
     }
 
     pub fn has_local_restore(&self) -> bool {
-        !self.local_restore.is_empty()
+        !self.local_restore.is_empty() || self.local_map_store.has_restored_objects_pending()
     }
 
     pub fn flush_local_store(&self) {
         self.local_map_store.poll_flush();
     }
 
-    pub fn poll_local_restore(&mut self) {
-        let Some(objects) = self.local_map_store.take_restored_objects() else {
-            return;
+    pub(crate) fn set_local_map_runtime_waker(&self, wake_tx: crossbeam_channel::Sender<()>) {
+        self.local_map_store.set_runtime_waker(wake_tx);
+    }
+
+    pub fn poll_local_restore(&mut self) -> bool {
+        let (chat_restored, routes_restored) = {
+            let Some(state) = self.map_state.try_read() else {
+                return false;
+            };
+            let Some(mut chat) = state.chat.try_write() else {
+                return false;
+            };
+            let Some(mut routes) = state.routes.try_write() else {
+                return false;
+            };
+            (
+                self.chat_history.poll_restore(&mut chat),
+                state.route_history.poll_restore(&mut routes),
+            )
         };
-        let own_uid = self.profile.read().identity.uid.clone();
+        let mut changed = chat_restored || routes_restored;
+        let Some(own_uid) = self
+            .profile
+            .try_read()
+            .map(|profile| profile.identity.uid.clone())
+        else {
+            return changed;
+        };
+        let Some(objects) = self.local_map_store.take_restored_objects() else {
+            return changed;
+        };
+        let feature_count = objects
+            .iter()
+            .filter(|info| matches!(&info.payload, MapObjectPayload::Feature(_)))
+            .count();
+        let tak_count = objects
+            .iter()
+            .filter(|info| info.sender_uid.starts_with("tak:"))
+            .count();
+        log::info!(
+            "Local map cache restore queued objects={} features={} tak_objects={}",
+            objects.len(),
+            feature_count,
+            tak_count
+        );
         self.local_restore =
             prepare_local_restore(objects, &self.local_map_store, own_uid.as_str());
         self.local_restore_total = self.local_restore.len();
@@ -71,6 +119,8 @@ impl MapController {
             })
             .flatten()
             .collect();
+        changed |= !self.local_restore.is_empty();
+        changed
     }
 
     pub fn local_restore_remaining(&self) -> usize {
@@ -108,7 +158,30 @@ impl MapController {
             let Some(info) = self.local_restore.pop_front() else {
                 break;
             };
-            self.restore_local_object(map, info)?;
+            let kind = match &info.payload {
+                MapObjectPayload::Feature(feature) => feature_kind(feature),
+                MapObjectPayload::Pli(_) => "pli",
+                MapObjectPayload::SelfMarker(_) => "self-marker",
+            };
+            let object_id = info.object_id.clone();
+            let object_started = web_time::Instant::now();
+            if let Err(error) = self.restore_local_object(map, info) {
+                log::error!(
+                    "Unable to restore cached map object kind={} object={}: {error}",
+                    kind,
+                    short_id(&object_id)
+                );
+                continue;
+            }
+            let object_work = object_started.elapsed();
+            if object_work >= web_time::Duration::from_millis(50) {
+                log::warn!(
+                    "Slow local map restore kind={} object={} work_ms={}",
+                    kind,
+                    short_id(&object_id),
+                    object_work.as_millis()
+                );
+            }
             restored += 1;
             if started.elapsed() >= max_duration {
                 break;
@@ -170,6 +243,11 @@ impl MapController {
                 )?;
             }
             MapObjectPayload::Pli(pli) => {
+                let now = now_ts().seconds.max(0) as u64;
+                if PliFreshness::at(pli.ts, now) == PliFreshness::Expired {
+                    self.local_map_store.remove(&info.object_id);
+                    return Ok(());
+                }
                 let Some(position) = pli.pos.as_ref() else {
                     self.local_map_store.remove(&info.object_id);
                     return Ok(());
@@ -184,6 +262,17 @@ impl MapController {
                         lon: position.lon,
                         ts: pli.ts,
                         received_at: info.last_report_at(),
+                        accuracy: pli.accuracy_m,
+                        speed_mps: pli.speed_mps,
+                        course_degrees: pli.course_degrees,
+                        provider: (!pli.provider.is_empty()).then(|| pli.provider.clone()),
+                        elapsed_realtime_ns: (pli.elapsed_realtime_ns > 0)
+                            .then_some(pli.elapsed_realtime_ns),
+                        symbol: Some(map::pli::PliSymbolAppearance::from_wire(
+                            pli.symbol_style,
+                            pli.symbol_sidc.clone(),
+                            pli.symbol_icon.clone(),
+                        )),
                     }),
                 )?;
             }
@@ -196,7 +285,7 @@ impl MapController {
             short_id(&info.sender_uid),
             groups
         );
-        self.map_state.read().object_info.write().upsert(info);
+        self.selection.object_info.write().upsert(info);
         self.local_restore_events.push(restore_event);
         Ok(())
     }
@@ -206,6 +295,13 @@ impl MapController {
         map: &mut Map,
         info: MapObjectInfo,
     ) -> Result<ControllerResult, MapError> {
+        if let MapObjectPayload::Pli(pli) = &info.payload {
+            let own_uid = self.profile.read().identity.uid.clone();
+            if pli.uid == format!("tak:{own_uid}") {
+                log::trace!("Ignoring TAK PLI echo for local uid={own_uid}");
+                return Ok(ControllerResult::unchanged());
+            }
+        }
         let uid = info.object_id.clone();
         let stale_transient = {
             let state = self.map_state.read();
@@ -246,6 +342,17 @@ impl MapController {
                         lon: position.lon,
                         ts: pli.ts,
                         received_at: info.last_report_at(),
+                        accuracy: pli.accuracy_m,
+                        speed_mps: pli.speed_mps,
+                        course_degrees: pli.course_degrees,
+                        provider: (!pli.provider.is_empty()).then(|| pli.provider.clone()),
+                        elapsed_realtime_ns: (pli.elapsed_realtime_ns > 0)
+                            .then_some(pli.elapsed_realtime_ns),
+                        symbol: Some(map::pli::PliSymbolAppearance::from_wire(
+                            pli.symbol_style,
+                            pli.symbol_sidc.clone(),
+                            pli.symbol_icon.clone(),
+                        )),
                     }),
                 )?
             }
@@ -271,6 +378,7 @@ impl MapController {
                     longitude: position.lon,
                     timestamp: pli.ts,
                     origin,
+                    heading_deg: pli.course_degrees,
                     ..GpsLocation::default()
                 };
                 *self.map_state.read().current_gps.write() = Some(gps.clone());
@@ -279,12 +387,14 @@ impl MapController {
                     &self.map_state,
                     RenderEvent::SelfLocation(gps),
                 )?;
-                crate::map::renderer::RenderResult {
+                map::renderer::RenderResult {
                     map_changed: stale_pli.map_changed || self_marker.map_changed,
                 }
             }
         };
-        self.map_state.read().object_info.write().upsert(info);
+        self.discard_pending_local(&uid);
+        self.selection.object_info.write().upsert(info);
+        self.persist_object(&uid);
         Ok(ControllerResult {
             map_changed: render.map_changed,
             ui_changed: true,
@@ -297,8 +407,7 @@ impl MapController {
         uid: String,
     ) -> Result<ControllerResult, MapError> {
         let payload = self
-            .map_state
-            .read()
+            .selection
             .object_info
             .read()
             .get(&uid)
@@ -317,7 +426,9 @@ impl MapController {
                 )?
             }
         };
-        self.map_state.read().object_info.write().remove(&uid);
+        self.discard_pending_local(&uid);
+        self.selection.object_info.write().remove(&uid);
+        self.remove_persisted_object(&uid);
         Ok(ControllerResult {
             map_changed: render.map_changed,
             ui_changed: true,
@@ -325,12 +436,18 @@ impl MapController {
     }
 
     pub(super) fn persist_object(&self, uid: &str) {
-        if let Some(info) = self.map_state.read().object_info.read().get(uid).cloned() {
-            if info.owner_plugin_id.is_some() && !info.plugin_persistent {
-                self.local_map_store.remove(uid);
-            } else {
-                self.local_map_store.upsert(info);
-            }
+        if let Some(info) = self.selection.object_info.read().get(uid).cloned() {
+            self.persist_info(&info);
+        }
+    }
+
+    pub(super) fn persist_info(&self, info: &MapObjectInfo) {
+        if matches!(&info.payload, MapObjectPayload::SelfMarker(_))
+            || (info.owner_plugin_id.is_some() && !info.plugin_persistent)
+        {
+            self.local_map_store.remove(&info.object_id);
+        } else if self.tak_objects_persistent || !info.sender_uid.starts_with("tak:") {
+            self.local_map_store.upsert(info.clone());
         }
     }
 

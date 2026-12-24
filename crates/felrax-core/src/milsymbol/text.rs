@@ -1,8 +1,9 @@
-use crate::bbox::BBox;
+//! Military symbol label layout and text rendering.
 
 use super::modifiers::ModifierCtx;
 use super::render::Elem;
 use super::{MilSymbolOptions, TextFields};
+use crate::bbox::BBox;
 
 fn approx_text_width(text: &str, font_size: f64) -> f64 {
     if text.is_empty() {
@@ -12,25 +13,30 @@ fn approx_text_width(text: &str, font_size: f64) -> f64 {
     }
 }
 
+#[derive(Clone, Copy)]
+struct TextOutline<'a> {
+    color: &'a str,
+    width: f64,
+}
+
 impl<'a> ModifierCtx<'a> {
     fn push_text(
         &mut self,
-        x: f64,
-        y: f64,
+        position: (f64, f64),
         anchor: &'static str,
         font_size: f64,
         text: &str,
-        outline_color: &str,
-        outline_width: f64,
+        outline: TextOutline<'_>,
     ) {
         if text.is_empty() || self.color.is_empty() {
             return;
         }
+        let (x, y) = position;
         let mut e = Elem::text(x, y, text, font_size).with_fill_dyn(self.color);
         e.set_anchor(anchor);
-        if outline_width > 0.0 && !outline_color.is_empty() {
-            e.stroke = Some(outline_color.into());
-            e.stroke_width = Some(outline_width);
+        if outline.width > 0.0 && !outline.color.is_empty() {
+            e.stroke = Some(outline.color.into());
+            e.stroke_width = Some(outline.width);
         }
         self.elems.push(e);
 
@@ -59,7 +65,16 @@ impl<'a> ModifierCtx<'a> {
                 continue;
             }
             let y = 100.0 + (i as f64 - 1.5) * font_size;
-            self.push_text(x, y, anchor, font_size, line, oc, ow);
+            self.push_text(
+                (x, y),
+                anchor,
+                font_size,
+                line,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
         }
     }
 
@@ -70,25 +85,73 @@ impl<'a> ModifierCtx<'a> {
             return;
         }
 
-        #[cfg(target_os = "android")]
-        let font_size = 28.0;
-        #[cfg(not(target_os = "android"))]
-        let font_size = 48.0;
+        let font_size = opts.text_font_size;
         let gap = 20.0;
         let oc = &opts.text_outline_color;
         let ow = opts.text_outline_width;
 
         if let Some(ref s) = tf.special_headquarters {
-            self.push_text(100.0, 103.0, "middle", 45.0, s, oc, ow);
+            self.push_text(
+                (100.0, 103.0),
+                "middle",
+                45.0,
+                s,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
+        }
+        if let Some(ref s) = tf.engagement_bar_text {
+            self.push_text(
+                (100.0, geom_bbox.y1() - 30.0),
+                "middle",
+                font_size,
+                s,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
         }
         if let Some(ref s) = tf.quantity {
-            self.push_text(100.0, geom_bbox.y1() - 10.0, "middle", font_size, s, oc, ow);
+            self.push_text(
+                (100.0, geom_bbox.y1() - 10.0),
+                "middle",
+                font_size,
+                s,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
+        }
+        if let Some(ref s) = tf.unlisted_point_information {
+            self.push_text(
+                (100.0, geom_bbox.y2() + 35.0),
+                "middle",
+                font_size,
+                s,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
         }
         if let Some(ref s) = tf.headquarters_element {
-            self.push_text(100.0, geom_bbox.y2() + 35.0, "middle", 35.0, s, oc, ow);
+            self.push_text(
+                (100.0, geom_bbox.y2() + 55.0),
+                "middle",
+                35.0,
+                s,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
         }
 
-        let l1 = tf.dtg.as_deref().unwrap_or_default();
+        let l1 = join(&tf.dtg, &tf.dtg_period);
         let l2 = join(&tf.altitude_depth, &tf.location);
         let l3 = join_many(&[
             &tf.type_,
@@ -96,37 +159,56 @@ impl<'a> ModifierCtx<'a> {
             &tf.equipment_teardown_time,
             &tf.common_identifier,
             &tf.installation_composition,
+            &tf.installation_capacity,
+            &tf.network_identifier,
         ]);
-        let l4 = tf.unique_designation.as_deref().unwrap_or_default();
+        let l4 = join_many(&[
+            &tf.unique_designation,
+            &tf.boundary_unique_identifier,
+            &tf.controlling_headquarters,
+        ]);
         let l5 = tf.speed.as_deref().unwrap_or_default();
 
         let r1 = tf.reinforced_reduced.as_deref().unwrap_or_default();
         let r2 = tf.staff_comments.as_deref().unwrap_or_default();
-        let r3 = join(&tf.additional_information, &tf.common_identifier);
         let r4 = tf.higher_formation.as_deref().unwrap_or_default();
         let r5 = join_many(&[
             &tf.evaluation_rating,
             &tf.combat_effectiveness,
             &tf.signature_equipment,
-            &tf.hostile,
             &tf.iff_sif,
-            &tf.sigint,
+            &tf.sigint_mobility,
         ]);
 
         let lx = geom_bbox.x1() - gap;
         let rx = geom_bbox.x2() + gap;
 
-        self.push_text_column(lx, "end", font_size, &[l1, &l2, &l3, l4, l5], oc, ow);
-        self.push_text_column(rx, "start", font_size, &[r1, &r2, &r3, r4, &r5], oc, ow);
+        self.push_text_column(lx, "end", font_size, &[&l1, &l2, &l3, &l4, l5], oc, ow);
+        self.push_text_column(rx, "start", font_size, &[r1, r2, r4, &r5], oc, ow);
 
-        if let Some(ref s) = tf.auxiliary_equipment_indicator {
-            self.push_text(rx, geom_bbox.y1() - 10.0, "start", font_size, s, oc, ow);
-        }
         if let Some(ref s) = tf.guarded_unit {
-            self.push_text(lx, geom_bbox.y1() - 10.0, "end", font_size, s, oc, ow);
+            self.push_text(
+                (lx, geom_bbox.y1() - 10.0),
+                "end",
+                font_size,
+                s,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
         }
         if let Some(ref s) = tf.special_designator {
-            self.push_text(rx, geom_bbox.y2() + 20.0, "start", font_size, s, oc, ow);
+            self.push_text(
+                (rx, geom_bbox.y2() + 20.0),
+                "start",
+                font_size,
+                s,
+                TextOutline {
+                    color: oc,
+                    width: ow,
+                },
+            );
         }
     }
 }
@@ -135,25 +217,29 @@ fn has_any_text(tf: &TextFields) -> bool {
     tf.quantity.is_some()
         || tf.reinforced_reduced.is_some()
         || tf.staff_comments.is_some()
-        || tf.additional_information.is_some()
         || tf.evaluation_rating.is_some()
         || tf.combat_effectiveness.is_some()
         || tf.signature_equipment.is_some()
         || tf.higher_formation.is_some()
-        || tf.hostile.is_some()
         || tf.iff_sif.is_some()
-        || tf.sigint.is_some()
+        || tf.sigint_mobility.is_some()
         || tf.unique_designation.is_some()
         || tf.type_.is_some()
         || tf.dtg.is_some()
+        || tf.dtg_period.is_some()
         || tf.altitude_depth.is_some()
         || tf.location.is_some()
         || tf.speed.is_some()
         || tf.special_headquarters.is_some()
+        || tf.engagement_bar_text.is_some()
+        || tf.unlisted_point_information.is_some()
+        || tf.boundary_unique_identifier.is_some()
+        || tf.controlling_headquarters.is_some()
         || tf.platform_type.is_some()
         || tf.equipment_teardown_time.is_some()
         || tf.common_identifier.is_some()
-        || tf.auxiliary_equipment_indicator.is_some()
+        || tf.installation_capacity.is_some()
+        || tf.network_identifier.is_some()
         || tf.headquarters_element.is_some()
         || tf.installation_composition.is_some()
         || tf.guarded_unit.is_some()

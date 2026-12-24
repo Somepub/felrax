@@ -1,36 +1,29 @@
+//! Builder handling for Felrax core envelope.
+
 use crate::{
     envelope::{random_message_id, random_object_id},
     felrax_message::{
-        Ack, AddFeature, ApplicationContent, ChatMessage, Command, CompactFeature,
-        CompactMilGraphic, CompactPoint, Envelope, Feature, MilGraphic, MlsMessageKind, MlsPayload,
-        MoveFeature, PliUpdate, Point, PublishWebRtcSignal, RemoveFeatures, Rgba, SendChatMessage,
-        StaticGroupPayload, StreamAnnounce, Style, TransportPayload, UpdateFeature, UpdatePli,
-        UpdateStream, Version, WebRtcSignal, command::Cmd, compact_feature, envelope::Body,
-        feature::Geom,
+        Ack, AddFeature, ApplicationContent, CameraSignal, ChatMessage, Command, CompactDrawing,
+        CompactFeature, CompactMilGraphic, CompactPoint, Drawing, Envelope, Feature, MilGraphic,
+        MoveFeature, PliSymbolKind, PliUpdate, Point, PublishCameraSignal, RemoveFeatures, Rgba,
+        SendChatMessage, StaticGroupPayload, StreamAnnounce, Style, TransportPayload,
+        UpdateFeature, UpdatePli, UpdateStream, Version, command::Cmd, compact_feature, drawing,
+        envelope::Body, feature::Geom,
     },
     group::{GroupId, UNSET, encode_group_id},
-    map::MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeaturePhosphorIcon, FeatureStroke},
-    platform::gps::GpsLocation,
-    profile::Identity,
+    map::{
+        MapSymbolSize,
+        MapSymbolSize::{FeatureDot, FeatureMilSymbol, FeatureStroke},
+        PliSymbolAppearance,
+    },
+    platform::location::GpsLocation,
+    profile::{Identity, PliSymbolSettings},
     time::now_ts,
 };
 
 pub struct EnvelopeBuilder;
 
 impl EnvelopeBuilder {
-    pub fn mls(group: GroupId, kind: MlsMessageKind, epoch: u64, message: Vec<u8>) -> Envelope {
-        Envelope {
-            version: Version::Version1.into(),
-            transport_uid: random_message_id(),
-            group_id: encode_group_id(group),
-            body: Some(Body::Mls(MlsPayload {
-                kind: kind.into(),
-                epoch,
-                message,
-            })),
-        }
-    }
-
     pub fn static_group(group: GroupId, payload: StaticGroupPayload) -> Envelope {
         Envelope {
             version: Version::Version1.into(),
@@ -49,10 +42,9 @@ impl EnvelopeBuilder {
         }
     }
 
-    fn application_content(sequence: u64, command: Command) -> ApplicationContent {
+    fn application_content(_sequence: u64, command: Command) -> ApplicationContent {
         ApplicationContent {
             sent_at: now_ts().seconds.max(0) as u64,
-            sequence,
             command: Some(command),
         }
     }
@@ -166,12 +158,23 @@ impl EnvelopeBuilder {
         )
     }
 
-    fn pli_location(location: &GpsLocation) -> PliUpdate {
+    fn pli_location(
+        identity: &Identity,
+        location: &GpsLocation,
+        symbol: &PliSymbolSettings,
+    ) -> PliUpdate {
         PliUpdate {
             latitude_e7: coordinate_e7(location.latitude),
             longitude_e7: coordinate_e7(location.longitude),
             ts: location.timestamp,
-            callsign: String::new(),
+            callsign: identity.callsign.clone(),
+            accuracy_m: (location.accuracy.is_finite() && location.accuracy > 0.0)
+                .then_some(location.accuracy),
+            speed_mps: location.speed,
+            course_degrees: location.heading_deg.filter(|course| course.is_finite()),
+            symbol_style: PliSymbolKind::from(symbol.style) as i32,
+            symbol_sidc: Some(symbol.milsymbol_builder.to_sidc()),
+            symbol_icon: Some(PliSymbolAppearance::from(symbol).phosphor_icon),
         }
     }
 
@@ -180,15 +183,14 @@ impl EnvelopeBuilder {
         group: GroupId,
         sequence: u64,
         location: &GpsLocation,
+        symbol: &PliSymbolSettings,
     ) -> ApplicationContent {
-        let mut location = Self::pli_location(location);
-        location.callsign = identity.callsign.clone();
         Self::command_cmd(
             identity,
             group,
             sequence,
             Cmd::UpdatePli(UpdatePli {
-                location: Some(location),
+                location: Some(Self::pli_location(identity, location, symbol)),
             }),
         )
     }
@@ -225,17 +227,17 @@ impl EnvelopeBuilder {
         )
     }
 
-    pub fn webrtc_signal_command(
+    pub fn camera_signal_command(
         identity: &Identity,
         group: GroupId,
         sequence: u64,
-        signal: WebRtcSignal,
+        signal: CameraSignal,
     ) -> ApplicationContent {
         Self::command_cmd(
             identity,
             group,
             sequence,
-            Cmd::PublishWebrtcSignal(PublishWebRtcSignal {
+            Cmd::PublishCameraSignal(PublishCameraSignal {
                 signal: Some(signal),
             }),
         )
@@ -277,10 +279,23 @@ impl EnvelopeBuilder {
                 fill_rgba: None,
             },
 
-            Geom::PhosphorIcon(_) => Style {
+            Geom::PhosphorIcon(icon) => Style {
                 rgba: None,
                 stroke: 0.0,
-                size: FeaturePhosphorIcon.points(),
+                size: MapSymbolSize::phosphor_icon_points(icon.size_points),
+                fill: false,
+                fill_rgba: None,
+            },
+
+            Geom::Image(_) => Style {
+                rgba: Some(Rgba {
+                    r: 0,
+                    g: 168,
+                    b: 255,
+                    a: 255,
+                }),
+                stroke: 0.0,
+                size: MapSymbolSize::FeaturePhosphorIcon.points(),
                 fill: false,
                 fill_rgba: None,
             },
@@ -292,6 +307,17 @@ impl EnvelopeBuilder {
                 fill: false,
                 fill_rgba: Some(Self::default_fill_rgba()),
             },
+
+            Geom::Drawing(drawing) => {
+                let kind = drawing::Kind::try_from(drawing.kind).ok();
+                Style {
+                    rgba: Some(Self::default_outline_rgba()),
+                    stroke: FeatureStroke.points(),
+                    size: 1.0,
+                    fill: matches!(kind, Some(drawing::Kind::Ellipse | drawing::Kind::Shape)),
+                    fill_rgba: Some(Self::default_fill_rgba()),
+                }
+            }
 
             _ => Style {
                 rgba: Some(Self::default_outline_rgba()),
@@ -320,6 +346,14 @@ pub fn compact_feature(feature: Feature) -> CompactFeature {
                 .collect(),
         }),
         Geom::PhosphorIcon(value) => compact_feature::Geom::PhosphorIcon(value),
+        Geom::Image(value) => compact_feature::Geom::Image(value),
+        Geom::Drawing(value) => compact_feature::Geom::Drawing(CompactDrawing {
+            kind: value.kind,
+            width_m: value.width_m,
+            height_m: value.height_m,
+            rotation_degrees: value.rotation_degrees,
+            points: value.points.into_iter().map(compact_point).collect(),
+        }),
     });
     CompactFeature {
         uid: feature.uid,
@@ -341,6 +375,14 @@ pub fn expand_feature(feature: CompactFeature) -> Feature {
             control_points: value.control_points.into_iter().map(expand_point).collect(),
         }),
         compact_feature::Geom::PhosphorIcon(value) => Geom::PhosphorIcon(value),
+        compact_feature::Geom::Image(value) => Geom::Image(value),
+        compact_feature::Geom::Drawing(value) => Geom::Drawing(Drawing {
+            kind: value.kind,
+            width_m: value.width_m,
+            height_m: value.height_m,
+            rotation_degrees: value.rotation_degrees,
+            points: value.points.into_iter().map(expand_point).collect(),
+        }),
     });
     Feature {
         uid: feature.uid,
@@ -364,7 +406,7 @@ fn expand_point(point: CompactPoint) -> Point {
     }
 }
 
-fn coordinate_e7(value: f64) -> i32 {
+pub(crate) fn coordinate_e7(value: f64) -> i32 {
     (value * 10_000_000.0)
         .round()
         .clamp(i32::MIN as f64, i32::MAX as f64) as i32
@@ -372,14 +414,59 @@ fn coordinate_e7(value: f64) -> i32 {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{
+        EnvelopeBuilder, Feature, Geom, Point, StaticGroupPayload, compact_feature,
+        encode_group_id, expand_feature,
+    };
+    use crate::felrax_message::ImageFeature;
 
     #[test]
     fn application_envelope_keeps_its_group_routing_id() {
         let group_id = 0x1122_3344_5566_7788_99aa_bbcc_ddee_ff00;
-        let envelope =
-            EnvelopeBuilder::mls(group_id, MlsMessageKind::MlsApplication, 3, vec![1, 2, 3]);
+        let envelope = EnvelopeBuilder::static_group(
+            group_id,
+            StaticGroupPayload {
+                ciphertext: vec![1, 2, 3],
+                ..Default::default()
+            },
+        );
 
         assert_eq!(envelope.group_id, encode_group_id(group_id));
+    }
+
+    #[test]
+    fn image_feature_survives_compact_sync_round_trip() {
+        let image = ImageFeature {
+            title: "field photo".to_owned(),
+            image_data: vec![0, 1, 2, 3],
+            width: 2,
+            height: 3,
+            captured_with_camera: false,
+            show_on_map: false,
+            display_size_points: 0,
+            z_order: 0,
+            display_width_m: 0.0,
+        };
+        let feature = Feature {
+            uid: "image-feature".to_owned(),
+            pos: Some(Point {
+                lat: 59.4,
+                lon: 24.7,
+            }),
+            style: None,
+            geom: Some(Geom::Image(image.clone())),
+        };
+
+        let expanded = expand_feature(compact_feature(feature));
+
+        assert_eq!(expanded.uid, "image-feature");
+        assert_eq!(expanded.geom, Some(Geom::Image(image)));
+        assert_eq!(
+            expanded.pos,
+            Some(Point {
+                lat: 59.4,
+                lon: 24.7
+            })
+        );
     }
 }

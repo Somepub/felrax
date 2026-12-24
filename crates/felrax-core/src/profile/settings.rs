@@ -1,342 +1,30 @@
+//! Persisted application preferences, location policy, server configuration, and UI choices.
+
+mod location;
+mod notifications;
+mod preferences;
+mod servers;
+
+pub use location::{LocationMode, LocationPowerMode, NativeLocationPlatform, ReportingRate};
+pub use notifications::{NotificationSettings, PliSymbolSettings, PliSymbolStyle};
+pub use preferences::{
+    CoordinateFormat, LocalTileFormat, LocalTileSource, ManualIntervalUnit, MapTilePreference,
+    ScreenOrientation, TileCacheLimit,
+};
+pub use servers::{
+    FelraxServer, TakServer, TakServerConnectionState, TakServerContact, TakServerGroup,
+    TakServerGroupStatus, TakServerMission, TakServerMissionContent, TakServerProtocol,
+    TakServerStatus,
+};
+
 use serde::{Deserialize, Serialize};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
-pub enum TakServerProtocol {
-    #[default]
-    Tcp,
-    Ssl,
-    Quic,
-}
-
-impl TakServerProtocol {
-    pub const ALL: &'static [Self] = &[Self::Tcp, Self::Ssl, Self::Quic];
-
-    pub const fn default_port(self) -> u16 {
-        match self {
-            Self::Tcp => 8087,
-            Self::Ssl => 8089,
-            Self::Quic => 8090,
-        }
-    }
-
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Tcp => "TCP",
-            Self::Ssl => "SSL/TLS",
-            Self::Quic => "QUIC",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct TakServer {
-    pub id: String,
-    pub name: String,
-    pub host: String,
-    pub port: u16,
-    #[serde(default)]
-    pub protocol: TakServerProtocol,
-    #[serde(default)]
-    pub enabled: bool,
-    #[serde(default = "default_true")]
-    pub send_to_tak: bool,
-    #[serde(default = "default_true")]
-    pub receive_from_tak: bool,
-    #[serde(default)]
-    pub certificate_package: Option<Vec<u8>>,
-    #[serde(default)]
-    pub certificate_package_name: Option<String>,
-}
-
-impl TakServer {
-    pub fn address(&self) -> String {
-        if self.host.contains(':') && !self.host.starts_with('[') {
-            format!("[{}]:{}", self.host, self.port)
-        } else {
-            format!("{}:{}", self.host, self.port)
-        }
-    }
-}
-
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct FelraxServer {
-    pub id: String,
-    pub name: String,
-    pub endpoint: String,
-    #[serde(default)]
-    pub access_token: String,
-    #[serde(default)]
-    pub subscription_token: String,
-    #[serde(default)]
-    pub enabled: bool,
-}
-
-impl std::fmt::Debug for FelraxServer {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("FelraxServer")
-            .field("id", &self.id)
-            .field("name", &self.name)
-            .field("endpoint", &self.endpoint)
-            .field("access_token", &"<redacted>")
-            .field("subscription_token", &"<redacted>")
-            .field("enabled", &self.enabled)
-            .finish()
-    }
-}
-
-impl FelraxServer {
-    pub const PUBLIC_ID: &'static str = "public-felrax";
-    pub const PUBLIC_ENDPOINT: &'static str = "https://public.felrax.app";
-
-    pub fn public_default() -> Self {
-        Self {
-            id: Self::PUBLIC_ID.to_owned(),
-            name: "Public Felrax Server".to_owned(),
-            endpoint: Self::PUBLIC_ENDPOINT.to_owned(),
-            access_token: String::new(),
-            subscription_token: String::new(),
-            enabled: false,
-        }
-    }
-
-    pub fn is_public_server(&self) -> bool {
-        self.id == Self::PUBLIC_ID
-            || self
-                .normalized_endpoint()
-                .eq_ignore_ascii_case(Self::PUBLIC_ENDPOINT)
-    }
-
-    pub fn normalized_endpoint(&self) -> String {
-        let endpoint = self.endpoint.trim().trim_end_matches('/');
-        if endpoint.starts_with("http://") || endpoint.starts_with("https://") {
-            endpoint.to_owned()
-        } else {
-            format!("http://{endpoint}")
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub enum MapTilePreference {
-    Online(String),
-    Local(String),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
-pub enum ScreenOrientation {
-    #[default]
-    Auto,
-    Landscape,
-    Portrait,
-}
-
-impl ScreenOrientation {
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::Auto => "Auto",
-            Self::Landscape => "Landscape",
-            Self::Portrait => "Portrait",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum LocationMode {
-    Auto,
-    Native,
-    Gnss,
-    Serial,
-    Radio,
-    Network,
-    WebNetwork,
-    Manual,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum NativeLocationPlatform {
-    None,
-    Android,
-    Windows,
-    Linux,
-}
-
-impl Default for NativeLocationPlatform {
-    fn default() -> Self {
-        native_location_platform()
-    }
-}
-
-impl Default for LocationMode {
-    fn default() -> Self {
-        #[cfg(target_arch = "wasm32")]
-        {
-            Self::WebNetwork
-        }
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            Self::Auto
-        }
-    }
-}
-
-impl LocationMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Auto => "Auto",
-            Self::Native if cfg!(target_os = "windows") => "Windows location",
-            Self::Native => "System location",
-            Self::Gnss if cfg!(target_os = "android") => "Android GNSS",
-            Self::Network if cfg!(target_os = "android") => "Android Network",
-            Self::Gnss if cfg!(target_os = "linux") => "Linux GPSD",
-            Self::Serial => "Serial GPS",
-            Self::Radio => "Radio GNSS",
-            Self::Network if cfg!(target_os = "linux") => "Linux location API",
-            Self::Gnss => "GNSS",
-            Self::Network => "Network location",
-            Self::WebNetwork => "WebView network",
-            Self::Manual => "Manual",
-        }
-    }
-
-    pub fn native_source(self) -> Option<i32> {
-        match self {
-            Self::Auto | Self::Native => Some(0),
-            Self::Gnss => Some(1),
-            Self::Network => Some(2),
-            Self::Serial | Self::Radio | Self::WebNetwork | Self::Manual => None,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, Default)]
-pub enum ReportingRate {
-    Realtime,
-    VeryFast,
-    Fast,
-    #[default]
-    Default,
-    Slow,
-    BatterySaver,
-    Manual,
-}
-
-impl ReportingRate {
-    pub const ALL: &'static [ReportingRate] = &[
-        ReportingRate::Realtime,
-        ReportingRate::VeryFast,
-        ReportingRate::Fast,
-        ReportingRate::Default,
-        ReportingRate::Slow,
-        ReportingRate::BatterySaver,
-        ReportingRate::Manual,
-    ];
-
-    pub fn label(&self) -> &'static str {
-        match self {
-            Self::Realtime => "Realtime (1 s)",
-            Self::VeryFast => "Very fast (30 s)",
-            Self::Fast => "Fast (1 min)",
-            Self::Default => "Default (5 min)",
-            Self::Slow => "Slow (10 min)",
-            Self::BatterySaver => "Battery saver (15 min)",
-            Self::Manual => "Manual",
-        }
-    }
-
-    pub fn interval_seconds(&self, manual: u32) -> u32 {
-        match self {
-            Self::Realtime => 1,
-            Self::VeryFast => 30,
-            Self::Fast => 60,
-            Self::Default => 300,
-            Self::Slow => 600,
-            Self::BatterySaver => 900,
-            Self::Manual => manual.max(1),
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum ManualIntervalUnit {
-    #[default]
-    Seconds,
-    Minutes,
-}
-
-impl ManualIntervalUnit {
-    pub const ALL: &'static [Self] = &[Self::Seconds, Self::Minutes];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Seconds => "Seconds",
-            Self::Minutes => "Minutes",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum CoordinateFormat {
-    #[default]
-    DecimalDegrees,
-    DegreesMinutes,
-    Mgrs,
-    Utm,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-pub enum TileCacheLimit {
-    #[default]
-    Unlimited,
-    Mb256,
-    Mb500,
-    Gb1,
-}
-
-impl TileCacheLimit {
-    pub const ALL: &'static [Self] = &[Self::Unlimited, Self::Mb256, Self::Mb500, Self::Gb1];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Mb256 => "256 MB",
-            Self::Mb500 => "500 MB",
-            Self::Gb1 => "1 GB",
-            Self::Unlimited => "Unlimited",
-        }
-    }
-
-    pub fn bytes(self) -> Option<u64> {
-        match self {
-            Self::Mb256 => Some(256 * 1024 * 1024),
-            Self::Mb500 => Some(500 * 1024 * 1024),
-            Self::Gb1 => Some(1024 * 1024 * 1024),
-            Self::Unlimited => None,
-        }
-    }
-}
-
-impl CoordinateFormat {
-    pub const ALL: &'static [CoordinateFormat] = &[
-        CoordinateFormat::DecimalDegrees,
-        CoordinateFormat::DegreesMinutes,
-        CoordinateFormat::Mgrs,
-        CoordinateFormat::Utm,
-    ];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::DecimalDegrees => "Latitude / longitude",
-            Self::DegreesMinutes => "Degrees / minutes",
-            Self::Mgrs => "MGRS",
-            Self::Utm => "UTM",
-        }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Settings {
+    /// Whether the first-launch guide invitation has already been answered.
+    #[serde(default)]
+    pub guide_tour_seen: bool,
+
     #[serde(default = "default_location_enabled")]
     pub location_enabled: bool,
 
@@ -375,7 +63,13 @@ pub struct Settings {
     pub reporting_rate: ReportingRate,
 
     #[serde(default)]
+    pub location_power_mode: LocationPowerMode,
+
+    #[serde(default)]
     pub location_smart_movement: bool,
+
+    #[serde(default)]
+    pub pli_symbol: PliSymbolSettings,
 
     #[serde(default = "default_manual_interval")]
     pub manual_interval_seconds: u32,
@@ -407,11 +101,20 @@ pub struct Settings {
     #[serde(default)]
     pub show_fps_widget: bool,
 
+    #[serde(default)]
+    pub notifications: NotificationSettings,
+
     #[serde(default = "default_true")]
     pub confirm_map_object_delete: bool,
 
     #[serde(default)]
     pub active_map_tile: Option<MapTilePreference>,
+
+    #[serde(default)]
+    pub local_tile_sources: Vec<LocalTileSource>,
+
+    #[serde(default)]
+    pub online_map_sources: Vec<super::OnlineMapSource>,
 
     #[serde(default)]
     pub tak_servers: Vec<TakServer>,
@@ -429,15 +132,23 @@ pub struct Settings {
     )]
     pub server_replay_cache_enabled: bool,
 
+    #[serde(default = "default_true")]
+    pub tak_objects_persistent: bool,
+
     #[cfg(target_os = "android")]
     #[serde(default)]
     pub screen_orientation: ScreenOrientation,
+
+    #[cfg(target_os = "android")]
+    #[serde(default)]
+    pub edge_to_edge_map: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            location_enabled: true,
+            guide_tour_seen: false,
+            location_enabled: default_location_enabled(),
             location_mode: LocationMode::default(),
             manual_location_device_override: true,
             manual_location_resume_mode: LocationMode::default(),
@@ -450,7 +161,9 @@ impl Default for Settings {
             radio_gnss_port: default_radio_gnss_port(),
             linux_location_api_url: default_location_api_url(),
             reporting_rate: ReportingRate::Default,
+            location_power_mode: LocationPowerMode::Adaptive,
             location_smart_movement: false,
+            pli_symbol: PliSymbolSettings::default(),
             manual_interval_seconds: 30,
             manual_interval_unit: ManualIntervalUnit::Seconds,
             coordinate_format: CoordinateFormat::DecimalDegrees,
@@ -461,14 +174,20 @@ impl Default for Settings {
             hide_overlapping_map_objects: false,
             show_favorites: true,
             show_fps_widget: false,
+            notifications: NotificationSettings::default(),
             confirm_map_object_delete: true,
             active_map_tile: None,
+            local_tile_sources: Vec::new(),
+            online_map_sources: Vec::new(),
             tak_servers: Vec::new(),
             felrax_servers: vec![FelraxServer::public_default()],
             tile_cache_limit: TileCacheLimit::default(),
             server_replay_cache_enabled: true,
+            tak_objects_persistent: true,
             #[cfg(target_os = "android")]
             screen_orientation: ScreenOrientation::Auto,
+            #[cfg(target_os = "android")]
+            edge_to_edge_map: false,
         }
     }
 }
@@ -478,7 +197,7 @@ fn default_manual_interval() -> u32 {
 }
 
 fn default_location_enabled() -> bool {
-    true
+    cfg!(not(target_arch = "wasm32"))
 }
 
 fn default_native_location_available() -> bool {
@@ -574,7 +293,7 @@ fn default_serial_gps_baud_rate() -> u32 {
 }
 
 fn default_radio_gnss_port() -> u16 {
-    4349
+    4350
 }
 
 pub(crate) fn default_location_api_url() -> String {
@@ -583,8 +302,11 @@ pub(crate) fn default_location_api_url() -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{
+        LocationMode, LocationPowerMode, ManualIntervalUnit, NotificationSettings, ReportingRate,
+        Settings, TileCacheLimit,
+    };
+    use crate::notifications::NotificationKind;
     #[test]
     fn location_modes_map_to_one_acquisition_path() {
         assert_eq!(LocationMode::Auto.native_source(), Some(0));
@@ -593,6 +315,11 @@ mod tests {
         assert_eq!(LocationMode::Network.native_source(), Some(2));
         assert_eq!(LocationMode::WebNetwork.native_source(), None);
         assert_eq!(LocationMode::Manual.native_source(), None);
+    }
+
+    #[test]
+    fn radio_gnss_default_port_is_4350() {
+        assert_eq!(Settings::default().radio_gnss_port, 4350);
     }
 
     #[test]
@@ -607,12 +334,25 @@ mod tests {
 
     #[test]
     fn manual_interval_supports_seconds_and_minutes() {
-        let mut settings = Settings::default();
-        settings.reporting_rate = ReportingRate::Manual;
-        settings.manual_interval_seconds = 2;
+        let mut settings = Settings {
+            reporting_rate: ReportingRate::Manual,
+            manual_interval_seconds: 2,
+            ..Default::default()
+        };
         assert_eq!(settings.location_interval_seconds(), 2);
         settings.manual_interval_unit = ManualIntervalUnit::Minutes;
         assert_eq!(settings.location_interval_seconds(), 120);
+    }
+
+    #[test]
+    fn location_power_modes_have_stable_native_codes() {
+        assert_eq!(LocationPowerMode::Adaptive.native_code(), 0);
+        assert_eq!(LocationPowerMode::BatterySaver.native_code(), 1);
+        assert_eq!(LocationPowerMode::Continuous.native_code(), 2);
+        assert_eq!(
+            Settings::default().location_power_mode,
+            LocationPowerMode::Adaptive
+        );
     }
 
     #[test]
@@ -622,5 +362,16 @@ mod tests {
         assert_eq!(TileCacheLimit::Mb500.bytes(), Some(500 * 1024 * 1024));
         assert_eq!(TileCacheLimit::Gb1.bytes(), Some(1024 * 1024 * 1024));
         assert_eq!(TileCacheLimit::Unlimited.bytes(), None);
+    }
+
+    #[test]
+    fn notification_settings_toggle_each_channel_separately() {
+        let mut settings = NotificationSettings::default();
+        assert!(settings.allows(NotificationKind::Chat));
+        settings.chat = false;
+        assert!(!settings.allows(NotificationKind::Chat));
+        assert!(settings.allows(NotificationKind::MapObject));
+        settings.enabled = false;
+        assert!(!settings.allows(NotificationKind::MapObject));
     }
 }

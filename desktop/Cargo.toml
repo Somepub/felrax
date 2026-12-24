@@ -1,35 +1,38 @@
 [package]
 name = "felrax-desktop"
+authors.workspace = true
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [features]
-default = []
-mls = ["felrax-core/mls", "felrax-egui/mls"]
+default = ["native", "codec-av1", "codec-vp8"]
+native = ["felrax-core/native", "felrax-egui/native"]
+codec-av1 = ["felrax-core/codec-av1", "felrax-egui/codec-av1"]
+codec-vp8 = ["felrax-core/codec-vp8", "felrax-egui/codec-vp8"]
+codec-h264 = ["felrax-core/codec-h264", "felrax-egui/codec-h264"]
 transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
-android-preview = ["felrax-egui/android-preview"]
-dev-group = ["felrax-core/dev-group", "felrax-egui/dev-group"]
 milgraphics = ["felrax-core/milgraphics", "felrax-egui/milgraphics"]
-hotreload = [
-    "dep:dioxus-devtools",
-    "felrax-egui/hotreload",
-]
-stress-visual = ["felrax-core/stress-visual"]
 
 [dependencies]
-felrax-egui = { workspace = true }
-felrax-core = { workspace = true }
+felrax-core = { workspace = true, default-features = false }
+felrax-egui = { workspace = true, default-features = false, features = ["desktop-tray"] }
 
 galileo = { workspace = true }
-galileo-types = { workspace = true }
 galileo-egui = { workspace = true }
-eframe = { workspace = true }
+galileo-types = { workspace = true }
 
-image = "0.25.10"
-subsecond = { version = "0.8.0-alpha.0", optional = true }
-dioxus-devtools = { version = "0.8.0-alpha.0", optional = true }
-log = { workspace = true }
 env_logger = { workspace = true }
-ctrlc = "3.4"
+log = { workspace = true }
 parking_lot = { workspace = true }
+raw-window-handle = "0.6"
 web-time = { workspace = true }
+
+ctrlc = "3.5.0"
+image = "0.25.10"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+eframe = { workspace = true, features = ["wayland", "x11"] }
+
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+eframe = { workspace = true }

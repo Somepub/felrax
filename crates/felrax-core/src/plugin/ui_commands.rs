@@ -1,13 +1,16 @@
+//! Ui commands handling for the plugin system.
+
 use super::{
     PluginChatConversation, PluginError, PluginGroup, PluginGroupSnapshot, PluginHost,
     PluginManagedPlugin, PluginManagedState, PluginResult, PluginUiSnapshot, capability,
     plugin_error, require,
 };
+use crate::map;
 use crate::{
-    group::{GroupProtocol, MemberStatus, discovery, display_group_id},
+    group::{MemberStatus, discovery, display_group_id},
     map::{ChatInput, MaintenanceInput},
     platform::{
-        gps::{apply_profile_settings, searching_status_for},
+        location::{apply_profile_settings, searching_status_for},
         plugins::{PluginLifecycleState, PluginManager},
         try_get_platform_context,
     },
@@ -29,9 +32,24 @@ impl PluginHost {
             .groups
             .entries
             .values()
-            .map(|group| PluginGroupSnapshot {
-                group: PluginGroup::from(group),
-                members: group.members.values().cloned().collect(),
+            .map(|group| {
+                let can_view_audit =
+                    group
+                        .members
+                        .get(profile.identity.device_id())
+                        .is_some_and(|member| {
+                            member.status == MemberStatus::Active
+                                && member.role.can_manage_members()
+                        });
+                PluginGroupSnapshot {
+                    group: PluginGroup::from(group),
+                    members: group.members.values().cloned().collect(),
+                    audit_log: if can_view_audit {
+                        group.audit_log.clone()
+                    } else {
+                        Default::default()
+                    },
+                }
             })
             .collect::<Vec<_>>();
         groups.sort_by(|left, right| left.group.name.cmp(&right.group.name));
@@ -54,7 +72,7 @@ impl PluginHost {
         let mut settings = profile.settings.clone();
         settings.apply_platform_location_capabilities();
         Ok(PluginResult::UiSnapshot {
-            snapshot: PluginUiSnapshot {
+            snapshot: Box::new(PluginUiSnapshot {
                 device_id: profile.identity.uid.clone(),
                 callsign: profile.identity.callsign.clone(),
                 settings,
@@ -69,7 +87,7 @@ impl PluginHost {
                 chats: self.chat_snapshot(),
                 network_monitor: self.network.monitor().wire_snapshot(),
                 plugins: self.managed_plugins(),
-            },
+            }),
         })
     }
 
@@ -101,35 +119,16 @@ impl PluginHost {
                 "callsign must contain 1 to 64 bytes",
             ));
         }
-        {
-            let current_callsign = self
-                .profile_store
-                .profile()
-                .read()
-                .identity
-                .callsign
-                .clone();
-            log::debug!(
-                "[felrax-debug] update_ui_profile: current={:?} incoming={:?} caps={:?}",
-                current_callsign,
-                callsign,
-                capabilities
-            );
-            if current_callsign != callsign {
-                log::debug!(
-                    "[felrax-debug] update_ui_profile: CALLSIGN CHANGE {:?} -> {:?}",
-                    current_callsign,
-                    callsign
-                );
-            }
-        }
-        let location_source_changed = self.profile_store.edit(|profile| {
-            let changed = profile.settings.location_mode != settings.location_mode;
-            profile.identity.callsign = callsign.to_owned();
-            profile.settings = settings.clone();
-            profile.map_camera = map_camera;
-            changed
-        });
+        let (location_source_changed, callsign_changed, pli_symbol_changed) =
+            self.profile_store.edit(|profile| {
+                let changed = profile.settings.location_mode != settings.location_mode;
+                let callsign_changed = profile.identity.callsign != callsign;
+                let pli_symbol_changed = profile.settings.pli_symbol != settings.pli_symbol;
+                profile.identity.callsign = callsign.to_owned();
+                profile.settings = settings.clone();
+                profile.map_camera = map_camera;
+                (changed, callsign_changed, pli_symbol_changed)
+            });
         if location_source_changed {
             let map_state = self.map_state.read();
             *map_state.current_gps.write() = None;
@@ -137,13 +136,38 @@ impl PluginHost {
             *map_state.location_status.write() =
                 searching_status_for(settings.location_mode, settings.native_location_platform);
         }
+        if pli_symbol_changed {
+            self.dispatcher
+                .dispatch_maintenance(map::MaintenanceInput::PublishPliAppearance);
+        }
         if let Some(platform) = try_get_platform_context()
-            && let Some(gps) = &platform.gps
-            && let Err(error) = apply_profile_settings(gps, &settings)
+            && let Err(error) = apply_profile_settings(&platform.location, &settings)
         {
             log::warn!("Unable to apply hosted location settings: {error}");
         }
         self.refresh_ui_profile();
+        if callsign_changed {
+            self.refresh_groups();
+            let group_ids = self
+                .profile_store
+                .profile()
+                .read()
+                .groups
+                .entries
+                .values()
+                .map(|group| group.id)
+                .collect::<Vec<_>>();
+            let now = now_seconds();
+            for group_id in group_ids {
+                if let Err(error) =
+                    discovery::publish_group_roster(&self.profile_store, group_id, now)
+                {
+                    log::warn!(
+                        "Unable to publish group roster after callsign change group={group_id}: {error}"
+                    );
+                }
+            }
+        }
         self.dispatcher
             .dispatch(super::DispatcherEvent::ProfileChanged);
         if location_source_changed {
@@ -161,37 +185,47 @@ impl PluginHost {
         device_ids: Vec<String>,
     ) -> Result<PluginResult, PluginError> {
         require(capabilities, capability::WEB_UI)?;
+        require(capabilities, capability::GROUPS_CREATE)?;
+        let requested_device_ids = device_ids.into_iter().collect::<BTreeSet<_>>();
+        let invite_devices = if requested_device_ids.is_empty() {
+            Vec::new()
+        } else {
+            require(capabilities, capability::DISCOVERY)?;
+            discovery::visible(now_seconds())
+                .into_iter()
+                .filter(|device| requested_device_ids.contains(&device.device_id))
+                .collect::<Vec<_>>()
+        };
+        if invite_devices.len() != requested_device_ids.len() {
+            return Err(plugin_error(
+                "deviceUnavailable",
+                "one or more selected devices are no longer discovered; refresh the device list and try again",
+            ));
+        }
+
         let result = self.create_group(plugin_id, request_id, capabilities, name)?;
         let PluginResult::Group { group } = &result else {
             return Ok(result);
         };
         let group_id = u128::from_str_radix(group.id.trim_start_matches("0x"), 16)
             .map_err(|_| plugin_error("invalidGroup", "created Group ID is invalid"))?;
-        let devices = discovery::visible(now_seconds());
-        let profile_handle = self.profile_store.profile();
-        let identity = profile_handle.read().identity.clone();
-        let protocol = group.protocol;
-        for device_id in device_ids {
-            if let Some(device) = devices.iter().find(|device| device.device_id == device_id) {
-                if protocol == GroupProtocol::Mls {
-                    discovery::begin_key_package_request(
-                        &identity,
-                        device.clone(),
-                        group_id,
-                        now_seconds(),
-                    );
-                } else {
-                    discovery::begin_static_invite(
-                        &self.profile_store,
-                        device.clone(),
-                        group_id,
-                        now_seconds(),
-                    )
-                    .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
-                }
-            }
+        for device in invite_devices {
+            discovery::begin_static_invite(&self.profile_store, device, group_id, now_seconds())
+                .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
         }
-        Ok(result)
+        self.refresh_groups_with_context(super::PluginEventContext {
+            cause: "group-create".to_owned(),
+            plugin_id: Some(plugin_id.to_owned()),
+            request_id: Some(request_id.to_owned()),
+        });
+        let group = self
+            .state
+            .lock()
+            .groups
+            .get(&display_group_id(group_id))
+            .cloned()
+            .ok_or_else(|| plugin_error("groupCreateFailed", "created group was not found"))?;
+        Ok(PluginResult::Group { group })
     }
 
     pub(super) fn invite_group_member(
@@ -210,10 +244,27 @@ impl PluginHost {
             .ok_or_else(|| plugin_error("deviceUnavailable", "device is no longer discovered"))?;
         let profile = self.profile_store.profile();
         let profile = profile.read();
-        if !profile.groups.is_in_group(group_id) {
+        let Some(group) = profile
+            .groups
+            .entries
+            .values()
+            .find(|group| group.id == group_id)
+        else {
             return Err(plugin_error(
                 "groupNotFound",
                 format!("Group {} does not exist", display_group_id(group_id)),
+            ));
+        };
+        let authorized = group
+            .members
+            .get(profile.identity.device_id())
+            .is_some_and(|member| {
+                member.status == MemberStatus::Active && member.role.can_manage_members()
+            });
+        if !authorized {
+            return Err(plugin_error(
+                "groupInviteUnauthorized",
+                "only active group administrators can invite members",
             ));
         }
 
@@ -244,27 +295,18 @@ impl PluginHost {
                         "the previous invite expired; remove the pending member before inviting again",
                     ));
                 }
+                discovery::OutboundInviteRetry::Failed => {
+                    return Err(plugin_error(
+                        "inviteSendFailed",
+                        "the invite could not be sent; try again",
+                    ));
+                }
             }
         }
-        let protocol = profile
-            .groups
-            .entries
-            .values()
-            .find(|group| group.id == group_id)
-            .map(|group| group.protocol)
-            .unwrap_or(GroupProtocol::StaticGroupKey);
-        if protocol != GroupProtocol::Mls {
-            drop(profile);
-            discovery::begin_static_invite(&self.profile_store, device, group_id, now_seconds())
-                .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
-        } else {
-            discovery::begin_key_package_request(
-                &profile.identity,
-                device,
-                group_id,
-                now_seconds(),
-            );
-        }
+        drop(profile);
+        discovery::begin_static_invite(&self.profile_store, device, group_id, now_seconds())
+            .map_err(|error| plugin_error("inviteFailed", error.to_string()))?;
+        self.refresh_groups();
         Ok(PluginResult::Accepted)
     }
 
@@ -289,6 +331,7 @@ impl PluginHost {
                 &request.invite_id,
                 request.group_id,
                 false,
+                &request.sender_signing_public_key,
                 now_seconds(),
             );
             discovery::take_inbound_invite(&invite_request_id);
@@ -313,6 +356,29 @@ impl PluginHost {
         }
         self.dispatcher.dispatch_chat(ChatInput::SendMessage {
             to_uid,
+            text: text.to_owned(),
+        });
+        Ok(PluginResult::Accepted)
+    }
+
+    pub(super) fn send_group_chat_message(
+        &self,
+        capabilities: &BTreeSet<String>,
+        group_id: String,
+        text: String,
+    ) -> Result<PluginResult, PluginError> {
+        require(capabilities, capability::WEB_UI)?;
+        let group_id = u128::from_str_radix(group_id.trim_start_matches("0x"), 16)
+            .map_err(|_| plugin_error("invalidGroupId", "group ID must be hexadecimal"))?;
+        let text = text.trim();
+        if text.is_empty() || text.len() > 4_096 {
+            return Err(plugin_error(
+                "invalidChatMessage",
+                "group chat message is required and may contain at most 4096 bytes",
+            ));
+        }
+        self.dispatcher.dispatch_chat(ChatInput::SendGroupMessage {
+            group_id,
             text: text.to_owned(),
         });
         Ok(PluginResult::Accepted)

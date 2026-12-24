@@ -1,5 +1,4 @@
-use super::*;
-
+use super::{Affiliation, Dimension, Echelon, MilSymbol, MilSymbolOptions, TextFields};
 #[test]
 fn friendly_ground() {
     let s = MilSymbol::new("SFGP------*****");
@@ -32,7 +31,7 @@ fn unknown_subsurface() {
 
 #[test]
 fn number_sidc_friend() {
-    let s = MilSymbol::new("10031000000000000000");
+    let s = MilSymbol::new("140310000000000000000000000000");
     assert_eq!(s.metadata().affiliation, Affiliation::Friend);
     assert!(s.metadata().number_sidc);
 }
@@ -74,15 +73,45 @@ fn sea_friend_circle() {
 }
 
 #[test]
-fn information_operations_icon_is_rendered_for_both_standards() {
-    for standard in [DStandard::App6D, DStandard::MilStd2525D] {
-        let options = MilSymbolOptions {
-            standard,
-            ..Default::default()
-        };
-        let symbol = MilSymbol::with_options("10061000001104000000", options);
+fn information_operations_icon_is_rendered() {
+    let symbol = MilSymbol::new("140610000011040000000000000000");
 
-        assert!(symbol.as_svg().contains(">IO</text>"));
-        assert!(symbol.as_svg().contains("font-family=\"Noto Sans\""));
-    }
+    assert!(symbol.as_svg().contains(">IO</text>"));
+    assert!(symbol.as_svg().contains("font-family=\"Noto Sans\""));
+}
+
+#[test]
+fn legacy_armored_variant_renders_its_catalog_main_icon() {
+    let armored = MilSymbol::new("SFGPUCIZ--*****");
+    let infantry = MilSymbol::new("SFGPUCI---*****");
+
+    assert!(armored.metadata().number_sidc);
+    assert_eq!(armored.metadata().symbol_set, "10");
+    assert_eq!(&armored.metadata().function_id[..6], "121102");
+    assert_ne!(armored.as_svg(), infantry.as_svg());
+}
+
+#[test]
+fn legacy_wildcard_status_resolves_a_catalog_main_icon() {
+    let symbol = MilSymbol::new("SNG*UCI---******");
+
+    assert!(symbol.metadata().number_sidc);
+    assert_eq!(symbol.metadata().symbol_set, "10");
+    assert_eq!(&symbol.metadata().function_id[..6], "121100");
+}
+
+#[test]
+fn custom_milsymbol_text_has_a_contrast_outline_by_default() {
+    let options = MilSymbolOptions {
+        text_fields: TextFields {
+            quantity: Some("2".to_owned()),
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let symbol = MilSymbol::with_options("SFGP------*****", options);
+
+    assert!(symbol.as_svg().contains("stroke=\"white\""));
+    assert!(symbol.as_svg().contains("stroke-width=\"6\""));
+    assert!(symbol.as_svg().contains("paint-order=\"stroke fill\""));
 }

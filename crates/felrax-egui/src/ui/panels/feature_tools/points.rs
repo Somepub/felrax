@@ -1,33 +1,47 @@
-use super::{FeatureToolsPanel, style_row};
+//! Point placement tools for feature tool application panels.
+
+mod helpers;
+
+use super::{FeatureToolsPanel, actions::FeatureChoiceChip, style_row};
+use crate::ui::components::ActionButtonSpec;
 use crate::ui::components::{
-    ComponentInputs, InputWidth, MilSymbolBuilder, TextInputSpec, UiIcon, UiTheme,
-    paint_named_phosphor_icon,
+    ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentInputs, ComponentSelect,
+    MilSymbolBuilder, TextInputSpec, UiIcon, UiTheme, paint_named_phosphor_icon,
 };
+use crate::ui::platform::images::{FeatureImagePreview, feature_image_preview};
 use crate::ui::widgets::AddMapAction;
-use eframe::egui::{ScrollArea, Sense, Stroke, Ui, color_picker, vec2};
-use egui_phosphor_icons::Icon;
-use felrax_core::map::{MarkerLabelSize, MarkerMode};
+use eframe::egui::{ScrollArea, Sense, Slider, Stroke, Ui, color_picker, vec2};
+use felrax_core::map::MapSymbolSize;
+use felrax_core::map::{MarkerMode, VehicleModelCategory, VehicleModelIdentity};
+use felrax_core::text::FEATURE_TEXT_MAX_CHARS;
+use helpers::{
+    image_display_size_combo, image_z_order_combo, marker_label_size_combo,
+    matching_phosphor_icons, paint_vehicle_model_preview, phosphor_icon_action, phosphor_label,
+    vehicle_action,
+};
+
 #[cfg(feature = "milgraphics")]
 use felrax_core::milgraphics::GraphicSidc;
-use std::sync::OnceLock;
 
 impl FeatureToolsPanel {
     pub(super) fn points_body(&mut self, ui: &mut Ui, theme: UiTheme) {
         let marker_mode = self.marker_meta.read().mode;
 
         self.section(ui, theme, "POINT TYPE", |this, ui| {
-            let chip_width = this.two_col_width(ui);
+            let chip_width = this.tool_chip_width(ui);
 
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if this.choice_chip(
                     ui,
-                    chip_width,
-                    "Dot",
-                    UiIcon::Circle,
-                    marker_mode == MarkerMode::Dot,
-                    theme,
-                    AddMapAction::QuickMarker {
-                        rgba: this.marker_meta.read().style.color.to_array(),
+                    FeatureChoiceChip {
+                        width: chip_width,
+                        label: "Dot",
+                        icon: UiIcon::Circle,
+                        active: marker_mode == MarkerMode::Dot,
+                        theme,
+                        drag_action: AddMapAction::QuickMarker {
+                            rgba: this.marker_meta.read().style.color.to_array(),
+                        },
                     },
                 ) {
                     this.select_dot();
@@ -35,55 +49,76 @@ impl FeatureToolsPanel {
 
                 if this.choice_chip(
                     ui,
-                    chip_width,
-                    "Text",
-                    UiIcon::Text,
-                    marker_mode == MarkerMode::Text,
-                    theme,
-                    AddMapAction::QuickText {
-                        rgba: this.marker_meta.read().style.color.to_array(),
-                        value: this.marker_meta.read().text_value.clone(),
-                        size: this.marker_meta.read().text_size.wire_value(),
+                    FeatureChoiceChip {
+                        width: chip_width,
+                        label: "Text",
+                        icon: UiIcon::Text,
+                        active: marker_mode == MarkerMode::Text,
+                        theme,
+                        drag_action: AddMapAction::QuickText {
+                            rgba: this.marker_meta.read().style.color.to_array(),
+                            value: this.marker_meta.read().text_value.clone(),
+                            size: this.marker_meta.read().text_size.wire_value(),
+                        },
                     },
                 ) {
                     this.select_text();
                 }
+                if this.choice_chip(
+                    ui,
+                    FeatureChoiceChip {
+                        width: chip_width,
+                        label: "Image",
+                        icon: UiIcon::Image,
+                        active: marker_mode == MarkerMode::Image,
+                        theme,
+                        drag_action: AddMapAction::ImagePreset,
+                    },
+                ) {
+                    this.select_image_mode();
+                }
             });
 
             ui.add_space(10.0);
-            ui.horizontal(|ui| {
+            ui.horizontal_wrapped(|ui| {
                 if this.choice_chip(
                     ui,
-                    chip_width,
-                    "MilSymbol",
-                    UiIcon::MilSymbolInfantry,
-                    marker_mode == MarkerMode::MilSymbol,
-                    theme,
-                    AddMapAction::QuickMilSymbol,
+                    FeatureChoiceChip {
+                        width: chip_width,
+                        label: "MilSymbol",
+                        icon: UiIcon::MilSymbolInfantry,
+                        active: marker_mode == MarkerMode::MilSymbol,
+                        theme,
+                        drag_action: AddMapAction::QuickMilSymbol,
+                    },
                 ) {
                     this.select_mil_symbol();
                 }
                 if this.choice_chip(
                     ui,
-                    chip_width,
-                    "Phosphor icon",
-                    UiIcon::Star,
-                    marker_mode == MarkerMode::PhosphorIcon,
-                    theme,
-                    AddMapAction::PhosphorIconPreset {
-                        name: this
-                            .marker_meta
-                            .read()
-                            .phosphor_icon
-                            .clone()
-                            .unwrap_or_else(|| "map-pin".to_owned()),
-                        label: this.marker_meta.read().phosphor_label.clone(),
-                        label_rgba: Some(this.marker_meta.read().phosphor_label_color.to_array()),
-                        label_size: this.marker_meta.read().phosphor_label_size.wire_value(),
-                        rgba: this.marker_meta.read().style.color.to_array(),
+                    FeatureChoiceChip {
+                        width: chip_width,
+                        label: "Icons",
+                        icon: UiIcon::Star,
+                        active: marker_mode == MarkerMode::PhosphorIcon,
+                        theme,
+                        drag_action: phosphor_icon_action(this),
                     },
                 ) {
                     this.select_phosphor_icon();
+                }
+                if this.choice_chip(
+                    ui,
+                    FeatureChoiceChip {
+                        width: chip_width,
+                        label: "Vehicles",
+                        icon: UiIcon::Cube,
+                        active: marker_mode == MarkerMode::VehicleModel,
+                        theme,
+                        drag_action: vehicle_action(this),
+                    },
+                ) {
+                    this.select_vehicle_model();
                 }
             });
         });
@@ -108,6 +143,8 @@ impl FeatureToolsPanel {
                     });
                 }
                 MarkerMode::PhosphorIcon => self.phosphor_icon_options(ui, theme),
+                MarkerMode::VehicleModel => self.vehicle_model_options(ui, theme),
+                MarkerMode::Image => self.image_options(ui, theme),
                 MarkerMode::None => {}
             }
             if active_mode == MarkerMode::MilSymbol {
@@ -116,6 +153,310 @@ impl FeatureToolsPanel {
                 self.scroll_to_options_if_requested(ui, options_start);
             }
         }
+    }
+
+    fn vehicle_model_options(&mut self, ui: &mut Ui, theme: UiTheme) {
+        self.section(ui, theme, "VEHICLES", |this, ui| {
+            ui.push_id("feature_tools_vehicles", |ui| {
+                let selected = this
+                    .marker_meta
+                    .read()
+                    .phosphor_icon
+                    .as_deref()
+                    .and_then(VehicleModelIdentity::from_icon_identifier)
+                    .unwrap_or_else(|| {
+                        VehicleModelIdentity::catalogued(VehicleModelCategory::Aircraft, "A-10")
+                    });
+                let mut category = selected.category;
+                let mut category_changed = false;
+                ComponentSelect::field_row(ui, "Class", theme, 76.0, 38.0, |ui| {
+                    let combo_id = ui.scope_id().with("vehicle_class_selector");
+                    ComponentSelect::combo(
+                        ui,
+                        theme,
+                        combo_id,
+                        category.display_name(),
+                        260.0,
+                        |ui| {
+                            for option in VehicleModelCategory::ALL {
+                                let model_name = option.models().first().copied().unwrap_or("A-10");
+                                let model = VehicleModelIdentity::catalogued(option, model_name);
+                                if ComponentSelect::option_row(
+                                    ui,
+                                    ("vehicle_class_option", option),
+                                    category == option,
+                                    option.display_name(),
+                                    |ui, rect| {
+                                        paint_vehicle_model_preview(ui, rect, &model, theme.text)
+                                    },
+                                ) {
+                                    category = option;
+                                    category_changed = true;
+                                    ui.close();
+                                }
+                            }
+                        },
+                    );
+                });
+
+                let current_name = if category_changed {
+                    category.models().first().copied().unwrap_or("A-10")
+                } else {
+                    selected.name.as_str()
+                };
+                let mut model_name = if category.models().contains(&current_name) {
+                    current_name
+                } else {
+                    category.models().first().copied().unwrap_or("A-10")
+                }
+                .to_owned();
+                ComponentSelect::field_row(ui, "Search", theme, 76.0, 38.0, |ui| {
+                    ComponentInputs::text_input(
+                        ui,
+                        theme,
+                        TextInputSpec::text(
+                            "feature_tools.vehicle_search",
+                            "Find a vehicle model…",
+                        ),
+                        &mut this.vehicle_search,
+                    );
+                });
+
+                let query = this.vehicle_search.trim().to_ascii_lowercase();
+                let visible_models = category
+                    .models()
+                    .iter()
+                    .copied()
+                    .filter(|name| name.to_ascii_lowercase().contains(&query))
+                    .collect::<Vec<_>>();
+                ComponentSelect::field_row(ui, "Model", theme, 76.0, 42.0, |ui| {
+                    let (preview_rect, _) =
+                        ui.allocate_exact_size(vec2(46.0, 38.0), Sense::hover());
+                    let selected_model = VehicleModelIdentity {
+                        category,
+                        name: model_name.clone(),
+                        course_degrees: selected.course_degrees,
+                    };
+                    paint_vehicle_model_preview(ui, preview_rect, &selected_model, theme.text);
+                    ui.add_space(6.0);
+                    let combo_id = ui.scope_id().with(("vehicle_model_selector", category));
+                    let selected_model_label = model_name.clone();
+                    ComponentSelect::combo(
+                        ui,
+                        theme,
+                        combo_id,
+                        &selected_model_label,
+                        320.0,
+                        |ui| {
+                            let options_id =
+                                ui.scope_id().with(("vehicle_model_options", category));
+                            ScrollArea::vertical()
+                                .id_salt(options_id)
+                                .max_height(320.0)
+                                .show_rows(ui, 40.0, visible_models.len(), |ui, rows| {
+                                    for index in rows {
+                                        let Some(option) = visible_models.get(index).copied()
+                                        else {
+                                            continue;
+                                        };
+                                        let model =
+                                            VehicleModelIdentity::catalogued(category, option);
+                                        if ComponentSelect::option_row(
+                                            ui,
+                                            ("vehicle_model_option", category, option),
+                                            model_name == option,
+                                            option,
+                                            |ui, rect| {
+                                                paint_vehicle_model_preview(
+                                                    ui, rect, &model, theme.text,
+                                                )
+                                            },
+                                        ) {
+                                            model_name = option.to_owned();
+                                            ui.close();
+                                        }
+                                    }
+                                });
+                            if visible_models.is_empty() {
+                                ui.label("No matching vehicle models");
+                            }
+                        },
+                    );
+                });
+
+                let mut course = selected.course_degrees.unwrap_or(0);
+                ComponentSelect::field_row(ui, "Heading", theme, 76.0, 30.0, |ui| {
+                    ui.add(Slider::new(&mut course, 0..=359).suffix("°"));
+                });
+
+                let next = VehicleModelIdentity {
+                    category,
+                    name: model_name,
+                    course_degrees: Some(course),
+                };
+                if category_changed
+                    || next.name != selected.name
+                    || next.category != selected.category
+                    || next.course_degrees != selected.course_degrees
+                {
+                    let mut marker = this.marker_meta.write();
+                    marker.phosphor_icon = Some(next.icon_identifier());
+                    marker.phosphor_label = next.map_label().to_owned();
+                }
+            });
+        });
+    }
+
+    fn image_options(&mut self, ui: &mut Ui, theme: UiTheme) {
+        self.section(ui, theme, "IMAGE", |this, ui| {
+            ui.horizontal(|ui| {
+                let button_width = (ui.available_width() - 8.0) * 0.5;
+                let capture = ui.allocate_ui_with_layout(
+                    vec2(button_width, 42.0),
+                    eframe::egui::Layout::left_to_right(eframe::egui::Align::Center),
+                    |ui| {
+                        ComponentButtons::action_button(
+                            ui,
+                            ActionButtonSpec {
+                                theme,
+                                label: "Take photo",
+                                id: eframe::egui::Id::unique("feature_tools_capture_image"),
+                                variant: ButtonVariant::Secondary,
+                                content: ButtonContent::IconLeading(UiIcon::CameraPhoto),
+                                size: ButtonSize::Regular,
+                                enabled: !this.image_picker_pending,
+                            },
+                        )
+                    },
+                );
+                if capture.inner {
+                    this.capture_image();
+                }
+
+                let choose = ui.allocate_ui_with_layout(
+                    vec2(button_width, 42.0),
+                    eframe::egui::Layout::left_to_right(eframe::egui::Align::Center),
+                    |ui| {
+                        ComponentButtons::action_button(
+                            ui,
+                            ActionButtonSpec {
+                                theme,
+                                label: "Choose image",
+                                id: eframe::egui::Id::unique("feature_tools_choose_image"),
+                                variant: ButtonVariant::Secondary,
+                                content: ButtonContent::IconLeading(UiIcon::Image),
+                                size: ButtonSize::Regular,
+                                enabled: !this.image_picker_pending,
+                            },
+                        )
+                    },
+                );
+                if choose.inner {
+                    this.choose_image();
+                }
+            });
+
+            let selected_image = { this.marker_meta.read().image.clone() };
+            if this.image_picker_pending {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.add(eframe::egui::Spinner::new());
+                    ui.label(
+                        eframe::egui::RichText::new(if this.image_picker_from_camera {
+                            "Preparing captured photo…"
+                        } else {
+                            "Loading selected image…"
+                        })
+                        .color(theme.text_muted),
+                    );
+                });
+            } else if let Some(error) = &this.image_picker_error {
+                ui.add_space(8.0);
+                ui.label(eframe::egui::RichText::new(error).color(theme.danger));
+            } else if let Some(image) = selected_image {
+                ui.add_space(8.0);
+                ui.label(eframe::egui::RichText::new(&image.title).color(theme.text));
+                ui.label(
+                    eframe::egui::RichText::new(format!(
+                        "{} × {} · {} KB",
+                        image.width,
+                        image.height,
+                        image.image_data.len().div_ceil(1024)
+                    ))
+                    .size(12.0)
+                    .color(theme.text_muted),
+                );
+                let mut show_on_map = image.show_on_map;
+                let preview_state = feature_image_preview(ui, &image);
+                let preview_ready = matches!(&preview_state, FeatureImagePreview::Ready(_));
+                match preview_state {
+                    FeatureImagePreview::Loading => {
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            ui.add(eframe::egui::Spinner::new());
+                            ui.label(
+                                eframe::egui::RichText::new("Loading image preview…")
+                                    .color(theme.text_muted),
+                            );
+                        });
+                    }
+                    FeatureImagePreview::Failed => {
+                        ui.add_space(6.0);
+                        ui.label(
+                            eframe::egui::RichText::new("Could not load image preview.")
+                                .color(theme.danger),
+                        );
+                    }
+                    FeatureImagePreview::Ready(_) => {}
+                }
+                let toggle = ui.add_enabled_ui(preview_ready, |ui| {
+                    ui.checkbox(&mut show_on_map, "Show image on map")
+                });
+                if toggle.inner.changed()
+                    && let Some(image) = this.marker_meta.write().image.as_mut()
+                {
+                    image.show_on_map = show_on_map;
+                }
+                if show_on_map {
+                    ui.add_space(6.0);
+                    let mut display_width =
+                        MapSymbolSize::resolve_image_display_width_m(image.display_width_m);
+                    style_row(ui, theme, "Size", |ui| {
+                        image_display_size_combo(ui, theme, &mut display_width);
+                    });
+                    ui.label(
+                        eframe::egui::RichText::new(
+                            "Ground size; image height keeps its proportions.",
+                        )
+                        .size(12.0)
+                        .color(theme.text_muted),
+                    );
+                    if (display_width - image.display_width_m).abs() > f64::EPSILON
+                        && let Some(image) = this.marker_meta.write().image.as_mut()
+                    {
+                        image.display_width_m = display_width;
+                    }
+
+                    let mut z_order = image.z_order.min(1);
+                    style_row(ui, theme, "Z order", |ui| {
+                        image_z_order_combo(ui, theme, &mut z_order);
+                    });
+                    if z_order != image.z_order
+                        && let Some(image) = this.marker_meta.write().image.as_mut()
+                    {
+                        image.z_order = z_order;
+                    }
+                }
+            } else {
+                ui.add_space(8.0);
+                ui.label(
+                    eframe::egui::RichText::new(
+                        "Choose a picture before placing the image marker.",
+                    )
+                    .color(theme.text_muted),
+                );
+            }
+        });
     }
 
     fn marker_style_body(&mut self, ui: &mut Ui, theme: UiTheme) {
@@ -137,7 +478,7 @@ impl FeatureToolsPanel {
                     ui,
                     theme,
                     TextInputSpec::text("feature_tools.text_value", "Text on map…")
-                        .max_chars(felrax_core::text::FEATURE_TEXT_MAX_CHARS),
+                        .max_chars(FEATURE_TEXT_MAX_CHARS),
                     &mut value,
                 ) {
                     this.marker_meta.write().text_value = value;
@@ -166,7 +507,7 @@ impl FeatureToolsPanel {
                     ui,
                     theme,
                     TextInputSpec::text("feature_tools.phosphor_label", "Label above icon…")
-                        .max_chars(felrax_core::text::FEATURE_TEXT_MAX_CHARS),
+                        .max_chars(FEATURE_TEXT_MAX_CHARS),
                     &mut label,
                 ) {
                     this.marker_meta.write().phosphor_label = label;
@@ -216,7 +557,7 @@ impl FeatureToolsPanel {
     }
 
     fn phosphor_icon_options(&mut self, ui: &mut Ui, theme: UiTheme) {
-        self.section(ui, theme, "PHOSPHOR ICON", |this, ui| {
+        self.section(ui, theme, "ICONS", |this, ui| {
             let selected = this
                 .marker_meta
                 .read()
@@ -274,50 +615,28 @@ impl FeatureToolsPanel {
                                 let Some(name) = names.get(index).copied() else {
                                     break;
                                 };
-                                let (rect, _) =
-                                    ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
-                                let response = ui
-                                    .interact(
-                                        rect,
-                                        ui.id().with(("feature_tools_phosphor_option", name)),
-                                        Sense::click(),
-                                    )
-                                    .on_hover_text(phosphor_label(name));
                                 let is_selected = selected == name;
-                                ui.painter().rect_filled(
-                                    rect,
-                                    7.0,
-                                    if is_selected {
-                                        theme.primary_soft
-                                    } else if response.hovered() {
-                                        theme.secondary_hover
-                                    } else {
-                                        theme.secondary
-                                    },
-                                );
-                                ui.painter().rect_stroke(
-                                    rect,
-                                    7.0,
-                                    Stroke::new(
-                                        1.0,
-                                        if is_selected {
-                                            theme.primary
-                                        } else {
-                                            theme.border
-                                        },
-                                    ),
-                                    eframe::egui::StrokeKind::Inside,
-                                );
-                                paint_named_phosphor_icon(
+                                let label = phosphor_label(name);
+                                let response = ComponentSelect::choice_tile(
                                     ui,
-                                    rect.center(),
-                                    name,
-                                    if is_selected {
-                                        theme.primary
-                                    } else {
-                                        theme.text
+                                    theme,
+                                    ("feature_tools_phosphor_option", name),
+                                    &label,
+                                    is_selected,
+                                    52.0,
+                                    |ui, rect| {
+                                        paint_named_phosphor_icon(
+                                            ui,
+                                            rect.center(),
+                                            name,
+                                            if is_selected {
+                                                theme.primary
+                                            } else {
+                                                theme.text
+                                            },
+                                            25.0,
+                                        );
                                     },
-                                    25.0,
                                 );
 
                                 if response.clicked() {
@@ -335,60 +654,4 @@ impl FeatureToolsPanel {
         ui.add_space(16.0);
         self.marker_style_body(ui, theme);
     }
-}
-
-fn all_phosphor_icons() -> &'static [&'static str] {
-    static NAMES: OnceLock<Vec<&'static str>> = OnceLock::new();
-    NAMES
-        .get_or_init(|| {
-            let mut names = Icon::names().collect::<Vec<_>>();
-            names.sort_unstable();
-            names
-        })
-        .as_slice()
-}
-
-fn matching_phosphor_icons(query: &str) -> Vec<&'static str> {
-    if query.is_empty() {
-        return all_phosphor_icons().to_vec();
-    }
-
-    all_phosphor_icons()
-        .iter()
-        .copied()
-        .filter(|name| name.contains(query))
-        .collect()
-}
-
-fn phosphor_label(name: &str) -> String {
-    name.split('-')
-        .map(|part| {
-            let mut chars = part.chars();
-            chars
-                .next()
-                .map(|first| first.to_uppercase().collect::<String>() + chars.as_str())
-                .unwrap_or_default()
-        })
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn marker_label_size_combo(
-    ui: &mut Ui,
-    theme: UiTheme,
-    id: &'static str,
-    value: &mut MarkerLabelSize,
-) {
-    ComponentInputs::combo(
-        ui,
-        id,
-        value.label(),
-        InputWidth::Fill,
-        theme,
-        |ui: &mut Ui| {
-            for size in MarkerLabelSize::ALL {
-                ui.selectable_value(value, size, size.label());
-            }
-        },
-    );
 }

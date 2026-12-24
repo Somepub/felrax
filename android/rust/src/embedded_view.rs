@@ -1,44 +1,131 @@
-use super::{android_state, create_handlers};
-use eframe::egui;
-use egui_wgpu::{wgpu, RenderState, RendererOptions, ScreenDescriptor};
+//! Android embedded map view and surface lifecycle.
+
+mod commands;
+mod renderer;
+mod ui;
+
+use super::android_state;
+use commands::{apply_command, coalesce_commands, CommandContext};
 use felrax_core::runtime::RuntimeHandle;
-use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
-use galileo_egui::{EguiMapOptions, EguiMapState};
 use jni::{
-    objects::{GlobalRef, JObject, JString},
+    errors::ThrowRuntimeExAndDefault,
+    objects::{Global, JObject, JString},
     sys::jint,
-    JNIEnv,
+    EnvUnowned,
 };
-use raw_window_handle::{AndroidDisplayHandle, AndroidNdkWindowHandle};
 use std::{
-    ffi::c_void,
+    collections::HashMap,
     path::PathBuf,
-    ptr::NonNull,
-    sync::{mpsc, Arc},
+    sync::{
+        atomic::{AtomicU8, Ordering},
+        mpsc, Arc,
+    },
     thread,
     time::{Duration, Instant},
 };
 
-enum Command {
+pub(super) enum Command {
     SurfaceCreated(usize),
     SurfaceChanged(u32, u32),
-    SurfaceDestroyed,
+    SurfaceDestroyed(mpsc::Sender<()>),
     Touch {
         action: i32,
         id: i32,
         x: f32,
         y: f32,
+        queued_at: Instant,
     },
+    TrimMemory(bool),
+    Repaint(Instant),
     Stop,
+}
+
+const MAX_COMMANDS_PER_FRAME: usize = 256;
+const SURFACE_SETTLE_DELAY: Duration = Duration::from_millis(120);
+const MAP_STATUS_STARTING: u8 = 0;
+const MAP_STATUS_SURFACE_READY: u8 = 1;
+const MAP_STATUS_FIRST_FRAME: u8 = 2;
+const MAP_STATUS_FAILED: u8 = 3;
+const MAP_STATUS_STOPPED: u8 = 4;
+
+#[derive(Default)]
+pub(super) struct FrameDiagnostics {
+    pub(super) window_started: Option<Instant>,
+    pub(super) frames: u64,
+    pub(super) commands: u64,
+    pub(super) touch_moves: u64,
+    pub(super) touch_starts: u64,
+    pub(super) touch_ends: u64,
+    pub(super) touch_cancels: u64,
+    pub(super) touch_resets: u64,
+    pub(super) coalesced_moves: u64,
+    pub(super) surface_changes: u64,
+    pub(super) max_input_age: Duration,
+    pub(super) ui_time: Duration,
+    pub(super) max_ui_time: Duration,
+    pub(super) render_time: Duration,
+    pub(super) max_render_time: Duration,
+}
+
+impl FrameDiagnostics {
+    pub(super) fn record_frame(&mut self, ui_time: Duration, render_time: Duration) {
+        self.frames += 1;
+        self.ui_time += ui_time;
+        self.max_ui_time = self.max_ui_time.max(ui_time);
+        self.render_time += render_time;
+        self.max_render_time = self.max_render_time.max(render_time);
+    }
+
+    pub(super) fn log_if_due(&mut self, active_touches: usize, primary_touch_active: bool) {
+        let started = self.window_started.get_or_insert_with(Instant::now);
+        if started.elapsed() < Duration::from_secs(1) {
+            return;
+        }
+        if self.frames == 0
+            && self.commands == 0
+            && self.surface_changes == 0
+            && active_touches == 0
+            && !primary_touch_active
+        {
+            self.window_started = Some(Instant::now());
+            return;
+        }
+        let divisor = self.frames.max(1) as u32;
+        log::debug!(
+            "Embedded Felrax performance frames={} commands={} moves={} touch_start={} touch_end={} touch_cancel={} touch_reset={} active_touches={} primary_touch={} coalesced={} input_max_ms={:.1} ui_avg_ms={:.1} ui_max_ms={:.1} render_avg_ms={:.1} render_max_ms={:.1} surface_changes={}",
+            self.frames,
+            self.commands,
+            self.touch_moves,
+            self.touch_starts,
+            self.touch_ends,
+            self.touch_cancels,
+            self.touch_resets,
+            active_touches,
+            primary_touch_active,
+            self.coalesced_moves,
+            self.max_input_age.as_secs_f64() * 1000.0,
+            self.ui_time.div_f64(divisor as f64).as_secs_f64() * 1000.0,
+            self.max_ui_time.as_secs_f64() * 1000.0,
+            self.render_time.div_f64(divisor as f64).as_secs_f64() * 1000.0,
+            self.max_render_time.as_secs_f64() * 1000.0,
+            self.surface_changes,
+        );
+        *self = Self {
+            window_started: Some(Instant::now()),
+            ..Default::default()
+        };
+    }
 }
 
 pub struct NativeMapViewHandle {
     sender: mpsc::Sender<Command>,
+    status: Arc<AtomicU8>,
     thread: Option<thread::JoinHandle<()>>,
 }
 
 impl Drop for NativeMapViewHandle {
     fn drop(&mut self) {
+        self.status.store(MAP_STATUS_STOPPED, Ordering::Release);
         let _ = self.sender.send(Command::Stop);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
@@ -46,615 +133,165 @@ impl Drop for NativeMapViewHandle {
     }
 }
 
-struct SurfaceRenderer {
-    _instance: wgpu::Instance,
-    surface: Option<wgpu::Surface<'static>>,
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
-    format: wgpu::TextureFormat,
-    render_state: RenderState,
-    _window: Option<NativeWindow>,
-    presented_frames: u64,
-    last_surface_status: Option<String>,
-}
-
-struct NativeWindow(usize);
-
-unsafe impl Send for NativeWindow {}
-
-impl Drop for NativeWindow {
-    fn drop(&mut self) {
-        unsafe { ndk_sys::ANativeWindow_release(self.0 as *mut ndk_sys::ANativeWindow) };
-    }
-}
-
-impl SurfaceRenderer {
-    fn synchronize(&self) {
-        if let Err(error) = self.device.poll(wgpu::PollType::Wait {
-            submission_index: None,
-            timeout: None,
-        }) {
-            log::error!("Unable to synchronize embedded Felrax map GPU: {error}");
-        }
-    }
-
-    fn create_surface(
-        instance: &wgpu::Instance,
-        window: usize,
-    ) -> Result<wgpu::Surface<'static>, String> {
-        let window_ptr = NonNull::new(window as *mut c_void)
-            .ok_or_else(|| "Android surface window is null".to_owned())?;
-        unsafe {
-            instance
-                .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
-                    raw_display_handle: Some(AndroidDisplayHandle::new().into()),
-                    raw_window_handle: AndroidNdkWindowHandle::new(window_ptr).into(),
-                })
-                .map_err(|error| format!("failed to create Android map surface: {error}"))
-        }
-    }
-
-    fn new(window: usize) -> Result<Self, String> {
-        let mut instance_descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
-        instance_descriptor.backends = wgpu::Backends::GL;
-        let instance = wgpu::Instance::new(instance_descriptor);
-        let surface = Self::create_surface(&instance, window)?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::default(),
-            compatible_surface: Some(&surface),
-            force_fallback_adapter: false,
-        }))
-        .map_err(|error| format!("failed to find Android map GPU: {error}"))?;
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("FELRAX Android map"),
-            experimental_features: wgpu::ExperimentalFeatures::disabled(),
-            trace: wgpu::Trace::default(),
-            memory_hints: wgpu::MemoryHints::default(),
-            required_features: wgpu::Features::default(),
-            required_limits: wgpu::Limits::default().using_resolution(adapter.limits()),
-        }))
-        .map_err(|error| format!("failed to create Android map GPU device: {error}"))?;
-        device.on_uncaptured_error(Arc::new(|error| {
-            log::error!("Embedded Felrax map GPU error: {error}");
-        }));
-        device.set_device_lost_callback(|reason, message| {
-            log::error!("Embedded Felrax map GPU device lost: {reason:?}: {message}");
-        });
-        let capabilities = surface.get_capabilities(&adapter);
-        let format = capabilities
-            .formats
-            .iter()
-            .copied()
-            .find(|format| !format.is_srgb())
-            .unwrap_or(capabilities.formats[0]);
-        let present_mode = capabilities
-            .present_modes
-            .iter()
-            .copied()
-            .find(|mode| *mode == wgpu::PresentMode::Fifo)
-            .unwrap_or(capabilities.present_modes[0]);
-        let alpha_mode = capabilities
-            .alpha_modes
-            .iter()
-            .copied()
-            .find(|mode| *mode == wgpu::CompositeAlphaMode::Opaque)
-            .unwrap_or(capabilities.alpha_modes[0]);
-        let width = unsafe {
-            ndk_sys::ANativeWindow_getWidth(window as *mut ndk_sys::ANativeWindow)
-        }
-        .max(1) as u32;
-        let height =
-            unsafe { ndk_sys::ANativeWindow_getHeight(window as *mut ndk_sys::ANativeWindow) }
-                .max(1) as u32;
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width,
-            height,
-            present_mode,
-            alpha_mode,
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-        };
-        surface.configure(&device, &config);
-        let adapter_info = adapter.get_info();
-        log::info!(
-            "Embedded Felrax map surface ready: gpu={} backend={:?} size={}x{} format={:?} present={:?} alpha={:?}",
-            adapter_info.name,
-            adapter_info.backend,
-            width,
-            height,
-            format,
-            present_mode,
-            alpha_mode,
-        );
-        let renderer = std::sync::Arc::new(egui::mutex::RwLock::new(egui_wgpu::Renderer::new(
-            &device,
-            format,
-            RendererOptions::default(),
-        )));
-        let render_state = RenderState {
-            adapter: adapter.clone(),
-            available_adapters: vec![adapter],
-            device: device.clone(),
-            queue: queue.clone(),
-            target_format: format,
-            renderer,
-        };
-        Ok(Self {
-            _instance: instance,
-            surface: Some(surface),
-            device,
-            queue,
-            config,
-            format,
-            render_state,
-            _window: Some(NativeWindow(window)),
-            presented_frames: 0,
-            last_surface_status: None,
-        })
-    }
-
-    fn resize(&mut self, width: u32, height: u32) {
-        self.synchronize();
-        self.config.width = width.max(1);
-        self.config.height = height.max(1);
-        if let Some(surface) = &self.surface {
-            surface.configure(&self.device, &self.config);
-        }
-    }
-
-    fn attach_surface(&mut self, window: usize) -> Result<(), String> {
-        self.synchronize();
-        let native_window = NativeWindow(window);
-        let surface = Self::create_surface(&self._instance, window)?;
-        let capabilities = surface.get_capabilities(&self.render_state.adapter);
-        let format = capabilities
-            .formats
-            .iter()
-            .copied()
-            .find(|format| *format == self.format)
-            .or_else(|| {
-                capabilities
-                    .formats
-                    .iter()
-                    .copied()
-                    .find(|format| !format.is_srgb())
-            })
-            .unwrap_or(capabilities.formats[0]);
-        let present_mode = capabilities
-            .present_modes
-            .iter()
-            .copied()
-            .find(|mode| *mode == wgpu::PresentMode::Fifo)
-            .unwrap_or(capabilities.present_modes[0]);
-        let alpha_mode = capabilities
-            .alpha_modes
-            .iter()
-            .copied()
-            .find(|mode| *mode == wgpu::CompositeAlphaMode::Opaque)
-            .unwrap_or(capabilities.alpha_modes[0]);
-        let width = unsafe {
-            ndk_sys::ANativeWindow_getWidth(window as *mut ndk_sys::ANativeWindow)
-        }
-        .max(1) as u32;
-        let height =
-            unsafe { ndk_sys::ANativeWindow_getHeight(window as *mut ndk_sys::ANativeWindow) }
-                .max(1) as u32;
-        self.format = format;
-        self.config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width,
-            height,
-            present_mode,
-            alpha_mode,
-            view_formats: vec![],
-            desired_maximum_frame_latency: 2,
-        };
-        surface.configure(&self.device, &self.config);
-        self.surface = Some(surface);
-        self._window = Some(native_window);
-        self.presented_frames = 0;
-        self.last_surface_status = None;
-        Ok(())
-    }
-
-    fn detach_surface(&mut self) {
-        self.synchronize();
-        self.surface = None;
-        self._window = None;
-    }
-
-    fn has_surface(&self) -> bool {
-        self.surface.is_some()
-    }
-
-    fn render(&mut self, context: &egui::Context, output: &egui::FullOutput) {
-        self.synchronize();
-        let Some(surface) = &self.surface else { return };
-        let paint_jobs = context.tessellate(output.shapes.clone(), output.pixels_per_point);
-        for (id, delta) in &output.textures_delta.set {
-            self.render_state.renderer.write().update_texture(
-                &self.device,
-                &self.queue,
-                *id,
-                delta,
-            );
-        }
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("FELRAX Android map encoder"),
-            });
-        let descriptor = ScreenDescriptor {
-            size_in_pixels: [self.config.width, self.config.height],
-            pixels_per_point: output.pixels_per_point,
-        };
-        self.render_state.renderer.write().update_buffers(
-            &self.device,
-            &self.queue,
-            &mut encoder,
-            &paint_jobs,
-            &descriptor,
-        );
-        let texture = match surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(texture)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
-                self.last_surface_status = None;
-                texture
-            }
-            wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                surface.configure(&self.device, &self.config);
-                match surface.get_current_texture() {
-                    wgpu::CurrentSurfaceTexture::Success(texture)
-                    | wgpu::CurrentSurfaceTexture::Suboptimal(texture) => texture,
-                    status => {
-                        self.log_surface_status(&status);
-                        return;
-                    }
-                }
-            }
-            status => {
-                self.log_surface_status(&status);
-                return;
-            }
-        };
-        let view = texture.texture.create_view(&wgpu::TextureViewDescriptor {
-            format: Some(self.format),
-            ..Default::default()
-        });
-        {
-            let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("FELRAX Android map pass"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view,
-                    resolve_target: None,
-                    depth_slice: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                depth_stencil_attachment: None,
-                timestamp_writes: None,
-                occlusion_query_set: None,
-                multiview_mask: None,
-            });
-            self.render_state.renderer.write().render(
-                &mut pass.forget_lifetime(),
-                &paint_jobs,
-                &descriptor,
-            );
-        }
-        self.queue.submit(std::iter::once(encoder.finish()));
-        texture.present();
-        self.synchronize();
-        if self.presented_frames == 0 {
-            log::info!(
-                "Embedded Felrax map presented first frame: size={}x{} paint_jobs={} textures={}",
-                self.config.width,
-                self.config.height,
-                paint_jobs.len(),
-                output.textures_delta.set.len(),
-            );
-        }
-        self.presented_frames += 1;
-        for id in &output.textures_delta.free {
-            self.render_state.renderer.write().free_texture(id);
-        }
-    }
-
-    fn log_surface_status(&mut self, status: &wgpu::CurrentSurfaceTexture) {
-        let status = format!("{status:?}");
-        if self.last_surface_status.as_deref() != Some(status.as_str()) {
-            log::error!("Unable to acquire embedded Felrax map frame: {status}");
-            self.last_surface_status = Some(status);
-        }
-    }
-}
-
-struct NativeMapUi {
-    context: egui::Context,
-    ui: FelraxUi,
-    started: Instant,
-    pixels_per_point: f32,
-}
-
-impl NativeMapUi {
-    fn new(
-        runtime: RuntimeHandle,
-        renderer: &SurfaceRenderer,
-        data_dir: PathBuf,
-        pixels_per_point: f32,
-    ) -> Self {
-        let context = egui::Context::default();
-        context.set_pixels_per_point(pixels_per_point);
-        context.add_plugin(egui::text_selection::LabelSelectionState::default());
-        let map_state = EguiMapState::new_shared(
-            runtime.map(),
-            context.clone(),
-            renderer.render_state.clone(),
-            create_handlers(&runtime),
-            EguiMapOptions::default(),
-        );
-        let ui = FelraxUi::new_hosted(
-            map_state,
-            UiRuntime::embedded(runtime),
-            &context,
-            data_dir.join("tile_cache"),
-            UiStateHandle::default(),
-        );
-        Self {
-            context,
-            ui,
-            started: Instant::now(),
-            pixels_per_point,
-        }
-    }
-
-    fn frame(&mut self, width: u32, height: u32, events: Vec<egui::Event>) -> egui::FullOutput {
-        let pixels_per_point = self.pixels_per_point;
-        let size = egui::vec2(
-            width as f32 / pixels_per_point,
-            height as f32 / pixels_per_point,
-        );
-        let events = events
-            .into_iter()
-            .map(|event| match event {
-                egui::Event::Touch {
-                    device_id,
-                    id,
-                    phase,
-                    pos,
-                    force,
-                } => egui::Event::Touch {
-                    device_id,
-                    id,
-                    phase,
-                    pos: egui::Pos2::new(pos.x / pixels_per_point, pos.y / pixels_per_point),
-                    force,
-                },
-                egui::Event::PointerMoved(pos) => egui::Event::PointerMoved(egui::Pos2::new(
-                    pos.x / pixels_per_point,
-                    pos.y / pixels_per_point,
-                )),
-                egui::Event::PointerButton {
-                    pos,
-                    button,
-                    pressed,
-                    modifiers,
-                } => egui::Event::PointerButton {
-                    pos: egui::Pos2::new(pos.x / pixels_per_point, pos.y / pixels_per_point),
-                    button,
-                    pressed,
-                    modifiers,
-                },
-                event => event,
-            })
-            .collect();
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-            time: Some(self.started.elapsed().as_secs_f64()),
-            predicted_dt: 1.0 / 60.0,
-            events,
-            ..Default::default()
-        };
-        self.context.run_ui(input, |root| self.ui.show_ui(root))
-    }
-}
-
 fn run_view(
     receiver: mpsc::Receiver<Command>,
+    repaint_sender: mpsc::Sender<Command>,
     runtime: RuntimeHandle,
     data_dir: PathBuf,
     pixels_per_point: f32,
-    activity: Option<GlobalRef>,
+    activity: Option<Global<JObject<'static>>>,
+    status: Arc<AtomicU8>,
 ) {
     let mut renderer = None;
     let mut ui = None;
     let mut events = Vec::new();
     let mut primary_touch_id = None;
+    let mut active_touches = HashMap::new();
     let mut size = [1, 1];
+    let mut next_repaint: Option<Instant> = Some(Instant::now());
+    let mut dirty = true;
+    let mut diagnostics = FrameDiagnostics::default();
     loop {
-        while let Ok(command) = receiver.try_recv() {
-            if apply_command(
-                command,
-                &runtime,
-                &data_dir,
-                &mut renderer,
-                &mut ui,
-                &mut events,
-                &mut primary_touch_id,
-                &mut size,
-                pixels_per_point,
-                activity.as_ref(),
-            ) {
-                return;
-            }
-        }
-        if let (Some(renderer), Some(ui)) = (renderer.as_mut(), ui.as_mut()) {
-            if renderer.has_surface() {
-                renderer.synchronize();
-                let output = ui.frame(size[0], size[1], std::mem::take(&mut events));
-                renderer.render(&ui.context, &output);
-            }
-        } else {
-            match receiver.recv_timeout(Duration::from_millis(100)) {
-                Ok(command) => {
-                    if apply_command(
-                        command,
-                        &runtime,
-                        &data_dir,
-                        &mut renderer,
-                        &mut ui,
-                        &mut events,
-                        &mut primary_touch_id,
-                        &mut size,
-                        pixels_per_point,
-                        activity.as_ref(),
-                    ) {
-                        return;
-                    }
-                }
+        let mut commands = Vec::new();
+        if !dirty {
+            let wait = next_repaint
+                .map(|at| at.saturating_duration_since(Instant::now()))
+                .unwrap_or(Duration::from_millis(100))
+                .clamp(Duration::from_millis(1), Duration::from_millis(100));
+            match receiver.recv_timeout(wait) {
+                Ok(command) => commands.push(command),
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => return,
             }
         }
-        thread::sleep(Duration::from_millis(16));
-    }
-}
-
-fn apply_command(
-    command: Command,
-    runtime: &RuntimeHandle,
-    data_dir: &PathBuf,
-    renderer: &mut Option<SurfaceRenderer>,
-    ui: &mut Option<NativeMapUi>,
-    events: &mut Vec<egui::Event>,
-    primary_touch_id: &mut Option<i32>,
-    size: &mut [u32; 2],
-    pixels_per_point: f32,
-    activity: Option<&GlobalRef>,
-) -> bool {
-    match command {
-        Command::SurfaceCreated(window) => {
-            if let Some(value) = renderer.as_mut() {
-                match value.attach_surface(window) {
-                    Ok(()) => {
-                        *size = [value.config.width, value.config.height];
-                    }
-                    Err(error) => log::error!("Unable to reattach embedded Felrax map: {error}"),
-                }
-            } else {
-                match SurfaceRenderer::new(window) {
-                    Ok(value) => {
-                        *size = [value.config.width, value.config.height];
-                        let native_ui = NativeMapUi::new(
-                            runtime.clone(),
-                            &value,
-                            data_dir.clone(),
-                            pixels_per_point,
-                        );
-                        if let Some(activity) = activity {
-                            if let Err(error) = crate::init_ime_for_embedded_activity(
-                                native_ui.context.clone(),
-                                activity,
-                            ) {
-                                log::error!("Unable to initialize embedded Android IME: {error}");
-                            }
-                        }
-                        *ui = Some(native_ui);
-                        *renderer = Some(value);
-                    }
-                    Err(error) => log::error!("Unable to initialize embedded Felrax map: {error}"),
-                }
-            }
-        }
-        Command::SurfaceChanged(width, height) => {
-            *size = [width.max(1), height.max(1)];
-            if let Some(renderer) = renderer.as_mut() {
-                renderer.resize(size[0], size[1]);
-            }
-        }
-        Command::SurfaceDestroyed => {
-            if let Some(renderer) = renderer.as_mut() {
-                renderer.detach_surface();
-            }
-        }
-        Command::Touch { action, id, x, y } => {
-            let position = egui::Pos2::new(x, y);
-            let phase = match action {
-                0 => Some(egui::TouchPhase::Start),
-                1 | 6 => Some(egui::TouchPhase::End),
-                2 => Some(egui::TouchPhase::Move),
-                3 => Some(egui::TouchPhase::Cancel),
-                5 => Some(egui::TouchPhase::Start),
-                _ => None,
+        while commands.len() < MAX_COMMANDS_PER_FRAME {
+            let Ok(command) = receiver.try_recv() else {
+                break;
             };
-            if let Some(phase) = phase {
-                events.push(egui::Event::Touch {
-                    device_id: egui::TouchDeviceId(0),
-                    id: egui::TouchId(id as u64),
-                    phase,
-                    pos: position,
-                    force: None,
-                });
+            commands.push(command);
+        }
 
-                match action {
-                    0 if primary_touch_id.is_none() => {
-                        *primary_touch_id = Some(id);
-                        events.push(egui::Event::PointerMoved(position));
-                        events.push(egui::Event::PointerButton {
-                            pos: position,
-                            button: egui::PointerButton::Primary,
-                            pressed: true,
-                            modifiers: egui::Modifiers::default(),
-                        });
+        if !commands.is_empty() {
+            let commands = coalesce_commands(commands, &mut diagnostics);
+            diagnostics.commands += commands.len() as u64;
+            for command in commands {
+                if let Command::Repaint(at) = &command {
+                    next_repaint = Some(next_repaint.map_or(*at, |current| current.min(*at)));
+                    dirty |= *at <= Instant::now();
+                    continue;
+                }
+                dirty = true;
+                if matches!(
+                    &command,
+                    Command::SurfaceCreated(_) | Command::SurfaceChanged(_, _)
+                ) {
+                    diagnostics.surface_changes += 1;
+                }
+                if let Command::Touch {
+                    action, queued_at, ..
+                } = &command
+                {
+                    diagnostics.max_input_age = diagnostics.max_input_age.max(queued_at.elapsed());
+                    match action {
+                        0 | 5 => diagnostics.touch_starts += 1,
+                        1 | 6 => diagnostics.touch_ends += 1,
+                        2 => diagnostics.touch_moves += 1,
+                        3 => diagnostics.touch_cancels += 1,
+                        _ => {}
                     }
-                    2 if *primary_touch_id == Some(id) => {
-                        events.push(egui::Event::PointerMoved(position));
-                    }
-                    1 | 6 if *primary_touch_id == Some(id) => {
-                        events.push(egui::Event::PointerButton {
-                            pos: position,
-                            button: egui::PointerButton::Primary,
-                            pressed: false,
-                            modifiers: egui::Modifiers::default(),
-                        });
-                        events.push(egui::Event::PointerGone);
-                        *primary_touch_id = None;
-                    }
-                    3 if *primary_touch_id == Some(id) => {
-                        events.push(egui::Event::PointerGone);
-                        *primary_touch_id = None;
-                    }
-                    _ => {}
+                }
+                let ui_repaint_sender = repaint_sender.clone();
+                if apply_command(
+                    command,
+                    CommandContext {
+                        runtime: &runtime,
+                        data_dir: &data_dir,
+                        renderer: &mut renderer,
+                        ui: &mut ui,
+                        events: &mut events,
+                        primary_touch_id: &mut primary_touch_id,
+                        active_touches: &mut active_touches,
+                        size: &mut size,
+                        pixels_per_point,
+                        activity: activity.as_ref(),
+                        repaint_sender: ui_repaint_sender,
+                        status: &status,
+                        diagnostics: &mut diagnostics,
+                    },
+                ) {
+                    status.store(MAP_STATUS_STOPPED, Ordering::Release);
+                    return;
                 }
             }
         }
-        Command::Stop => return true,
+
+        let due = dirty || next_repaint.is_some_and(|at| Instant::now() >= at);
+        let mut retry_render = false;
+        match (renderer.as_mut(), ui.as_mut()) {
+            (Some(renderer), Some(ui)) if due && renderer.has_surface() => {
+                if !renderer.prepare_for_render() {
+                    retry_render = true;
+                } else {
+                    let ui_started = Instant::now();
+                    let mut output = ui.frame(size[0], size[1], std::mem::take(&mut events));
+                    let ui_time = ui_started.elapsed();
+                    let render_started = Instant::now();
+                    let rendered = renderer.render(&ui.context, &output);
+                    for id in &output.textures_delta.free {
+                        renderer.render_state.renderer.write().free_texture(id);
+                    }
+                    output.textures_delta.clear();
+                    if rendered {
+                        status.store(MAP_STATUS_FIRST_FRAME, Ordering::Release);
+                    } else {
+                        retry_render = true;
+                    }
+                    let render_time = render_started.elapsed();
+                    diagnostics.record_frame(ui_time, render_time);
+                    let delay = output
+                        .viewport_output
+                        .values()
+                        .map(|viewport| viewport.repaint_delay)
+                        .min()
+                        .unwrap_or(Duration::ZERO);
+                    next_repaint = if delay == Duration::MAX {
+                        None
+                    } else {
+                        Some(Instant::now() + delay)
+                    };
+                }
+            }
+            _ => {}
+        }
+        dirty = false;
+        if retry_render {
+            next_repaint = Some(Instant::now() + Duration::from_millis(16));
+        }
+        diagnostics.log_if_due(active_touches.len(), primary_touch_id.is_some());
     }
-    false
 }
 
-pub fn create(data_dir: PathBuf, pixels_per_point: f32, activity: Option<GlobalRef>) -> usize {
+pub fn create(
+    data_dir: PathBuf,
+    pixels_per_point: f32,
+    activity: Option<Global<JObject<'static>>>,
+) -> usize {
     let runtime = match android_state()
         .lock()
         .ok()
         .and_then(|state| state.runtime.clone())
     {
         Some(runtime) => runtime,
-        None => {
-            log::warn!("Embedded Felrax map is waiting for the runtime");
-            return 0;
-        }
+        None => return 0,
     };
     let (sender, receiver) = mpsc::channel();
+    let status = Arc::new(AtomicU8::new(MAP_STATUS_STARTING));
+    let thread_status = status.clone();
+    let repaint_sender = sender.clone();
     let thread = thread::Builder::new()
         .name("felrax-android-map".to_owned())
         .spawn(move || {
+            let run_status = thread_status.clone();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let runtime_context = tokio::runtime::Builder::new_multi_thread()
                     .worker_threads(2)
@@ -662,10 +299,19 @@ pub fn create(data_dir: PathBuf, pixels_per_point: f32, activity: Option<GlobalR
                     .build()
                     .expect("failed to create Felrax Android map runtime");
                 runtime_context.block_on(async move {
-                    run_view(receiver, runtime, data_dir, pixels_per_point, activity)
+                    run_view(
+                        receiver,
+                        repaint_sender,
+                        runtime,
+                        data_dir,
+                        pixels_per_point,
+                        activity,
+                        run_status,
+                    )
                 });
             }));
             if let Err(payload) = result {
+                thread_status.store(MAP_STATUS_FAILED, Ordering::Release);
                 let message = payload
                     .downcast_ref::<&str>()
                     .copied()
@@ -674,10 +320,14 @@ pub fn create(data_dir: PathBuf, pixels_per_point: f32, activity: Option<GlobalR
                 log::error!("Embedded Felrax map render thread panicked: {message}");
             }
         })
-        .ok();
-    let Some(thread) = thread else { return 0 };
+        .map_err(|error| {
+            log::error!("Unable to spawn the embedded Felrax map thread: {error}");
+            error
+        });
+    let Ok(thread) = thread else { return 0 };
     Box::into_raw(Box::new(NativeMapViewHandle {
         sender,
+        status,
         thread: Some(thread),
     })) as usize
 }
@@ -700,14 +350,52 @@ pub fn surface_changed(value: usize, width: u32, height: u32) {
 
 pub fn surface_destroyed(value: usize) {
     if let Some(handle) = unsafe { handle(value) } {
-        let _ = handle.sender.send(Command::SurfaceDestroyed);
+        let (acknowledgement_sender, acknowledgement_receiver) = mpsc::channel();
+        if handle
+            .sender
+            .send(Command::SurfaceDestroyed(acknowledgement_sender))
+            .is_ok()
+            && acknowledgement_receiver
+                .recv_timeout(Duration::from_millis(750))
+                .is_err()
+        {
+            // Bound the Java/UI callback wait. This timeout reports that
+            // teardown was not acknowledged; it does not prove GPU completion.
+            log::warn!("Timed out waiting for embedded Felrax map surface teardown");
+        }
     }
 }
 
 pub fn touch(value: usize, action: i32, id: i32, x: f32, y: f32) {
     if let Some(handle) = unsafe { handle(value) } {
-        let _ = handle.sender.send(Command::Touch { action, id, x, y });
+        let _ = handle.sender.send(Command::Touch {
+            action,
+            id,
+            x,
+            y,
+            queued_at: Instant::now(),
+        });
     }
+}
+
+pub fn trim_memory(value: usize, aggressive: bool) {
+    if let Some(handle) = unsafe { handle(value) } {
+        let _ = handle.sender.send(Command::TrimMemory(aggressive));
+    }
+}
+
+pub fn surface_ready(value: usize) -> bool {
+    unsafe { handle(value) }.is_some_and(|handle| {
+        matches!(
+            handle.status.load(Ordering::Acquire),
+            MAP_STATUS_FIRST_FRAME
+        )
+    })
+}
+
+pub fn surface_failed(value: usize) -> bool {
+    unsafe { handle(value) }
+        .is_some_and(|handle| handle.status.load(Ordering::Acquire) == MAP_STATUS_FAILED)
 }
 
 pub unsafe fn destroy(value: usize) {
@@ -717,51 +405,51 @@ pub unsafe fn destroy(value: usize) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeCreate(
-    mut env: JNIEnv,
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeCreate(
+    mut env: EnvUnowned<'_>,
     _view: JObject,
     data_dir: JString,
     pixels_per_point: jni::sys::jfloat,
     activity: JObject,
 ) -> jni::sys::jlong {
-    let data_dir = match env.get_string(&data_dir) {
-        Ok(value) => PathBuf::from(value.to_string_lossy().as_ref()),
-        Err(error) => {
-            log::error!("Unable to read Felrax map data directory: {error:?}");
-            return 0;
-        }
-    };
-    let activity = match env.new_global_ref(activity) {
-        Ok(activity) => Some(activity),
-        Err(error) => {
-            log::error!("Unable to retain Android Activity for IME: {error:?}");
-            None
-        }
-    };
-    create(data_dir, pixels_per_point.max(1.0), activity) as jni::sys::jlong
+    env.with_env(|env| -> jni::errors::Result<jni::sys::jlong> {
+        let data_dir = match data_dir.try_to_string(env) {
+            Ok(value) => PathBuf::from(value),
+            Err(error) => {
+                log::error!("Unable to read Felrax map data directory: {error:?}");
+                return Ok(0);
+            }
+        };
+        let activity = match env.new_global_ref(activity) {
+            Ok(activity) => Some(activity),
+            Err(error) => {
+                log::error!("Unable to retain Android Activity for IME: {error:?}");
+                None
+            }
+        };
+        Ok(create(data_dir, pixels_per_point.max(1.0), activity) as jni::sys::jlong)
+    })
+    .resolve::<ThrowRuntimeExAndDefault>()
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceCreated(
-    env: JNIEnv,
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeSurfaceCreated(
+    env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
     surface: JObject,
 ) {
-    let window = unsafe {
-        ndk_sys::ANativeWindow_fromSurface(
-            env.get_native_interface(),
-            surface.as_raw() as jni::sys::jobject,
-        )
-    };
+    let raw_env = env.as_raw();
+    let window =
+        unsafe { ndk_sys::ANativeWindow_fromSurface(raw_env as *mut _, surface.as_raw() as _) };
     if !window.is_null() {
         surface_created(handle_value as usize, window as usize);
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceChanged(
-    _env: JNIEnv,
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeSurfaceChanged(
+    _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
     width: jint,
@@ -775,8 +463,8 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceChanged
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceDestroyed(
-    _env: JNIEnv,
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeSurfaceDestroyed(
+    _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
 ) {
@@ -784,8 +472,26 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeSurfaceDestroy
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeTouch(
-    _env: JNIEnv,
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeSurfaceReady(
+    _env: EnvUnowned<'_>,
+    _view: JObject,
+    handle_value: jni::sys::jlong,
+) -> jni::sys::jboolean {
+    surface_ready(handle_value as usize)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeSurfaceFailed(
+    _env: EnvUnowned<'_>,
+    _view: JObject,
+    handle_value: jni::sys::jlong,
+) -> jni::sys::jboolean {
+    surface_failed(handle_value as usize)
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeTouch(
+    _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
     action: jint,
@@ -797,8 +503,18 @@ pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeTouch(
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_FelraxMapView_nativeDestroy(
-    _env: JNIEnv,
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeMemoryTrim(
+    _env: EnvUnowned<'_>,
+    _view: JObject,
+    handle_value: jni::sys::jlong,
+    aggressive: jni::sys::jboolean,
+) {
+    trim_memory(handle_value as usize, aggressive);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_app_felrax_FelraxMapView_nativeDestroy(
+    _env: EnvUnowned<'_>,
     _view: JObject,
     handle_value: jni::sys::jlong,
 ) {

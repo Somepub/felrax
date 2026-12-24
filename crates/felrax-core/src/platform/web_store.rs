@@ -1,3 +1,5 @@
+//! Browser-backed settings storage for platform services.
+
 use js_sys::{Promise, Uint8Array};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -8,6 +10,10 @@ use wasm_bindgen_futures::JsFuture;
 pub struct WebRecordStoreBackend {
     load: fn(&str) -> Promise,
     save: fn(&str, &Uint8Array) -> Promise,
+    delete_record: fn(&str) -> Promise,
+    save_tile_archive: fn(&str, &wasm_bindgen::JsValue) -> Promise,
+    read_tile_archive_range: fn(&str, f64, f64, u32) -> Promise,
+    delete_tile_archive: fn(&str) -> Promise,
     encryption_available: fn() -> bool,
 }
 
@@ -15,11 +21,19 @@ impl WebRecordStoreBackend {
     pub const fn new(
         load: fn(&str) -> Promise,
         save: fn(&str, &Uint8Array) -> Promise,
+        delete_record: fn(&str) -> Promise,
+        save_tile_archive: fn(&str, &wasm_bindgen::JsValue) -> Promise,
+        read_tile_archive_range: fn(&str, f64, f64, u32) -> Promise,
+        delete_tile_archive: fn(&str) -> Promise,
         encryption_available: fn() -> bool,
     ) -> Self {
         Self {
             load,
             save,
+            delete_record,
+            save_tile_archive,
+            read_tile_archive_range,
+            delete_tile_archive,
             encryption_available,
         }
     }
@@ -27,7 +41,7 @@ impl WebRecordStoreBackend {
 
 thread_local! {
     static BACKEND: RefCell<Option<WebRecordStoreBackend>> = const { RefCell::new(None) };
-    static PENDING: RefCell<BTreeMap<String, Vec<u8>>> = RefCell::new(BTreeMap::new());
+    static PENDING: RefCell<BTreeMap<String, Vec<u8>>> = const { RefCell::new(BTreeMap::new()) };
     static WRITING: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -36,36 +50,114 @@ pub fn install(backend: WebRecordStoreBackend) {
 }
 
 pub async fn load(id: &str) -> Option<Vec<u8>> {
+    match load_checked(id).await {
+        Ok(value) => value,
+        Err(error) => {
+            log::error!("unable to read {id} from IndexedDB: {error}");
+            None
+        }
+    }
+}
+
+pub async fn load_checked(id: &str) -> Result<Option<Vec<u8>>, String> {
     let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {
-        log::error!("browser record-store backend is not installed");
-        return None;
+        return Err("browser record-store backend is not installed".to_owned());
     };
 
     if !(backend.encryption_available)() {
-        log::warn!(
-            "WebCrypto is unavailable (insecure origin?); the stored profile is kept unencrypted"
+        return Err(
+            "encrypted browser storage requires WebCrypto; use HTTPS or localhost".to_owned(),
         );
     }
 
     let value = match JsFuture::from((backend.load)(id)).await {
         Ok(value) => value,
         Err(error) => {
-            log::error!("unable to read {id} from IndexedDB: {error:?}");
-            return None;
+            return Err(format!("unable to read {id} from IndexedDB: {error:?}"));
         }
     };
 
     if value.is_null() || value.is_undefined() {
-        return None;
+        return Ok(None);
     }
 
     match value.dyn_into::<Uint8Array>() {
-        Ok(bytes) => Some(bytes.to_vec()),
-        Err(_) => {
-            log::error!("stored record {id} is not a byte array");
-            None
-        }
+        Ok(bytes) => Ok(Some(bytes.to_vec())),
+        Err(_) => Err(format!("stored record {id} is not a byte array")),
     }
+}
+
+pub async fn save_checked(id: &str, payload: Vec<u8>) -> Result<(), String> {
+    let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {
+        return Err("browser record-store backend is not installed".to_owned());
+    };
+    let bytes = Uint8Array::from(payload.as_slice());
+    JsFuture::from((backend.save)(id, &bytes))
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("unable to persist {id} to IndexedDB: {error:?}"))
+}
+
+pub fn delete_record(id: &str) {
+    let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {
+        return;
+    };
+    let id = id.to_owned();
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(error) = JsFuture::from((backend.delete_record)(&id)).await {
+            log::warn!("unable to remove browser record from IndexedDB: {error:?}");
+        }
+    });
+}
+
+pub async fn save_tile_archive(id: &str, file: &wasm_bindgen::JsValue) -> Result<(), String> {
+    let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {
+        return Err("browser record-store backend is not installed".to_owned());
+    };
+    if !(backend.encryption_available)() {
+        return Err(
+            "encrypted browser storage requires WebCrypto; use HTTPS or localhost".to_owned(),
+        );
+    }
+    JsFuture::from((backend.save_tile_archive)(id, file))
+        .await
+        .map(|_| ())
+        .map_err(|error| format!("unable to store encrypted tile archive in IndexedDB: {error:?}"))
+}
+
+pub async fn read_tile_archive_range(
+    id: &str,
+    archive_size: u64,
+    offset: u64,
+    length: u32,
+) -> Result<Vec<u8>, String> {
+    let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {
+        return Err("browser record-store backend is not installed".to_owned());
+    };
+    let value = JsFuture::from((backend.read_tile_archive_range)(
+        id,
+        archive_size as f64,
+        offset as f64,
+        length,
+    ))
+    .await
+    .map_err(|error| format!("unable to read encrypted tile archive from IndexedDB: {error:?}"))?;
+    value
+        .dyn_into::<Uint8Array>()
+        .map(|bytes| bytes.to_vec())
+        .map_err(|_| "browser tile archive range is not a byte array".to_owned())
+}
+
+pub fn delete_tile_archive(id: &str) {
+    let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {
+        return;
+    };
+    let id = id.to_owned();
+    wasm_bindgen_futures::spawn_local(async move {
+        if let Err(error) = JsFuture::from((backend.delete_tile_archive)(&id)).await {
+            log::warn!("unable to remove encrypted tile archive from IndexedDB: {error:?}");
+        }
+    });
 }
 
 pub fn queue_save(id: &str, json: String) {
@@ -86,15 +178,11 @@ pub fn queue_save_bytes(id: &str, payload: Vec<u8>) {
 
 fn start_writer() {
     wasm_bindgen_futures::spawn_local(async move {
-        loop {
-            let Some((id, payload)) = PENDING.with(|slot| {
-                let mut pending = slot.borrow_mut();
-                let next = pending.keys().next().cloned();
-                next.and_then(|key| pending.remove_entry(&key))
-            }) else {
-                break;
-            };
-
+        while let Some((id, payload)) = PENDING.with(|slot| {
+            let mut pending = slot.borrow_mut();
+            let next = pending.keys().next().cloned();
+            next.and_then(|key| pending.remove_entry(&key))
+        }) {
             let bytes = Uint8Array::from(payload.as_slice());
             let length = payload.len();
             let Some(backend) = BACKEND.with(|slot| *slot.borrow()) else {

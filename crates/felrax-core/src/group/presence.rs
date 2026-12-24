@@ -1,3 +1,5 @@
+//! Presence handling for group state.
+
 use super::{GroupId, GroupMember, MemberStatus};
 use crate::profile;
 use ed25519_dalek::{Signature, Verifier as _, VerifyingKey};
@@ -84,8 +86,7 @@ impl PresenceRegistry {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::{GroupPresence, profile};
     #[test]
     fn presence_is_bound_to_device_identity_and_contents() {
         let identity = profile::Identity::generate();

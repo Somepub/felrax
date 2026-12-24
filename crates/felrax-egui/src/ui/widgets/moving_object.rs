@@ -1,6 +1,9 @@
+//! Moving object handling for reusable UI widgets.
+
+use crate::ui::components::ActionButtonSpec;
 use crate::ui::components::{
     ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentIcons, UiIcon, UiTheme,
-    tokens::*,
+    tokens::{F9, F10},
 };
 use crate::ui::widget_margin::MapWidget;
 use eframe::egui::{
@@ -17,7 +20,7 @@ impl MovingObjectIndicator {
         let indicator_width = (toolbar_rect.width() - margins.left - margins.right).max(1.0);
         let mut cancelled = false;
 
-        Area::new(Id::new("moving_object_indicator"))
+        Area::new(Id::unique("moving_object_indicator"))
             .order(Order::Foreground)
             .fixed_pos(pos2(
                 toolbar_rect.left() + margins.left,
@@ -63,13 +66,15 @@ impl MovingObjectIndicator {
                                 ui.add_space(8.0);
                                 if ComponentButtons::action_button(
                                     ui,
-                                    theme,
-                                    "Cancel",
-                                    Id::new("moving_object_cancel"),
-                                    ButtonVariant::Secondary,
-                                    ButtonContent::Text,
-                                    ButtonSize::Compact,
-                                    true,
+                                    ActionButtonSpec {
+                                        theme,
+                                        label: "Cancel",
+                                        id: Id::unique("moving_object_cancel"),
+                                        variant: ButtonVariant::Secondary,
+                                        content: ButtonContent::Text,
+                                        size: ButtonSize::Compact,
+                                        enabled: true,
+                                    },
                                 ) {
                                     cancelled = true;
                                 }

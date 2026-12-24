@@ -1,20 +1,21 @@
 [package]
 name = "felrax"
+authors.workspace = true
 version.workspace = true
 edition.workspace = true
-default-run = "felrax"
+license.workspace = true
+default-run = "felrax-cli"
 
 [[bin]]
-name = "felrax"
+name = "felrax-cli"
 path = "src/main.rs"
 
 [dependencies]
 anyhow = { workspace = true }
-felrax-core = { workspace = true }
 serde_json = { workspace = true }
-semver = "1.0"
-sysinfo = "0.37"
-toml_edit = "0.22"
 
-[target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_System_Console"] }
+clap = { version = "4.6.0", features = ["derive"] }
+ctrlc = "3.5.0"
+semver = "1.0.0"
+sysinfo = "0.40.0"
+toml_edit = "0.25.0"

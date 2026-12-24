@@ -1,5 +1,9 @@
-use super::*;
+//! Registry handling for group discovery.
 
+use super::{
+    BTreeMap, CAPABILITY_NETWORK, CAPABILITY_PRESENCE, DeviceAnnouncement, MAX_DISPLAY_NAME_BYTES,
+    NearbyDevice, uid_for_public_key,
+};
 #[derive(Debug, Default)]
 pub struct DiscoveryRegistry {
     devices: BTreeMap<String, NearbyDevice>,
@@ -7,6 +11,11 @@ pub struct DiscoveryRegistry {
 
 impl DiscoveryRegistry {
     pub fn announce(&mut self, device: NearbyDevice) {
+        if self.devices.values().any(|existing| {
+            existing.device_id == device.device_id && existing.expires_at >= device.expires_at
+        }) {
+            return;
+        }
         self.devices.retain(|discovery_id, existing| {
             discovery_id == &device.discovery_id || existing.device_id != device.device_id
         });

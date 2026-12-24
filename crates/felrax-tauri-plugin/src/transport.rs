@@ -1,6 +1,9 @@
+//! Transport integration for the Tauri plugin.
+
 use crate::{ffi, last_error};
 use anyhow::{Result, anyhow, bail};
 use std::{
+    collections::VecDeque,
     error::Error,
     ffi::{CString, c_void},
     ptr,
@@ -9,25 +12,45 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{self, JoinHandle},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
+/// Error returned by a custom Tauri transport.
 pub type TransportError = Box<dyn Error + Send + Sync + 'static>;
+/// Result returned by custom Tauri transport operations.
 pub type TransportResult<T = ()> = std::result::Result<T, TransportError>;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u32)]
+/// Describes where an inbound envelope came from.
 pub enum IngressSource {
+    /// Received from the live stream.
     Stream = 0,
+    /// Read from retained server history.
     History = 1,
+    /// Restored from the local replay cache.
     Cache = 2,
+    /// Transport or replay control data.
     Control = 3,
 }
 
+/// Transport contract used by the Tauri plugin to exchange envelopes with a server.
 pub trait Transport: Send + Sync + 'static {
+    /// Return the stable identifier for this transport instance.
     fn id(&self) -> &str;
+    /// Start the transport and retain the runtime context for callbacks.
     fn start(&self, context: TransportContext) -> TransportResult;
+    /// Send an encoded envelope to the remote transport endpoint. Retry scheduling may interleave
+    /// other envelopes, so callers must not assume strict FIFO ordering across failed sends.
     fn send(&self, envelope: &[u8]) -> TransportResult;
+
+    /// Decide whether a failed send should be retried. Defaults to `true`.
+    fn is_retryable(&self, _error: &TransportError) -> bool {
+        true
+    }
+
+    /// Stop the transport and release resources acquired by [`Transport::start`]. Unblock active
+    /// sends so the host can join its worker during shutdown.
     fn stop(&self);
 }
 
@@ -37,11 +60,13 @@ unsafe impl Send for RuntimePointer {}
 unsafe impl Sync for RuntimePointer {}
 
 #[derive(Clone)]
+/// Callbacks a custom transport uses to deliver data and status to Felrax.
 pub struct TransportContext {
     runtime: Arc<RuntimePointer>,
 }
 
 impl TransportContext {
+    /// Deliver an encoded envelope to Felrax with its source metadata.
     pub fn receive(&self, envelope: &[u8], source: IngressSource) -> Result<()> {
         if envelope.is_empty() {
             bail!("inbound envelope is empty");
@@ -57,6 +82,7 @@ impl TransportContext {
         .and_then(|accepted| accepted.then_some(()).ok_or_else(|| anyhow!(last_error())))
     }
 
+    /// Update connection state and provide a human-readable status detail.
     pub fn set_connected(&self, connected: bool, detail: &str) -> Result<()> {
         let detail = CString::new(detail)?;
         self.with_runtime(|runtime| unsafe {
@@ -65,6 +91,7 @@ impl TransportContext {
         .and_then(|accepted| accepted.then_some(()).ok_or_else(|| anyhow!(last_error())))
     }
 
+    /// Report progress for retained history replay.
     pub fn report_replay(&self, active: bool, scanned: u64, total: u64) -> Result<()> {
         self.with_runtime(|runtime| unsafe {
             ffi::felrax_runtime_report_replay_status(runtime, active, scanned, total)
@@ -72,6 +99,7 @@ impl TransportContext {
         .and_then(|accepted| accepted.then_some(()).ok_or_else(|| anyhow!(last_error())))
     }
 
+    /// Register a trusted web UI and the capabilities it may request.
     pub fn register_web_ui(&self, web_ui_id: &str, capabilities: &[String]) -> Result<()> {
         let web_ui_id = CString::new(web_ui_id)?;
         let capabilities = CString::new(serde_json::to_string(capabilities)?)?;
@@ -81,6 +109,7 @@ impl TransportContext {
         .and_then(|accepted| accepted.then_some(()).ok_or_else(|| anyhow!(last_error())))
     }
 
+    /// Register a trusted plugin and the capabilities it may request.
     pub fn register_plugin(&self, plugin_id: &str, capabilities: &[String]) -> Result<()> {
         let plugin_id = CString::new(plugin_id)?;
         let capabilities = CString::new(serde_json::to_string(capabilities)?)?;
@@ -90,6 +119,7 @@ impl TransportContext {
         .and_then(|accepted| accepted.then_some(()).ok_or_else(|| anyhow!(last_error())))
     }
 
+    /// Send a JSON command to Felrax and return its JSON response.
     pub fn request(&self, request: &[u8]) -> Result<Vec<u8>> {
         let buffer = self.with_runtime(|runtime| unsafe {
             ffi::felrax_runtime_request(runtime, request.as_ptr(), request.len())
@@ -97,6 +127,7 @@ impl TransportContext {
         take_buffer(buffer)
     }
 
+    /// Wait for a plugin event for at most `timeout`.
     pub fn wait_event(&self, session_id: u64, timeout: Duration) -> Result<Option<Vec<u8>>> {
         let buffer = self.with_runtime(|runtime| unsafe {
             ffi::felrax_runtime_wait_event(
@@ -111,6 +142,18 @@ impl TransportContext {
         take_buffer(buffer).map(Some)
     }
 
+    /// Wait for a notification for at most `timeout`.
+    pub fn wait_notification(&self, timeout: Duration) -> Result<Option<Vec<u8>>> {
+        let buffer = self.with_runtime(|runtime| unsafe {
+            ffi::felrax_runtime_wait_notification(runtime, timeout.as_millis().min(30_000) as u64)
+        })?;
+        if buffer.data.is_null() {
+            return Ok(None);
+        }
+        take_buffer(buffer).map(Some)
+    }
+
+    /// Read the group identifier from an encoded Felrax envelope.
     pub fn envelope_group_id(&self, envelope: &[u8]) -> Result<Option<Vec<u8>>> {
         const GROUP_ID_CAPACITY: usize = 32;
         let mut out = [0_u8; GROUP_ID_CAPACITY];
@@ -168,6 +211,15 @@ impl RuntimeTransport {
         }
     }
 
+    pub(crate) fn context(&self) -> TransportContext {
+        TransportContext {
+            runtime: self.pointer.clone(),
+        }
+    }
+
+    /// Read the pointer without retaining its lock guard beyond this call. Callers must coordinate
+    /// runtime teardown themselves. Prefer context operations that retain the read guard for the
+    /// duration of the SDK call.
     pub(crate) fn raw(&self) -> Result<*mut c_void> {
         let guard = self
             .pointer
@@ -189,9 +241,7 @@ impl RuntimeTransport {
         if !unsafe { ffi::felrax_runtime_attach_host_transport(runtime, id.as_ptr()) } {
             bail!(last_error());
         }
-        let context = TransportContext {
-            runtime: self.pointer.clone(),
-        };
+        let context = self.context();
         if let Err(error) = transport.start(context.clone()) {
             unsafe { ffi::felrax_runtime_detach_host_transport(runtime) };
             return Err(anyhow!(error.to_string()));
@@ -220,19 +270,19 @@ impl RuntimeTransport {
     }
 
     pub(crate) fn stop(&self) {
-        if let Ok(mut slot) = self.binding.lock() {
-            if let Some(binding) = slot.take() {
-                binding.stop();
-            }
+        if let Ok(mut slot) = self.binding.lock()
+            && let Some(binding) = slot.take()
+        {
+            binding.stop();
         }
-        if let Ok(mut pointer) = self.pointer.0.write() {
-            if !pointer.is_null() {
-                unsafe {
-                    ffi::felrax_runtime_detach_host_transport(*pointer);
-                    ffi::felrax_runtime_stop(*pointer);
-                }
-                *pointer = ptr::null_mut();
+        if let Ok(mut pointer) = self.pointer.0.write()
+            && !pointer.is_null()
+        {
+            unsafe {
+                ffi::felrax_runtime_detach_host_transport(*pointer);
+                ffi::felrax_runtime_stop(*pointer);
             }
+            *pointer = ptr::null_mut();
         }
     }
 }
@@ -261,12 +311,21 @@ impl HostBinding {
     fn stop(mut self) {
         self.cancel.store(true, Ordering::Release);
         self.transport.stop();
-        if self.worker.as_ref().is_some_and(JoinHandle::is_finished) {
-            if let Some(worker) = self.worker.take() {
-                let _ = worker.join();
-            }
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
         }
     }
+}
+
+const OUTBOUND_POLL: Duration = Duration::from_millis(100);
+const INITIAL_RETRY_DELAY: Duration = Duration::from_millis(250);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(10);
+const MAX_PENDING_OUTBOUND: usize = 1_024;
+
+struct PendingOutbound {
+    envelope: Vec<u8>,
+    attempts: u32,
+    retry_at: Instant,
 }
 
 fn outbound_loop(
@@ -274,24 +333,135 @@ fn outbound_loop(
     context: TransportContext,
     cancel: Arc<AtomicBool>,
 ) {
+    let mut pending: VecDeque<PendingOutbound> = VecDeque::new();
+    let mut connected = true;
+
     while !cancel.load(Ordering::Acquire) {
-        let Some(envelope) = wait_outbound(&context, 250) else {
-            thread::sleep(Duration::from_millis(1));
-            continue;
-        };
-        while !cancel.load(Ordering::Acquire) {
-            match transport.send(&envelope) {
+        if let Some(index) = pending
+            .iter()
+            .position(|item| item.retry_at <= Instant::now())
+        {
+            let mut item = pending
+                .remove(index)
+                .expect("pending outbound index must remain valid");
+            match transport.send(&item.envelope) {
                 Ok(()) => {
-                    let _ = context.set_connected(true, "connected");
-                    break;
+                    set_connection_state(&context, &mut connected, true, "connected");
+                }
+                Err(error) if transport.is_retryable(&error) => {
+                    item.attempts = item.attempts.saturating_add(1);
+                    item.retry_at = Instant::now() + retry_delay(item.attempts);
+                    log_retry_failure(&*transport, &error, item.attempts);
+                    set_connection_state(&context, &mut connected, false, &error.to_string());
+                    pending.push_back(item);
                 }
                 Err(error) => {
-                    log::warn!("Felrax transport {} send failed: {error}", transport.id());
-                    let _ = context.set_connected(false, &error.to_string());
-                    thread::sleep(Duration::from_millis(250));
+                    log::error!(
+                        "Felrax transport {} dropped an outbound envelope after a permanent send failure: {error}",
+                        transport.id()
+                    );
+                    set_connection_state(&context, &mut connected, false, &error.to_string());
                 }
             }
+            continue;
         }
+
+        if pending.len() >= MAX_PENDING_OUTBOUND {
+            wait_for_cancel(&cancel, next_retry_wait(&pending));
+            continue;
+        }
+
+        let timeout = next_retry_wait(&pending).min(OUTBOUND_POLL);
+        let timeout_ms = timeout.as_millis().max(1) as u64;
+        let Some(envelope) = wait_outbound(&context, timeout_ms) else {
+            continue;
+        };
+
+        match transport.send(&envelope) {
+            Ok(()) => {
+                set_connection_state(&context, &mut connected, true, "connected");
+            }
+            Err(error) if transport.is_retryable(&error) => {
+                let attempts = 1;
+                log_retry_failure(&*transport, &error, attempts);
+                set_connection_state(&context, &mut connected, false, &error.to_string());
+                pending.push_back(PendingOutbound {
+                    envelope,
+                    attempts,
+                    retry_at: Instant::now() + retry_delay(attempts),
+                });
+            }
+            Err(error) => {
+                log::error!(
+                    "Felrax transport {} dropped an outbound envelope after a permanent send failure: {error}",
+                    transport.id()
+                );
+                set_connection_state(&context, &mut connected, false, &error.to_string());
+            }
+        }
+    }
+}
+
+fn retry_delay(attempts: u32) -> Duration {
+    let shift = attempts.saturating_sub(1).min(6);
+    let multiplier = 1_u32 << shift;
+    INITIAL_RETRY_DELAY
+        .checked_mul(multiplier)
+        .unwrap_or(MAX_RETRY_DELAY)
+        .min(MAX_RETRY_DELAY)
+}
+
+fn next_retry_wait(pending: &VecDeque<PendingOutbound>) -> Duration {
+    let now = Instant::now();
+    pending
+        .iter()
+        .map(|item| {
+            if item.retry_at <= now {
+                Duration::ZERO
+            } else {
+                item.retry_at.duration_since(now)
+            }
+        })
+        .min()
+        .unwrap_or(OUTBOUND_POLL)
+}
+
+fn wait_for_cancel(cancel: &AtomicBool, duration: Duration) {
+    let deadline = Instant::now() + duration;
+    while !cancel.load(Ordering::Acquire) {
+        let now = Instant::now();
+        if now >= deadline {
+            return;
+        }
+        thread::sleep((deadline - now).min(Duration::from_millis(25)));
+    }
+}
+
+fn set_connection_state(
+    context: &TransportContext,
+    connected: &mut bool,
+    next: bool,
+    detail: &str,
+) {
+    if *connected == next {
+        return;
+    }
+    if context.set_connected(next, detail).is_ok() {
+        *connected = next;
+    }
+}
+
+fn log_retry_failure(transport: &dyn Transport, error: &TransportError, attempts: u32) {
+    if attempts == 1 || attempts.is_power_of_two() {
+        log::warn!(
+            "Felrax transport {} send failed; retrying attempt {attempts}: {error}",
+            transport.id()
+        );
+    } else {
+        log::debug!(
+            "Felrax transport {} send failed; retrying attempt {attempts}: {error}",
+            transport.id()
+        );
     }
 }
 

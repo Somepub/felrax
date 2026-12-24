@@ -3,30 +3,28 @@ import org.gradle.api.publish.maven.MavenPublication
 
 plugins {
     id("com.android.library")
-    id("org.jetbrains.kotlin.android")
     id("maven-publish")
 }
 
 android {
-    namespace = "ee.felrax.android"
-    compileSdk = 36
+    namespace = "app.felrax.host"
+    compileSdk = 37
     defaultConfig { minSdk = 24 }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     kotlin.compilerOptions {
-        jvmTarget.set(JvmTarget.JVM_1_8)
-        freeCompilerArgs.add("-Xmetadata-version=1.9.0")
+        jvmTarget.set(JvmTarget.JVM_17)
     }
-    publishing { singleVariant("release") { withSourcesJar() } }
+    publishing { singleVariant("release") }
 }
 
 dependencies {
     api(project(":runtime"))
     implementation(project(":camera"))
-    implementation("androidx.core:core-ktx:1.10.1")
-    implementation("androidx.documentfile:documentfile:1.0.1")
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.documentfile)
 }
 
 afterEvaluate {
@@ -34,7 +32,7 @@ afterEvaluate {
         publications {
             create<MavenPublication>("release") {
                 from(components["release"])
-                groupId = "ee.felrax"
+                groupId = project.group.toString()
                 artifactId = "felrax-android-native"
                 version = project.version.toString()
             }

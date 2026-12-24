@@ -1,3 +1,5 @@
+//! Ui profile handling for platform services.
+
 use std::sync::atomic::{AtomicU8, Ordering};
 
 const UNSET: u8 = 0;
@@ -7,10 +9,12 @@ const REGULAR: u8 = 2;
 static OVERRIDE: AtomicU8 = AtomicU8::new(UNSET);
 static EMBEDDED_HOST: AtomicU8 = AtomicU8::new(0);
 
-#[cfg(any(target_os = "android", feature = "android-preview"))]
+pub const EMBEDDED_MAP_RENDER_SCALE: f32 = 0.8;
+
+#[cfg(target_os = "android")]
 const PLATFORM_DEFAULT_COMPACT: bool = true;
 
-#[cfg(not(any(target_os = "android", feature = "android-preview")))]
+#[cfg(not(target_os = "android"))]
 const PLATFORM_DEFAULT_COMPACT: bool = false;
 
 pub fn compact_ui() -> bool {
@@ -35,6 +39,36 @@ pub fn reset_compact_ui() {
 
 pub fn embedded_host() -> bool {
     EMBEDDED_HOST.load(Ordering::Relaxed) != 0
+}
+
+pub fn embedded_map_render_scale() -> f32 {
+    if embedded_host() {
+        EMBEDDED_MAP_RENDER_SCALE
+    } else {
+        1.0
+    }
+}
+
+pub fn map_render_target_scale() -> f32 {
+    #[cfg(target_os = "android")]
+    {
+        EMBEDDED_MAP_RENDER_SCALE
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        1.0
+    }
+}
+
+pub fn map_drawing_stroke_scale() -> f32 {
+    #[cfg(target_os = "android")]
+    {
+        0.5
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        1.0
+    }
 }
 
 pub fn set_embedded_host(embedded: bool) {

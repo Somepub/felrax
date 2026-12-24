@@ -1,13 +1,16 @@
-#[cfg(target_arch = "wasm32")]
-use crate::map::persistence::LoadedCache;
+//! Persistence encoding and decoding for the map model.
+
 use crate::{
-    felrax_message::{LocalMapBatch, LocalMapObject, local_map_object},
+    felrax_message::{LocalMapBatch, LocalMapObject, TakDeliveryDestination, local_map_object},
     group::{decode_group_id, encode_group_id},
     map::{MapObjectInfo, MapObjectPayload},
     text,
 };
 use prost::Message as _;
 use sha2::{Digest, Sha256};
+
+#[cfg(target_arch = "wasm32")]
+use crate::map::persistence::LoadedCache;
 
 pub(crate) const CACHE_VERSION: u32 = 1;
 
@@ -68,6 +71,9 @@ pub(crate) fn valid_integrity(batch: &LocalMapBatch) -> bool {
 }
 
 fn batch_checksum(batch: &LocalMapBatch) -> Vec<u8> {
+    // Exclude the checksum itself from the canonical record. This unkeyed hash
+    // detects record inconsistency; native confidentiality/authentication comes
+    // from the separate secure_storage protection layer.
     let canonical = LocalMapBatch {
         version: batch.version,
         upserts: batch.upserts.clone(),
@@ -96,6 +102,17 @@ pub(crate) fn encode_object(info: &MapObjectInfo) -> Option<LocalMapObject> {
         encoded_size: info.encoded_size as u64,
         owner_plugin_id: info.owner_plugin_id.clone().unwrap_or_default(),
         plugin_persistent: info.plugin_persistent,
+        tak_server_id: info.tak_server_ids.clone(),
+        geochat_room_id: info.geochat_room_ids.clone(),
+        sender_callsign: info.sender_callsign.clone().unwrap_or_default(),
+        tak_destination: info
+            .tak_destinations
+            .iter()
+            .map(|destination| TakDeliveryDestination {
+                server_id: destination.server_id.clone(),
+                group_name: destination.group_name.clone().unwrap_or_default(),
+            })
+            .collect(),
         payload: Some(payload),
     })
 }
@@ -105,6 +122,17 @@ pub(crate) fn decode_object(object: LocalMapObject) -> Option<MapObjectInfo> {
         .group_id
         .iter()
         .filter_map(|id| decode_group_id(id))
+        .collect();
+    let tak_server_ids = object.tak_server_id;
+    let tak_destinations = object
+        .tak_destination
+        .into_iter()
+        .filter(|destination| !destination.server_id.trim().is_empty())
+        .map(|destination| super::TakDeliveryDestination {
+            server_id: destination.server_id,
+            group_name: (!destination.group_name.trim().is_empty())
+                .then_some(destination.group_name),
+        })
         .collect();
     let payload = match object.payload? {
         local_map_object::Payload::Feature(mut feature) => {
@@ -119,7 +147,11 @@ pub(crate) fn decode_object(object: LocalMapObject) -> Option<MapObjectInfo> {
         updated_at: object.updated_at,
         received_at: None,
         sender_uid: object.sender_uid,
+        sender_callsign: (!object.sender_callsign.is_empty()).then_some(object.sender_callsign),
         groups,
+        tak_server_ids,
+        tak_destinations,
+        geochat_room_ids: object.geochat_room_id,
         internal: object.internal,
         encoded_size: object.encoded_size as usize,
         owner_plugin_id: (!object.owner_plugin_id.is_empty()).then_some(object.owner_plugin_id),

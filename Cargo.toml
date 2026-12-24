@@ -12,15 +12,15 @@ members = [
     "crates/felrax-network-plugin",
     "crates/felrax-cli",
     "crates/felrax-desktop-sdk",
+    "crates/felrax-native-ui-abi",
     "crates/felrax-tauri-plugin",
     "crates/felrax-wasm-sdk",
+    "android/rust",
     "server",
     "desktop",
-    "desktop/plugins/felrax-desktop-network-plugin",
-    "desktop/tauri-app/src-tauri",
-    "desktop/tauri-native-app/src-tauri",
-    "android/rust",
-    "android/plugins/felrax-android-network-plugin/rust",
+    "samples/felrax-desktop-network-plugin",
+    "samples/tauri-app/src-tauri",
+    "samples/felrax-android-network-plugin/rust",
 ]
 
 exclude = [
@@ -28,37 +28,73 @@ exclude = [
 ]
 
 [workspace.package]
+authors = ["Mallor Kingsepp <info@felrax.app>"]
 edition = "2024"
-version = "0.1.0-beta1"
+version = "0.1.0"
+license = "AGPL-3.0-only"
+repository = "https://github.com/Somepub/felrax"
 
 [workspace.dependencies]
-galileo = { path = "galileo/galileo" }
-galileo-types = { path = "galileo/galileo-types" }
-galileo-egui = { path = "galileo/galileo-egui" }
+felrax-core = { path = "crates/felrax-core", version = "0.1.0", default-features = false }
+felrax-egui = { path = "crates/felrax-egui", version = "0.1.0", default-features = false }
+felrax-network-engine = { path = "crates/felrax-network-engine", version = "0.1.0" }
+felrax-network-plugin = { path = "crates/felrax-network-plugin", version = "0.1.0" }
+felrax-tauri-plugin = { path = "crates/felrax-tauri-plugin", version = "0.1.0-rc6" }
+felrax-native-ui-abi = { path = "crates/felrax-native-ui-abi", version = "0.1.0-rc6" }
 
-eframe     = { version = "=0.34.1", default-features = false }
-egui       = { version = "=0.34.1", default-features = false }
-egui_phosphor_icons = "0.3"
-egui-wgpu  = { version = "=0.34.1", default-features = false }
-egui-winit = { version = "=0.34.1", default-features = false }
-wgpu       = { version = "=29.0.4", default-features = false, features = ["metal", "wgsl", "webgl", "vulkan", "gles", "dx12"] }
+galileo = { path = "galileo/galileo", version = "0.2.1" }
+galileo-types = { path = "galileo/galileo-types", version = "0.2.1" }
+galileo-egui = { path = "galileo/galileo-egui", version = "0.2.1" }
+
+eframe     = { version = "=0.37.0", default-features = false, features = ["links", "clipboard"] }
+egui       = { version = "=0.37.0", default-features = false }
+ecolor     = { version = "=0.37.0", default-features = false }
+emath      = { version = "=0.37.0", default-features = false }
+epaint     = { version = "=0.37.0", default-features = false }
+egui-wgpu  = { version = "=0.37.0", default-features = false }
+wgpu       = { version = "=30.0.1", default-features = false, features = ["wgsl", "webgl", "vulkan", "gles"] }
+wgpu-core = { version = "=30.0.1", default-features = false }
+wgpu-hal = { version = "=30.0.1", default-features = false }
+wgpu-types = { version = "=30.0.1", default-features = false }
+naga = { version = "=30.0.1", default-features = false }
+naga-types = { version = "=30.0.1", default-features = false }
+wgpu-naga-bridge = { version = "=30.0.1", default-features = false }
+wgpu-core-deps-windows-linux-android = { version = "=30.0.1", default-features = false }
 winit      = { version = "=0.30.13", default-features = false }
 
-log         = "0.4"
-env_logger  = "0.11"
-serde       = "1.0"
-serde_json  = "1.0"
-parking_lot = { version = "0.12.5" }
-web-time = "1.1.0"
-prost = "0.14.3"
-prost-types = "0.14.3"
-thiserror = "2.0.18"
-uuid = { version = "1.21.0", features = ["v4"] }
-tokio = { version = "1.35.0" }
+egui_phosphor_icons = "0.5.0"
 anyhow = "1.0.104"
+env_logger = "0.11.0"
+flate2 = "1.1.11"
+log = "0.4.0"
+parking_lot = { version = "0.13.0" }
+web-time = "1.1.0"
+prost = "0.14.5"
+prost-types = "0.14.5"
+serde = "1.0.0"
+serde_json = "1.0.157"
+thiserror = "2.0.21"
+uuid = { version = "1.29.2", features = ["v4"] }
+tokio = { version = "1.54.1" }
 
-felrax-egui = { path = "crates/felrax-egui" }
-felrax-core = { path = "crates/felrax-core" }
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+debug = 0
+strip = "symbols"
+
+[profile.dev.package.galileo]
+opt-level = 2
+
+[profile.dev.package.galileo-mvt]
+opt-level = 2
+
+[profile.dev.package.avif-rust]
+opt-level = 3
+
+[profile.dev.package.avif-image-buffer]
+opt-level = 3
 
 [profile.android-dev]
 inherits = "dev"

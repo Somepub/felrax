@@ -1,0 +1,11 @@
+2525C-to-2525D SIDC crosswalk data
+
+The compressed runtime asset
+crates/felrax-core/assets/milsymbol/2525c_to_2525d.json.gz is generated from
+scripts/milsymbol/2525c_to_2525d.json. That mapping data is derived from
+samples/legacy_support/LegacyMappingTableCtoD.csv in Esri's
+joint-military-symbology-xml repository:
+https://github.com/Esri/joint-military-symbology-xml
+
+The source repository is licensed under Apache License 2.0. Its license is
+included in Joint_Military_Symbology_XML_Apache-2.0.txt.

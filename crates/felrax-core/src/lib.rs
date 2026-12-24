@@ -1,13 +1,6 @@
-pub mod felrax_message {
-    include!(concat!(env!("OUT_DIR"), "/felrax_message.rs"));
-}
-
-pub mod felrax_discovery {
-    include!(concat!(env!("OUT_DIR"), "/felrax_discovery.rs"));
-}
+//! Shared domain types, runtime services, map state, and platform abstractions.
 
 pub mod bbox;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod camera;
 pub mod coordinates;
 pub(crate) mod diagnostics;
@@ -23,16 +16,24 @@ pub mod platform;
 pub mod plugin;
 pub mod profile;
 pub mod runtime;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod servers;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod stress;
 pub mod tak;
 pub mod text;
 pub mod time;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub mod servers;
+
+pub use crate::platform::ui_profile;
 use crate::{map::MapError, network::NetworkError, platform::PlatformError};
 use thiserror::Error;
+
+pub mod felrax_message {
+    include!(concat!(env!("OUT_DIR"), "/felrax_message.rs"));
+}
+
+pub mod felrax_discovery {
+    include!(concat!(env!("OUT_DIR"), "/felrax_discovery.rs"));
+}
 
 #[derive(Debug, Error)]
 pub enum Error {

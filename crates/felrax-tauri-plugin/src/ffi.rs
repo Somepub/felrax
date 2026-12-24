@@ -1,3 +1,5 @@
+//! C ABI boundary for the Tauri plugin.
+
 use std::ffi::{c_char, c_void};
 
 pub const OK: i32 = 0;
@@ -24,10 +26,6 @@ unsafe extern "C" {
         gps: bool,
         default_protocol: u32,
     ) -> *mut c_void;
-    pub fn felrax_runtime_attach_rest_transport(
-        runtime: *mut c_void,
-        endpoint: *const c_char,
-    ) -> bool;
     pub fn felrax_runtime_attach_host_transport(
         runtime: *mut c_void,
         transport_id: *const c_char,
@@ -66,6 +64,7 @@ unsafe extern "C" {
         out_ptr: *mut *mut u8,
         out_len: *mut usize,
     ) -> i32;
+    pub fn felrax_runtime_wait_notification(runtime: *mut c_void, timeout_ms: u64) -> Buffer;
     pub fn felrax_runtime_set_transport_connected(
         runtime: *mut c_void,
         connected: bool,
@@ -87,6 +86,7 @@ unsafe extern "C" {
     pub fn felrax_buffer_free(buffer: Buffer);
     pub fn felrax_free(data: *mut u8, len: usize);
     pub fn felrax_native_ui_abi_version() -> u32;
+    pub fn felrax_native_ui_abi_fingerprint() -> *const c_char;
     pub fn felrax_native_ui_create(
         runtime: *mut c_void,
         egui_context: *const c_void,

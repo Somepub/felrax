@@ -2,7 +2,6 @@ syntax = "proto3";
 package felrax_message;
 
 import "felrax_command.proto";
-import "felrax_group.proto";
 
 option java_multiple_files = false;
 option java_outer_classname = "FelraxMessage";
@@ -13,6 +12,8 @@ enum Version {
   VERSION_1 = 1;
 }
 
+// Network routing container. Application commands are nested inside the selected
+// payload; LocalMapBatch below is a separate local persistence format.
 message Envelope {
   Version version = 1;
   bytes transport_uid = 2;
@@ -21,7 +22,6 @@ message Envelope {
   oneof body {
     Ack ack = 11;
     ReplayStatus replay_status = 12;
-    MlsPayload mls = 13;
     DiscoveryPayload discovery = 14;
     StaticGroupPayload static_group = 15;
     TransportPayload transport = 16;
@@ -32,40 +32,33 @@ message DiscoveryPayload {
   bytes packet = 1;
 }
 
-message MlsPayload {
-  MlsMessageKind kind = 1;
-  uint64 epoch = 2;
-  bytes message = 3;
-}
-
+// AES-256-GCM ciphertext with an Ed25519 sender signature. Retention metadata is
+// visible to routing/storage; current senders include it in the signed payload.
 message StaticGroupPayload {
   bytes key_id = 1;
-  string sender_device_id = 2;
+  bytes sender_device_id = 2;
   uint64 sequence = 3;
   bytes nonce = 4;
   bytes ciphertext = 5;
   bytes signature = 6;
   bytes state_key = 7;
-  uint64 state_version = 8;
-  uint64 expires_at = 9;
-  bool state_tombstone = 10;
+  uint64 expires_at = 8;
+  bool state_tombstone = 9;
+  bool retain_state_history = 10;
+  bool state_metadata_signed = 11;
 }
 
+// Plaintext application content for a trusted host transport. The current codec
+// leaves signature empty; this message does not itself authenticate the sender.
 message TransportPayload {
-  string sender_device_id = 1;
+  bytes sender_device_id = 1;
   uint64 sequence = 2;
   bytes payload = 3;
   bytes signature = 4;
   bytes state_key = 5;
-  uint64 state_version = 6;
-  uint64 expires_at = 7;
-  bool state_tombstone = 8;
-}
-
-enum MlsMessageKind {
-  MLS_MESSAGE_KIND_UNSPECIFIED = 0;
-  MLS_APPLICATION = 1;
-  MLS_COMMIT = 2;
+  uint64 expires_at = 6;
+  bool state_tombstone = 7;
+  bool retain_state_history = 8;
 }
 
 message Ack {
@@ -86,6 +79,12 @@ message FetchRequest {
   uint32 limit = 3;
   bool newest_first = 4;
   uint32 max_bytes = 5;
+  bool current_state_only = 6;
+  bool exclude_retained_state_history = 7;
+  bool retained_state_only = 8;
+  bool exclude_state = 9;
+  bool sender_scoped_state = 10;
+  bool skip_message_count = 11;
 }
 
 message StoredEnvelope {
@@ -99,6 +98,31 @@ message FetchPage {
   repeated StoredEnvelope items = 3;
   bool has_more = 4;
   uint64 message_count = 5;
+  bool current_state_only = 6;
+}
+
+message UpdateSubscription {
+  repeated string groups = 1;
+}
+
+message SubscriptionAck {
+  bool ok = 1;
+  string error = 2;
+}
+
+
+message RelayFrame {
+  uint32 request_id = 1;
+  oneof body {
+    Envelope publish = 2;
+    FetchRequest fetch = 3;
+    Envelope live = 4;
+    Ack ack = 5;
+    FetchPage page = 6;
+    string error = 7;
+    UpdateSubscription update_subscription = 8;
+    SubscriptionAck subscription_ack = 9;
+  }
 }
 
 message ReplayCache {
@@ -106,17 +130,6 @@ message ReplayCache {
   uint64 cursor = 2;
   repeated Envelope snapshot = 3;
   uint32 discovery_schema_version = 4;
-}
-
-message GroupMembershipGrant {
-  bytes group_id = 1;
-  string device_id = 2;
-  bytes owner_signing_public_key = 3;
-  uint64 issued_at = 4;
-  uint64 expires_at = 5;
-  bytes signature = 6;
-  bytes device_signing_public_key = 7;
-  bytes device_signature = 8;
 }
 
 message LocalMapObject {
@@ -134,6 +147,16 @@ message LocalMapObject {
     Feature feature = 10;
     Pli pli = 11;
   }
+
+  repeated string tak_server_id = 12;
+  string sender_callsign = 13;
+  repeated TakDeliveryDestination tak_destination = 14;
+  repeated string geochat_room_id = 15;
+}
+
+message TakDeliveryDestination {
+  string server_id = 1;
+  string group_name = 2;
 }
 
 message LocalMapBatch {

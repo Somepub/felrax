@@ -11,16 +11,20 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import org.json.JSONObject
 import ee.felrax.runtime.FelraxNative
-import ee.felrax.android.ipc.IFelraxBus
-import ee.felrax.android.ipc.IFelraxPluginEventCallback
-import ee.felrax.android.ipc.IFelraxRuntime
-import ee.felrax.android.ipc.IFelraxRuntimeEventCallback
+import ee.felrax.runtime.PluginDiscovery
+import app.felrax.ipc.IFelraxBus
+import app.felrax.ipc.IFelraxPluginEventCallback
+import app.felrax.ipc.IFelraxRuntime
+import app.felrax.ipc.IFelraxRuntimeEventCallback
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 class FelraxBusService : Service() {
     private val subscriptions = ConcurrentHashMap<IBinder, EventSubscription>()
+    private val sessionOwners = ConcurrentHashMap<Long, SessionOwner>()
+    private val pluginSessions = ConcurrentHashMap<String, Long>()
     @Volatile private var remoteRuntime: IFelraxRuntime? = null
     private var remoteBound = false
     private val reconnectHandler = Handler(Looper.getMainLooper())
@@ -64,18 +68,53 @@ class FelraxBusService : Service() {
         }
 
         override fun sendPluginRequest(busHandle: Long, request: ByteArray): ByteArray {
+            val callerUid = Binder.getCallingUid()
+            val requestJson = runCatching {
+                JSONObject(request.toString(Charsets.UTF_8))
+            }.getOrNull() ?: return requestError("invalidRequest", "request must be valid JSON")
+            val connecting = requestJson.optString("type") == "connect"
+            val requestedPluginId = requestJson.optString("pluginId").takeIf { connecting }
+            if (connecting) {
+                if (requestedPluginId.isNullOrBlank() || !callerOwnsPlugin(requestedPluginId, callerUid)) {
+                    return requestError("callerUnauthorized", "caller does not own this plugin ID")
+                }
+            } else {
+                val sessionId = requestJson.optLong("sessionId", -1L)
+                if (sessionOwners[sessionId]?.uid != callerUid) {
+                    return requestError("sessionUnauthorized", "plugin session belongs to another caller")
+                }
+            }
             val deadline = SystemClock.uptimeMillis() + RUNTIME_REQUEST_WAIT_MS
             while (SystemClock.uptimeMillis() < deadline) {
-                if (FelraxNative.isReady()) return FelraxNative.pluginRequest(busHandle, request)
-                val remote = remoteRuntime
-                if (remote != null) {
-                    val response = runCatching { remote.sendRequest(busHandle, request) }.getOrNull()
-                    if (response != null && response.isNotEmpty()) return response
+                val response = if (FelraxNative.isReady()) {
+                    FelraxNative.pluginRequest(busHandle, request)
+                } else {
+                    val remote = remoteRuntime
+                    if (remote == null) {
+                        SystemClock.sleep(RUNTIME_REQUEST_POLL_MS)
+                        continue
+                    }
+                    runCatching { remote.sendRequest(busHandle, request) }.getOrNull()
+                }
+                if (response == null) {
+                    SystemClock.sleep(RUNTIME_REQUEST_POLL_MS)
+                    continue
+                }
+                if (response.isNotEmpty()) {
+                    if (connecting) {
+                        val result = runCatching { JSONObject(response.toString(Charsets.UTF_8)) }.getOrNull()
+                        val sessionId = result?.optLong("sessionId", 0L) ?: 0L
+                        if (result?.optBoolean("ok") == true && sessionId != 0L) {
+                            val pluginId = requestedPluginId!!
+                            pluginSessions.put(pluginId, sessionId)?.let(sessionOwners::remove)
+                            sessionOwners[sessionId] = SessionOwner(callerUid, pluginId)
+                        }
+                    }
+                    return response
                 }
                 SystemClock.sleep(RUNTIME_REQUEST_POLL_MS)
             }
-            return "{\"ok\":false,\"error\":{\"code\":\"runtimeUnavailable\",\"message\":\"Felrax runtime is still starting\"}}"
-                .toByteArray(Charsets.UTF_8)
+            return requestError("runtimeUnavailable", "Felrax runtime is still starting")
         }
 
         override fun subscribePluginEvents(
@@ -83,6 +122,8 @@ class FelraxBusService : Service() {
             sessionId: Long,
             callback: IFelraxPluginEventCallback
         ) {
+            val callerUid = Binder.getCallingUid()
+            if (sessionOwners[sessionId]?.uid != callerUid) return
             val key = callback.asBinder()
             subscriptions.remove(key)?.close()
             EventSubscription(busHandle, sessionId, callback, FelraxNative.isReady()).also {
@@ -92,6 +133,8 @@ class FelraxBusService : Service() {
         }
 
         override fun unsubscribePluginEvents(callback: IFelraxPluginEventCallback) {
+            val subscription = subscriptions[callback.asBinder()] ?: return
+            if (subscription.ownerUid != Binder.getCallingUid()) return
             subscriptions.remove(callback.asBinder())?.close()
         }
     }
@@ -99,6 +142,25 @@ class FelraxBusService : Service() {
     private fun callerHasHostSignature(): Boolean =
         packageManager.checkSignatures(applicationInfo.uid, Binder.getCallingUid()) ==
             PackageManager.SIGNATURE_MATCH
+
+    private fun callerOwnsPlugin(pluginId: String, callerUid: Int): Boolean {
+        if (callerUid == applicationInfo.uid) return callerHasHostSignature()
+        val plugin = PluginDiscovery.discover(this).firstOrNull { it.id == pluginId } ?: return false
+        val pluginUid = runCatching {
+            packageManager.getApplicationInfo(plugin.packageName, 0).uid
+        }.getOrNull()
+        return pluginUid == callerUid
+    }
+
+    private fun requestError(code: String, message: String): ByteArray =
+        JSONObject()
+            .put("requestId", "")
+            .put("ok", false)
+            .put("error", JSONObject().put("code", code).put("message", message))
+            .toString()
+            .toByteArray(Charsets.UTF_8)
+
+    private data class SessionOwner(val uid: Int, val pluginId: String)
 
     override fun onCreate() {
         super.onCreate()
@@ -144,6 +206,7 @@ class FelraxBusService : Service() {
         private val callback: IFelraxPluginEventCallback,
         private val localMode: Boolean,
     ) : IBinder.DeathRecipient, AutoCloseable {
+        val ownerUid: Int = Binder.getCallingUid()
         private val active = AtomicBoolean(true)
         private val remoteSubscribed = AtomicBoolean(false)
         private val callbackBinder = callback.asBinder()

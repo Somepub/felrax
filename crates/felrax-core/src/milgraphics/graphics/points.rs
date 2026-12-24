@@ -1,4 +1,6 @@
-use crate::milgraphics::draw::*;
+//! Point placement tools for military graphic geometry.
+
+use crate::milgraphics::draw::{emit_circle, emit_label};
 use crate::milgraphics::{BBox, Cp, MilGraphicOptions};
 use std::fmt::Write as _;
 

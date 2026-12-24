@@ -1,70 +1,77 @@
-use super::*;
+//! Outbound message processing for map controller.
+
+mod chat;
+mod tak;
+
+use super::{
+    ApplicationContent, BTreeSet, ControllerResult, EnvelopeBuilder, Feature, GpsLocation,
+    GpsOrigin, GpsReceiver, GroupId, Identity, Map, MapController, MapError, MapStateHandle,
+    OutboundGroupMessage, OutboundObjectUpdate, PLI_GROUP_SPACING, PliFreshness, PublishObserver,
+    PublishUpdateKind, RenderEvent, StreamAnnounce, StreamTransport, command_log_summary,
+    command_object_id, command_publish_policy, display_group_id, now_ts,
+};
+use crate::camera::{STREAM_ANNOUNCE_INTERVAL, VideoCodec};
+use crate::map::renderer::RenderReceiver as _;
+
+#[cfg(not(target_arch = "wasm32"))]
+use crate::camera::rtp::multicast_group_for;
 
 impl MapController {
-    pub(crate) fn send_tak(&self, cot: Option<String>) {
-        let Some(cot) = cot else {
-            return;
-        };
-        if let Some(forwarder) = self.tak_forwarder.as_ref() {
-            let _ = forwarder.send(cot);
-        }
-    }
-
-    pub(crate) fn send_tak_feature(&self, feature: &Feature) {
-        self.send_tak(crate::tak::encode_feature(
-            feature,
-            now_ts().seconds.max(0) as u64,
-        ));
-    }
-
-    pub(super) fn send_tak_pli_if_due(&mut self, gps: &GpsLocation) {
-        let Some(forwarder) = self.tak_forwarder.as_ref() else {
-            return;
-        };
-        let (enabled, interval) = {
-            let profile = self.profile.read();
-            (
-                gps.origin == GpsOrigin::Manual || profile.settings.location_enabled,
-                profile.settings.location_interval_seconds().max(1) as u64,
-            )
-        };
-        if !enabled {
-            return;
-        }
-        let now = now_ts().seconds.max(0) as u64;
-        if self
-            .last_tak_pli_broadcast_at
-            .is_some_and(|last| now.saturating_sub(last) < interval)
-        {
-            return;
-        }
-        let profile = self.profile.read();
-        let pli = Pli {
-            uid: profile.identity.uid.clone(),
-            callsign: profile.identity.callsign.clone(),
-            pos: Some(crate::felrax_message::Point {
-                lat: gps.latitude,
-                lon: gps.longitude,
-            }),
-            ts: gps.timestamp,
-        };
-        let Some(cot) = crate::tak::encode_pli(&pli) else {
-            return;
-        };
-        if forwarder.send(cot).is_ok() {
-            self.last_tak_pli_broadcast_at = Some(now);
-        }
-    }
-
     pub fn tick_pli(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
+        self.refresh_camera_stream_announcement();
+        let expired = {
+            let state = self.map_state.read();
+            let now = now_ts().seconds.max(0) as u64;
+            state
+                .pli
+                .read()
+                .entries()
+                .values()
+                .filter(|pli| PliFreshness::at(pli.ts, now) == PliFreshness::Expired)
+                .map(|pli| pli.uid.clone())
+                .collect::<Vec<_>>()
+        };
+        let current_location = {
+            let state = self.map_state.read();
+            (!state.is_current_gps_cached())
+                .then(|| state.current_gps.read().clone())
+                .flatten()
+        };
+        if let Some(location) = current_location.as_ref() {
+            self.send_tak_pli_if_due(location);
+        }
         let render = self
             .renderer
             .write()
             .render(map, &self.map_state, RenderEvent::TickPli)?;
+        for uid in expired {
+            self.local_map_store.remove(&uid);
+        }
         Ok(ControllerResult {
             map_changed: render.map_changed,
             ui_changed: render.map_changed,
         })
+    }
+
+    fn refresh_camera_stream_announcement(&mut self) {
+        let Some((uid, transport, codec)) = self.active_camera_stream.clone() else {
+            return;
+        };
+        if self
+            .last_camera_stream_announce_at
+            .is_some_and(|last| last.elapsed() < STREAM_ANNOUNCE_INTERVAL)
+        {
+            return;
+        }
+        self.broadcast_stream_announce_to(
+            &uid,
+            transport,
+            codec,
+            true,
+            true,
+            &self.camera_stream_groups,
+        );
+        self.last_camera_stream_announce_at = Some(web_time::Instant::now());
     }
 
     pub fn tick_location(&mut self, map: &mut Map) -> Result<ControllerResult, MapError> {
@@ -97,7 +104,6 @@ impl MapController {
     }
 
     pub fn broadcast_feature_added_to(&self, feature: Feature, groups: &[GroupId]) -> usize {
-        self.send_tak_feature(&feature);
         self.broadcast_to(groups, |identity, group, sequence| {
             EnvelopeBuilder::add_feature_command(identity, group, sequence, feature.clone())
         })
@@ -109,7 +115,6 @@ impl MapController {
         groups: &[GroupId],
         publication: &PublishObserver,
     ) -> usize {
-        self.send_tak_feature(&feature);
         self.broadcast_to_tracked(groups, Some(publication), |identity, group, sequence| {
             EnvelopeBuilder::add_feature_command(identity, group, sequence, feature.clone())
         })
@@ -139,14 +144,13 @@ impl MapController {
         let group_count = pending.len();
         let mut envelopes = 0;
         for (group, uids) in pending {
-            let uids = uids.into_iter().collect::<Vec<_>>();
-            for chunk in uids.chunks(REMOVE_BATCH_MAX_IDS) {
+            for uid in uids {
                 let sent = self.broadcast_to(&[group], |identity, group, sequence| {
                     EnvelopeBuilder::remove_features_command(
                         identity,
                         group,
                         sequence,
-                        chunk.to_vec(),
+                        vec![uid.clone()],
                     )
                 });
                 envelopes += usize::from(sent > 0);
@@ -200,8 +204,6 @@ impl MapController {
         };
         if success {
             self.mark_pli_completed(&location);
-            self.pending_pli
-                .retain(|_, pending| !Self::same_pli_fix(pending, &location));
             log::debug!("PLI completed group=\"{}\"", display_group_id(group_id));
         } else {
             let now = now_ts().seconds.max(0) as u64;
@@ -225,6 +227,9 @@ impl MapController {
         }
     }
 
+    /// Keep the newest pending fix for each group with location sharing enabled. A destination
+    /// still needs its own protocol envelope/key. Suppressing an identical pending/in-flight fix
+    /// here does not merge ciphertext across groups.
     pub fn queue_pli(&mut self, gps: &GpsLocation) {
         if self.profile_store.is_hosted_view() {
             return;
@@ -240,13 +245,9 @@ impl MapController {
         let count = groups.len();
         for group in groups {
             if self
-                .last_pli_location
-                .as_ref()
-                .is_some_and(|last| Self::same_pli_fix(last, gps))
-                || self
-                    .pli_in_flight
-                    .get(&group)
-                    .is_some_and(|in_flight| Self::same_pli_fix(in_flight, gps))
+                .pli_in_flight
+                .get(&group)
+                .is_some_and(|in_flight| Self::same_pli_fix(in_flight, gps))
                 || self
                     .pending_pli
                     .get(&group)
@@ -257,6 +258,26 @@ impl MapController {
             self.pending_pli.insert(group, gps.clone());
         }
         if count > 0 && self.next_pli_group_send_at.is_none() {
+            self.next_pli_group_send_at = Some(web_time::Instant::now());
+        }
+    }
+
+    pub(crate) fn queue_pli_appearance(&mut self, gps: &GpsLocation) {
+        if self.profile_store.is_hosted_view() {
+            return;
+        }
+        let groups = self
+            .profile
+            .read()
+            .groups
+            .active_location_groups()
+            .into_iter()
+            .map(|group| group.id)
+            .collect::<Vec<_>>();
+        for group in &groups {
+            self.pending_pli.insert(*group, gps.clone());
+        }
+        if !groups.is_empty() && self.next_pli_group_send_at.is_none() {
             self.next_pli_group_send_at = Some(web_time::Instant::now());
         }
     }
@@ -276,6 +297,7 @@ impl MapController {
             self.next_pli_group_send_at = None;
             return 0;
         };
+        let symbol = self.profile.read().settings.pli_symbol.clone();
         if self.pli_in_flight.contains_key(&group) {
             self.next_pli_group_send_at = Some(web_time::Instant::now() + PLI_GROUP_SPACING);
             return 0;
@@ -285,7 +307,7 @@ impl MapController {
             None,
             true,
             |identity, group, sequence| {
-                EnvelopeBuilder::pli_command(identity, group, sequence, &gps)
+                EnvelopeBuilder::pli_command(identity, group, sequence, gps, &symbol)
             },
         );
         if queued {
@@ -311,17 +333,26 @@ impl MapController {
         &self,
         uid: &str,
         transport: StreamTransport,
+        codec: VideoCodec,
         is_active: bool,
+        lease_renewal: bool,
         groups: &[GroupId],
     ) {
-        self.broadcast_to(&groups, |identity, group, sequence| {
+        self.broadcast_to(groups, |identity, group, sequence| {
             let stream = StreamAnnounce {
                 stream_uid: uid.to_string(),
                 active: is_active,
                 transport: transport as i32,
                 stream_url: String::new(),
                 multicast_group: if transport == StreamTransport::RtpUdp {
-                    "239.255.42.99".to_string()
+                    #[cfg(not(target_arch = "wasm32"))]
+                    {
+                        multicast_group_for(uid)
+                    }
+                    #[cfg(target_arch = "wasm32")]
+                    {
+                        String::new()
+                    }
                 } else {
                     String::new()
                 },
@@ -331,33 +362,11 @@ impl MapController {
                     0
                 },
                 sender_ip: String::new(),
+                video_codec: codec as i32,
+                lease_renewal,
             };
 
             EnvelopeBuilder::stream_announce_command(identity, group, sequence, stream)
-        });
-    }
-
-    pub fn broadcast_chat_message(&self, to_uid: String, text: String, message_uid: String) {
-        let groups = self.profile.read().groups.active_send_groups();
-        let identity = self.profile.read().identity.clone();
-        self.send_tak(Some(crate::tak::encode_chat(
-            &identity.uid,
-            &identity.callsign,
-            &to_uid,
-            &message_uid,
-            &text,
-        )));
-        self.broadcast_to(&groups, |identity, group, sequence| {
-            EnvelopeBuilder::chat_message_command(
-                identity,
-                group,
-                sequence,
-                ChatMessage {
-                    uid: message_uid.clone(),
-                    recipient_uid: to_uid.clone(),
-                    message: text.clone(),
-                },
-            )
         });
     }
 
@@ -437,6 +446,7 @@ impl MapController {
                         epoch,
                         summary,
                         content,
+                        sequence: 0,
                         policy,
                         publication: publication.cloned(),
                         object_id,

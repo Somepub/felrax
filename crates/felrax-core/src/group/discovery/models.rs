@@ -1,13 +1,15 @@
-use super::*;
+//! Models handling for group discovery.
 
-#[derive(Debug, Clone)]
-pub struct PendingKeyPackageRequest {
-    pub device: NearbyDevice,
-    pub group_id: GroupId,
-    pub(crate) request: KeyPackageRequest,
-    pub(crate) attempts: usize,
-    pub(crate) next_retry_at: u64,
-}
+use super::{
+    BTreeMap, BTreeSet, Deserialize, DeviceAnnouncement, GroupInvite, GroupMember, GroupMemberRole,
+    GroupMemberSnapshot, GroupMemberStatus, INVITE_CLOCK_SKEW_SECONDS, Identity, MemberRole,
+    MemberStatus, OUTBOUND_INVITE_TTL_SECONDS, Serialize, Signature, StaticGroupKeyPackage,
+    VerifyingKey, WireGroupProtocol, capability_flags, group, time, uid_for_public_key, uuid_bytes,
+    valid_display_name,
+};
+use crate::felrax_message;
+use ed25519_dalek::Verifier as _;
+use prost::Message as _;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -145,6 +147,27 @@ pub struct NearbyInviteRequest {
     #[serde(default)]
     pub static_key_packages: Vec<StaticKeyPackageData>,
 
+    /// A signed roster refresh for an already joined group. It is deliberately
+    /// distinct from an invitation: no member is pending and no key package is
+    /// transferred.
+    #[serde(default)]
+    pub roster_sync: bool,
+
+    #[serde(default)]
+    pub audit_log: Vec<group::GroupAuditEntry>,
+
+    #[serde(default)]
+    pub full_roster: bool,
+
+    #[serde(default)]
+    pub removed_device_ids: Vec<String>,
+
+    #[serde(default)]
+    pub roster_epoch: Vec<u8>,
+
+    #[serde(default)]
+    pub roster_revision: u64,
+
     #[serde(default)]
     pub signature: Vec<u8>,
 }
@@ -175,6 +198,33 @@ impl NearbyInviteRequest {
             return false;
         }
 
+        if self.roster_sync {
+            let target_device_id = uid_for_public_key(&self.target_signing_public_key);
+            let removed_ids = self.removed_device_ids.iter().collect::<BTreeSet<_>>();
+            if removed_ids.len() != self.removed_device_ids.len()
+                || self
+                    .removed_device_ids
+                    .iter()
+                    .any(|device_id| device_id.is_empty() || device_id.len() > 128)
+                || self.removed_device_ids.iter().any(|device_id| {
+                    device_id == &self.sender_device_id
+                        || device_id == &self.owner_device_id
+                        || device_id == &target_device_id
+                })
+                || (self.full_roster && !self.removed_device_ids.is_empty())
+                || self.roster_revision == 0
+                || self.roster_epoch.len() != 16
+            {
+                return false;
+            }
+        } else if self.full_roster
+            || !self.removed_device_ids.is_empty()
+            || !self.roster_epoch.is_empty()
+            || self.roster_revision != 0
+        {
+            return false;
+        }
+
         let Some(sender) = self.members.get(&self.sender_device_id) else {
             return false;
         };
@@ -182,10 +232,17 @@ impl NearbyInviteRequest {
         if !sender.role.can_manage_members()
             || sender.status != MemberStatus::Active
             || sender.signing_public_key != self.sender_signing_public_key
-            || !self.members.values().any(|member| {
-                member.signing_public_key == self.target_signing_public_key
-                    && member.status == MemberStatus::Pending
-            })
+            || if self.roster_sync {
+                !self.members.values().any(|member| {
+                    member.signing_public_key == self.target_signing_public_key
+                        && member.status != MemberStatus::Pending
+                })
+            } else {
+                !self.members.values().any(|member| {
+                    member.signing_public_key == self.target_signing_public_key
+                        && member.status == MemberStatus::Pending
+                })
+            }
             || !self.valid_members()
         {
             return false;
@@ -238,6 +295,9 @@ impl NearbyInviteRequest {
     }
 
     pub(crate) fn to_proto(&self) -> Option<GroupInvite> {
+        if self.roster_sync && !self.welcome.is_empty() {
+            return None;
+        }
         Some(GroupInvite {
             group_id: self.group_id.to_be_bytes().to_vec(),
             welcome: self.welcome.clone(),
@@ -257,6 +317,8 @@ impl NearbyInviteRequest {
                     }
                     .into(),
                     joined_at: member.joined_at,
+                    invite_id: member.invite_id.clone().unwrap_or_default(),
+                    last_seen: member.last_seen.unwrap_or_default(),
                     status: match member.status {
                         MemberStatus::Pending => GroupMemberStatus::GroupPending,
                         MemberStatus::Active => GroupMemberStatus::GroupActive,
@@ -271,7 +333,6 @@ impl NearbyInviteRequest {
             expires_at: self.expires_at,
             target_signing_public_key: self.target_signing_public_key.to_vec(),
             protocol: match self.protocol {
-                group::GroupProtocol::Mls => WireGroupProtocol::Mls.into(),
                 group::GroupProtocol::StaticGroupKey => WireGroupProtocol::StaticGroupKey.into(),
                 group::GroupProtocol::TransportOnly => WireGroupProtocol::TransportOnly.into(),
             },
@@ -281,7 +342,106 @@ impl NearbyInviteRequest {
                 .into_iter()
                 .map(Into::into)
                 .collect(),
+            roster_sync: self.roster_sync,
+            audit_log: self
+                .audit_log
+                .iter()
+                .map(group_audit_entry_to_proto)
+                .collect(),
+            full_roster: self.full_roster,
+            removed_device_ids: self.removed_device_ids.clone(),
+            roster_epoch: self.roster_epoch.clone(),
+            roster_revision: self.roster_revision,
         })
+    }
+}
+
+fn group_audit_entry_to_proto(entry: &group::GroupAuditEntry) -> felrax_message::GroupAuditEntry {
+    felrax_message::GroupAuditEntry {
+        id: entry.id.clone(),
+        action: match entry.action {
+            group::GroupAuditAction::MemberInvited => {
+                felrax_message::GroupAuditAction::GroupMemberInvited.into()
+            }
+            group::GroupAuditAction::MemberRemoved => {
+                felrax_message::GroupAuditAction::GroupMemberRemoved.into()
+            }
+            group::GroupAuditAction::MemberRoleChanged => {
+                felrax_message::GroupAuditAction::GroupMemberRoleChanged.into()
+            }
+        },
+        actor_device_id: entry.actor_device_id.clone(),
+        actor_display_name: entry.actor_display_name.clone(),
+        target_device_id: entry.target_device_id.clone(),
+        target_display_name: entry.target_display_name.clone(),
+        previous_role: entry
+            .previous_role
+            .map(member_role_to_proto)
+            .unwrap_or_default()
+            .into(),
+        role: entry
+            .role
+            .map(member_role_to_proto)
+            .unwrap_or_default()
+            .into(),
+        timestamp: entry.timestamp,
+    }
+}
+
+fn member_role_to_proto(role: group::MemberRole) -> felrax_message::GroupMemberRole {
+    match role {
+        group::MemberRole::Owner => felrax_message::GroupMemberRole::GroupOwner,
+        group::MemberRole::Admin => felrax_message::GroupMemberRole::GroupAdmin,
+        group::MemberRole::Member => felrax_message::GroupMemberRole::GroupMember,
+        group::MemberRole::Observer => felrax_message::GroupMemberRole::GroupObserver,
+    }
+}
+
+pub(crate) fn group_audit_entry_from_proto(
+    entry: felrax_message::GroupAuditEntry,
+) -> Option<group::GroupAuditEntry> {
+    let action = match felrax_message::GroupAuditAction::try_from(entry.action).ok()? {
+        felrax_message::GroupAuditAction::GroupMemberInvited => {
+            group::GroupAuditAction::MemberInvited
+        }
+        felrax_message::GroupAuditAction::GroupMemberRemoved => {
+            group::GroupAuditAction::MemberRemoved
+        }
+        felrax_message::GroupAuditAction::GroupMemberRoleChanged => {
+            group::GroupAuditAction::MemberRoleChanged
+        }
+        felrax_message::GroupAuditAction::Unspecified => return None,
+    };
+    let previous_role = if entry.previous_role == 0 {
+        None
+    } else {
+        Some(member_role_from_proto(entry.previous_role)?)
+    };
+    let role = if entry.role == 0 {
+        None
+    } else {
+        Some(member_role_from_proto(entry.role)?)
+    };
+    Some(group::GroupAuditEntry {
+        id: entry.id,
+        action,
+        actor_device_id: entry.actor_device_id,
+        actor_display_name: entry.actor_display_name,
+        target_device_id: entry.target_device_id,
+        target_display_name: entry.target_display_name,
+        previous_role,
+        role,
+        timestamp: entry.timestamp,
+    })
+}
+
+fn member_role_from_proto(value: i32) -> Option<group::MemberRole> {
+    match felrax_message::GroupMemberRole::try_from(value).ok()? {
+        felrax_message::GroupMemberRole::GroupOwner => Some(group::MemberRole::Owner),
+        felrax_message::GroupMemberRole::GroupAdmin => Some(group::MemberRole::Admin),
+        felrax_message::GroupMemberRole::GroupMember => Some(group::MemberRole::Member),
+        felrax_message::GroupMemberRole::GroupObserver => Some(group::MemberRole::Observer),
+        felrax_message::GroupMemberRole::Unspecified => None,
     }
 }
 
@@ -306,4 +466,5 @@ pub enum OutboundInviteRetry {
     Waiting { retry_at: u64 },
     Expired,
     Missing,
+    Failed,
 }

@@ -1,50 +1,28 @@
-#[cfg(target_arch = "wasm32")]
-use super::persistence_codec::decode_batch;
+//! Background restore and protected append-only journal for map objects and replay checkpoints.
+//! Disk restoration merges beneath newer in-memory changes. Writer flushes drain
+//! dirty IDs under the state lock, perform protection/I/O outside it, and requeue
+//! changes on append failure. This local format is never a group wire message.
+
 #[cfg(not(target_arch = "wasm32"))]
-use super::persistence_codec::{decode_object, encode_object, valid_integrity, with_integrity};
-#[cfg(target_arch = "wasm32")]
-use super::persistence_codec::{encode_object, with_integrity};
-use super::persistence_metrics::{CacheMetrics, LocalPersistenceSnapshot};
-#[cfg(not(target_arch = "wasm32"))]
-use crate::felrax_message::LocalMapObject;
-use crate::{
-    felrax_message::{LocalMapBatch, LocalReplayCheckpoint},
-    map::{MapObjectInfo, MapObjectPayload},
-};
+mod record;
+mod store;
+
+pub(crate) use store::LocalMapStore;
+use store::pending_count;
+
+use super::persistence_metrics::CacheMetrics;
+use crate::map::MapObjectInfo;
 use parking_lot::RwLock;
-use prost::Message as _;
 use std::{
     collections::{HashMap, HashSet},
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
 };
 
 #[cfg(not(target_arch = "wasm32"))]
-use std::path::Path;
-
-#[cfg(not(target_arch = "wasm32"))]
-use crate::platform::secure_storage;
-
-#[cfg(target_arch = "wasm32")]
-use crate::platform::web_store;
-
-#[cfg(target_arch = "wasm32")]
-const WEB_RECORD_ID: &str = "felrax.map-objects";
-
-#[cfg(target_arch = "wasm32")]
-const WEB_FLUSH_DELAY: Duration = Duration::from_millis(750);
-
-#[cfg(not(target_arch = "wasm32"))]
-const COMPACT_MIN_BYTES: u64 = 64 * 1024;
-
-#[cfg(not(target_arch = "wasm32"))]
-const MAX_RECORD_BYTES: usize = 256 * 1024 * 1024;
-
-use super::persistence_codec::CACHE_VERSION;
+use crate::felrax_message::{LocalMapObject, LocalReplayCheckpoint};
 
 #[derive(Default)]
 struct CacheState {
@@ -61,12 +39,33 @@ struct CacheState {
 pub(crate) struct LoadedCache {
     pub(crate) entries: HashMap<String, MapObjectInfo>,
     pub(crate) replay_checkpoints: HashMap<String, Vec<u8>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) records: u64,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+struct CacheLoad {
+    cache: LoadedCache,
+    replace_file: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 struct PersistedCache {
     entries: Vec<LocalMapObject>,
     replay_checkpoints: Vec<LocalReplayCheckpoint>,
 }
+
+#[cfg(target_arch = "wasm32")]
+const WEB_RECORD_ID: &str = "felrax.map-objects";
+#[cfg(target_arch = "wasm32")]
+const WEB_FLUSH_DELAY: std::time::Duration = std::time::Duration::from_millis(750);
+
+#[cfg(not(target_arch = "wasm32"))]
+const COMPACT_MIN_BYTES: u64 = 64 * 1024;
+#[cfg(not(target_arch = "wasm32"))]
+const COMPACT_MAX_RECORDS: u64 = 64;
+#[cfg(not(target_arch = "wasm32"))]
+const MAX_RECORD_BYTES: usize = 256 * 1024 * 1024;
 
 #[derive(Clone)]
 pub struct LocalMapCheckpointStore {
@@ -74,6 +73,8 @@ pub struct LocalMapCheckpointStore {
     metrics: Arc<CacheMetrics>,
     wake: crossbeam_channel::Sender<()>,
     ready: Arc<AtomicBool>,
+    #[cfg(not(target_arch = "wasm32"))]
+    ready_events: tokio::sync::watch::Receiver<bool>,
     persistent: bool,
 }
 
@@ -82,7 +83,18 @@ impl LocalMapCheckpointStore {
         self.ready.load(Ordering::Acquire)
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) async fn wait_until_ready(&self) {
+        let mut ready_events = self.ready_events.clone();
+        while !self.is_ready() {
+            if ready_events.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
     pub fn load(&self, server_id: &str) -> Option<Vec<u8>> {
+        // A missing cursor is meaningful only after the local journal has been restored.
         if !self.persistent || !self.is_ready() {
             return None;
         }
@@ -105,684 +117,95 @@ impl LocalMapCheckpointStore {
         drop(state);
         let _ = self.wake.try_send(());
     }
-}
 
-pub struct LocalMapStore {
-    state: Arc<RwLock<CacheState>>,
-    metrics: Arc<CacheMetrics>,
-    wake: crossbeam_channel::Sender<()>,
-    restore: crossbeam_channel::Receiver<Vec<MapObjectInfo>>,
-    persistent: bool,
-    ready: Arc<AtomicBool>,
-    #[cfg(target_arch = "wasm32")]
-    dirty_since: parking_lot::Mutex<Option<web_time::Instant>>,
-}
-
-impl LocalMapStore {
-    pub fn open(directory: Option<PathBuf>, persistent: bool) -> Self {
-        let state = Arc::new(RwLock::new(CacheState::default()));
-        let metrics = Arc::new(CacheMetrics::default());
-        let ready = Arc::new(AtomicBool::new(false));
-        let (wake, receiver) = crossbeam_channel::bounded(1);
-        let (restore_sender, restore) = crossbeam_channel::bounded(1);
-
-        #[cfg(not(target_arch = "wasm32"))]
-        if let Some(directory) = directory {
-            let path = directory.join("map-objects.encfx");
-            log::debug!(
-                "Local map cache loading in background path={}",
-                path.display()
-            );
-            spawn_loader_and_writer(
-                path,
-                state.clone(),
-                metrics.clone(),
-                ready.clone(),
-                receiver,
-                restore_sender,
-            );
-            return Self::from_parts(state, metrics, wake, restore, persistent, ready);
-        }
-
-        #[cfg(target_arch = "wasm32")]
-        {
-            let _ = directory;
-            drop(receiver);
-            if persistent {
-                spawn_web_loader(state.clone(), ready.clone(), restore_sender);
-            } else {
-                drop(restore_sender);
-                ready.store(true, Ordering::Release);
-            }
-            Self::from_parts(state, metrics, wake, restore, persistent, ready)
-        }
-
-        #[cfg(not(target_arch = "wasm32"))]
-        {
-            drop(receiver);
-            drop(restore_sender);
-            ready.store(true, Ordering::Release);
-            Self::from_parts(state, metrics, wake, restore, persistent, ready)
-        }
-    }
-
-    fn from_parts(
-        state: Arc<RwLock<CacheState>>,
-        metrics: Arc<CacheMetrics>,
-        wake: crossbeam_channel::Sender<()>,
-        restore: crossbeam_channel::Receiver<Vec<MapObjectInfo>>,
-        persistent: bool,
-        ready: Arc<AtomicBool>,
-    ) -> Self {
-        Self {
-            state,
-            metrics,
-            wake,
-            restore,
-            persistent,
-            ready,
-            #[cfg(target_arch = "wasm32")]
-            dirty_since: parking_lot::Mutex::new(None),
-        }
-    }
-
-    #[cfg(target_arch = "wasm32")]
-    pub fn poll_flush(&self) {
-        if !self.persistent {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn clear_replay_checkpoints(&self) {
+        if !self.persistent || !self.is_ready() {
             return;
         }
-        let pending = {
-            let state = self.state.read();
-            state.replace_file
-                || !state.dirty.is_empty()
-                || !state.removed.is_empty()
-                || !state.dirty_replay_checkpoints.is_empty()
-                || !state.removed_replay_checkpoints.is_empty()
-        };
-        if !pending {
-            *self.dirty_since.lock() = None;
-            return;
-        }
-
-        let waited = {
-            let mut since = self.dirty_since.lock();
-            if since.is_none() {
-                *since = Some(web_time::Instant::now());
-            }
-            match since.as_ref() {
-                Some(first) => first.elapsed(),
-                None => Duration::ZERO,
-            }
-        };
-        if waited < WEB_FLUSH_DELAY {
-            return;
-        }
-        *self.dirty_since.lock() = None;
-        let started = web_time::Instant::now();
-
-        let upserts = {
-            let mut state = self.state.write();
-            state.replace_file = false;
-            state.dirty.clear();
-            state.removed.clear();
-            state.dirty_replay_checkpoints.clear();
-            state.removed_replay_checkpoints.clear();
-            state
-                .entries
-                .values()
-                .filter_map(encode_object)
-                .collect::<Vec<_>>()
-        };
-
-        let replay_checkpoints = self
-            .state
-            .read()
-            .replay_checkpoints
-            .iter()
-            .map(|(server_id, replay_cache)| LocalReplayCheckpoint {
-                server_id: server_id.clone(),
-                replay_cache: replay_cache.clone(),
-            })
-            .collect();
-
-        let batch = with_integrity(LocalMapBatch {
-            version: CACHE_VERSION,
-            upserts,
-            removed_ids: Vec::new(),
-            checksum: Vec::new(),
-            record_count: 0,
-            replay_checkpoints,
-            removed_replay_checkpoint_ids: Vec::new(),
-        });
-        web_store::queue_save_bytes(WEB_RECORD_ID, batch.encode_to_vec());
-        self.metrics.pending.store(0, Ordering::Relaxed);
+        let mut state = self.state.write();
+        let removed = state.replay_checkpoints.keys().cloned().collect::<Vec<_>>();
+        state.replay_checkpoints.clear();
+        state.dirty_replay_checkpoints.clear();
+        state.removed_replay_checkpoints.extend(removed);
         self.metrics
-            .last_flush_ms
-            .store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
+            .pending
+            .store(pending_count(&state), Ordering::Relaxed);
+        drop(state);
+        let _ = self.wake.try_send(());
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub fn poll_flush(&self) {}
-
-    pub fn objects(&self) -> Vec<MapObjectInfo> {
-        self.state.read().entries.values().cloned().collect()
-    }
-
-    pub fn checkpoint_store(&self) -> LocalMapCheckpointStore {
-        LocalMapCheckpointStore {
-            state: self.state.clone(),
-            metrics: self.metrics.clone(),
-            wake: self.wake.clone(),
-            ready: self.ready.clone(),
-            persistent: self.persistent,
-        }
-    }
-
-    pub fn take_restored_objects(&self) -> Option<Vec<MapObjectInfo>> {
-        self.restore.try_recv().ok()
-    }
-
-    pub fn upsert(&self, info: MapObjectInfo) {
-        if matches!(info.payload, MapObjectPayload::SelfMarker(_)) {
+    pub(crate) fn retain_server_replay_checkpoints(
+        &self,
+        server_id: &str,
+        retained_ids: &[String],
+    ) {
+        if !self.persistent || !self.is_ready() {
             return;
         }
-        let uid = info.object_id.clone();
+        let prefix = format!("{server_id}::");
         let mut state = self.state.write();
-        state.entries.insert(uid.clone(), info);
-        state.removed.remove(&uid);
-        state.dirty.insert(uid);
-        self.update_pending(&state);
-        drop(state);
-        let _ = self.wake.try_send(());
-    }
-
-    pub fn remove(&self, uid: &str) {
-        let mut state = self.state.write();
-        if state.entries.remove(uid).is_none() {
-            return;
+        let removed = state
+            .replay_checkpoints
+            .keys()
+            .filter(|checkpoint_id| {
+                (checkpoint_id.as_str() == server_id || checkpoint_id.starts_with(&prefix))
+                    && !retained_ids.contains(checkpoint_id)
+            })
+            .cloned()
+            .collect::<Vec<_>>();
+        for checkpoint_id in removed {
+            state.replay_checkpoints.remove(&checkpoint_id);
+            state.dirty_replay_checkpoints.remove(&checkpoint_id);
+            state.removed_replay_checkpoints.insert(checkpoint_id);
         }
-        state.dirty.remove(uid);
-        state.removed.insert(uid.to_owned());
-        self.update_pending(&state);
-        drop(state);
-        let _ = self.wake.try_send(());
-    }
-
-    pub fn clear(&self) -> usize {
-        let mut state = self.state.write();
-        let removed = state.entries.len();
-        state.entries.clear();
-        state.dirty.clear();
-        state.removed.clear();
-        state.replay_checkpoints.clear();
-        state.dirty_replay_checkpoints.clear();
-        state.removed_replay_checkpoints.clear();
-        state.replace_file = true;
-        self.update_pending(&state);
-        drop(state);
-        let _ = self.wake.try_send(());
-        removed
-    }
-
-    pub fn persistence_snapshot(&self) -> LocalPersistenceSnapshot {
-        LocalPersistenceSnapshot {
-            pending: self.metrics.pending.load(Ordering::Relaxed),
-            last_flush_ms: self.metrics.last_flush_ms.load(Ordering::Relaxed),
-        }
-    }
-
-    fn update_pending(&self, state: &CacheState) {
         self.metrics
             .pending
-            .store(pending_count(state), Ordering::Relaxed);
+            .store(pending_count(&state), Ordering::Relaxed);
+        drop(state);
+        let _ = self.wake.try_send(());
     }
-}
-
-fn pending_count(state: &CacheState) -> usize {
-    state.dirty.len()
-        + state.removed.len()
-        + state.dirty_replay_checkpoints.len()
-        + state.removed_replay_checkpoints.len()
-        + usize::from(state.replace_file)
-}
-
-#[cfg(target_arch = "wasm32")]
-fn spawn_web_loader(
-    state: Arc<RwLock<CacheState>>,
-    ready: Arc<AtomicBool>,
-    restore: crossbeam_channel::Sender<Vec<MapObjectInfo>>,
-) {
-    wasm_bindgen_futures::spawn_local(async move {
-        let started = web_time::Instant::now();
-        let loaded = match web_store::load(WEB_RECORD_ID).await {
-            Some(bytes) => decode_batch(&bytes),
-            None => LoadedCache::default(),
-        };
-
-        let mut restored = Vec::with_capacity(loaded.entries.len());
-        {
-            let mut state = state.write();
-            if !state.replace_file {
-                for (uid, info) in loaded.entries {
-                    if !state.entries.contains_key(&uid) && !state.removed.contains(&uid) {
-                        state.entries.insert(uid, info.clone());
-                        restored.push(info);
-                    }
-                }
-                for (server_id, replay_cache) in loaded.replay_checkpoints {
-                    if !state.dirty_replay_checkpoints.contains(&server_id)
-                        && !state.removed_replay_checkpoints.contains(&server_id)
-                    {
-                        state.replay_checkpoints.insert(server_id, replay_cache);
-                    }
-                }
-            }
-        }
-        ready.store(true, Ordering::Release);
-
-        log::info!(
-            "local map cache ready from IndexedDB objects={} elapsed_ms={}",
-            restored.len(),
-            started.elapsed().as_millis()
-        );
-        let _ = restore.try_send(restored);
-    });
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn spawn_loader_and_writer(
-    path: PathBuf,
-    state: Arc<RwLock<CacheState>>,
-    metrics: Arc<CacheMetrics>,
-    ready: Arc<AtomicBool>,
-    receiver: crossbeam_channel::Receiver<()>,
-    restore: crossbeam_channel::Sender<Vec<MapObjectInfo>>,
-) {
-    let _ = std::thread::Builder::new()
-        .name("felrax-map-cache".to_owned())
-        .spawn(move || {
-            let started = web_time::Instant::now();
-            let loaded = load_records(&path);
-            let mut restored = Vec::with_capacity(loaded.entries.len());
-            {
-                let mut state = state.write();
-                if !state.replace_file {
-                    for (uid, info) in loaded.entries {
-                        if !state.entries.contains_key(&uid) && !state.removed.contains(&uid) {
-                            state.entries.insert(uid, info.clone());
-                            restored.push(info);
-                        }
-                    }
-                    for (server_id, replay_cache) in loaded.replay_checkpoints {
-                        if !state.dirty_replay_checkpoints.contains(&server_id)
-                            && !state.removed_replay_checkpoints.contains(&server_id)
-                        {
-                            state.replay_checkpoints.insert(server_id, replay_cache);
-                        }
-                    }
-                }
-            }
-            ready.store(true, Ordering::Release);
-
-            if should_compact(&path, &state) {
-                let current = current_cache(&state.read());
-                if let Err(error) = compact(&path, current) {
-                    log::warn!("Unable to compact local map cache after loading: {error}");
-                }
-            }
-
-            log::debug!(
-                "Local map cache ready objects={} elapsed_ms={} path={}",
-                restored.len(),
-                started.elapsed().as_millis(),
-                path.display()
-            );
-            let _ = restore.send(restored);
-
-            while receiver.recv().is_ok() {
-                while receiver.recv_timeout(Duration::from_millis(150)).is_ok() {}
-                if let Err(error) = flush_changes(&path, &state, &metrics) {
-                    log::warn!("Unable to persist local map objects: {error}");
-                }
-            }
-            let _ = flush_changes(&path, &state, &metrics);
-        });
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn should_compact(path: &Path, state: &RwLock<CacheState>) -> bool {
-    let length = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
-    let current = current_cache(&state.read());
-    let estimated_current = current
-        .entries
-        .iter()
-        .map(LocalMapObject::encoded_len)
-        .sum::<usize>()
-        .saturating_add(
-            current
-                .replay_checkpoints
-                .iter()
-                .map(LocalReplayCheckpoint::encoded_len)
-                .sum::<usize>(),
-        ) as u64;
-    length > COMPACT_MIN_BYTES.max(estimated_current.saturating_mul(3))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn current_cache(state: &CacheState) -> PersistedCache {
-    PersistedCache {
-        entries: state.entries.values().filter_map(encode_object).collect(),
-        replay_checkpoints: state
-            .replay_checkpoints
-            .iter()
-            .map(|(server_id, replay_cache)| LocalReplayCheckpoint {
-                server_id: server_id.clone(),
-                replay_cache: replay_cache.clone(),
-            })
-            .collect(),
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn flush_changes(
-    path: &Path,
-    state: &RwLock<CacheState>,
-    metrics: &CacheMetrics,
-) -> Result<(), String> {
-    let started = web_time::Instant::now();
-    let (replace_file, batch, current) = {
-        let mut state = state.write();
-        if !state.replace_file
-            && state.dirty.is_empty()
-            && state.removed.is_empty()
-            && state.dirty_replay_checkpoints.is_empty()
-            && state.removed_replay_checkpoints.is_empty()
-        {
-            metrics.pending.store(0, Ordering::Relaxed);
-            return Ok(());
-        }
-        let replace_file = std::mem::take(&mut state.replace_file);
-        let dirty = state.dirty.drain().collect::<Vec<_>>();
-        let upserts = dirty
-            .into_iter()
-            .filter_map(|uid| state.entries.get(&uid).and_then(encode_object))
-            .collect();
-        let removed_ids = state.removed.drain().collect();
-        let dirty_replay_checkpoints = state.dirty_replay_checkpoints.drain().collect::<Vec<_>>();
-        let replay_checkpoints = dirty_replay_checkpoints
-            .into_iter()
-            .filter_map(|server_id| {
-                state
-                    .replay_checkpoints
-                    .get(&server_id)
-                    .map(|replay_cache| LocalReplayCheckpoint {
-                        server_id,
-                        replay_cache: replay_cache.clone(),
-                    })
-            })
-            .collect();
-        let removed_replay_checkpoint_ids = state.removed_replay_checkpoints.drain().collect();
-        let current = current_cache(&state);
-        (
-            replace_file,
-            with_integrity(LocalMapBatch {
-                version: CACHE_VERSION,
-                upserts,
-                removed_ids,
-                checksum: Vec::new(),
-                record_count: 0,
-                replay_checkpoints,
-                removed_replay_checkpoint_ids,
-            }),
-            current,
-        )
-    };
-
-    if replace_file {
-        if let Err(error) = compact(path, current) {
-            state.write().replace_file = true;
-            return Err(error);
-        }
-        metrics.pending.store(0, Ordering::Relaxed);
-        metrics
-            .last_flush_ms
-            .store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
-        return Ok(());
-    }
-
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    if let Err(error) = append_record(path, &batch) {
-        let mut state = state.write();
-        for object in &batch.upserts {
-            state.dirty.insert(object.object_id.clone());
-        }
-        for uid in &batch.removed_ids {
-            state.removed.insert(uid.clone());
-        }
-        for checkpoint in &batch.replay_checkpoints {
-            state
-                .dirty_replay_checkpoints
-                .insert(checkpoint.server_id.clone());
-        }
-        for server_id in &batch.removed_replay_checkpoint_ids {
-            state.removed_replay_checkpoints.insert(server_id.clone());
-        }
-        return Err(error);
-    }
-
-    let length = std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
-    let estimated_current = current
-        .entries
-        .iter()
-        .map(LocalMapObject::encoded_len)
-        .sum::<usize>()
-        .saturating_add(
-            current
-                .replay_checkpoints
-                .iter()
-                .map(LocalReplayCheckpoint::encoded_len)
-                .sum::<usize>(),
-        ) as u64;
-    if length > COMPACT_MIN_BYTES.max(estimated_current.saturating_mul(3)) {
-        compact(path, current)?;
-    }
-    metrics
-        .pending
-        .store(pending_count(&state.read()), Ordering::Relaxed);
-    metrics
-        .last_flush_ms
-        .store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
-    Ok(())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn append_record(path: &Path, batch: &LocalMapBatch) -> Result<(), String> {
-    use std::io::Write as _;
-
-    let protected = secure_storage::protect(&batch.encode_to_vec())
-        .map_err(|error| format!("unable to protect local map batch before writing: {error}"))?;
-    let length: u32 = protected
-        .len()
-        .try_into()
-        .map_err(|_| "local map batch is too large".to_owned())?;
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-        .map_err(|error| error.to_string())?;
-    file.write_all(&length.to_le_bytes())
-        .and_then(|_| file.write_all(&protected))
-        .and_then(|_| file.sync_data())
-        .map_err(|error| error.to_string())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn compact(path: &Path, current: PersistedCache) -> Result<(), String> {
-    let temporary = path.with_extension("tmp");
-    let backup = path.with_extension("bak");
-    let batch = with_integrity(LocalMapBatch {
-        version: CACHE_VERSION,
-        upserts: current.entries,
-        removed_ids: Vec::new(),
-        checksum: Vec::new(),
-        record_count: 0,
-        replay_checkpoints: current.replay_checkpoints,
-        removed_replay_checkpoint_ids: Vec::new(),
-    });
-    if temporary.exists() {
-        let _ = std::fs::remove_file(&temporary);
-    }
-    append_record(&temporary, &batch)?;
-    if path.exists() {
-        if backup.exists() {
-            let _ = std::fs::remove_file(&backup);
-        }
-        std::fs::rename(path, &backup).map_err(|error| error.to_string())?;
-    }
-    if let Err(error) = std::fs::rename(&temporary, path) {
-        if backup.exists() {
-            let _ = std::fs::rename(&backup, path);
-        }
-        return Err(error.to_string());
-    }
-    Ok(())
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn load_records(path: &Path) -> LoadedCache {
-    use std::io::Read as _;
-    let backup = path.with_extension("bak");
-    let read = |candidate: &Path| -> Option<(LoadedCache, bool)> {
-        let mut file = match std::fs::File::open(candidate) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return None,
-            Err(error) => {
-                log::warn!(
-                    "Unable to open local map cache {}: {error}",
-                    candidate.display()
-                );
-                return Some((LoadedCache::default(), false));
-            }
-        };
-        let mut loaded = LoadedCache::default();
-        loop {
-            let mut first = [0_u8; 1];
-            let bytes_read = match file.read(&mut first) {
-                Ok(bytes_read) => bytes_read,
-                Err(error) => {
-                    log::warn!(
-                        "Unable to read local map cache {}: {error}",
-                        candidate.display()
-                    );
-                    return Some((loaded, false));
-                }
-            };
-            if bytes_read == 0 {
-                return Some((loaded, true));
-            }
-            let mut length = [0_u8; 4];
-            length[0] = first[0];
-            if file.read_exact(&mut length[1..]).is_err() {
-                log::warn!(
-                    "Rejecting truncated local map cache record header {}",
-                    candidate.display()
-                );
-                return Some((loaded, false));
-            }
-            let length = u32::from_le_bytes(length) as usize;
-            if length == 0 || length > MAX_RECORD_BYTES {
-                log::warn!(
-                    "Rejecting corrupt local map cache record {} length={length}",
-                    candidate.display()
-                );
-                return Some((loaded, false));
-            }
-            let mut protected = vec![0_u8; length];
-            if file.read_exact(&mut protected).is_err() {
-                log::warn!(
-                    "Rejecting truncated local map cache record {}",
-                    candidate.display()
-                );
-                return Some((loaded, false));
-            }
-            let bytes = match secure_storage::unprotect(&protected) {
-                Ok(bytes) => bytes,
-                Err(error) => {
-                    log::warn!(
-                        "Unable to decrypt local map cache {}: {error}",
-                        candidate.display()
-                    );
-                    return Some((loaded, false));
-                }
-            };
-            let batch = match LocalMapBatch::decode(bytes.as_slice()) {
-                Ok(batch) => batch,
-                Err(error) => {
-                    log::warn!(
-                        "Unable to decode local map cache {}: {error}",
-                        candidate.display()
-                    );
-                    return Some((loaded, false));
-                }
-            };
-            if batch.version != CACHE_VERSION || !valid_integrity(&batch) {
-                log::warn!(
-                    "Rejecting invalid local map cache {} version={} records={}",
-                    candidate.display(),
-                    batch.version,
-                    batch.record_count
-                );
-                return Some((loaded, false));
-            }
-            for uid in batch.removed_ids {
-                loaded.entries.remove(&uid);
-            }
-            for object in batch.upserts {
-                if let Some(info) = decode_object(object) {
-                    loaded.entries.insert(info.object_id.clone(), info);
-                }
-            }
-            for server_id in batch.removed_replay_checkpoint_ids {
-                loaded.replay_checkpoints.remove(&server_id);
-            }
-            for checkpoint in batch.replay_checkpoints {
-                if !checkpoint.server_id.is_empty() && !checkpoint.replay_cache.is_empty() {
-                    loaded
-                        .replay_checkpoints
-                        .insert(checkpoint.server_id, checkpoint.replay_cache);
-                }
-            }
-        }
-    };
-    if let Some((entries, complete)) = read(path) {
-        if complete {
-            return entries;
-        }
-        log::warn!(
-            "Primary local map cache was partially recovered; attempting backup {}",
-            backup.display()
-        );
-        if let Some((backup_entries, backup_complete)) = read(&backup) {
-            if backup_entries.entries.len() > entries.entries.len()
-                || (backup_complete && entries.entries.is_empty())
-            {
-                return backup_entries;
-            }
-        }
-        return entries;
-    }
-    if let Some((entries, _)) = read(&backup) {
-        return entries;
-    }
-    LoadedCache::default()
 }
 
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::super::persistence_codec::{
+        CACHE_VERSION, decode_object, encode_object, valid_integrity, with_integrity,
+    };
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    use super::record::{append_record, compact, load_records};
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    use super::{COMPACT_MAX_RECORDS, PersistedCache};
+    use super::{LocalMapStore, MapObjectInfo};
+    use crate::felrax_message::LocalMapBatch;
     use crate::felrax_message::{Dot, Feature, Point, feature};
+
+    #[test]
+    fn geochat_share_survives_edits_and_reload_without_creating_a_route() {
+        let mut store = crate::map::MapObjectInfoStore::default();
+        let info = MapObjectInfo::feature(
+            Feature {
+                uid: "local".into(),
+                ..Default::default()
+            },
+            10,
+            "self".into(),
+            vec![],
+            true,
+            10,
+        );
+        let room = crate::tak::tak_server_group_chat_id("server", "Team");
+        assert!(!info.has_delivery_history());
+        store.upsert(info.clone());
+        assert!(store.record_geochat_share("local", room.clone()));
+        assert!(!store.record_geochat_share("local", room.clone()));
+        store.upsert(info);
+        let decoded = decode_object(encode_object(store.get("local").unwrap()).unwrap()).unwrap();
+        assert!(decoded.has_delivery_history());
+        assert_eq!(decoded.geochat_room_ids, [room]);
+        assert!(decoded.tak_server_ids.is_empty() && decoded.tak_destinations.is_empty());
+    }
 
     #[test]
     fn local_object_round_trip_preserves_internal_feature_metadata() {
@@ -849,5 +272,39 @@ mod tests {
         assert!(valid_integrity(&batch));
         batch.removed_ids[0] = "tampered".to_owned();
         assert!(!valid_integrity(&batch));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    #[test]
+    fn a_long_journal_is_counted_and_compacts_to_one_record() {
+        let directory =
+            std::env::temp_dir().join(format!("felrax-journal-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&directory).unwrap();
+        let path = directory.join("map-objects.encfx");
+        for index in 0..=COMPACT_MAX_RECORDS {
+            let batch = with_integrity(LocalMapBatch {
+                version: CACHE_VERSION,
+                upserts: Vec::new(),
+                removed_ids: vec![format!("removed-{index}")],
+                checksum: Vec::new(),
+                record_count: 0,
+                replay_checkpoints: Vec::new(),
+                removed_replay_checkpoint_ids: Vec::new(),
+            });
+            append_record(&path, &batch).unwrap();
+        }
+        let loaded = load_records(&path);
+        assert_eq!(loaded.cache.records, COMPACT_MAX_RECORDS + 1);
+
+        compact(
+            &path,
+            PersistedCache {
+                entries: Vec::new(),
+                replay_checkpoints: Vec::new(),
+            },
+        )
+        .unwrap();
+        assert_eq!(load_records(&path).cache.records, 1);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

@@ -1,34 +1,36 @@
-use eframe::{egui::IconData, egui_wgpu::WgpuSetup, wgpu::PowerPreference};
+//! Desktop application startup and event-loop coordination.
+
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
+mod single_instance;
+mod window_manager;
+
+use eframe::{
+    egui::IconData,
+    egui_wgpu::WgpuSetup,
+    wgpu::{Backends, PowerPreference},
+};
 use felrax_core::{
     map::{
         create_draw_handler, create_graphic_handler, create_marker_handler,
         create_selection_handler,
     },
-    platform::{PlatformConfig, init_platform},
+    platform::init_platform,
     runtime::{RuntimeHandle, RuntimeHost, RuntimeOptions},
     text::init_fonts,
 };
-use felrax_egui::{FelraxUi, UiRuntime, UiStateHandle};
+use felrax_egui::UiStateHandle;
 use galileo::{
     Map, MapBuilder,
     control::UserEventHandler,
     layer::{data_provider::remove_parameters_modifier, raster_tile_layer::RasterTileLayerBuilder},
 };
 use std::{error::Error, path::PathBuf, sync::Arc};
-
-#[cfg(target_os = "windows")]
-#[unsafe(no_mangle)]
-pub static NvOptimusEnablement: u32 = 1;
-
-#[cfg(target_os = "windows")]
-#[unsafe(no_mangle)]
-pub static AmdPowerXpressRequestHighPerformance: u32 = 1;
+use window_manager::DesktopWindowManager;
 
 fn load_icon() -> Result<IconData, Box<dyn Error>> {
-    let icon_bytes = include_bytes!("../assets/felrax_logo.png");
-
+    let icon_bytes = include_bytes!("../../crates/felrax-core/assets/imgs/felrax-logo.png");
     let image = image::load_from_memory(icon_bytes)?.to_rgba8();
-
     let (width, height) = image.dimensions();
 
     Ok(IconData {
@@ -47,15 +49,14 @@ fn create_map(tile_cache_dir: PathBuf) -> Result<Map, Box<dyn Error>> {
     raster_layer.set_fade_in_duration(web_time::Duration::ZERO);
 
     Ok(MapBuilder::default()
-        .with_latlon(59.437, 24.7536)
-        .with_z_level(8)
+        .with_latlon(20.0, 0.0)
+        .with_z_level(2)
         .with_layer(raster_layer)
         .build())
 }
 
 fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
     let core_state = runtime.map_state();
-    let renderer_handle = runtime.renderer();
     let dispatcher_handle = runtime.dispatcher();
     let profile = runtime.profile();
 
@@ -81,7 +82,6 @@ fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {
         )),
         Box::new(create_selection_handler(
             dispatcher_handle.clone(),
-            renderer_handle.clone(),
             core_state.clone(),
             profile,
         )),
@@ -114,9 +114,20 @@ fn felrax_data_dir() -> PathBuf {
     std::env::temp_dir().join("felrax")
 }
 
+fn felrax_instance_scope(data_dir: &std::path::Path) -> PathBuf {
+    #[cfg(target_os = "windows")]
+    let user_home = std::env::var_os("USERPROFILE");
+    #[cfg(not(target_os = "windows"))]
+    let user_home = std::env::var_os("HOME");
+
+    user_home
+        .map(PathBuf::from)
+        .unwrap_or_else(|| data_dir.to_path_buf())
+}
+
 fn main() -> Result<(), Box<dyn Error>> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or(
-        "info,felrax=debug,felrax_core=debug,felrax_egui=debug,felrax_desktop=debug,galileo=debug",
+        "info,felrax=debug,felrax_core=debug,felrax_egui=debug,felrax_desktop=debug,galileo=warn",
     ))
     .init();
 
@@ -124,168 +135,106 @@ fn main() -> Result<(), Box<dyn Error>> {
         log::warn!("Unable to install Ctrl+C shutdown handler: {error}");
     }
 
-    #[cfg(feature = "hotreload")]
-    dioxus_devtools::connect_subsecond();
-
-    let _ = init_fonts();
+    init_fonts();
 
     let profile_dir = felrax_data_dir();
     std::fs::create_dir_all(&profile_dir)?;
+    let Some(_single_instance) =
+        single_instance::SingleInstance::acquire(&felrax_instance_scope(&profile_dir))?
+    else {
+        log::info!("Another Felrax instance is running; requested its window to open");
+        return Ok(());
+    };
     let cache_path = profile_dir.join("tile_cache");
+    let eframe_state_path = profile_dir.join("desktop-egui-state-v2.ron");
     log::info!("Using Felrax data directory {}", profile_dir.display());
 
-    let platform = init_platform(
-        profile_dir,
-        PlatformConfig {
-            gps: true,
-            defer_gps_start: false,
-            ipc: true,
-            discovery: true,
-            ipc_namespace: std::env::var("FELRAX_IPC_NAMESPACE")
-                .unwrap_or_else(|_| "default".to_owned()),
-            default_protocol: felrax_core::group::GroupProtocol::StaticGroupKey,
-        },
-    )?;
+    let platform = init_platform(profile_dir)?;
 
     let map = create_map(cache_path.clone())?;
 
     let runtime = RuntimeHost::start(RuntimeOptions::desktop(), platform, map)
         .map_err(|error| format!("Failed to start Felrax runtime: {error}"))?;
 
-    #[cfg(feature = "stress-visual")]
-    felrax_core::stress::start_visual_workload(&runtime, true);
-
-    let handlers = create_handlers(&runtime);
     let menu_state = UiStateHandle::default();
 
-    let mut native_options = eframe::NativeOptions::default();
-    native_options.persist_window = false;
-    native_options.persistence_path = None;
+    let mut native_options = eframe::NativeOptions {
+        persist_window: false,
+        persistence_path: Some(eframe_state_path),
+        ..Default::default()
+    };
 
-    #[cfg(feature = "android-preview")]
-    let (window_size, min_window_size, window_title, app_name) = (
-        [412.0, 915.0],
-        [320.0, 568.0],
-        "Felrax — Android Preview",
-        "Felrax Android Preview",
-    );
-    #[cfg(not(feature = "android-preview"))]
-    let (window_size, min_window_size, window_title, app_name) =
-        ([1200.0, 800.0], [800.0, 600.0], "Felrax", "Felrax");
-
-    #[cfg(feature = "android-preview")]
-    {
-        // Eframe otherwise restores Felrax's last desktop window geometry before applying the
-        // viewport builder. Preview geometry must always start from the requested phone size.
-        native_options.persist_window = false;
-        native_options.centered = true;
-    }
+    let window_title = "Felrax";
 
     native_options.viewport = native_options
         .viewport
-        .with_inner_size(window_size)
-        .with_min_inner_size(min_window_size)
+        .with_maximized(true)
         .with_title(window_title)
         .with_icon(load_icon()?);
 
-    #[cfg(feature = "android-preview")]
-    log::info!(
-        "Android UI preview enabled: logical viewport={}x{}",
-        window_size[0],
-        window_size[1]
-    );
+    #[cfg(target_os = "linux")]
+    {
+        native_options.viewport = native_options.viewport.with_app_id("felrax");
+    }
 
     if let WgpuSetup::CreateNew(create_new) = &mut native_options.wgpu_options.wgpu_setup {
         create_new.power_preference = PowerPreference::HighPerformance;
+        create_new.instance_descriptor.backends = Backends::VULKAN;
 
-        #[cfg(target_os = "windows")]
-        {
-            let backend = std::env::var("FELRAX_WGPU_BACKEND")
-                .ok()
-                .map(|value| value.to_ascii_lowercase())
-                .as_deref()
-                .map(|value| match value {
-                    "dx12" => eframe::wgpu::Backends::DX12,
-                    "vulkan" | "vk" => eframe::wgpu::Backends::VULKAN,
-                    "gl" | "gles" | "opengl" => eframe::wgpu::Backends::GL,
-                    _ => eframe::wgpu::Backends::DX12,
-                })
-                .unwrap_or(eframe::wgpu::Backends::DX12);
+        #[cfg(target_os = "linux")]
+        let prefer_integrated = std::env::var("FELRAX_PREFER_INTEGRATED_GPU")
+            .is_ok_and(|value| matches!(value.to_ascii_lowercase().as_str(), "1" | "true" | "yes"));
+        #[cfg(not(target_os = "linux"))]
+        let prefer_integrated = false;
 
-            log::info!("Using wgpu backend preference={backend:?}");
-
-            create_new.instance_descriptor.backends = backend;
-
-            create_new.native_adapter_selector = Some(Arc::new(|adapters, surface| {
-                for adapter in adapters {
-                    let info = adapter.get_info();
-
-                    log::info!(
-                        "Available GPU: name={} backend={:?} type={:?}",
-                        info.name,
-                        info.backend,
-                        info.device_type
-                    );
-                }
-
-                let adapter = adapters
-                    .iter()
-                    .filter(|adapter| {
-                        surface.map_or(true, |surface| {
-                            !surface.get_capabilities(adapter).formats.is_empty()
-                        })
-                    })
-                    .min_by_key(|adapter| match adapter.get_info().device_type {
-                        eframe::wgpu::DeviceType::DiscreteGpu => 0,
-                        eframe::wgpu::DeviceType::IntegratedGpu => 1,
-                        eframe::wgpu::DeviceType::VirtualGpu => 2,
-                        eframe::wgpu::DeviceType::Other => 3,
-                        eframe::wgpu::DeviceType::Cpu => 4,
-                    })
-                    .cloned()
-                    .ok_or_else(|| "no compatible graphics adapter found".to_owned())?;
-
+        if prefer_integrated {
+            log::info!("Integrated GPU preference enabled by FELRAX_PREFER_INTEGRATED_GPU");
+        }
+        create_new.native_adapter_selector = Some(Arc::new(move |adapters, surface| {
+            for adapter in adapters {
                 let info = adapter.get_info();
 
                 log::info!(
-                    "SELECTED GPU: name={} backend={:?} type={:?}",
+                    "Available GPU: name={} backend={:?} type={:?}",
                     info.name,
                     info.backend,
                     info.device_type
                 );
+            }
 
-                Ok(adapter)
-            }));
-        }
+            let adapter = adapters
+                .iter()
+                // Leave swapchain creation to eframe's rendering device. Configuring the
+                // live surface with a probe device can leave a swapchain from that device.
+                .filter(|adapter| {
+                    surface
+                        .is_none_or(|surface| surface.get_default_config(adapter, 1, 1).is_some())
+                })
+                .min_by_key(|adapter| match adapter.get_info().device_type {
+                    eframe::wgpu::DeviceType::IntegratedGpu if prefer_integrated => 0,
+                    eframe::wgpu::DeviceType::DiscreteGpu if prefer_integrated => 1,
+                    eframe::wgpu::DeviceType::DiscreteGpu => 0,
+                    eframe::wgpu::DeviceType::IntegratedGpu => 1,
+                    eframe::wgpu::DeviceType::VirtualGpu => 2,
+                    eframe::wgpu::DeviceType::Other => 3,
+                    eframe::wgpu::DeviceType::Cpu => 4,
+                })
+                .cloned()
+                .ok_or_else(|| "no compatible graphics adapter found".to_owned())?;
+
+            let info = adapter.get_info();
+
+            log::info!(
+                "Selected GPU: name={} backend={:?} type={:?}",
+                info.name,
+                info.backend,
+                info.device_type
+            );
+
+            Ok(adapter)
+        }));
     }
 
-    let shared_map = runtime.map();
-    let runtime_for_app = runtime.clone();
-    let cache_path_for_app = cache_path.clone();
-
     log::info!("Starting Felrax desktop application");
-
-    galileo_egui::InitBuilder::new_shared_map(shared_map)
-        .with_native_options(native_options)
-        .with_logging(false)
-        .with_handlers(handlers)
-        .with_app_name(app_name)
-        .with_app_builder(move |map_state, cc| {
-            #[cfg(feature = "android-preview")]
-            cc.egui_ctx
-                .send_viewport_cmd(eframe::egui::ViewportCommand::InnerSize(
-                    eframe::egui::vec2(window_size[0], window_size[1]),
-                ));
-
-            Box::new(FelraxUi::new(
-                map_state,
-                UiRuntime::embedded(runtime_for_app.clone()),
-                cc,
-                cache_path_for_app.clone(),
-                menu_state.clone(),
-            ))
-        })
-        .init()
-        .map_err(|error| format!("Couldn't create desktop window: {error}"))?;
-    Ok(())
+    DesktopWindowManager::new(runtime, cache_path, menu_state, native_options).run()
 }

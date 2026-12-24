@@ -1,4 +1,12 @@
-use super::*;
+//! Tile source form handling for map tile application panels.
+
+use super::{
+    BrowserTileArchiveDescriptor, ButtonContent, ButtonVariant, Color32, ComponentButtons,
+    ComponentInputs, ComponentLayout, Frame, Id, InputWidth, LocalTileFormat, LocalTileSource,
+    Margin, R12, S6, S12, S14, SW, Stroke, TextInputSpec, Ui, UiIcon, UiTheme, platform_tiles,
+    vec2,
+};
+use crate::ui::components::ButtonSpec;
 
 pub(super) fn add_local_form(
     ui: &mut Ui,
@@ -7,11 +15,11 @@ pub(super) fn add_local_form(
     local_tiles_id: Id,
     active_local_id: Id,
 ) -> bool {
-    let name_id = Id::new("tiles_add_local_name");
-    let path_id = Id::new("tiles_add_local_path");
-    let format_id = Id::new("tiles_add_local_format");
-    let pending_format_id = Id::new("tiles_add_local_pending_format");
-    let picker_error_id = Id::new("tiles_add_local_picker_error");
+    let name_id = Id::unique("tiles_add_local_name");
+    let path_id = Id::unique("tiles_add_local_path");
+    let format_id = Id::unique("tiles_add_local_format");
+    let pending_format_id = Id::unique("tiles_add_local_pending_format");
+    let picker_error_id = Id::unique("tiles_add_local_picker_error");
 
     let mut name: String = ui
         .ctx()
@@ -25,6 +33,15 @@ pub(super) fn add_local_form(
         .ctx()
         .data(|data| data.get_temp(format_id).unwrap_or(LocalTileFormat::Mbtiles));
 
+    if !LocalTileFormat::ALL.contains(&format) {
+        format = LocalTileFormat::Mbtiles;
+        path.clear();
+        ui.ctx().data_mut(|data| {
+            data.insert_temp(format_id, format);
+            data.insert_temp(path_id, path.clone());
+        });
+    }
+
     if name.trim().is_empty() && !path.is_empty() {
         name = source_name(&path);
         ui.ctx()
@@ -33,6 +50,10 @@ pub(super) fn add_local_form(
 
     if let Some(result) = platform_tiles::poll_selection() {
         match result {
+            Ok(selected_path) if selected_path == "cancelled" => {
+                ui.ctx()
+                    .data_mut(|data| data.remove::<LocalTileFormat>(pending_format_id));
+            }
             Ok(selected_path) => {
                 path = selected_path;
                 if name.trim().is_empty() {
@@ -87,13 +108,33 @@ pub(super) fn add_local_form(
                 match format {
                     LocalTileFormat::Mbtiles => "Choose .mbtiles file",
                     LocalTileFormat::Pmtiles => "Choose .pmtiles file",
-                    LocalTileFormat::Directory => "Choose XYZ tile folder",
+                    LocalTileFormat::Directory => {
+                        if cfg!(target_arch = "wasm32") {
+                            "Choose XYZ tile ZIP"
+                        } else {
+                            "Choose XYZ tile folder"
+                        }
+                    }
                 }
             } else {
                 &path
             };
             if source_picker_button(ui, theme, source_label) {
                 begin_source_selection(ui, format, pending_format_id, picker_error_id, path_id);
+            }
+
+            #[cfg(target_arch = "wasm32")]
+            if ui
+                .ctx()
+                .data(|data| data.get_temp::<LocalTileFormat>(pending_format_id))
+                .is_some()
+            {
+                ui.ctx()
+                    .request_repaint_after(std::time::Duration::from_millis(33));
+                ui.colored_label(
+                    theme.text_muted,
+                    "Waiting for file selection or encrypted import to finish…",
+                );
             }
 
             ui.add_space(S12);
@@ -106,12 +147,12 @@ pub(super) fn add_local_form(
             ComponentInputs::combo(
                 ui,
                 "tiles_local_format_combo",
-                format.label(),
+                local_format_label(format),
                 InputWidth::Fill,
                 theme,
                 |ui| {
                     for item in LocalTileFormat::ALL {
-                        ui.selectable_value(&mut format, item, item.label());
+                        ui.selectable_value(&mut format, item, local_format_label(item));
                     }
                 },
             );
@@ -194,13 +235,15 @@ pub(super) fn form_primary_button(
     let (_, rect) = ui.allocate_space(vec2(width, 36.0));
     ComponentButtons::button(
         ui,
-        rect,
-        theme,
-        label,
-        Id::new(("tile_form_primary", label)),
-        ButtonVariant::Primary,
-        ButtonContent::Text,
-        enabled,
+        ButtonSpec {
+            rect,
+            theme,
+            label,
+            id: Id::unique(("tile_form_primary", label)),
+            variant: ButtonVariant::Primary,
+            content: ButtonContent::Text,
+            enabled,
+        },
     )
 }
 
@@ -208,13 +251,15 @@ pub(super) fn form_secondary_button(ui: &mut Ui, theme: UiTheme, label: &str) ->
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 36.0));
     ComponentButtons::button(
         ui,
-        rect,
-        theme,
-        label,
-        Id::new(("tile_form_secondary", label)),
-        ButtonVariant::Secondary,
-        ButtonContent::Text,
-        true,
+        ButtonSpec {
+            rect,
+            theme,
+            label,
+            id: Id::unique(("tile_form_secondary", label)),
+            variant: ButtonVariant::Secondary,
+            content: ButtonContent::Text,
+            enabled: true,
+        },
     )
 }
 
@@ -222,13 +267,15 @@ pub(super) fn source_picker_button(ui: &mut Ui, theme: UiTheme, label: &str) -> 
     let (_, rect) = ui.allocate_space(vec2(ui.available_width(), 40.0));
     ComponentButtons::button(
         ui,
-        rect,
-        theme,
-        label,
-        Id::new(("tile_source_picker", label)),
-        ButtonVariant::Secondary,
-        ButtonContent::IconLeading(UiIcon::Local),
-        true,
+        ButtonSpec {
+            rect,
+            theme,
+            label,
+            id: Id::unique(("tile_source_picker", label)),
+            variant: ButtonVariant::Secondary,
+            content: ButtonContent::IconLeading(UiIcon::Local),
+            enabled: true,
+        },
     )
 }
 
@@ -258,6 +305,14 @@ pub(super) fn begin_source_selection(
 }
 
 pub(super) fn source_name(path: &str) -> String {
+    if let Ok(Some(archive)) = BrowserTileArchiveDescriptor::parse(path) {
+        return std::path::Path::new(&archive.name)
+            .file_stem()
+            .and_then(|name| name.to_str())
+            .filter(|name| !name.is_empty())
+            .unwrap_or("Offline tiles")
+            .to_owned();
+    }
     if path.starts_with("content://") {
         return "Offline XYZ tiles".to_owned();
     }
@@ -269,7 +324,18 @@ pub(super) fn source_name(path: &str) -> String {
         .to_owned()
 }
 
+fn local_format_label(format: LocalTileFormat) -> &'static str {
+    if cfg!(target_arch = "wasm32") && format == LocalTileFormat::Directory {
+        "XYZ tile ZIP"
+    } else {
+        format.label()
+    }
+}
+
 pub(super) fn source_size_mb(path: &str, format: LocalTileFormat) -> u64 {
+    if let Ok(Some(archive)) = BrowserTileArchiveDescriptor::parse(path) {
+        return archive.size_mb();
+    }
     if format == LocalTileFormat::Directory || path.starts_with("content://") {
         return 0;
     }

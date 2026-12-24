@@ -1,8 +1,12 @@
-use super::*;
+//! Runtime state types and access for the plugin system.
 
+use super::{
+    GpsLocation, HashMap, HashSet, Instant, LocationStatus, OwnedObject, PluginChatConversation,
+    PluginEventContext, PluginGroup, PluginManagedPlugin, PluginMapObject, PluginPolicy,
+    PluginUiProfile, PresenceRegistry, PublicationOperation, Session, discovery,
+};
 #[derive(Default)]
 pub(super) struct HostState {
-    pub(super) next_session_id: u64,
     pub(super) cursor: u64,
     pub(super) policies: HashMap<String, PluginPolicy>,
     pub(super) disabled: HashSet<String>,

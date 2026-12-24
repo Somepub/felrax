@@ -1,52 +1,98 @@
-use super::{FeatureToolsPanel, style_row};
+//! Line drawing tools for feature tool application panels.
+
+use super::{FeatureToolsPanel, actions::FeatureChoiceChip, style_row};
 use crate::ui::components::{UiIcon, UiTheme};
 use crate::ui::widgets::{AddMapAction, AddMapDrawing};
 use eframe::egui::{Slider, Ui, color_picker};
 use felrax_core::map::DrawMode;
+
 #[cfg(feature = "milgraphics")]
 use felrax_core::milgraphics::GraphicSidc;
 
+struct DrawingChoiceChip<'a> {
+    width: f32,
+    label: &'a str,
+    icon: UiIcon,
+    mode: DrawMode,
+    drawing: AddMapDrawing,
+    theme: UiTheme,
+}
+
 impl FeatureToolsPanel {
     pub(super) fn lines_body(&mut self, ui: &mut Ui, theme: UiTheme) {
-        let draw_mode = self.drawing.read().mode;
-
         self.section(ui, theme, "DRAWINGS", |this, ui| {
-            let chip_width = this.two_col_width(ui);
+            let chip_width = this.tool_chip_width(ui);
 
-            ui.horizontal(|ui| {
-                if this.choice_chip(
+            ui.horizontal_wrapped(|ui| {
+                this.drawing_choice_chip(
                     ui,
-                    chip_width,
-                    "Rectangle",
-                    UiIcon::Rect,
-                    draw_mode == DrawMode::Rectangle,
-                    theme,
-                    AddMapAction::DrawingPreset {
+                    DrawingChoiceChip {
+                        width: chip_width,
+                        label: "Rectangle",
+                        icon: UiIcon::Rect,
+                        mode: DrawMode::Rectangle,
                         drawing: AddMapDrawing::Rectangle,
-                        rgba: this.drawing.read().style.color.to_array(),
-                        fill: this.drawing.read().style.fill,
-                        stroke_width: this.drawing.read().style.stroke_width,
+                        theme,
                     },
-                ) {
-                    this.start_drawing(DrawMode::Rectangle);
-                }
-
-                if this.choice_chip(
+                );
+                this.drawing_choice_chip(
                     ui,
-                    chip_width,
-                    "Circle",
-                    UiIcon::Circle,
-                    draw_mode == DrawMode::Circle,
-                    theme,
-                    AddMapAction::DrawingPreset {
+                    DrawingChoiceChip {
+                        width: chip_width,
+                        label: "Circle",
+                        icon: UiIcon::Circle,
+                        mode: DrawMode::Circle,
                         drawing: AddMapDrawing::Circle,
-                        rgba: this.drawing.read().style.color.to_array(),
-                        fill: this.drawing.read().style.fill,
-                        stroke_width: this.drawing.read().style.stroke_width,
+                        theme,
                     },
-                ) {
-                    this.start_drawing(DrawMode::Circle);
-                }
+                );
+                this.drawing_choice_chip(
+                    ui,
+                    DrawingChoiceChip {
+                        width: chip_width,
+                        label: "Ellipse",
+                        icon: UiIcon::Circle,
+                        mode: DrawMode::Ellipse,
+                        drawing: AddMapDrawing::Ellipse,
+                        theme,
+                    },
+                );
+            });
+            ui.add_space(10.0);
+            ui.horizontal_wrapped(|ui| {
+                this.drawing_choice_chip(
+                    ui,
+                    DrawingChoiceChip {
+                        width: chip_width,
+                        label: "Shape",
+                        icon: UiIcon::Hexagon,
+                        mode: DrawMode::Shape,
+                        drawing: AddMapDrawing::Shape,
+                        theme,
+                    },
+                );
+                this.drawing_choice_chip(
+                    ui,
+                    DrawingChoiceChip {
+                        width: chip_width,
+                        label: "Freehand",
+                        icon: UiIcon::Pencil,
+                        mode: DrawMode::Freehand,
+                        drawing: AddMapDrawing::Freehand,
+                        theme,
+                    },
+                );
+                this.drawing_choice_chip(
+                    ui,
+                    DrawingChoiceChip {
+                        width: chip_width,
+                        label: "Line",
+                        icon: UiIcon::Line,
+                        mode: DrawMode::Line,
+                        drawing: AddMapDrawing::Line,
+                        theme,
+                    },
+                );
             });
         });
 
@@ -74,7 +120,7 @@ impl FeatureToolsPanel {
     fn drawing_style_body(&mut self, ui: &mut Ui, theme: UiTheme) {
         let mode = self.drawing.read().mode;
 
-        if !matches!(mode, DrawMode::Rectangle | DrawMode::Circle) {
+        if mode == DrawMode::None {
             return;
         }
 
@@ -115,13 +161,48 @@ impl FeatureToolsPanel {
 
             ui.add_space(12.0);
 
-            style_row(ui, theme, "Fill", |ui| {
-                let mut fill = style.fill;
+            if matches!(
+                mode,
+                DrawMode::Rectangle | DrawMode::Circle | DrawMode::Ellipse | DrawMode::Shape
+            ) {
+                style_row(ui, theme, "Fill", |ui| {
+                    let mut fill = style.fill;
 
-                if ui.checkbox(&mut fill, "").changed() {
-                    this.drawing.write().style.fill = fill;
-                }
-            });
+                    if ui.checkbox(&mut fill, "").changed() {
+                        this.drawing.write().style.fill = fill;
+                    }
+                });
+            }
         });
+    }
+
+    fn drawing_choice_chip(&mut self, ui: &mut Ui, chip: DrawingChoiceChip<'_>) {
+        let DrawingChoiceChip {
+            width,
+            label,
+            icon,
+            mode,
+            drawing,
+            theme,
+        } = chip;
+        let style = self.drawing.read().style;
+        if self.choice_chip(
+            ui,
+            FeatureChoiceChip {
+                width,
+                label,
+                icon,
+                active: self.drawing.read().mode == mode,
+                theme,
+                drag_action: AddMapAction::DrawingPreset {
+                    drawing,
+                    rgba: style.color.to_array(),
+                    fill: style.fill,
+                    stroke_width: style.stroke_width,
+                },
+            },
+        ) {
+            self.start_drawing(mode);
+        }
     }
 }

@@ -10,8 +10,7 @@ option java_package = "felrax_message";
 
 message ApplicationContent {
   uint64 sent_at = 1;
-  uint64 sequence = 2;
-  Command command = 3;
+  Command command = 2;
 }
 
 message Command {
@@ -24,7 +23,7 @@ message Command {
     SendChatMessage send_chat_message = 6;
     SendPicture send_picture = 7;
     UpdateStream update_stream = 8;
-    PublishWebRtcSignal publish_webrtc_signal = 9;
+    PublishCameraSignal publish_camera_signal = 9;
     SetGroupMemberRole set_group_member_role = 10;
   }
 }
@@ -47,12 +46,20 @@ message Feature {
     MilSymbol milsymbol = 14;
     MilGraphic milgraphic = 15;
     PhosphorIcon phosphor_icon = 16;
+    ImageFeature image = 17;
+    Drawing drawing = 18;
   }
 }
 
-message AddFeature { CompactFeature feature = 1; }
-message UpdateFeature { CompactFeature feature = 1; }
-message RemoveFeatures { repeated string uids = 1; }
+message AddFeature {
+  CompactFeature feature = 1;
+}
+message UpdateFeature {
+  CompactFeature feature = 1;
+}
+message RemoveFeatures {
+  repeated string uids = 1;
+}
 message MoveFeature {
   string uid = 1;
   sint32 latitude_e7 = 2;
@@ -72,6 +79,8 @@ message CompactFeature {
     MilSymbol milsymbol = 14;
     CompactMilGraphic milgraphic = 15;
     PhosphorIcon phosphor_icon = 16;
+    ImageFeature image = 17;
+    CompactDrawing drawing = 18;
   }
 }
 
@@ -106,17 +115,60 @@ message Point {
 }
 
 message Dot {}
-message Rectangle { double width_m = 1; double height_m = 2; }
-message Circle { double radius_m = 1; }
-message Text { string value = 1; uint32 size = 2; }
 
-message UpdatePli { PliUpdate location = 1; }
+message Rectangle {
+  double width_m = 1;
+  double height_m = 2;
+}
+
+message Circle {
+  double radius_m = 1;
+}
+
+message Drawing {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    ELLIPSE = 1;
+    SHAPE = 2;
+    FREEHAND = 3;
+    LINE = 4;
+  }
+
+  Kind kind = 1;
+  double width_m = 2;
+  double height_m = 3;
+  double rotation_degrees = 4;
+  repeated Point points = 5;
+}
+
+message CompactDrawing {
+  Drawing.Kind kind = 1;
+  double width_m = 2;
+  double height_m = 3;
+  double rotation_degrees = 4;
+  repeated CompactPoint points = 5;
+}
+
+message Text {
+  string value = 1;
+  uint32 size = 2;
+}
+
+message UpdatePli {
+  PliUpdate location = 1;
+}
 
 message PliUpdate {
-  sint32 latitude_e7 = 2;
-  sint32 longitude_e7 = 3;
-  uint64 ts = 4;
-  string callsign = 5;
+  sint32 latitude_e7 = 1;
+  sint32 longitude_e7 = 2;
+  uint64 ts = 3;
+  string callsign = 4;
+  optional double accuracy_m = 5;
+  optional double speed_mps = 6;
+  PliSymbolKind symbol_style = 7;
+  optional string symbol_sidc = 8;
+  optional string symbol_icon = 9;
+  optional double course_degrees = 11;
 }
 
 message Pli {
@@ -124,12 +176,27 @@ message Pli {
   string callsign = 2;
   Point pos = 3;
   uint64 ts = 4;
+  optional double accuracy_m = 5;
+  optional double speed_mps = 6;
+  string provider = 7;
+  uint64 elapsed_realtime_ns = 8;
+  PliSymbolKind symbol_style = 9;
+  optional string symbol_sidc = 10;
+  optional string symbol_icon = 11;
+  optional double course_degrees = 13;
+}
+
+enum PliSymbolKind {
+  PLI_SYMBOL_KIND_HEXAGON = 0;
+  PLI_SYMBOL_KIND_MILSYMBOL = 1;
+  PLI_SYMBOL_KIND_DOT = 2;
+  PLI_SYMBOL_KIND_PHOSPHOR_ICON = 3;
+  PLI_SYMBOL_KIND_VEHICLE_MODEL = 4;
 }
 
 message MilSymbol {
   string sidc = 1;
   map<string, string> text_fields = 2;
-  uint32 standard = 3;
 }
 
 message MilGraphic {
@@ -142,12 +209,33 @@ message PhosphorIcon {
   string label = 2;
   Rgba label_rgba = 3;
   uint32 label_size = 4;
+  uint32 size_points = 5;
 }
 
-message SendChatMessage { ChatMessage message = 1; }
-message UpdateStream { StreamAnnounce stream = 1; }
-message PublishWebRtcSignal { WebRtcSignal signal = 1; }
-message SendPicture { Picture picture = 1; }
+message ImageFeature {
+  string title = 1;
+  bytes image_data = 2;
+  uint32 width = 3;
+  uint32 height = 4;
+  bool captured_with_camera = 5;
+  bool show_on_map = 6;
+  uint32 display_size_points = 7;
+  uint32 z_order = 8;
+  double display_width_m = 9;
+}
+
+message SendChatMessage {
+  ChatMessage message = 1;
+}
+message UpdateStream {
+  StreamAnnounce stream = 1;
+}
+message PublishCameraSignal {
+  CameraSignal signal = 1;
+}
+message SendPicture {
+  Picture picture = 1;
+}
 
 message ChatMessage {
   string uid = 1;
@@ -156,8 +244,14 @@ message ChatMessage {
 }
 
 enum StreamTransport {
-  WEBRTC = 0;
+  IROH = 0;
   RTP_UDP = 1;
+}
+
+enum VideoCodec {
+  H264 = 0;
+  AV1 = 1;
+  VP8 = 2;
 }
 
 message StreamAnnounce {
@@ -168,17 +262,20 @@ message StreamAnnounce {
   string multicast_group = 5;
   int32 rtp_port = 6;
   string sender_ip = 7;
+  VideoCodec video_codec = 8;
+  bool lease_renewal = 9;
 }
 
-message WebRtcSignal {
+message CameraSignal {
   string from_uid = 1;
   string to_uid = 2;
-  WebRtcSignalType type = 3;
+  CameraSignalType type = 3;
   string payload = 4;
   int64 ts_ms = 5;
+  VideoCodec video_codec = 6;
 }
 
-enum WebRtcSignalType {
+enum CameraSignalType {
   OFFER = 0;
   ANSWER = 1;
   ICE_CANDIDATE = 2;
@@ -196,7 +293,3 @@ message Picture {
   google.protobuf.Timestamp ts = 8;
 }
 
-enum PictureFormat {
-  PICTURE_FORMAT_UNSPECIFIED = 0;
-  PICTURE_FORMAT_AVIF = 1;
-}

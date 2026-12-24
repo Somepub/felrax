@@ -3,30 +3,29 @@ import org.gradle.api.tasks.Exec
 
 plugins {
     id("com.android.library")
-    id("org.jetbrains.kotlin.android")
     id("maven-publish")
 }
 
 android {
     namespace = "ee.felrax.webview"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig { minSdk = 24 }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
-    sourceSets.getByName("main") {
+    sourceSets.named("main") {
         assets.srcDir(rootProject.projectDir.resolve("../web/felrax-web/dist"))
     }
 
     kotlin.compilerOptions {
-        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_11)
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
     }
 
-    publishing { singleVariant("release") { withSourcesJar() } }
+    publishing { singleVariant("release") }
 }
 
 afterEvaluate {
@@ -34,7 +33,7 @@ afterEvaluate {
         publications {
             create<MavenPublication>("release") {
                 from(components["release"])
-                groupId = "ee.felrax"
+                groupId = project.group.toString()
                 artifactId = "felrax-android-webview"
                 version = project.version.toString()
             }
@@ -47,8 +46,8 @@ afterEvaluate {
 
 dependencies {
     api(project(":runtime"))
-    api("androidx.core:core-ktx:1.13.1")
-    api("androidx.webkit:webkit:1.13.0")
+    implementation(libs.androidx.core.ktx)
+    implementation(libs.androidx.webkit)
 }
 
 val repositoryDir = rootProject.projectDir.resolve("..")
@@ -96,24 +95,24 @@ val bindWasmCanvas = tasks.register<Exec>("bindWasmCanvas") {
     )
 }
 
-val yarnCommand =
+val npmCommand =
     if (System.getProperty("os.name").lowercase().contains("windows")) {
-        listOf("npx.cmd", "--yes", "yarn@1.22.22")
+        "npm.cmd"
     } else {
-        listOf("yarn")
+        "npm"
     }
 val installWebCanvasDeps = tasks.register<Exec>("installWebCanvasDeps") {
     workingDir = webProjectDir
-    commandLine(yarnCommand + listOf("install", "--non-interactive", "--frozen-lockfile"))
+    commandLine(npmCommand, "ci")
     inputs.files(webProjectDir.resolve("package.json"))
-    inputs.files(webProjectDir.resolve("yarn.lock"))
-    outputs.file(webProjectDir.resolve("node_modules/.yarn-integrity"))
+    inputs.files(webProjectDir.resolve("package-lock.json"))
+    outputs.file(webProjectDir.resolve("node_modules/.package-lock.json"))
 }
 
 val buildWebCanvas = tasks.register<Exec>("buildWebCanvas") {
     dependsOn(bindWasmCanvas, installWebCanvasDeps)
     workingDir = webProjectDir
-    commandLine(yarnCommand + listOf("run", "build:hosted"))
+    commandLine(npmCommand, "run", "build:hosted")
     inputs.dir(webProjectDir.resolve("src"))
     inputs.dir(webProjectDir.resolve("public"))
     inputs.files(

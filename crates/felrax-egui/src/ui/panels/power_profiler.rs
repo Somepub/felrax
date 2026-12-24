@@ -1,228 +1,35 @@
+//! Power and resource monitor panel.
+
+mod sampling;
+mod views;
+
 use crate::ui::{
-    components::{ComponentIcons, PanelShell, UiIcon, UiTheme, tokens::*},
+    components::{
+        PanelShell, UiIcon, UiTheme,
+        tokens::{F8, FL, FM, S6, S12},
+    },
     state::{Panel, UiStateHandle},
 };
 use crate::ui_runtime::UiRuntime;
-use eframe::egui::{Color32, Frame, Layout, Margin, RichText, Stroke, Ui, Vec2, vec2};
+use eframe::egui::{Layout, RichText, Ui};
+use felrax_core::network::monitor::NetworkIngressSource;
+use felrax_core::platform::activity_state;
+use felrax_core::platform::location::LocationProviderKind;
+use felrax_core::profile::LocationMode;
 use felrax_core::{
     map::MapStateHandle,
     network::{
         monitor::{NetworkMonitor, NetworkTotals},
         protocol_worker::GroupMessageWorkerHandle,
     },
-    platform::gps::LocationStatus,
 };
 use parking_lot::Mutex;
-use std::collections::VecDeque;
+use sampling::{
+    BatteryCalibration, ProfilerSnapshot, ResourceSampler, calibration_estimate,
+    update_battery_calibration,
+};
+use views::{card, show_resource_load, show_task_activity};
 use web_time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-
-#[cfg(not(target_arch = "wasm32"))]
-use sysinfo::{Pid, ProcessesToUpdate, System};
-
-const SAMPLE_INTERVAL: Duration = Duration::from_secs(2);
-
-#[derive(Clone, Copy, Default)]
-struct ResourceSample {
-    cpu_percent: Option<f32>,
-    gpu_percent: Option<f32>,
-    memory_bytes: Option<u64>,
-    battery_percent: Option<u8>,
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-struct ResourceSampler {
-    system: System,
-    pid: Pid,
-    #[cfg(target_os = "android")]
-    process_cpu_sample: Option<(Instant, u64)>,
-    last_sample: Instant,
-    last_battery_sample: Instant,
-    sample: ResourceSample,
-}
-
-#[cfg(target_arch = "wasm32")]
-struct ResourceSampler {
-    last_sample: Instant,
-    last_battery_sample: Instant,
-    sample: ResourceSample,
-}
-
-#[cfg(target_arch = "wasm32")]
-fn native_power_sample() -> ResourceSample {
-    use wasm_bindgen::{JsCast, JsValue};
-    let global = js_sys::global();
-    let function = js_sys::Reflect::get(&global, &JsValue::from_str("__felraxPowerSnapshot"))
-        .ok()
-        .and_then(|value| value.dyn_into::<js_sys::Function>().ok());
-    let Some(function) = function else {
-        return ResourceSample::default();
-    };
-    let value = function.call0(&JsValue::NULL).ok().unwrap_or(JsValue::NULL);
-    let number = |name: &str| {
-        js_sys::Reflect::get(&value, &JsValue::from_str(name))
-            .ok()
-            .and_then(|value| value.as_f64())
-    };
-    ResourceSample {
-        cpu_percent: number("cpuPercent").map(|value| value.clamp(0.0, 100.0) as f32),
-        gpu_percent: number("gpuPercent").map(|value| value.clamp(0.0, 100.0) as f32),
-        memory_bytes: number("memoryBytes").map(|value| value.max(0.0) as u64),
-        battery_percent: number("batteryPercent").map(|value| value.clamp(0.0, 100.0) as u8),
-    }
-}
-
-const BATTERY_SAMPLE_INTERVAL: Duration = Duration::from_secs(5);
-const BATTERY_CALIBRATION_SECONDS: u64 = 5 * 60;
-
-#[derive(Default)]
-struct BatteryCalibration {
-    history: VecDeque<(Instant, u8)>,
-    measured_rate: Option<f32>,
-    started_at: Option<Instant>,
-}
-
-#[cfg(target_os = "android")]
-fn process_cpu_time_nanos() -> Option<u64> {
-    let mut timespec = std::mem::MaybeUninit::<libc::timespec>::uninit();
-    let result =
-        unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, timespec.as_mut_ptr()) };
-    if result != 0 {
-        return None;
-    }
-    let timespec = unsafe { timespec.assume_init() };
-    (timespec.tv_sec as u64)
-        .checked_mul(1_000_000_000)?
-        .checked_add(timespec.tv_nsec as u64)
-}
-
-#[cfg(target_os = "android")]
-fn process_cpu_percent(previous: &mut Option<(Instant, u64)>) -> Option<f32> {
-    let now = Instant::now();
-    let cpu_nanos = process_cpu_time_nanos()?;
-    let result = previous.as_ref().and_then(|(old_wall, old_cpu)| {
-        let wall_seconds = now.duration_since(*old_wall).as_secs_f64();
-        let cpu_seconds = cpu_nanos.saturating_sub(*old_cpu) as f64 / 1_000_000_000.0;
-        if wall_seconds <= 0.0 {
-            return None;
-        }
-        let cores = std::thread::available_parallelism()
-            .map(|value| value.get())
-            .unwrap_or(1) as f64;
-        Some((cpu_seconds / wall_seconds * 100.0 / cores).clamp(0.0, 100.0) as f32)
-    });
-    *previous = Some((now, cpu_nanos));
-    result
-}
-
-impl Default for ResourceSampler {
-    fn default() -> Self {
-        Self {
-            #[cfg(not(target_arch = "wasm32"))]
-            system: System::new(),
-            #[cfg(not(target_arch = "wasm32"))]
-            pid: Pid::from_u32(std::process::id()),
-            #[cfg(target_os = "android")]
-            process_cpu_sample: None,
-            last_sample: Instant::now()
-                .checked_sub(SAMPLE_INTERVAL)
-                .unwrap_or_else(Instant::now),
-            last_battery_sample: Instant::now()
-                .checked_sub(BATTERY_SAMPLE_INTERVAL)
-                .unwrap_or_else(Instant::now),
-            sample: ResourceSample::default(),
-        }
-    }
-}
-
-impl ResourceSampler {
-    fn sample(&mut self) -> ResourceSample {
-        if self.last_sample.elapsed() < SAMPLE_INTERVAL {
-            return self.sample;
-        }
-        self.last_sample = Instant::now();
-
-        #[cfg(target_arch = "wasm32")]
-        {
-            let native = native_power_sample();
-            if native.cpu_percent.is_some() {
-                self.sample.cpu_percent = native.cpu_percent;
-            }
-            if native.gpu_percent.is_some() {
-                self.sample.gpu_percent = native.gpu_percent;
-            }
-            if native.memory_bytes.is_some() {
-                self.sample.memory_bytes = native.memory_bytes;
-            }
-            if native.battery_percent.is_some() {
-                self.sample.battery_percent = native.battery_percent;
-            }
-        }
-
-        if self.last_battery_sample.elapsed() >= BATTERY_SAMPLE_INTERVAL {
-            self.last_battery_sample = Instant::now();
-            if let Some(value) = felrax_core::platform::battery_percent() {
-                self.sample.battery_percent = Some(value);
-            }
-        }
-
-        #[cfg(target_os = "android")]
-        {
-            self.sample.gpu_percent = None;
-            self.system.refresh_memory();
-            self.system
-                .refresh_processes(ProcessesToUpdate::Some(&[self.pid]), false);
-            self.sample.cpu_percent = process_cpu_percent(&mut self.process_cpu_sample);
-            self.sample.memory_bytes = self
-                .system
-                .process(self.pid)
-                .map(|process| process.memory());
-        }
-
-        #[cfg(all(not(target_os = "android"), not(target_arch = "wasm32")))]
-        {
-            self.sample.gpu_percent = felrax_core::platform::gpu_percent();
-            self.system.refresh_cpu_usage();
-            self.system.refresh_memory();
-            self.system
-                .refresh_processes(ProcessesToUpdate::Some(&[self.pid]), false);
-            let logical_cpus = self.system.cpus().len().max(1) as f32;
-            self.sample.cpu_percent = self
-                .system
-                .process(self.pid)
-                .map(|process| (process.cpu_usage() / logical_cpus).clamp(0.0, 100.0));
-            self.sample.memory_bytes = self
-                .system
-                .process(self.pid)
-                .map(|process| process.memory());
-        }
-
-        self.sample
-    }
-}
-
-#[derive(Clone)]
-struct ProfilerSnapshot {
-    resources: ResourceSample,
-    measured_drain_per_hour: Option<f32>,
-    drain_floor_applied: bool,
-    active_drain_per_hour: Option<f32>,
-    background_drain_per_hour: Option<f32>,
-    battery_calibration_remaining_seconds: Option<u64>,
-    activity_state: felrax_core::platform::PowerActivityState,
-    network_rate_bytes: u64,
-    location: LocationStatus,
-    runtime_work_ms: u64,
-    runtime_wait_ms: u64,
-    mls_work_ms: u64,
-    mls_queued: usize,
-    runtime_queued_events: usize,
-    persistence_pending: usize,
-    persistence_last_flush_ms: u64,
-    location_enabled: bool,
-    interval_seconds: u32,
-    mls_activity_percent: f32,
-    transport_events: usize,
-}
 
 pub struct PowerProfilerPanel {
     menu_state: UiStateHandle,
@@ -233,17 +40,10 @@ pub struct PowerProfilerPanel {
     resources: Mutex<ResourceSampler>,
     previous_network: Mutex<Option<(Instant, NetworkTotals)>>,
     network_rate_smoothed: Mutex<f64>,
-    previous_mls: Mutex<Option<(Instant, u64)>>,
+    previous_protocol: Mutex<Option<(Instant, u64)>>,
     last_profiler_log: Mutex<Option<Instant>>,
     battery_calibrations: Mutex<[BatteryCalibration; 2]>,
-    battery_calibration_key: Mutex<
-        Option<(
-            bool,
-            u32,
-            felrax_core::profile::LocationMode,
-            felrax_core::platform::gps::LocationProviderKind,
-        )>,
-    >,
+    battery_calibration_key: Mutex<Option<(bool, u32, LocationMode, LocationProviderKind)>>,
 }
 
 impl PowerProfilerPanel {
@@ -263,7 +63,7 @@ impl PowerProfilerPanel {
             resources: Mutex::new(ResourceSampler::default()),
             previous_network: Mutex::new(None),
             network_rate_smoothed: Mutex::new(0.0),
-            previous_mls: Mutex::new(None),
+            previous_protocol: Mutex::new(None),
             last_profiler_log: Mutex::new(None),
             battery_calibrations: Mutex::new([
                 BatteryCalibration::default(),
@@ -311,7 +111,7 @@ impl PowerProfilerPanel {
         }
         *last = Some(Instant::now());
         log::debug!(
-            "Power profiler activity={} battery={:?}% drain={:?}%/h active={:?}%/h background={:?}%/h calibration_left={:?}s cpu={:?}% gpu={:?}% memory={:?}B network={}B/s location={} fix={} enabled={} satellites={}/{} interval={}s runtime={}ms wait={}ms runtime_q={} mls={}ms mls_q={} mls_activity={:.0}% transport_events={} persistence_pending={} persistence_flush={}ms",
+            "Power profiler activity={} battery={:?}% drain={:?}%/h active={:?}%/h background={:?}%/h calibration_left={:?}s cpu={:?}% gpu={:?}% memory={:?}B network={}B/s location={} fix={} enabled={} satellites={}/{} interval={}s runtime={}ms wait={}ms runtime_q={} protocol={}ms protocol_q={} protocol_activity={:.0}% transport_events={} persistence_pending={} persistence_flush={}ms",
             snapshot.activity_state.label(),
             snapshot.resources.battery_percent,
             snapshot.measured_drain_per_hour,
@@ -331,9 +131,9 @@ impl PowerProfilerPanel {
             snapshot.runtime_work_ms,
             snapshot.runtime_wait_ms,
             snapshot.runtime_queued_events,
-            snapshot.mls_work_ms,
-            snapshot.mls_queued,
-            snapshot.mls_activity_percent,
+            snapshot.protocol_work_ms,
+            snapshot.protocol_queued,
+            snapshot.protocol_activity_percent,
             snapshot.transport_events,
             snapshot.persistence_pending,
             snapshot.persistence_last_flush_ms,
@@ -403,12 +203,10 @@ impl PowerProfilerPanel {
             .events
             .iter()
             .filter(|event| event.observed_at_ms >= cutoff_ms)
-            .filter(|event| {
-                event.source == felrax_core::network::monitor::NetworkIngressSource::Stream
-            })
+            .filter(|event| event.source == NetworkIngressSource::Stream)
             .count();
-        let (mls_activity_percent, mls_recent) = {
-            let mut previous = self.previous_mls.lock();
+        let (protocol_activity_percent, protocol_recent) = {
+            let mut previous = self.previous_protocol.lock();
             let base = (worker.last_work_ms.min(500) as f32 / 500.0 * 100.0).clamp(0.0, 100.0);
             if worker.queued > 0 {
                 *previous = Some((now, worker.processed));
@@ -427,7 +225,7 @@ impl PowerProfilerPanel {
             }
         };
         let resources = self.resources.lock().sample();
-        let activity_state = felrax_core::platform::activity_state();
+        let activity_state = activity_state();
         let (_calibration_measured_drain, battery_calibration_remaining_seconds) =
             resources.battery_percent.map_or((None, None), |level| {
                 let mut calibrations = self.battery_calibrations.lock();
@@ -486,18 +284,18 @@ impl PowerProfilerPanel {
             location,
             runtime_work_ms: runtime.last_work_ms,
             runtime_wait_ms: runtime.last_wait_ms,
-            mls_work_ms: if mls_recent {
+            protocol_work_ms: if protocol_recent {
                 worker.last_work_ms.min(500)
             } else {
                 0
             },
-            mls_queued: worker.queued,
+            protocol_queued: worker.queued,
             runtime_queued_events: runtime.queued_events,
             persistence_pending: runtime.persistence_pending,
             persistence_last_flush_ms: runtime.persistence_last_flush_ms,
             location_enabled,
             interval_seconds,
-            mls_activity_percent,
+            protocol_activity_percent,
             transport_events,
         }
     }
@@ -656,7 +454,7 @@ fn activity_drain_label(
 
 fn reported_drain(
     measured_rate: Option<f32>,
-    provider: felrax_core::platform::gps::LocationProviderKind,
+    provider: LocationProviderKind,
     interval_seconds: u32,
     background: bool,
 ) -> Option<f32> {
@@ -670,11 +468,11 @@ fn reported_drain(
 
 #[cfg(target_os = "android")]
 fn android_gnss_drain_floor(
-    provider: felrax_core::platform::gps::LocationProviderKind,
+    provider: LocationProviderKind,
     interval_seconds: u32,
     background: bool,
 ) -> Option<f32> {
-    if provider != felrax_core::platform::gps::LocationProviderKind::AndroidGps {
+    if provider != LocationProviderKind::AndroidGps {
         return None;
     }
     let active_floor: f32 = match interval_seconds {
@@ -694,373 +492,9 @@ fn android_gnss_drain_floor(
 
 #[cfg(not(target_os = "android"))]
 fn android_gnss_drain_floor(
-    _provider: felrax_core::platform::gps::LocationProviderKind,
+    _provider: LocationProviderKind,
     _interval_seconds: u32,
     _background: bool,
 ) -> Option<f32> {
     None
-}
-
-fn show_resource_load(ui: &mut Ui, theme: UiTheme, snapshot: &ProfilerSnapshot) {
-    section_card(ui, theme, UiIcon::Pulse, "Resource load", |ui| {
-        let cpu = snapshot
-            .resources
-            .cpu_percent
-            .map(|value| value.clamp(0.0, 100.0));
-        let memory = snapshot.resources.memory_bytes;
-        let memory_cap = if felrax_core::platform::ui_profile::compact_ui() {
-            1.5 * 1024.0 * 1024.0 * 1024.0
-        } else {
-            2.0 * 1024.0 * 1024.0 * 1024.0
-        };
-        let network =
-            (snapshot.network_rate_bytes as f32 / 1024.0 / 1024.0 * 100.0).clamp(0.0, 100.0);
-        let location = if snapshot.location_enabled && snapshot.location.provider_enabled {
-            match snapshot.interval_seconds {
-                0..=1 => 100.0,
-                2..=30 => 80.0,
-                31..=60 => 60.0,
-                61..=300 => 35.0,
-                301..=600 => 20.0,
-                _ => 10.0,
-            }
-        } else {
-            0.0
-        };
-        resource_row(
-            ui,
-            theme,
-            "CPU",
-            cpu,
-            cpu.map_or_else(|| "N/A".to_owned(), |value| format!("{value:.0}%")),
-            theme.primary,
-        );
-        resource_row(
-            ui,
-            theme,
-            "GPU",
-            snapshot
-                .resources
-                .gpu_percent
-                .map(|value| value.clamp(0.0, 100.0)),
-            snapshot
-                .resources
-                .gpu_percent
-                .map_or_else(|| "N/A".to_owned(), |value| format!("{value:.0}%")),
-            theme.primary,
-        );
-        resource_row(
-            ui,
-            theme,
-            "Memory",
-            memory.map(|value| (value as f32 / memory_cap * 100.0).clamp(0.0, 100.0)),
-            memory.map_or_else(|| "N/A".to_owned(), format_memory),
-            theme.accent_green,
-        );
-        resource_row(
-            ui,
-            theme,
-            "Network",
-            Some(network),
-            format_rate(snapshot.network_rate_bytes),
-            theme.accent_green,
-        );
-        resource_row(
-            ui,
-            theme,
-            "Location",
-            Some(location),
-            if location > 0.0 {
-                snapshot.location.provider.label().to_owned()
-            } else {
-                "PAUSED".to_owned()
-            },
-            theme.primary,
-        );
-    });
-}
-
-fn show_task_activity(ui: &mut Ui, theme: UiTheme, snapshot: &ProfilerSnapshot) {
-    section_card(ui, theme, UiIcon::Stack, "Task activity", |ui| {
-        let runtime = (snapshot.runtime_work_ms as f32 / 16.0 * 100.0).clamp(0.0, 100.0);
-        let transport = (snapshot.transport_events as f32 / 8.0 * 100.0).clamp(0.0, 100.0);
-        let runtime_queue =
-            (snapshot.runtime_queued_events as f32 / 32.0 * 100.0).clamp(0.0, 100.0);
-        let persistence = (snapshot.persistence_pending as f32 / 32.0 * 100.0).clamp(0.0, 100.0);
-        task_row(
-            ui,
-            theme,
-            "map-render",
-            runtime,
-            format!(
-                "{} ms · wait {} ms",
-                snapshot.runtime_work_ms, snapshot.runtime_wait_ms
-            ),
-        );
-        task_row(
-            ui,
-            theme,
-            "MLS crypto",
-            snapshot.mls_activity_percent,
-            format!("{} ms · q{}", snapshot.mls_work_ms, snapshot.mls_queued),
-        );
-        task_row(
-            ui,
-            theme,
-            "transport",
-            transport,
-            format!(
-                "{} events · {}",
-                snapshot.transport_events,
-                format_rate(snapshot.network_rate_bytes)
-            ),
-        );
-        task_row(
-            ui,
-            theme,
-            "runtime queue",
-            runtime_queue,
-            format!("{} pending", snapshot.runtime_queued_events),
-        );
-        task_row(
-            ui,
-            theme,
-            "persistence",
-            persistence,
-            format!(
-                "{} pending · {}",
-                snapshot.persistence_pending,
-                if snapshot.persistence_pending == 0 {
-                    "0 ms".to_owned()
-                } else {
-                    format!("{} ms", snapshot.persistence_last_flush_ms)
-                }
-            ),
-        );
-    });
-}
-
-fn card(ui: &mut Ui, theme: UiTheme, add: impl FnOnce(&mut Ui)) {
-    let margin = if felrax_core::platform::ui_profile::compact_ui() {
-        10.0
-    } else {
-        16.0
-    };
-    let content_width = (ui.available_width() - margin * 2.0).max(0.0);
-    Frame::new()
-        .fill(theme.card)
-        .stroke(Stroke::new(SW, theme.border))
-        .corner_radius(R10)
-        .inner_margin(Margin::same(margin as i8))
-        .show(ui, |ui| {
-            ui.set_min_width(content_width);
-            ui.set_max_width(content_width);
-            add(ui);
-        });
-}
-
-fn section_card(ui: &mut Ui, theme: UiTheme, icon: UiIcon, title: &str, add: impl FnOnce(&mut Ui)) {
-    card(ui, theme, |ui| {
-        ui.horizontal(|ui| {
-            ComponentIcons::paint(
-                ui,
-                ui.cursor().left_center(),
-                icon,
-                theme.text_muted,
-                SECTION_ICON,
-            );
-            ui.add_space(S22);
-            ui.label(RichText::new(title).size(FS).strong().color(theme.text));
-        });
-        ui.add_space(S10);
-        add(ui);
-    });
-}
-
-fn resource_row(
-    ui: &mut Ui,
-    theme: UiTheme,
-    label: &str,
-    value: Option<f32>,
-    text: String,
-    _base_color: eframe::egui::Color32,
-) {
-    let compact = felrax_core::platform::ui_profile::compact_ui();
-    let label_width = if compact { 62.0 } else { 78.0 };
-    let value_width = if compact { 76.0 } else { 92.0 };
-    let row_width = ui.available_width().max(0.0);
-    ui.allocate_ui_with_layout(
-        Vec2::new(row_width, 20.0),
-        Layout::left_to_right(eframe::egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            ui.add_sized(
-                Vec2::new(label_width, 20.0),
-                eframe::egui::Label::new(RichText::new(label).size(FS).color(theme.text_muted))
-                    .truncate(),
-            );
-            let width = (row_width - label_width - value_width - 8.0).max(8.0);
-            let (rect, _) = ui.allocate_exact_size(vec2(width, 6.0), eframe::egui::Sense::hover());
-            ui.painter().rect_filled(rect, 3.0, theme.secondary);
-            if let Some(value) = value {
-                ui.painter().rect_filled(
-                    eframe::egui::Rect::from_min_size(
-                        rect.min,
-                        vec2(rect.width() * (value / 100.0), rect.height()),
-                    ),
-                    3.0,
-                    progress_color(theme, value),
-                );
-            }
-            ui.add_sized(
-                Vec2::new(value_width, 20.0),
-                eframe::egui::Label::new(RichText::new(text).size(F9).strong().color(theme.text))
-                    .truncate(),
-            );
-        },
-    );
-}
-
-fn task_row(ui: &mut Ui, theme: UiTheme, label: &str, value: f32, text: String) {
-    let compact = felrax_core::platform::ui_profile::compact_ui();
-    let label_width = if compact { 70.0 } else { 92.0 };
-    let value_width = if compact { 78.0 } else { 100.0 };
-    let row_width = ui.available_width().max(0.0);
-    ui.allocate_ui_with_layout(
-        Vec2::new(row_width, 20.0),
-        Layout::left_to_right(eframe::egui::Align::Center),
-        |ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            ui.add_sized(
-                Vec2::new(label_width, 20.0),
-                eframe::egui::Label::new(RichText::new(label).size(FMONO).color(theme.text_muted))
-                    .truncate(),
-            );
-            let width = (row_width - label_width - value_width - 8.0).max(8.0);
-            let (rect, _) = ui.allocate_exact_size(vec2(width, 5.0), eframe::egui::Sense::hover());
-            ui.painter().rect_filled(rect, 3.0, theme.secondary);
-            ui.painter().rect_filled(
-                eframe::egui::Rect::from_min_size(
-                    rect.min,
-                    vec2(rect.width() * (value / 100.0), rect.height()),
-                ),
-                3.0,
-                progress_color(theme, value),
-            );
-            ui.add_sized(
-                Vec2::new(value_width, 20.0),
-                eframe::egui::Label::new(RichText::new(text).size(F9).strong().color(theme.text))
-                    .truncate(),
-            );
-        },
-    );
-}
-
-fn progress_color(theme: UiTheme, value: f32) -> Color32 {
-    if value >= 75.0 {
-        theme.danger
-    } else if value >= 50.0 {
-        Color32::from_rgb(245, 190, 60)
-    } else {
-        theme.accent_green
-    }
-}
-
-fn format_memory(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 {
-        format!("{} MB", bytes / (1024 * 1024))
-    } else {
-        format!("{} KB", bytes / 1024)
-    }
-}
-
-fn format_rate(bytes: u64) -> String {
-    if bytes >= 1024 * 1024 {
-        format!("{:.1} MB/s", bytes as f64 / 1024.0 / 1024.0)
-    } else if bytes >= 1024 {
-        format!("{:.1} KB/s", bytes as f64 / 1024.0)
-    } else {
-        format!("{} B/s", bytes)
-    }
-}
-
-fn update_battery_calibration(
-    calibration: &mut BatteryCalibration,
-    level: u8,
-) -> (Option<f32>, Option<u64>) {
-    let now = Instant::now();
-    let previous_level = calibration.history.back().map(|(_, value)| *value);
-    let peak = calibration.history.iter().map(|(_, value)| *value).max();
-    if peak.is_some_and(|value| level > value.saturating_add(1)) {
-        calibration.history.clear();
-        calibration.measured_rate = None;
-        calibration.started_at = None;
-    }
-    calibration.history.push_back((now, level));
-    while calibration
-        .history
-        .front()
-        .is_some_and(|(observed_at, _)| observed_at.elapsed() > Duration::from_secs(20 * 60))
-    {
-        calibration.history.pop_front();
-    }
-    let started_at = *calibration.started_at.get_or_insert(now);
-    let peak = calibration
-        .history
-        .iter()
-        .map(|(_, value)| *value)
-        .max()
-        .unwrap_or(level);
-    let elapsed_seconds = started_at.elapsed().as_secs();
-    let consumed = peak.saturating_sub(level);
-    let level_dropped = previous_level.is_some_and(|previous| level < previous);
-    if elapsed_seconds >= BATTERY_CALIBRATION_SECONDS
-        && consumed > 0
-        && (calibration.measured_rate.is_none() || level_dropped)
-    {
-        let elapsed_hours = (elapsed_seconds as f32 / 3_600.0).max(f32::EPSILON);
-        calibration.measured_rate = Some((consumed as f32 / elapsed_hours).clamp(0.0, 100.0));
-    }
-    let remaining = calibration
-        .measured_rate
-        .is_none()
-        .then(|| BATTERY_CALIBRATION_SECONDS.saturating_sub(elapsed_seconds));
-    (calibration.measured_rate, remaining)
-}
-
-fn calibration_estimate(snapshot: &ProfilerSnapshot) -> f32 {
-    let interval_cost = if cfg!(target_os = "android") {
-        match snapshot.interval_seconds {
-            0..=1 => 22.0,
-            2..=30 => 20.0,
-            31..=60 => 18.0,
-            61..=300 => 10.0,
-            301..=600 => 7.0,
-            _ => 5.0,
-        }
-    } else {
-        match snapshot.interval_seconds {
-            0..=1 => 20.0,
-            2..=30 => 18.0,
-            31..=60 => 16.0,
-            61..=300 => 8.0,
-            301..=600 => 5.0,
-            _ => 3.0,
-        }
-    };
-    let provider_factor = match snapshot.location.provider {
-        felrax_core::platform::gps::LocationProviderKind::AndroidGps => 1.0,
-        felrax_core::platform::gps::LocationProviderKind::AndroidNetwork => 0.55,
-        felrax_core::platform::gps::LocationProviderKind::WindowsLocation
-        | felrax_core::platform::gps::LocationProviderKind::LinuxGpsd
-        | felrax_core::platform::gps::LocationProviderKind::LinuxLocationApi
-        | felrax_core::platform::gps::LocationProviderKind::NetworkLocation
-        | felrax_core::platform::gps::LocationProviderKind::SerialGps => 0.55,
-        felrax_core::platform::gps::LocationProviderKind::RadioGnss => 0.55,
-        felrax_core::platform::gps::LocationProviderKind::Browser => 0.4,
-        _ => 0.3,
-    };
-    let cpu = snapshot.resources.cpu_percent.unwrap_or_default() * 0.02;
-    let network = (snapshot.network_rate_bytes as f32 / 100_000.0).min(2.0);
-    (interval_cost * provider_factor + cpu + network).clamp(0.1, 100.0)
 }

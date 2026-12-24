@@ -1,6 +1,11 @@
-use super::*;
+//! Helpers handling for map controller.
 
-pub(super) fn command_publish_policy(
+use super::{
+    ApplicationContent, Cmd, GroupId, LocalMapStore, MapObjectInfo, MapObjectPayload,
+    PLI_REMOVE_AFTER_SECS, PliFreshness, PublishPolicy, VecDeque, builder, feature_kind, group,
+    now_ts, short_id,
+};
+pub(crate) fn command_publish_policy(
     content: &ApplicationContent,
     group_id: GroupId,
     own_uid: &str,
@@ -16,6 +21,8 @@ pub(super) fn command_publish_policy(
     match cmd {
         Cmd::UpdatePli(update) => PublishPolicy {
             coalesce_key: Some((group, format!("pli:{own_uid}").into_bytes())),
+            persist_state: true,
+            retain_state_history: true,
             expires_at: update
                 .location
                 .as_ref()
@@ -28,6 +35,8 @@ pub(super) fn command_publish_policy(
                 .feature
                 .as_ref()
                 .map(|feature| (group, format!("feature:{}", feature.uid).into_bytes())),
+            persist_state: true,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: false,
         },
@@ -36,26 +45,34 @@ pub(super) fn command_publish_policy(
                 .feature
                 .as_ref()
                 .map(|feature| (group, format!("feature:{}", feature.uid).into_bytes())),
+            persist_state: true,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: false,
         },
         Cmd::MoveFeature(moved) => PublishPolicy {
             coalesce_key: Some((group, format!("feature:{}", moved.uid).into_bytes())),
+            persist_state: false,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: false,
         },
         Cmd::RemoveFeatures(removed) if removed.uids.len() == 1 => PublishPolicy {
             coalesce_key: Some((group, format!("feature:{}", removed.uids[0]).into_bytes())),
+            persist_state: true,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: true,
         },
-        Cmd::PublishWebrtcSignal(signal) => PublishPolicy {
+        Cmd::PublishCameraSignal(signal) => PublishPolicy {
             coalesce_key: signal.signal.as_ref().map(|signal| {
                 (
                     group,
-                    format!("webrtc:{}:{}", signal.from_uid, signal.to_uid).into_bytes(),
+                    format!("camera:{}:{}", signal.from_uid, signal.to_uid).into_bytes(),
                 )
             }),
+            persist_state: true,
+            retain_state_history: false,
             expires_at: content.sent_at.saturating_add(60),
             state_tombstone: false,
         },
@@ -64,6 +81,8 @@ pub(super) fn command_publish_policy(
                 .stream
                 .as_ref()
                 .map(|stream| (group, format!("stream:{}", stream.stream_uid).into_bytes())),
+            persist_state: true,
+            retain_state_history: false,
             expires_at: 0,
             state_tombstone: false,
         },
@@ -107,7 +126,7 @@ pub(super) fn command_log_summary(content: &ApplicationContent) -> String {
         Some(Cmd::SendChatMessage(_)) => "action=send kind=chat".to_owned(),
         Some(Cmd::SendPicture(_)) => "action=send kind=picture".to_owned(),
         Some(Cmd::UpdateStream(_)) => "action=update kind=camera-stream".to_owned(),
-        Some(Cmd::PublishWebrtcSignal(_)) => "action=send kind=webrtc-signal".to_owned(),
+        Some(Cmd::PublishCameraSignal(_)) => "action=send kind=iroh-offer".to_owned(),
         Some(Cmd::SetGroupMemberRole(_)) => "action=update kind=group-role".to_owned(),
         Some(Cmd::MoveFeature(moved)) => {
             format!("action=move kind=feature object={}", short_id(&moved.uid))
@@ -143,11 +162,15 @@ pub(super) fn prepare_local_restore(
     let mut plis = Vec::new();
     let mut features = Vec::new();
 
-    for info in objects {
+    for mut info in objects {
         match &info.payload {
             MapObjectPayload::Pli(pli)
                 if pli.uid != own_uid && PliFreshness::at(pli.ts, now) != PliFreshness::Expired =>
             {
+                if info.created_at > info.updated_at {
+                    info.created_at = info.updated_at;
+                    store.upsert(info.clone());
+                }
                 plis.push(info);
             }
             MapObjectPayload::Feature(_) => features.push(info),

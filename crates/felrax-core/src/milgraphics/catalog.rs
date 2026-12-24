@@ -1,3 +1,5 @@
+//! Catalog handling for the military graphics renderer.
+
 use super::upstream;
 use std::sync::OnceLock;
 
@@ -34,8 +36,7 @@ impl PlacementSpec {
     }
 
     pub fn accepts_more_points(self, point_count: usize) -> bool {
-        self.max_points
-            .map_or(true, |maximum| point_count < maximum)
+        self.max_points.is_none_or(|maximum| point_count < maximum)
     }
 }
 
@@ -170,7 +171,7 @@ impl GraphicSidc {
     pub fn kind(self) -> GraphicKind {
         match self.0 {
             UPSTREAM_COUNT => GraphicKind::Area,
-            value if value >= UPSTREAM_COUNT + 1 => GraphicKind::Point,
+            value if value > UPSTREAM_COUNT => GraphicKind::Point,
             index => upstream::scene(index).kind(),
         }
     }
@@ -186,7 +187,7 @@ impl GraphicSidc {
                 min_points: 3,
                 max_points: None,
             },
-            value if value >= UPSTREAM_COUNT + 1 => PlacementSpec {
+            value if value > UPSTREAM_COUNT => PlacementSpec {
                 kind: PlacementKind::CenterRadius,
                 min_points: 1,
                 max_points: Some(1),

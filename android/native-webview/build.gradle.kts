@@ -2,28 +2,27 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.android")
 }
 
 android {
-    namespace = "ee.felrax.android.nativewebview"
-    compileSdk = 36
+    namespace = "app.felrax.nativewebview"
+    compileSdk = 37
 
     defaultConfig {
-        applicationId = "ee.felrax.android.nativewebview"
+        applicationId = "app.felrax.nativewebview"
         minSdk = 24
-        targetSdk = 34
+        targetSdk = 37
         versionCode = 1
-        versionName = "1.0"
+        versionName = project.version.toString()
     }
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
 
     kotlin {
-        compilerOptions { jvmTarget.set(JvmTarget.JVM_11) }
+        compilerOptions { jvmTarget.set(JvmTarget.JVM_17) }
     }
 
     packaging { resources { excludes += "/META-INF/{AL2.0,LGPL2.1}" } }

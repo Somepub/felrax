@@ -1,6 +1,9 @@
-use crate::group::mls::MlsStorageData;
+//! Ed25519 signing and X25519 encryption identity stored with the local profile.
+//! The full signing public key determines the stable device UID. Callsigns are
+//! mutable display names; the 16-byte wire ID is only a compact roster lookup key.
+
 use ed25519_dalek::{Signer as _, SigningKey};
-use rand::RngCore as _;
+use rand::RngExt as _;
 use serde::{Deserialize, Serialize};
 use web_time::{SystemTime, UNIX_EPOCH};
 use zeroize::{Zeroize, ZeroizeOnDrop};
@@ -14,10 +17,9 @@ pub struct Identity {
     pub(crate) encryption_secret: [u8; 32],
     #[serde(default = "initial_sequence_reservation")]
     pub(crate) sequence_reservation: u64,
-    #[serde(default)]
-    #[zeroize(skip)]
-    pub(crate) mls_storage: MlsStorageData,
 }
+
+pub(crate) const WIRE_DEVICE_ID_LEN: usize = 16;
 
 impl Identity {
     pub fn generate() -> Self {
@@ -34,7 +36,6 @@ impl Identity {
             signing_secret,
             encryption_secret: generate_encryption_secret(),
             sequence_reservation: initial_sequence_reservation(),
-            mls_storage: Default::default(),
         }
     }
 
@@ -56,21 +57,8 @@ impl Identity {
         true
     }
 
-    #[cfg(feature = "mls")]
-    pub(crate) fn owns_public_key(&self, public_key: &[u8; 32]) -> bool {
-        self.signing_key().verifying_key().to_bytes() == *public_key
-    }
-
     pub fn device_id(&self) -> &str {
         &self.uid
-    }
-
-    pub fn mls_storage_group_count(&self) -> usize {
-        self.mls_storage.group_state_count()
-    }
-
-    pub fn mls_storage_epoch_count(&self) -> usize {
-        self.mls_storage.epoch_blob_count()
     }
 
     pub fn signing_public_key(&self) -> [u8; 32] {
@@ -85,7 +73,21 @@ impl Identity {
     pub(crate) fn sign_bytes(&self, bytes: &[u8]) -> [u8; 64] {
         self.signing_key().sign(bytes).to_bytes()
     }
+
+    pub fn device_auth(&self, expires_at: u64) -> Vec<u8> {
+        let expires_at = expires_at.to_be_bytes();
+        let message = [
+            DEVICE_AUTH_DOMAIN,
+            self.signing_public_key().as_slice(),
+            &expires_at,
+        ]
+        .concat();
+        [expires_at.as_slice(), &self.sign_bytes(&message)].concat()
+    }
 }
+
+pub const DEVICE_AUTH_SECONDS: u64 = 7 * 24 * 60 * 60;
+const DEVICE_AUTH_DOMAIN: &[u8] = b"felrax-device-auth-v1";
 
 fn initial_sequence_reservation() -> u64 {
     SystemTime::now()
@@ -103,20 +105,20 @@ fn generate_callsign(uid: &str) -> String {
 
     let prefix = PREFIXES[(uid.as_bytes()[0] as usize) % PREFIXES.len()];
 
-    let suffix = &uid[..2].to_uppercase();
+    let suffix = uid.get(2..6).unwrap_or("0000").to_uppercase();
 
     format!("{prefix}{suffix}")
 }
 
 fn generate_signing_secret() -> [u8; 32] {
     let mut secret = [0u8; 32];
-    rand::rng().fill_bytes(&mut secret);
+    rand::rng().fill(&mut secret);
     secret
 }
 
 fn generate_encryption_secret() -> [u8; 32] {
     let mut secret = [0u8; 32];
-    rand::rng().fill_bytes(&mut secret);
+    rand::rng().fill(&mut secret);
     secret
 }
 
@@ -127,10 +129,13 @@ pub(crate) fn uid_for_public_key(public_key: &[u8; 32]) -> String {
         .collect()
 }
 
+pub(crate) fn wire_device_id_from_public_key(public_key: &[u8; 32]) -> Vec<u8> {
+    public_key[..WIRE_DEVICE_ID_LEN].to_vec()
+}
+
 #[cfg(test)]
 mod tests {
-    use super::*;
-
+    use super::Identity;
     #[test]
     fn missing_sequence_reservation_migrates_above_zero() {
         let identity = Identity::generate();

@@ -1,10 +1,30 @@
+//! SQLite storage for relay history, replay cursors, and retained state.
+
+mod reader;
+#[cfg(test)]
+mod tests;
+
+use reader::Reader;
+pub use reader::StoreReader;
+
+use crate::subscriptions::SubscriptionAccess;
 use felrax_network_engine::proto::{
     discovery::{DiscoveryPacket, discovery_packet},
-    message::{Envelope, FetchPage, FetchRequest, StoredEnvelope, envelope},
+    message::{Envelope, FetchPage, FetchRequest, envelope},
 };
 use prost::Message as _;
-use rusqlite::{Connection, OptionalExtension, params};
-use std::path::Path;
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Transaction, TransactionBehavior, params,
+};
+use std::{
+    fs,
+    path::Path,
+    time::{Duration, Instant},
+};
+
+const HISTORY_CURSOR_EPOCH: &str = "1";
+const STATE_INDEX_VERSION: &str = "1";
+const STATE_REBUILD_BATCH: i64 = 1_000;
 
 pub struct MessageStore {
     connection: Connection,
@@ -13,163 +33,249 @@ pub struct MessageStore {
 
 struct StateMetadata {
     group_id: Vec<u8>,
+    sender: Vec<u8>,
     key: Vec<u8>,
+    authenticated: bool,
     version: u64,
     expires_at: u64,
     tombstone: bool,
+    retain_history: bool,
 }
 
 impl MessageStore {
+    #[cfg(test)]
     pub fn open(path: &Path) -> anyhow::Result<Self> {
+        Self::open_with_limit(path, 4 * 1024 * 1024 * 1024)
+    }
+
+    pub fn open_with_limit(path: &Path, max_database_bytes: u64) -> anyhow::Result<Self> {
         if path != Path::new(":memory:")
             && let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
-            std::fs::create_dir_all(parent)?;
+            fs::create_dir_all(parent)?;
         }
-        let connection = Connection::open(path)?;
-        connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS envelopes (cursor INTEGER PRIMARY KEY AUTOINCREMENT, uid BLOB NOT NULL UNIQUE, received_at INTEGER NOT NULL, data BLOB NOT NULL); CREATE INDEX IF NOT EXISTS envelopes_received_at ON envelopes(received_at); CREATE TABLE IF NOT EXISTS state_slots (group_id BLOB NOT NULL, state_key BLOB NOT NULL, cursor INTEGER NOT NULL UNIQUE, version INTEGER NOT NULL, expires_at INTEGER NOT NULL, tombstone INTEGER NOT NULL, PRIMARY KEY(group_id,state_key)); CREATE INDEX IF NOT EXISTS state_slots_expires_at ON state_slots(expires_at);")?;
-        let store_id = connection
+        let mut connection = Connection::open(path)?;
+        let page_size: i64 = connection.query_row("PRAGMA page_size", [], |row| row.get(0))?;
+        let max_pages = if max_database_bytes == 0 {
+            i64::from(u32::MAX)
+        } else {
+            max_database_bytes
+                .div_ceil(page_size.max(1) as u64)
+                .clamp(1, u32::MAX as u64) as i64
+        };
+        connection.pragma_update(None, "max_page_count", max_pages)?;
+        let current_pages: i64 = connection.query_row("PRAGMA page_count", [], |row| row.get(0))?;
+        if current_pages > max_pages {
+            log::warn!(
+                "Felrax relay database is already above configured size limit pages={} limit_pages={}",
+                current_pages,
+                max_pages,
+            );
+        }
+        connection.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; CREATE TABLE IF NOT EXISTS metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL); CREATE TABLE IF NOT EXISTS envelopes (cursor INTEGER PRIMARY KEY AUTOINCREMENT, uid BLOB NOT NULL UNIQUE, received_at INTEGER NOT NULL, group_id BLOB NOT NULL DEFAULT X'', data BLOB NOT NULL, retained_state_history INTEGER NOT NULL DEFAULT 0, state_metadata_trusted INTEGER NOT NULL DEFAULT 0); CREATE INDEX IF NOT EXISTS envelopes_received_at ON envelopes(received_at); CREATE INDEX IF NOT EXISTS envelopes_retained_state_history ON envelopes(retained_state_history); ")?;
+        Self::prepare_state_slots(&connection)?;
+        connection.execute_batch("CREATE TABLE IF NOT EXISTS group_access (group_id BLOB PRIMARY KEY, token BLOB NOT NULL);")?;
+        connection.execute_batch("CREATE TABLE IF NOT EXISTS discovery_routes (cursor INTEGER NOT NULL, group_id BLOB NOT NULL, PRIMARY KEY(cursor,group_id)); CREATE INDEX IF NOT EXISTS discovery_routes_group_cursor ON discovery_routes(group_id,cursor); CREATE TABLE IF NOT EXISTS discovery_targets (cursor INTEGER NOT NULL, signing_public_key BLOB NOT NULL, PRIMARY KEY(cursor,signing_public_key)); CREATE INDEX IF NOT EXISTS discovery_targets_key_cursor ON discovery_targets(signing_public_key,cursor);")?;
+        connection.execute_batch("CREATE TRIGGER IF NOT EXISTS cleanup_discovery_routes AFTER DELETE ON envelopes BEGIN DELETE FROM discovery_routes WHERE cursor=OLD.cursor; DELETE FROM discovery_targets WHERE cursor=OLD.cursor; END;")?;
+        let has_trusted_state_metadata = connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('envelopes') WHERE name='state_metadata_trusted'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? > 0;
+        if !has_trusted_state_metadata {
+            connection.execute(
+                "ALTER TABLE envelopes ADD COLUMN state_metadata_trusted INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        let has_retained_state_history = connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('envelopes') WHERE name='retained_state_history'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? > 0;
+        if !has_retained_state_history {
+            connection.execute(
+                "ALTER TABLE envelopes ADD COLUMN retained_state_history INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        let has_state_bearing = connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('envelopes') WHERE name='state_bearing'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? > 0;
+        if !has_state_bearing {
+            connection.execute(
+                "ALTER TABLE envelopes ADD COLUMN state_bearing INTEGER NOT NULL DEFAULT 0",
+                [],
+            )?;
+        }
+        let has_group_id = connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('envelopes') WHERE name='group_id'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? > 0;
+        if !has_group_id {
+            connection.execute(
+                "ALTER TABLE envelopes ADD COLUMN group_id BLOB NOT NULL DEFAULT X''",
+                [],
+            )?;
+        }
+        connection.execute(
+            "CREATE INDEX IF NOT EXISTS envelopes_group_id ON envelopes(group_id)",
+            [],
+        )?;
+        let transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let previous_store_id = transaction
             .query_row(
                 "SELECT value FROM metadata WHERE key='store_id'",
                 [],
                 |row| row.get(0),
             )
-            .optional()?
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        connection.execute(
+            .optional()?;
+        let previous_cursor_epoch = transaction
+            .query_row(
+                "SELECT value FROM metadata WHERE key='history_cursor_epoch'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        // A new epoch changes the store ID once so clients discard old cursors and replay.
+        let store_id = match (previous_store_id, previous_cursor_epoch.as_deref()) {
+            (Some(store_id), Some(HISTORY_CURSOR_EPOCH)) => store_id,
+            _ => uuid::Uuid::new_v4().to_string(),
+        };
+        transaction.execute(
             "INSERT OR REPLACE INTO metadata(key,value) VALUES('store_id',?1)",
             [&store_id],
         )?;
+        transaction.execute(
+            "INSERT OR REPLACE INTO metadata(key,value) VALUES('history_cursor_epoch',?1)",
+            [HISTORY_CURSOR_EPOCH],
+        )?;
+        transaction.commit()?;
         let mut store = Self {
             connection,
             store_id,
         };
+        store.rebuild_group_ids()?;
         store.rebuild_state_slots()?;
+        store.rebuild_discovery_routes()?;
         Ok(store)
+    }
+
+    fn prepare_state_slots(connection: &Connection) -> anyhow::Result<()> {
+        let has_sender = connection.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('state_slots') WHERE name='sender'",
+            [],
+            |row| row.get::<_, i64>(0),
+        )? > 0;
+        if !has_sender {
+            connection.execute_batch(
+                "DROP TABLE IF EXISTS state_slots; DELETE FROM metadata WHERE key='state_index_version';",
+            )?;
+        }
+        connection.execute_batch("CREATE TABLE IF NOT EXISTS state_slots (group_id BLOB NOT NULL, sender BLOB NOT NULL, state_key BLOB NOT NULL, cursor INTEGER NOT NULL UNIQUE, version INTEGER NOT NULL, expires_at INTEGER NOT NULL, tombstone INTEGER NOT NULL, retain_history INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(group_id,sender,state_key)); CREATE INDEX IF NOT EXISTS state_slots_expires_at ON state_slots(expires_at); CREATE INDEX IF NOT EXISTS state_slots_cursor ON state_slots(cursor);")?;
+        Ok(())
     }
 
     pub fn add(&mut self, envelope: &Envelope, received_at: u64) -> anyhow::Result<bool> {
         let metadata = state_metadata(envelope);
         let transaction = self.connection.transaction()?;
-        let previous = if let Some(metadata) = metadata.as_ref() {
-            transaction
-                .query_row(
-                    "SELECT cursor,version FROM state_slots WHERE group_id=?1 AND state_key=?2",
-                    params![&metadata.group_id, &metadata.key],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)? as u64)),
-                )
-                .optional()?
-        } else {
-            None
+        let previous = match metadata.as_ref() {
+            Some(metadata) => slot_position(&transaction, metadata)?,
+            None => None,
         };
-        if let (Some(metadata), Some((_, previous_version))) = (metadata.as_ref(), previous)
-            && previous_version >= metadata.version
+        let stale = matches!(
+            (metadata.as_ref(), previous),
+            (Some(metadata), Some((_, version))) if version >= metadata.version
+        );
+        if stale
+            && metadata
+                .as_ref()
+                .is_some_and(|metadata| metadata.authenticated && !metadata.retain_history)
         {
             return Ok(false);
         }
         let inserted = transaction.execute(
-            "INSERT OR IGNORE INTO envelopes(uid,received_at,data) VALUES(?1,?2,?3)",
+            "INSERT OR IGNORE INTO envelopes(uid,received_at,group_id,data,retained_state_history,state_metadata_trusted,state_bearing) VALUES(?1,?2,?3,?4,?5,1,?6)",
             params![
                 &envelope.transport_uid,
                 received_at as i64,
-                envelope.encode_to_vec()
+                &envelope.group_id,
+                envelope.encode_to_vec(),
+                i64::from(metadata.as_ref().is_some_and(|metadata| metadata.retain_history)),
+                i64::from(metadata.is_some()),
             ],
         )? == 1;
         if !inserted {
             return Ok(false);
         }
-        if let Some(metadata) = metadata {
-            let cursor = transaction.last_insert_rowid();
-            transaction.execute(
-                "INSERT INTO state_slots(group_id,state_key,cursor,version,expires_at,tombstone) VALUES(?1,?2,?3,?4,?5,?6) ON CONFLICT(group_id,state_key) DO UPDATE SET cursor=excluded.cursor,version=excluded.version,expires_at=excluded.expires_at,tombstone=excluded.tombstone",
-                params![
-                    metadata.group_id,
-                    metadata.key,
-                    cursor,
-                    metadata.version.min(i64::MAX as u64) as i64,
-                    metadata.expires_at.min(i64::MAX as u64) as i64,
-                    i64::from(metadata.tombstone),
-                ],
-            )?;
-            if let Some((previous_cursor, _)) = previous {
-                transaction.execute(
-                    "DELETE FROM envelopes WHERE cursor=?1 AND cursor<>?2",
-                    params![previous_cursor, cursor],
-                )?;
-            }
+        let cursor = transaction.last_insert_rowid();
+        index_discovery_routes(&transaction, cursor, envelope)?;
+        if let Some(metadata) = metadata.as_ref()
+            && !stale
+        {
+            replace_slot(&transaction, cursor, metadata, previous)?;
         }
         transaction.commit()?;
         Ok(true)
     }
 
-    pub fn fetch(&mut self, request: FetchRequest) -> anyhow::Result<FetchPage> {
-        self.purge_expired_state(current_timestamp())?;
-        let limit = request.limit.clamp(1, 5000) as usize;
-        let max_bytes = request.max_bytes.clamp(1, 4 * 1024 * 1024) as usize;
-        let high_watermark = self.connection.query_row(
-            "SELECT COALESCE(MAX(cursor),0) FROM envelopes",
-            [],
-            |row| row.get::<_, i64>(0),
-        )? as u64;
-        let message_count =
-            self.connection
-                .query_row("SELECT COUNT(*) FROM envelopes", [], |row| {
-                    row.get::<_, i64>(0)
-                })? as u64;
-        let before = if request.before_cursor == 0 {
-            high_watermark.saturating_add(1)
-        } else {
-            request.before_cursor.min(high_watermark.saturating_add(1))
-        };
-        let order = if request.newest_first { "DESC" } else { "ASC" };
-        let sql = format!(
-            "SELECT cursor,data FROM envelopes WHERE cursor>?1 AND cursor<?2 ORDER BY cursor {order} LIMIT ?3"
-        );
-        let mut statement = self.connection.prepare(&sql)?;
-        let rows = statement.query_map(
-            params![
-                request.after_cursor as i64,
-                before as i64,
-                (limit + 1) as i64
-            ],
-            |row| Ok((row.get::<_, i64>(0)? as u64, row.get::<_, Vec<u8>>(1)?)),
+    pub fn fetch(&self, request: FetchRequest) -> anyhow::Result<FetchPage> {
+        self.reader().fetch(request)
+    }
+
+    pub fn fetch_authorized(
+        &self,
+        request: FetchRequest,
+        access: &SubscriptionAccess,
+    ) -> anyhow::Result<FetchPage> {
+        self.reader().fetch_authorized(request, access)
+    }
+
+    pub fn group_access(&self) -> anyhow::Result<Vec<(Vec<u8>, Vec<u8>)>> {
+        let mut statement = self
+            .connection
+            .prepare("SELECT group_id,token FROM group_access")?;
+        Ok(statement
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    pub fn register_group_access(&self, group_id: &[u8], token: &[u8]) -> anyhow::Result<Vec<u8>> {
+        self.connection.execute(
+            "INSERT OR IGNORE INTO group_access(group_id,token) VALUES(?1,?2)",
+            params![group_id, token],
         )?;
-        let mut items = Vec::new();
-        let mut bytes = 0usize;
-        let mut has_more = false;
-        for row in rows {
-            let (cursor, data) = row?;
-            if items.len() == limit
-                || (!items.is_empty() && bytes.saturating_add(data.len()) > max_bytes)
-            {
-                has_more = true;
-                break;
-            }
-            if let Ok(envelope) = Envelope::decode(data.as_slice()) {
-                bytes = bytes.saturating_add(data.len());
-                items.push(StoredEnvelope {
-                    cursor,
-                    envelope: Some(envelope),
-                });
-            }
+        Ok(self.connection.query_row(
+            "SELECT token FROM group_access WHERE group_id=?1",
+            [group_id],
+            |row| row.get(0),
+        )?)
+    }
+
+    fn reader(&self) -> Reader<'_> {
+        Reader {
+            connection: &self.connection,
+            store_id: &self.store_id,
         }
-        log::debug!(
-            "history fetch store={} after={} returned={} server_total={} high_watermark={} has_more={}",
-            self.store_id,
-            request.after_cursor,
-            items.len(),
-            message_count,
-            high_watermark,
-            has_more,
-        );
-        Ok(FetchPage {
+    }
+
+    pub fn open_reader(&self) -> anyhow::Result<Option<StoreReader>> {
+        let Some(path) = self.connection.path().filter(|path| !path.is_empty()) else {
+            return Ok(None);
+        };
+        let connection = Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        connection.busy_timeout(Duration::from_secs(5))?;
+        Ok(Some(StoreReader {
+            connection,
             store_id: self.store_id.clone(),
-            high_watermark,
-            message_count,
-            items,
-            has_more,
-        })
+        }))
     }
 
     pub fn compact(
@@ -205,7 +311,7 @@ impl MessageStore {
     fn purge_expired_state(&mut self, now: u64) -> anyhow::Result<usize> {
         let transaction = self.connection.transaction()?;
         let removed = transaction.execute(
-            "DELETE FROM envelopes WHERE cursor IN (SELECT cursor FROM state_slots WHERE expires_at>0 AND expires_at<=?1)",
+            "DELETE FROM envelopes WHERE cursor IN (SELECT cursor FROM state_slots WHERE expires_at>0 AND expires_at<=?1 AND retain_history=0)",
             [now.min(i64::MAX as u64) as i64],
         )?;
         transaction.execute(
@@ -217,11 +323,130 @@ impl MessageStore {
     }
 
     fn rebuild_state_slots(&mut self) -> anyhow::Result<()> {
+        let version = self
+            .connection
+            .query_row(
+                "SELECT value FROM metadata WHERE key='state_index_version'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        if version.as_deref() == Some(STATE_INDEX_VERSION) {
+            return Ok(());
+        }
+        let started = Instant::now();
         let transaction = self.connection.transaction()?;
         transaction.execute("DELETE FROM state_slots", [])?;
+        let mut after = 0_i64;
+        let mut scanned = 0_u64;
+        let mut indexed = 0_u64;
+        loop {
+            let batch = {
+                let mut statement = transaction.prepare(
+                    "SELECT cursor,data FROM envelopes WHERE cursor>?1 ORDER BY cursor LIMIT ?2",
+                )?;
+                statement
+                    .query_map(params![after, STATE_REBUILD_BATCH], |row| {
+                        Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            if batch.is_empty() {
+                break;
+            }
+            for (cursor, data) in batch {
+                after = cursor;
+                scanned += 1;
+                let metadata = Envelope::decode(data.as_slice())
+                    .ok()
+                    .as_ref()
+                    .and_then(state_metadata);
+                transaction.execute(
+                    "UPDATE envelopes SET retained_state_history=?1,state_metadata_trusted=1,state_bearing=?2 WHERE cursor=?3",
+                    params![
+                        i64::from(metadata.as_ref().is_some_and(|metadata| metadata.retain_history)),
+                        i64::from(metadata.is_some()),
+                        cursor
+                    ],
+                )?;
+                let Some(metadata) = metadata else {
+                    continue;
+                };
+                let previous = slot_position(&transaction, &metadata)?;
+                if previous.is_some_and(|(_, version)| version >= metadata.version) {
+                    if metadata.authenticated && !metadata.retain_history {
+                        transaction.execute("DELETE FROM envelopes WHERE cursor=?1", [cursor])?;
+                    }
+                    continue;
+                }
+                replace_slot(&transaction, cursor, &metadata, previous)?;
+                indexed += 1;
+            }
+        }
+        transaction.execute(
+            "INSERT OR REPLACE INTO metadata(key,value) VALUES('state_index_version',?1)",
+            [STATE_INDEX_VERSION],
+        )?;
+        transaction.commit()?;
+        log::info!(
+            "State index rebuilt envelopes={} slot_updates={} elapsed_ms={}",
+            scanned,
+            indexed,
+            started.elapsed().as_millis()
+        );
+        Ok(())
+    }
+
+    fn rebuild_discovery_routes(&mut self) -> anyhow::Result<()> {
+        let version = self
+            .connection
+            .query_row(
+                "SELECT value FROM metadata WHERE key='discovery_routes_version'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        if version.as_deref() == Some("1") {
+            return Ok(());
+        }
+        let transaction = self.connection.transaction()?;
+        transaction.execute("DELETE FROM discovery_routes", [])?;
+        transaction.execute("DELETE FROM discovery_targets", [])?;
+        let mut after = 0_i64;
+        loop {
+            let batch = {
+                let mut statement = transaction.prepare(
+                    "SELECT cursor,data FROM envelopes WHERE cursor>?1 AND group_id=X'' ORDER BY cursor LIMIT 512",
+                )?;
+                statement
+                    .query_map([after], |row| {
+                        Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
+                    })?
+                    .collect::<Result<Vec<_>, _>>()?
+            };
+            if batch.is_empty() {
+                break;
+            }
+            for (cursor, data) in batch {
+                after = cursor;
+                if let Ok(envelope) = Envelope::decode(data.as_slice()) {
+                    index_discovery_routes(&transaction, cursor, &envelope)?;
+                }
+            }
+        }
+        transaction.execute(
+            "INSERT OR REPLACE INTO metadata(key,value) VALUES('discovery_routes_version','1')",
+            [],
+        )?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    fn rebuild_group_ids(&mut self) -> anyhow::Result<()> {
+        let transaction = self.connection.transaction()?;
         let rows = {
-            let mut statement =
-                transaction.prepare("SELECT cursor,data FROM envelopes ORDER BY cursor ASC")?;
+            let mut statement = transaction
+                .prepare("SELECT cursor,data FROM envelopes WHERE length(group_id)=0")?;
             statement
                 .query_map([], |row| {
                     Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?))
@@ -232,32 +457,11 @@ impl MessageStore {
             let Ok(envelope) = Envelope::decode(data.as_slice()) else {
                 continue;
             };
-            let Some(metadata) = state_metadata(&envelope) else {
-                continue;
-            };
-            let previous = transaction
-                .query_row(
-                    "SELECT cursor,version FROM state_slots WHERE group_id=?1 AND state_key=?2",
-                    params![&metadata.group_id, &metadata.key],
-                    |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)? as u64)),
-                )
-                .optional()?;
-            if previous.is_some_and(|(_, version)| version >= metadata.version) {
-                continue;
-            }
-            transaction.execute(
-                "INSERT INTO state_slots(group_id,state_key,cursor,version,expires_at,tombstone) VALUES(?1,?2,?3,?4,?5,?6)",
-                params![
-                    metadata.group_id,
-                    metadata.key,
-                    cursor,
-                    metadata.version.min(i64::MAX as u64) as i64,
-                    metadata.expires_at.min(i64::MAX as u64) as i64,
-                    i64::from(metadata.tombstone),
-                ],
-            )?;
-            if let Some((previous_cursor, _)) = previous {
-                transaction.execute("DELETE FROM envelopes WHERE cursor=?1", [previous_cursor])?;
+            if !envelope.group_id.is_empty() {
+                transaction.execute(
+                    "UPDATE envelopes SET group_id=?1 WHERE cursor=?2",
+                    params![&envelope.group_id, cursor],
+                )?;
             }
         }
         transaction.commit()?;
@@ -265,151 +469,123 @@ impl MessageStore {
     }
 }
 
+fn index_discovery_routes(
+    transaction: &Transaction<'_>,
+    cursor: i64,
+    envelope: &Envelope,
+) -> anyhow::Result<()> {
+    if !envelope.group_id.is_empty() {
+        return Ok(());
+    }
+    let Some(envelope::Body::Discovery(payload)) = envelope.body.as_ref() else {
+        return Ok(());
+    };
+    let Ok(packet) = DiscoveryPacket::decode(payload.packet.as_slice()) else {
+        return Ok(());
+    };
+    let Some(body) = packet.body else {
+        return Ok(());
+    };
+    let (group_ids, target_key, allow_global_route) = match body {
+        discovery_packet::Body::Announcement(_) => (vec![Vec::new()], None, true),
+        discovery_packet::Body::Presence(value) => (value.group_ids, None, true),
+        discovery_packet::Body::Invite(_) => (Vec::new(), None, false),
+        discovery_packet::Body::InviteDecision(value) => (vec![value.group_id], None, false),
+        discovery_packet::Body::GroupEvent(value) => (vec![value.group_id], None, false),
+        discovery_packet::Body::Sealed(value) => (
+            vec![value.group_id],
+            Some(value.target_signing_public_key),
+            false,
+        ),
+    };
+    for group_id in group_ids {
+        if (allow_global_route || !group_id.is_empty()) && group_id.len() == 16 {
+            transaction.execute(
+                "INSERT OR IGNORE INTO discovery_routes(cursor,group_id) VALUES(?1,?2)",
+                params![cursor, group_id],
+            )?;
+        }
+    }
+    if let Some(target_key) = target_key.filter(|key| key.len() == 32) {
+        transaction.execute(
+            "INSERT OR IGNORE INTO discovery_targets(cursor,signing_public_key) VALUES(?1,?2)",
+            params![cursor, target_key],
+        )?;
+    }
+    Ok(())
+}
+
+fn slot_position(
+    transaction: &Transaction<'_>,
+    metadata: &StateMetadata,
+) -> anyhow::Result<Option<(i64, u64)>> {
+    Ok(transaction
+        .query_row(
+            "SELECT cursor,version FROM state_slots WHERE group_id=?1 AND sender=?2 AND state_key=?3",
+            params![&metadata.group_id, &metadata.sender, &metadata.key],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, i64>(1)? as u64)),
+        )
+        .optional()?)
+}
+
+fn replace_slot(
+    transaction: &Transaction<'_>,
+    cursor: i64,
+    metadata: &StateMetadata,
+    previous: Option<(i64, u64)>,
+) -> anyhow::Result<()> {
+    transaction.execute(
+        "INSERT INTO state_slots(group_id,sender,state_key,cursor,version,expires_at,tombstone,retain_history) VALUES(?1,?2,?3,?4,?5,?6,?7,?8) ON CONFLICT(group_id,sender,state_key) DO UPDATE SET cursor=excluded.cursor,version=excluded.version,expires_at=excluded.expires_at,tombstone=excluded.tombstone,retain_history=excluded.retain_history",
+        params![
+            &metadata.group_id,
+            &metadata.sender,
+            &metadata.key,
+            cursor,
+            metadata.version.min(i64::MAX as u64) as i64,
+            metadata.expires_at.min(i64::MAX as u64) as i64,
+            i64::from(metadata.tombstone),
+            i64::from(metadata.retain_history),
+        ],
+    )?;
+    if let Some((previous_cursor, _)) = previous
+        && metadata.authenticated
+        && !metadata.retain_history
+    {
+        transaction.execute(
+            "DELETE FROM envelopes WHERE cursor=?1 AND cursor<>?2",
+            params![previous_cursor, cursor],
+        )?;
+    }
+    Ok(())
+}
+
 fn state_metadata(envelope: &Envelope) -> Option<StateMetadata> {
     let metadata = match envelope.body.as_ref()? {
-        envelope::Body::StaticGroup(payload) if !payload.state_key.is_empty() => {
-            Some(StateMetadata {
+        envelope::Body::StaticGroup(payload)
+            if !payload.state_key.is_empty() && payload.state_metadata_signed =>
+        {
+            StateMetadata {
                 group_id: envelope.group_id.clone(),
+                sender: payload.sender_device_id.clone(),
                 key: payload.state_key.clone(),
-                version: payload.state_version,
+                authenticated: true,
+                version: payload.sequence,
                 expires_at: payload.expires_at,
                 tombstone: payload.state_tombstone,
-            })
+                retain_history: payload.retain_state_history,
+            }
         }
-        envelope::Body::Transport(payload) if !payload.state_key.is_empty() => {
-            Some(StateMetadata {
-                group_id: envelope.group_id.clone(),
-                key: payload.state_key.clone(),
-                version: payload.state_version,
-                expires_at: payload.expires_at,
-                tombstone: payload.state_tombstone,
-            })
-        }
-        envelope::Body::Discovery(payload) => {
-            discovery_state_metadata(&DiscoveryPacket::decode(payload.packet.as_slice()).ok()?)
-        }
+        envelope::Body::Transport(payload) if !payload.state_key.is_empty() => StateMetadata {
+            group_id: envelope.group_id.clone(),
+            sender: payload.sender_device_id.clone(),
+            key: payload.state_key.clone(),
+            authenticated: false,
+            version: payload.sequence,
+            expires_at: payload.expires_at,
+            tombstone: payload.state_tombstone,
+            retain_history: payload.retain_state_history,
+        },
         _ => return None,
     };
-    metadata.and_then(|metadata| (metadata.version > 0).then_some(metadata))
-}
-
-fn discovery_state_metadata(packet: &DiscoveryPacket) -> Option<StateMetadata> {
-    let (kind, identity, version, expires_at) = match packet.body.as_ref()? {
-        discovery_packet::Body::Announcement(value) => (
-            b"announcement".as_slice(),
-            value.signing_public_key.as_slice(),
-            value.expires_at,
-            value.expires_at,
-        ),
-        discovery_packet::Body::Presence(value) => (
-            b"presence".as_slice(),
-            value.member_id.as_slice(),
-            value.observed_at,
-            value.expires_at,
-        ),
-        discovery_packet::Body::KeyPackageRequest(value) => (
-            b"key-package-request".as_slice(),
-            value.request_id.as_slice(),
-            value.expires_at,
-            value.expires_at,
-        ),
-        discovery_packet::Body::KeyPackageResponse(value) => (
-            b"key-package-response".as_slice(),
-            value.request_id.as_slice(),
-            value.expires_at,
-            value.expires_at,
-        ),
-        discovery_packet::Body::Invite(value) => (
-            b"invite".as_slice(),
-            value.invite_id.as_slice(),
-            value.expires_at,
-            value.expires_at,
-        ),
-        discovery_packet::Body::InviteDecision(value) => (
-            b"invite-decision".as_slice(),
-            value.invite_id.as_slice(),
-            value.decided_at,
-            value.expires_at,
-        ),
-    };
-    if identity.is_empty() || version == 0 {
-        return None;
-    }
-    let mut key = Vec::with_capacity(kind.len() + 1 + identity.len());
-    key.extend_from_slice(kind);
-    key.push(0);
-    key.extend_from_slice(identity);
-    Some(StateMetadata {
-        group_id: Vec::new(),
-        key,
-        version,
-        expires_at,
-        tombstone: false,
-    })
-}
-
-fn current_timestamp() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |duration| duration.as_secs())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use felrax_network_engine::proto::message::{StaticGroupPayload, Version};
-
-    fn state_envelope(uid: u8, key: &[u8], version: u64, expires_at: u64) -> Envelope {
-        Envelope {
-            version: Version::Version1.into(),
-            transport_uid: vec![uid],
-            group_id: vec![7; 16],
-            body: Some(envelope::Body::StaticGroup(StaticGroupPayload {
-                state_key: key.to_vec(),
-                state_version: version,
-                expires_at,
-                ..StaticGroupPayload::default()
-            })),
-        }
-    }
-
-    fn all(store: &mut MessageStore) -> FetchPage {
-        store
-            .fetch(FetchRequest {
-                limit: 100,
-                max_bytes: 1024 * 1024,
-                ..FetchRequest::default()
-            })
-            .unwrap()
-    }
-
-    #[test]
-    fn state_slot_keeps_only_the_latest_version() {
-        let mut store = MessageStore::open(Path::new(":memory:")).unwrap();
-        assert!(store.add(&state_envelope(1, b"feature", 1, 0), 1).unwrap());
-        assert!(store.add(&state_envelope(2, b"feature", 2, 0), 2).unwrap());
-        assert!(!store.add(&state_envelope(3, b"feature", 1, 0), 3).unwrap());
-        let page = all(&mut store);
-        assert_eq!(page.message_count, 1);
-        assert_eq!(page.items.len(), 1);
-        assert_eq!(page.items[0].envelope.as_ref().unwrap().transport_uid, [2]);
-    }
-
-    #[test]
-    fn expired_state_is_not_returned() {
-        let mut store = MessageStore::open(Path::new(":memory:")).unwrap();
-        assert!(store.add(&state_envelope(1, b"pli", 1, 1), 1).unwrap());
-        let page = all(&mut store);
-        assert_eq!(page.message_count, 0);
-        assert!(page.items.is_empty());
-    }
-
-    #[test]
-    fn retention_preserves_current_state() {
-        let mut store = MessageStore::open(Path::new(":memory:")).unwrap();
-        assert!(store.add(&state_envelope(1, b"feature", 1, 0), 1).unwrap());
-        let removed = store.compact(1, 0, 0, 200_000).unwrap();
-        assert_eq!(removed, 0);
-        assert_eq!(all(&mut store).message_count, 1);
-    }
+    (metadata.version > 0).then_some(metadata)
 }

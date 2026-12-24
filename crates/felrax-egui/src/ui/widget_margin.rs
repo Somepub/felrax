@@ -1,4 +1,7 @@
+//! Map widget spacing around panels and screen edges.
+
 use eframe::egui::Context;
+use felrax_core::ui_profile;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MapWidget {
@@ -39,7 +42,7 @@ impl MapWidget {
 
 impl MapWidgetLayout {
     pub fn current(ctx: &Context) -> Self {
-        if felrax_core::platform::ui_profile::compact_ui() {
+        if ui_profile::compact_ui() {
             let content = ctx.content_rect();
             if content.height() > content.width() {
                 Self::AndroidPortrait
@@ -74,7 +77,7 @@ const DESKTOP_LOADING: MapWidgetMargins = MapWidgetMargins {
     top: 78.0,
     right: 0.0,
     bottom: 0.0,
-    left: 22.0,
+    left: 65.0,
     portrait_panel_gap: 0.0,
     landscape_panel_gap: 0.0,
 };
@@ -101,7 +104,7 @@ const DESKTOP_MOVING_INDICATOR: MapWidgetMargins = MapWidgetMargins {
     top: 6.0,
     right: 0.0,
     bottom: 0.0,
-    left: 40.0,
+    left: 42.0,
     portrait_panel_gap: 0.0,
     landscape_panel_gap: 0.0,
 };
@@ -163,7 +166,7 @@ const ANDROID_PORTRAIT_LOADING: MapWidgetMargins = MapWidgetMargins {
     top: 66.0,
     right: 0.0,
     bottom: 0.0,
-    left: 40.0,
+    left: 65.0,
     portrait_panel_gap: 0.0,
     landscape_panel_gap: 0.0,
 };
@@ -172,7 +175,7 @@ const ANDROID_LANDSCAPE_LOADING: MapWidgetMargins = MapWidgetMargins {
     top: 66.0,
     right: 0.0,
     bottom: 0.0,
-    left: 40.0,
+    left: 65.0,
     portrait_panel_gap: 0.0,
     landscape_panel_gap: 0.0,
 };

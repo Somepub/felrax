@@ -1,11 +1,15 @@
+//! GPS location integration for map controller.
+
+use crate::felrax_message;
 use crate::{
     felrax_message::{Pli, Point},
     map::{
-        MapError, MapObjectInfo,
+        MapError, MapObjectInfo, PliSymbolAppearance, RoutePointSource,
         controller::{ControllerResult, MapController},
+        pli::PliLocationUpdate,
         renderer::{RenderEvent, RenderReceiver},
     },
-    platform::gps::{GpsLocation, GpsOrigin},
+    platform::location::{GpsLocation, GpsOrigin},
     time::now_ts,
 };
 use galileo::Map;
@@ -49,6 +53,18 @@ impl GpsReceiver for MapController {
             self.map_state.read().set_manual_location_mode(false);
         }
 
+        let mut gps = gps;
+        if gps.origin == GpsOrigin::Device && gps.heading_deg.is_none() {
+            gps.heading_deg = self
+                .map_state
+                .read()
+                .current_gps
+                .read()
+                .as_ref()
+                .filter(|current| current.origin == GpsOrigin::Device)
+                .and_then(|current| current.heading_deg);
+        }
+
         self.map_state.read().set_current_gps_cached(false);
         self.last_known_location.record(&gps);
         self.map_state.read().location_report.write().last_fix_at = Some(gps.timestamp);
@@ -68,6 +84,25 @@ impl GpsReceiver for MapController {
         {
             let state = self.map_state.read();
             *state.current_gps.write() = Some(gps.clone());
+            let profile = self.profile.read();
+            state.record_route_with_source(
+                &PliLocationUpdate {
+                    uid: profile.identity.uid.clone(),
+                    callsign: profile.identity.callsign.clone(),
+                    lat: gps.latitude,
+                    lon: gps.longitude,
+                    ts: gps.timestamp,
+                    received_at: now_ts().seconds.max(0) as u64,
+                    accuracy: (gps.accuracy.is_finite() && gps.accuracy > 0.0)
+                        .then_some(gps.accuracy),
+                    speed_mps: gps.speed,
+                    course_degrees: gps.heading_deg,
+                    provider: Some(gps.provider.label().to_owned()),
+                    elapsed_realtime_ns: gps.elapsed_realtime_ns,
+                    symbol: None,
+                },
+                RoutePointSource::Local,
+            );
         }
         self.send_tak_pli_if_due(&gps);
 
@@ -105,6 +140,18 @@ impl GpsReceiver for MapController {
                     lon: gps.longitude,
                 }),
                 ts: gps.timestamp,
+                accuracy_m: (gps.accuracy.is_finite() && gps.accuracy > 0.0)
+                    .then_some(gps.accuracy),
+                speed_mps: gps.speed,
+                provider: gps.provider.label().to_owned(),
+                elapsed_realtime_ns: gps.elapsed_realtime_ns.unwrap_or_default(),
+                course_degrees: gps.heading_deg,
+                symbol_style: felrax_message::PliSymbolKind::from(profile.settings.pli_symbol.style)
+                    as i32,
+                symbol_sidc: Some(profile.settings.pli_symbol.milsymbol_builder.to_sidc()),
+                symbol_icon: Some(
+                    PliSymbolAppearance::from(&profile.settings.pli_symbol).phosphor_icon,
+                ),
             };
             let groups = profile
                 .groups
@@ -127,6 +174,34 @@ impl GpsReceiver for MapController {
                 .write()
                 .render(map, &self.map_state, RenderEvent::SelfLocation(gps))?;
 
+        Ok(ControllerResult {
+            map_changed: render.map_changed,
+            ui_changed: render.map_changed,
+        })
+    }
+}
+
+impl MapController {
+    pub(crate) fn receive_heading(
+        &mut self,
+        map: &mut Map,
+        heading_deg: f64,
+    ) -> Result<ControllerResult, MapError> {
+        let state = self.map_state.read();
+        let Some(mut location) = state.current_gps.read().clone() else {
+            return Ok(ControllerResult::unchanged());
+        };
+        if location.origin != GpsOrigin::Device {
+            return Ok(ControllerResult::unchanged());
+        }
+        location.heading_deg = Some(heading_deg.rem_euclid(360.0));
+        *state.current_gps.write() = Some(location.clone());
+        drop(state);
+        let render = self.renderer.write().render(
+            map,
+            &self.map_state,
+            RenderEvent::SelfLocation(location),
+        )?;
         Ok(ControllerResult {
             map_changed: render.map_changed,
             ui_changed: render.map_changed,

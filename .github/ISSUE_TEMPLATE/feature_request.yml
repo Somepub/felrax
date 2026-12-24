@@ -1,0 +1,34 @@
+name: Feature request
+description: Suggest a user-facing improvement to Felrax.
+title: "[Feature]: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing issues first. Describe the user need and the situation where the feature would help.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem should this solve?
+      description: Explain the task or difficulty you have today.
+      placeholder: I need to …
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: What would you like Felrax to do?
+      description: Describe the behavior that would solve the problem.
+      placeholder: It would help if Felrax …
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Optional. Describe any current workaround or other approach.
+      render: text
+    validations:
+      required: false

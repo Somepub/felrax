@@ -4,6 +4,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.Rect;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -12,6 +13,7 @@ import android.util.Log;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.inputmethod.CompletionInfo;
 import android.view.inputmethod.CorrectionInfo;
 import android.view.inputmethod.EditorInfo;
@@ -20,6 +22,10 @@ import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputContentInfo;
 import android.view.inputmethod.InputMethodManager;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowInsetsCompat;
+import java.lang.ref.WeakReference;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -30,8 +36,13 @@ public class ImeView extends View {
 
     private static final boolean DEBUG = false;
     private static final String TAG = "ImeView";
+    private static volatile WeakReference<ImeView> installedView = new WeakReference<>(null);
 
     private native void nativeConnectionClosed(long id);
+
+    private native void nativeViewportChanged();
+
+    private native void nativeHostReady();
 
     private native boolean nativeSendKeyEvent(long id, int keyCode);
 
@@ -95,6 +106,17 @@ public class ImeView extends View {
 
     private final Activity activity;
     private final InputMethodManager imm;
+    private final ViewTreeObserver.OnGlobalLayoutListener viewportLayoutListener =
+        this::updateImeInsetBottom;
+    private volatile int imeInsetBottom;
+    private volatile int imeOverlapBottom;
+    private volatile boolean imeVisible;
+    private volatile int safeInsetLeft;
+    private volatile int safeInsetTop;
+    private volatile int safeInsetRight;
+    private volatile int safeInsetBottom;
+    private volatile WeakReference<View> imeViewport = new WeakReference<>(null);
+    private boolean viewportListenerInstalled;
     private InnerInputConnection activeConnection;
 
     private ImeView(Activity context) {
@@ -105,45 +127,171 @@ public class ImeView extends View {
         );
     }
 
-    public static ImeView from(Activity activity) {
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            ViewGroup decorView = (ViewGroup) activity
-                .getWindow()
-                .getDecorView();
-            for (int index = 0; index < decorView.getChildCount(); index++) {
-                View view = decorView.getChildAt(index);
-                if (view instanceof ImeView) {
-                    return (ImeView) view;
-                }
+    public static ImeView install(Activity activity) {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            throw new IllegalStateException("IME view must be installed on the main thread");
+        }
+
+        ViewGroup decorView = (ViewGroup) activity
+            .getWindow()
+            .getDecorView();
+        for (int index = 0; index < decorView.getChildCount(); index++) {
+            View view = decorView.getChildAt(index);
+            if (view instanceof ImeView) {
+                ImeView imeView = (ImeView) view;
+                imeView.installViewportListener(decorView);
+                installedView = new WeakReference<>(imeView);
+                return imeView;
             }
-            ImeView view = new ImeView(activity);
-            decorView.addView(view, 0);
-            return view;
+        }
+        ImeView view = new ImeView(activity);
+        decorView.addView(view, 0);
+        view.installViewportListener(decorView);
+        installedView = new WeakReference<>(view);
+        return view;
+    }
+
+    public static ImeView from(Activity activity) {
+        ImeView cached = installedView.get();
+        if (cached != null && cached.activity == activity) {
+            return cached;
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            return install(activity);
         }
 
         final CompletableFuture<ImeView> future = new CompletableFuture<>();
         activity.runOnUiThread(() -> {
-            ViewGroup decorView = (ViewGroup) activity
-                .getWindow()
-                .getDecorView();
-            for (int index = 0; index < decorView.getChildCount(); index++) {
-                View view = decorView.getChildAt(index);
-                if (view instanceof ImeView) {
-                    future.complete((ImeView) view);
-                    return;
-                }
+            try {
+                ImeView view = install(activity);
+                future.complete(view);
+                view.nativeHostReady();
+            } catch (Throwable error) {
+                future.completeExceptionally(error);
             }
-            ImeView view = new ImeView(activity);
-            decorView.addView(view, 0);
-            future.complete(view);
         });
         try {
             return future.get(1000L, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
-            throw new RuntimeException("Timed out creating IME view during activity transition", e);
+            throw new RuntimeException("Timed out installing IME view on the main thread", e);
         } catch (Exception e) {
-            throw new RuntimeException(e);
+            throw new RuntimeException("Unable to install IME view", e);
         }
+    }
+
+    public int getImeInsetBottom() {
+        return imeInsetBottom;
+    }
+
+    public int getImeOverlapBottom() {
+        return imeOverlapBottom;
+    }
+
+    public int getSafeInsetLeft() {
+        return safeInsetLeft;
+    }
+
+    public int getSafeInsetTop() {
+        return safeInsetTop;
+    }
+
+    public int getSafeInsetRight() {
+        return safeInsetRight;
+    }
+
+    public int getSafeInsetBottom() {
+        return safeInsetBottom;
+    }
+
+    public void setImeViewport(View viewport) {
+        imeViewport = new WeakReference<>(viewport);
+        post(this::updateImeInsetBottom);
+    }
+
+    private void installViewportListener(View decorView) {
+        if (viewportListenerInstalled) return;
+        viewportListenerInstalled = true;
+        decorView.getViewTreeObserver().addOnGlobalLayoutListener(viewportLayoutListener);
+        ViewCompat.setOnApplyWindowInsetsListener(this, (view, insets) -> {
+            updateImeInsetBottom(insets);
+            return insets;
+        });
+        decorView.post(() -> {
+            ViewCompat.requestApplyInsets(decorView);
+            updateImeInsetBottom();
+        });
+        Log.i(TAG, "IME viewport observer installed api=" + Build.VERSION.SDK_INT);
+    }
+
+    @Override
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        ViewCompat.requestApplyInsets(this);
+        post(this::updateImeInsetBottom);
+    }
+
+    private void updateImeInsetBottom() {
+        View decorView = activity.getWindow().getDecorView();
+        WindowInsetsCompat insets = ViewCompat.getRootWindowInsets(decorView);
+        updateImeInsetBottom(insets);
+    }
+
+    private void updateImeInsetBottom(WindowInsetsCompat insets) {
+        View decorView = activity.getWindow().getDecorView();
+        boolean visible = insets != null && insets.isVisible(WindowInsetsCompat.Type.ime());
+        int inset = visible
+            ? insets.getInsets(WindowInsetsCompat.Type.ime()).bottom
+            : 0;
+        Insets safeInsets = insets != null
+            ? insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() |
+                    WindowInsetsCompat.Type.displayCutout()
+            )
+            : Insets.NONE;
+        View viewport = imeViewport.get();
+        int overlap = visible ? visibleImeOverlap(viewport != null ? viewport : decorView, inset) : 0;
+        if (
+            imeInsetBottom != inset ||
+            imeOverlapBottom != overlap ||
+            imeVisible != visible ||
+            safeInsetLeft != safeInsets.left ||
+            safeInsetTop != safeInsets.top ||
+            safeInsetRight != safeInsets.right ||
+            safeInsetBottom != safeInsets.bottom
+        ) {
+            int previous = imeInsetBottom;
+            int previousOverlap = imeOverlapBottom;
+            boolean wasVisible = imeVisible;
+            imeInsetBottom = inset;
+            imeOverlapBottom = overlap;
+            imeVisible = visible;
+            safeInsetLeft = safeInsets.left;
+            safeInsetTop = safeInsets.top;
+            safeInsetRight = safeInsets.right;
+            safeInsetBottom = safeInsets.bottom;
+            Log.d(
+                TAG,
+                "IME viewport changed inset=" + previous + "->" + inset +
+                    " overlap=" + previousOverlap + "->" + overlap +
+                    " visible=" + wasVisible + "->" + visible +
+                    " safeInsets=" + safeInsets.left + "," + safeInsets.top + "," +
+                        safeInsets.right + "," + safeInsets.bottom +
+                    " viewport=" + (viewport == null ? "activity" : "map") +
+                    " size=" + (viewport != null ? viewport.getWidth() : decorView.getWidth()) +
+                    "x" + (viewport != null ? viewport.getHeight() : decorView.getHeight())
+            );
+            nativeViewportChanged();
+        }
+    }
+
+    private int visibleImeOverlap(View viewport, int imeInset) {
+        if (imeInset <= 0) return 0;
+        Rect visibleFrame = new Rect();
+        viewport.getWindowVisibleDisplayFrame(visibleFrame);
+        int[] location = new int[2];
+        viewport.getLocationOnScreen(location);
+        int viewportBottom = location[1] + viewport.getHeight();
+        return Math.min(imeInset, Math.max(0, viewportBottom - visibleFrame.bottom));
     }
 
     public void activate(long id) {
@@ -153,21 +301,19 @@ public class ImeView extends View {
             setFocusableInTouchMode(true);
 
             if (hasFocus()) {
-                // View already has focus — restartInput is safe to call immediately.
-                // This is the normal path when switching between fields.
                 imm.restartInput(this);
                 imm.showSoftInput(this, 0);
             } else {
-                // View does not have focus yet — requestFocus() is async.
-                // restartInput will be called in onFocusChanged once focus is granted.
                 requestFocus();
             }
+            post(this::requestApplyInsets);
         });
     }
 
     public void hideKeyboard() {
         activity.runOnUiThread(() -> {
             imm.hideSoftInputFromWindow(getWindowToken(), 0);
+            post(this::requestApplyInsets);
         });
     }
 
@@ -175,13 +321,13 @@ public class ImeView extends View {
         activity.runOnUiThread(() -> {
             if (activeConnection != null) {
                 imm.showSoftInput(this, 0);
+                post(this::requestApplyInsets);
             }
         });
     }
 
     public void deactivate(long id) {
         activity.runOnUiThread(() -> {
-            // Guard against null (connection may have already been cleared)
             if (
                 activeConnection == null || activeConnection.connectionId != id
             ) {
@@ -192,6 +338,7 @@ public class ImeView extends View {
             setFocusableInTouchMode(false);
             clearFocus();
             imm.hideSoftInputFromWindow(getWindowToken(), 0);
+            post(this::requestApplyInsets);
             nativeConnectionClosed(id);
         });
     }
@@ -204,7 +351,6 @@ public class ImeView extends View {
         int compositionEnd
     ) {
         activity.runOnUiThread(() -> {
-            // Guard against null
             if (
                 activeConnection == null || activeConnection.connectionId != id
             ) {
@@ -228,8 +374,6 @@ public class ImeView extends View {
     ) {
         super.onFocusChanged(gainFocus, direction, previouslyFocusedRect);
         if (gainFocus) {
-            // Focus is now actually granted — safe to call restartInput.
-            // This fires the first time a field is tapped (when the view wasn't yet focused).
             imm.restartInput(this);
             post(() -> imm.showSoftInput(this, 0));
         }
@@ -274,7 +418,6 @@ public class ImeView extends View {
 
         @Override
         public boolean sendKeyEvent(KeyEvent event) {
-            // Ignore ACTION_DOWN for not deleting 2 chars, maybe in future change this
             if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
             return nativeSendKeyEvent(connectionId, event.getKeyCode());
         }

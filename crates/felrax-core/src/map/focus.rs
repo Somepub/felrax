@@ -1,8 +1,10 @@
+//! Map focus and camera targeting for the map model.
+
 use super::{MapObjectInfo, web_mercator_resolution_for_zoom, web_mercator_to_lat_lon};
-use crate::platform::ui_profile::compact_ui;
+use crate::ui_profile::compact_ui;
 use galileo::Map;
 use galileo_types::{
-    cartesian::{CartesianPoint2d as _, Point2},
+    cartesian::{CartesianPoint2d as _, Point2, Size},
     geo::{NewGeoPoint as _, impls::GeoPoint2d},
 };
 use web_time::Duration;
@@ -104,7 +106,7 @@ fn translate_to_visible_center(
     target.translate_by_pixels(view_center, visible_center)
 }
 
-fn visible_map_size(size: galileo_types::cartesian::Size, viewport: MapFocusViewport) -> Point2 {
+fn visible_map_size(size: Size, viewport: MapFocusViewport) -> Point2 {
     visible_map_dimensions(size.width(), size.height(), viewport)
 }
 
@@ -130,4 +132,71 @@ fn visible_map_dimensions(width: f64, height: f64, viewport: MapFocusViewport) -
     };
 
     Point2::new(visible_width, height)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        DESKTOP_PANEL_WIDTH, GeoPoint2d, MapFocusViewport, MapObjectInfo, Size, focus_map_object,
+    };
+    use crate::felrax_message::{Pli, Point};
+    use galileo::MapBuilder;
+    use galileo_types::cartesian::CartesianPoint2d as _;
+    use galileo_types::geo::GeoPoint;
+    use galileo_types::geo::NewGeoPoint as _;
+
+    fn pli(uid: &str, callsign: &str, lat: f64, lon: f64) -> MapObjectInfo {
+        MapObjectInfo::pli(
+            Pli {
+                uid: uid.to_owned(),
+                callsign: callsign.to_owned(),
+                pos: Some(Point { lat, lon }),
+                ts: 1,
+                ..Default::default()
+            },
+            1,
+            "test".to_owned(),
+            Vec::new(),
+            false,
+            0,
+        )
+    }
+
+    #[test]
+    fn selecting_one_of_three_objects_focuses_and_zooms_to_that_object() {
+        let objects = [
+            pli("a1", "A1", 59.40, 24.70),
+            pli("a4", "A4", 59.45, 24.75),
+            pli("a7", "A7", 59.50, 24.80),
+        ];
+        let selected = objects
+            .iter()
+            .find(|object| object.object_id == "a4")
+            .expect("three-object selection must contain A4");
+
+        let mut map = MapBuilder::default()
+            .with_latlon(59.40, 24.70)
+            .with_resolution(100_000.0)
+            .build();
+        map.set_size(Size::new(1200.0, 800.0));
+        let initial_resolution = map.target_view().resolution();
+
+        focus_map_object(&mut map, selected, Some(16.0), MapFocusViewport::Panel);
+
+        let target = map.target_view();
+        let target_position = target.position().expect("focused map has a position");
+        assert!(
+            target.resolution() < initial_resolution,
+            "selecting A4 did not zoom: initial={}, target={}",
+            initial_resolution,
+            target.resolution()
+        );
+        assert!((target_position.lat() - 59.45).abs() < 1e-6);
+        let selected_screen = target
+            .map_geo_to_screen(&GeoPoint2d::latlon(59.45, 24.75))
+            .expect("selected object remains on the map");
+        let visible_width = 1200.0 - DESKTOP_PANEL_WIDTH;
+        assert!(selected_screen.x() > 0.0 && selected_screen.x() < visible_width);
+        assert!(selected_screen.y() > 0.0 && selected_screen.y() < 800.0);
+    }
 }

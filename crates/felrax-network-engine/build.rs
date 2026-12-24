@@ -1,3 +1,5 @@
+//! Build-time configuration for the Felrax network engine.
+
 use std::{env, path::PathBuf};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -25,6 +27,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let build_transport = target_arch != "wasm32";
 
     tonic_prost_build::configure()
+        // Ubuntu 22.04 ships protoc 3.12, which gates proto3 optional fields.
+        .protoc_arg("--experimental_allow_proto3_optional")
         .build_client(true)
         .build_server(true)
         .build_transport(build_transport)

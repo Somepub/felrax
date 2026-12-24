@@ -1,39 +1,204 @@
-use crate::group::GroupProtocol;
-use crate::notifications::NotificationEvent;
+//! Android handling for IPC transport.
+
 use crate::{
-    camera::android::stream_groups, platform::try_get_platform_context, plugin::capability,
+    camera::{
+        VideoCodec,
+        android::{
+            notify_network_change as notify_camera_network_change, set_camera_offer_payload,
+            stream_groups, video_codec,
+        },
+        iroh::notify_network_change as notify_viewer_network_change,
+        notify_android_preview_refresh,
+    },
+    envelope::EnvelopeBuilder,
+    felrax_message::{CameraSignal, CameraSignalType},
+    group::{GroupProtocol, encode_group_id},
+    network::{bus::PublishPolicy, protocol_worker::OutboundGroupMessage},
+    notifications::{NotificationCenterHandle, NotificationEvent},
+    platform::jni::with_unowned_env,
+    platform::try_get_platform_context,
+    plugin::capability,
 };
 use crossbeam_channel::Receiver;
 use jni::{
-    JNIEnv,
+    EnvUnowned,
     objects::{JByteArray, JClass, JString},
-    sys::{JNI_FALSE, JNI_TRUE, jboolean, jbyteArray},
+    sys::{JNI_FALSE, JNI_TRUE, jboolean, jbyteArray, jdouble, jlong},
 };
-use std::panic::AssertUnwindSafe;
-use std::panic::catch_unwind;
-use std::sync::OnceLock;
+use parking_lot::Mutex;
+use std::{
+    collections::VecDeque,
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::{Arc, OnceLock},
+    time::{Duration, Instant},
+};
 
-static NOTIFICATION_RX: OnceLock<Receiver<NotificationEvent>> = OnceLock::new();
+struct AndroidNotificationStream {
+    center: NotificationCenterHandle,
+    receiver: Receiver<NotificationEvent>,
+    pending: VecDeque<NotificationEvent>,
+}
 
-#[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_pluginDisconnected(
-    mut env: JNIEnv,
-    _class: JClass,
-    plugin_id: JString,
-) {
-    let Ok(plugin_id) = env.get_string(&plugin_id) else {
+static NOTIFICATION_STREAM: OnceLock<Mutex<Option<AndroidNotificationStream>>> = OnceLock::new();
+
+pub(crate) fn publish_camera_offer(payload: String) {
+    queue_camera_signal(CameraSignalType::Offer, String::new(), payload);
+}
+
+fn queue_camera_signal(signal_type: CameraSignalType, to: String, payload: String) {
+    let Some(context) = try_get_platform_context() else {
+        log::warn!("Unable to publish camera signal: Felrax platform context is unavailable");
         return;
     };
-    if let Some(context) = try_get_platform_context() {
-        context
-            .plugins
-            .disconnect_plugin_sessions(&plugin_id.to_string_lossy());
+
+    match signal_type {
+        CameraSignalType::Offer => set_camera_offer_payload(Some(payload.clone())),
+        CameraSignalType::Leave => set_camera_offer_payload(None),
+        _ => {}
+    }
+
+    let srtp_offer = payload.starts_with("SRTP1:");
+    let (identity, destinations) = {
+        let profile = context.profile.read();
+        let identity = profile.identity.clone();
+        let destinations = stream_groups()
+            .into_iter()
+            .filter_map(|group_id| {
+                profile
+                    .groups
+                    .send_group(group_id)
+                    .filter(|group| !srtp_offer || group.protocol == GroupProtocol::StaticGroupKey)
+                    .map(|group| (group.id, group.key_epoch, group.protocol))
+            })
+            .collect::<Vec<_>>();
+        (identity, destinations)
+    };
+    if destinations.is_empty() {
+        log::debug!("Skipping camera signal publish: no active camera stream groups");
+        return;
+    }
+
+    let now_ms = web_time::SystemTime::now()
+        .duration_since(web_time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    let signal = CameraSignal {
+        from_uid: identity.uid.clone(),
+        to_uid: to,
+        r#type: signal_type as i32,
+        payload,
+        ts_ms: now_ms,
+        video_codec: VideoCodec::from_wire(video_codec()) as i32,
+    };
+
+    let mut messages = Vec::with_capacity(destinations.len());
+    for (group_id, epoch, protocol) in destinations {
+        let content =
+            EnvelopeBuilder::camera_signal_command(&identity, group_id, 0, signal.clone());
+        messages.push(OutboundGroupMessage {
+            group_id,
+            group_name: context
+                .profile
+                .read()
+                .groups
+                .name_for_id(group_id)
+                .map(str::to_owned)
+                .unwrap_or_else(|| group_id.to_string()),
+            protocol,
+            epoch,
+            summary: "action=send kind=camera-offer".to_owned(),
+            content,
+            sequence: 0,
+            policy: PublishPolicy {
+                coalesce_key: Some((
+                    encode_group_id(group_id).to_vec(),
+                    format!("camera:{}:{}", signal.from_uid, signal.to_uid).into_bytes(),
+                )),
+                persist_state: true,
+                retain_state_history: false,
+                expires_at: signal.ts_ms.max(0) as u64 / 1000 + 60,
+                state_tombstone: false,
+            },
+            publication: None,
+            object_id: None,
+            is_pli: false,
+        });
+    }
+    if !context.protocol_worker.submit_group_messages(messages) {
+        log::error!("Failed to queue camera signal group-protocol batch");
     }
 }
 
 #[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_notifyNetworkChanged(
+    _env: EnvUnowned<'_>,
+    _class: JClass<'_>,
+) {
+    notify_viewer_network_change();
+    notify_camera_network_change();
+    notify_android_preview_refresh();
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_dispatchExternalLocation(
+    _env: EnvUnowned<'_>,
+    _class: JClass,
+    latitude: jdouble,
+    longitude: jdouble,
+    altitude: jdouble,
+    speed: jdouble,
+    heading_deg: jdouble,
+    timestamp: jlong,
+) -> jboolean {
+    let Some(context) = try_get_platform_context() else {
+        return JNI_FALSE;
+    };
+    let timestamp = if timestamp > 0 {
+        timestamp as u64
+    } else {
+        web_time::SystemTime::now()
+            .duration_since(web_time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs()
+    };
+    let option = |value: f64| value.is_finite().then_some(value);
+    if context
+        .android_location_provider
+        .dispatch_external_location(
+            latitude,
+            longitude,
+            option(altitude),
+            option(speed),
+            option(heading_deg).filter(|value| (0.0..360.0).contains(value)),
+            timestamp,
+        )
+    {
+        JNI_TRUE
+    } else {
+        JNI_FALSE
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_pluginDisconnected(
+    mut env: EnvUnowned<'_>,
+    _class: JClass,
+    plugin_id: JString,
+) {
+    with_unowned_env(&mut env, |env| {
+        let Ok(plugin_id) = plugin_id.try_to_string(env) else {
+            return Ok(());
+        };
+        if let Some(context) = try_get_platform_context() {
+            context.plugins.disconnect_plugin_sessions(&plugin_id);
+        }
+        Ok(())
+    });
+}
+
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_isReady(
-    _env: JNIEnv,
+    _env: EnvUnowned<'_>,
     _class: JClass,
 ) -> jboolean {
     if try_get_platform_context().is_some() {
@@ -45,210 +210,203 @@ pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_isReady(
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_registerTrustedWebUi(
-    mut env: JNIEnv,
+    mut env: EnvUnowned<'_>,
     _class: JClass,
     plugin_id: JString,
 ) -> jboolean {
-    let Ok(plugin_id) = env.get_string(&plugin_id) else {
-        return JNI_FALSE;
-    };
-    let Some(context) = try_get_platform_context() else {
-        return JNI_FALSE;
-    };
-    context.plugins.register_trusted_web_plugin(
-        plugin_id.to_string_lossy(),
-        capability::ALL.iter().map(|value| (*value).to_owned()),
-    );
-    JNI_TRUE
+    with_unowned_env(&mut env, |env| {
+        let Ok(plugin_id) = plugin_id.try_to_string(env) else {
+            return Ok(JNI_FALSE);
+        };
+        let Some(context) = try_get_platform_context() else {
+            return Ok(JNI_FALSE);
+        };
+        context.plugins.register_trusted_web_plugin(
+            plugin_id,
+            capability::ALL.iter().map(|value| (*value).to_owned()),
+        );
+        Ok(JNI_TRUE)
+    })
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_registerTrustedTransport(
-    mut env: JNIEnv,
+    mut env: EnvUnowned<'_>,
     _class: JClass,
     plugin_id: JString,
 ) -> jboolean {
-    let Ok(plugin_id) = env.get_string(&plugin_id) else {
-        return JNI_FALSE;
-    };
-    let Some(context) = try_get_platform_context() else {
-        return JNI_FALSE;
-    };
-    context.plugins.register_plugin(
-        plugin_id.to_string_lossy(),
-        [capability::NETWORK_TRANSPORT, capability::GROUPS_READ]
-            .into_iter()
-            .map(str::to_owned),
-        None,
-    );
-    JNI_TRUE
+    with_unowned_env(&mut env, |env| {
+        let Ok(plugin_id) = plugin_id.try_to_string(env) else {
+            return Ok(JNI_FALSE);
+        };
+        let Some(context) = try_get_platform_context() else {
+            return Ok(JNI_FALSE);
+        };
+        context.plugins.register_plugin(
+            plugin_id,
+            [capability::NETWORK_TRANSPORT, capability::GROUPS_READ]
+                .into_iter()
+                .map(str::to_owned),
+            None,
+        );
+        Ok(JNI_TRUE)
+    })
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_pluginRequest(
-    env: JNIEnv,
+    mut env: EnvUnowned<'_>,
     _class: JClass,
     _bus_handle: i64,
     bytes: JByteArray,
 ) -> jbyteArray {
-    let input = match env.convert_byte_array(bytes) {
-        Ok(input) => input,
-        Err(_) => return std::ptr::null_mut(),
-    };
-    let Some(context) = try_get_platform_context() else {
-        return std::ptr::null_mut();
-    };
-    let output = context.plugins.handle_json(&input);
-    env.byte_array_from_slice(&output)
-        .map(|array| array.into_raw())
-        .unwrap_or(std::ptr::null_mut())
+    with_unowned_env(&mut env, |env| {
+        let input = match env.convert_byte_array(bytes) {
+            Ok(input) => input,
+            Err(_) => return Ok(std::ptr::null_mut()),
+        };
+        let Some(context) = try_get_platform_context() else {
+            return Ok(std::ptr::null_mut());
+        };
+        let output = context.plugins.handle_json(&input);
+        Ok(env
+            .byte_array_from_slice(&output)
+            .map(|array| array.into_raw())
+            .unwrap_or(std::ptr::null_mut()))
+    })
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitPluginEvent(
-    env: JNIEnv,
+    mut env: EnvUnowned<'_>,
     _class: JClass,
     _bus_handle: i64,
     session_id: i64,
     timeout_millis: i64,
 ) -> jbyteArray {
-    let Some(context) = try_get_platform_context() else {
-        return std::ptr::null_mut();
-    };
-    let timeout = std::time::Duration::from_millis(timeout_millis.clamp(0, 30_000) as u64);
-    let Some(output) = context.plugins.wait_json(session_id as u64, timeout) else {
-        return std::ptr::null_mut();
-    };
-    env.byte_array_from_slice(&output)
-        .map(|array| array.into_raw())
-        .unwrap_or(std::ptr::null_mut())
+    with_unowned_env(&mut env, |env| {
+        let Some(context) = try_get_platform_context() else {
+            return Ok(std::ptr::null_mut());
+        };
+        let timeout = std::time::Duration::from_millis(timeout_millis.clamp(0, 30_000) as u64);
+        let Some(output) = context.plugins.wait_json(session_id as u64, timeout) else {
+            return Ok(std::ptr::null_mut());
+        };
+        Ok(env
+            .byte_array_from_slice(&output)
+            .map(|array| array.into_raw())
+            .unwrap_or(std::ptr::null_mut()))
+    })
 }
 
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_ee_felrax_runtime_FelraxNative_waitNotification(
-    env: JNIEnv,
+    mut env: EnvUnowned<'_>,
     _class: JClass,
     timeout_millis: i64,
 ) -> jbyteArray {
-    let Some(context) = try_get_platform_context() else {
-        return std::ptr::null_mut();
-    };
-    let receiver = NOTIFICATION_RX.get_or_init(|| context.notifications.subscribe());
-    let timeout = std::time::Duration::from_millis(timeout_millis.clamp(0, 30_000) as u64);
-    let Ok(event) = receiver.recv_timeout(timeout) else {
-        return std::ptr::null_mut();
-    };
-    let output = serde_json::json!({
-        "id": event.id,
-        "title": event.title,
-        "body": event.body,
+    with_unowned_env(&mut env, |env| {
+        let timeout = Duration::from_millis(timeout_millis.clamp(0, 30_000) as u64);
+        let deadline = Instant::now() + timeout;
+        let context = loop {
+            if let Some(context) = try_get_platform_context() {
+                break context;
+            }
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Ok(std::ptr::null_mut());
+            }
+            std::thread::sleep(remaining.min(Duration::from_millis(25)));
+        };
+        let center = context.notifications.clone();
+        let mut stream = NOTIFICATION_STREAM.get_or_init(|| Mutex::new(None)).lock();
+        if stream
+            .as_ref()
+            .is_none_or(|current| !Arc::ptr_eq(&current.center, &center))
+        {
+            let (receiver, snapshot) = center.subscribe_with_history();
+            log::info!(
+                "Android notification listener attached; replaying {} recent events",
+                snapshot.events.len()
+            );
+            *stream = Some(AndroidNotificationStream {
+                center,
+                receiver,
+                pending: snapshot.events.into(),
+            });
+        }
+        let Some(stream) = stream.as_mut() else {
+            return Ok(std::ptr::null_mut());
+        };
+        let event = if let Some(event) = stream.pending.pop_front() {
+            Some(event)
+        } else {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                None
+            } else {
+                match stream.receiver.recv_timeout(remaining) {
+                    Ok(event) => Some(event),
+                    Err(crossbeam_channel::RecvTimeoutError::Timeout) => None,
+                    Err(crossbeam_channel::RecvTimeoutError::Disconnected) => {
+                        log::warn!("Android notification listener disconnected");
+                        let center = context.notifications.clone();
+                        let (receiver, snapshot) = center.subscribe_with_history();
+                        let mut replacement = AndroidNotificationStream {
+                            center,
+                            receiver,
+                            pending: snapshot.events.into(),
+                        };
+                        let event = replacement.pending.pop_front();
+                        *stream = replacement;
+                        event
+                    }
+                }
+            }
+        };
+        let Some(event) = event else {
+            return Ok(std::ptr::null_mut());
+        };
+        let output = serde_json::json!({
+            "id": event.id,
+            "kind": event.kind,
+            "title": event.title,
+            "body": event.body,
+            "createdAt": event.created_at,
+        })
+        .to_string();
+        Ok(env
+            .byte_array_from_slice(output.as_bytes())
+            .map(|array| array.into_raw())
+            .unwrap_or(std::ptr::null_mut()))
     })
-    .to_string();
-    env.byte_array_from_slice(output.as_bytes())
-        .map(|array| array.into_raw())
-        .unwrap_or(std::ptr::null_mut())
 }
 
 #[unsafe(no_mangle)]
-pub extern "system" fn Java_ee_felrax_android_CameraCapture_sendWebRtcSignal(
-    mut env: JNIEnv,
+pub extern "system" fn Java_app_felrax_CameraCapture_sendCameraSignal(
+    mut env: EnvUnowned<'_>,
     _class: JClass,
     signal_type: i32,
     _from_uid: JString,
     to_uid: JString,
     payload: JString,
 ) {
-    let result = catch_unwind(AssertUnwindSafe(|| {
-        let Some(ctx) = try_get_platform_context() else {
-            return;
-        };
+    with_unowned_env(&mut env, |env| {
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let to: String = to_uid.try_to_string(env).unwrap_or_default();
+            let payload: String = payload.try_to_string(env).unwrap_or_default();
+            let sig_type = match signal_type {
+                0 => CameraSignalType::Offer,
+                1 => CameraSignalType::Answer,
+                2 => CameraSignalType::IceCandidate,
+                _ => CameraSignalType::Leave,
+            };
+            queue_camera_signal(sig_type, to, payload);
+        }));
 
-        let to: String = env
-            .get_string(&to_uid)
-            .map(|s| s.into())
-            .unwrap_or_default();
-        let pay: String = env
-            .get_string(&payload)
-            .map(|s| s.into())
-            .unwrap_or_default();
-
-        use crate::{
-            envelope::EnvelopeBuilder,
-            felrax_message::{WebRtcSignal, WebRtcSignalType},
-            network::{bus::PublishPolicy, protocol_worker::OutboundGroupMessage},
-        };
-        use web_time::{SystemTime, UNIX_EPOCH};
-
-        let d = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default();
-        let sig_type = match signal_type {
-            0 => WebRtcSignalType::Offer,
-            1 => WebRtcSignalType::Answer,
-            2 => WebRtcSignalType::IceCandidate,
-            _ => WebRtcSignalType::Leave,
-        };
-
-        let (identity, destinations) = {
-            let profile = ctx.profile.read();
-            let identity = profile.identity.clone();
-            let destinations = stream_groups()
-                .into_iter()
-                .filter_map(|group_id| {
-                    profile
-                        .groups
-                        .send_group(group_id)
-                        .map(|group| (group.id, group.key_epoch))
-                })
-                .collect::<Vec<_>>();
-            (identity, destinations)
-        };
-        let signal = WebRtcSignal {
-            from_uid: identity.uid.clone(),
-            to_uid: to,
-            r#type: sig_type as i32,
-            payload: pay,
-            ts_ms: d.as_millis() as i64,
-        };
-
-        let mut messages = Vec::with_capacity(destinations.len());
-        for (group, epoch) in destinations {
-            let protocol = ctx
-                .profile
-                .read()
-                .groups
-                .entries
-                .values()
-                .find(|candidate| candidate.id == group)
-                .map(|candidate| candidate.protocol)
-                .unwrap_or(GroupProtocol::StaticGroupKey);
-            let content =
-                EnvelopeBuilder::webrtc_signal_command(&identity, group, 0, signal.clone());
-            messages.push(OutboundGroupMessage {
-                group_id: group,
-                group_name: ctx
-                    .profile
-                    .read()
-                    .groups
-                    .name_for_id(group)
-                    .map(str::to_owned)
-                    .unwrap_or_else(|| group.to_string()),
-                protocol,
-                epoch,
-                summary: "action=send kind=webrtc-signal".to_owned(),
-                content,
-                policy: PublishPolicy::default(),
-                publication: None,
-                object_id: None,
-                is_pli: false,
-            });
+        if result.is_err() {
+            log::error!("sendCameraSignal panic");
         }
-        if !ctx.protocol_worker.submit_group_messages(messages) {
-            log::error!("Failed to queue WebRTC signaling group-protocol batch");
-        }
-    }));
-
-    if result.is_err() {
-        log::error!("sendWebRtcSignal panic");
-    }
+        Ok(())
+    });
 }

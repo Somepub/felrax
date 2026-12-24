@@ -1,9 +1,45 @@
-use super::*;
+//! Favorite object navigation rail.
+
+use super::{
+    AddMapAction, Align2, Area, ButtonContent, ButtonVariant, Color32, ComponentButtons,
+    ComponentIcons, ComponentMedia, FXL, FontId, Frame, Id, MAX_FAVORITES, MapWidget,
+    MilSymbolDragPayload, Order, R8, R10, R12, Rect, S4, S6, SW, Sense, SidebarEdge, SmartSidebar,
+    SmartSidebarItem, SmartSidebarSelection, SmartSidebarSettings, Spinner, Stroke, StrokeKind, Ui,
+    UiIcon, UiTheme, paint_sidebar_action_preview, pos2, safe_insets, sidebar_thumb, vec2,
+};
+use crate::ui::components::ButtonSpec;
+
+struct SidebarHandleState<'a> {
+    theme: UiTheme,
+    settings: &'a SmartSidebarSettings,
+    items: &'a mut Vec<SmartSidebarItem>,
+    open_id: Id,
+    open: &'a mut bool,
+    selection: &'a mut SmartSidebarSelection,
+}
+
+struct SidebarRailState<'a> {
+    theme: UiTheme,
+    settings: &'a SmartSidebarSettings,
+    items: &'a mut Vec<SmartSidebarItem>,
+    open_id: Id,
+    selection: &'a mut SmartSidebarSelection,
+    selection_mode: bool,
+}
+
+struct SidebarDragState<'a> {
+    id: Id,
+    delta_x: f32,
+    settings: &'a SmartSidebarSettings,
+    open_id: Id,
+    open: &'a mut bool,
+    selection: &'a mut SmartSidebarSelection,
+}
 
 impl SmartSidebar {
-    pub fn new(id: impl std::hash::Hash) -> Self {
+    pub fn new(id: impl std::hash::Hash + std::fmt::Debug) -> Self {
         Self {
-            id: Id::new(id),
+            id: Id::unique(id),
             right_occlusion: 0.0,
         }
     }
@@ -22,7 +58,7 @@ impl SmartSidebar {
         selection_mode: bool,
     ) -> SmartSidebarSelection {
         ui.ctx().data_mut(|data| {
-            data.insert_temp(Id::new("smart_sidebar_thumb_budget"), 0usize);
+            data.insert_temp(Id::unique("smart_sidebar_thumb_budget"), 0usize);
         });
 
         let open_id = self.id.with("open");
@@ -47,12 +83,14 @@ impl SmartSidebar {
             self.handle_edge_swipe(ui, settings, open_id, &mut open, &mut selection);
             self.show_handle(
                 ui,
-                theme,
-                settings,
-                items,
-                open_id,
-                &mut open,
-                &mut selection,
+                SidebarHandleState {
+                    theme,
+                    settings,
+                    items,
+                    open_id,
+                    open: &mut open,
+                    selection: &mut selection,
+                },
             );
         }
 
@@ -62,12 +100,14 @@ impl SmartSidebar {
 
         self.show_rail(
             ui,
-            theme,
-            settings,
-            items,
-            open_id,
-            &mut selection,
-            selection_mode,
+            SidebarRailState {
+                theme,
+                settings,
+                items,
+                open_id,
+                selection: &mut selection,
+                selection_mode,
+            },
         );
 
         selection
@@ -100,12 +140,14 @@ impl SmartSidebar {
         if response.dragged() {
             self.accumulate_drag(
                 ui,
-                self.id.with("edge_swipe_accum"),
-                response.drag_delta().x,
-                settings,
-                open_id,
-                open,
-                selection,
+                SidebarDragState {
+                    id: self.id.with("edge_swipe_accum"),
+                    delta_x: response.drag_delta().x,
+                    settings,
+                    open_id,
+                    open,
+                    selection,
+                },
             );
         }
 
@@ -115,17 +157,16 @@ impl SmartSidebar {
         }
     }
 
-    fn show_handle(
-        &self,
-        ui: &mut Ui,
-        theme: UiTheme,
-        settings: &SmartSidebarSettings,
-        items: &mut Vec<SmartSidebarItem>,
-        open_id: Id,
-        open: &mut bool,
-        selection: &mut SmartSidebarSelection,
-    ) {
-        let edge_inset = self.edge_inset(settings.edge);
+    fn show_handle(&self, ui: &mut Ui, state: SidebarHandleState<'_>) {
+        let SidebarHandleState {
+            theme,
+            settings,
+            items,
+            open_id,
+            open,
+            selection,
+        } = state;
+        let edge_inset = self.edge_inset(settings.edge, ui.ctx().pixels_per_point());
 
         Area::new(self.id.with("handle"))
             .order(Order::Debug)
@@ -222,12 +263,14 @@ impl SmartSidebar {
                 if response.dragged() {
                     self.accumulate_drag(
                         ui,
-                        self.id.with("handle_swipe_accum"),
-                        response.drag_delta().x,
-                        settings,
-                        open_id,
-                        open,
-                        selection,
+                        SidebarDragState {
+                            id: self.id.with("handle_swipe_accum"),
+                            delta_x: response.drag_delta().x,
+                            settings,
+                            open_id,
+                            open,
+                            selection,
+                        },
                     );
                 }
 
@@ -239,17 +282,16 @@ impl SmartSidebar {
             });
     }
 
-    fn show_rail(
-        &self,
-        ui: &mut Ui,
-        theme: UiTheme,
-        settings: &SmartSidebarSettings,
-        items: &mut Vec<SmartSidebarItem>,
-        open_id: Id,
-        selection: &mut SmartSidebarSelection,
-        selection_mode: bool,
-    ) {
-        let edge_inset = self.edge_inset(settings.edge);
+    fn show_rail(&self, ui: &mut Ui, state: SidebarRailState<'_>) {
+        let SidebarRailState {
+            theme,
+            settings,
+            items,
+            open_id,
+            selection,
+            selection_mode,
+        } = state;
+        let edge_inset = self.edge_inset(settings.edge, ui.ctx().pixels_per_point());
 
         Area::new(self.id.with("rail"))
             .order(Order::Debug)
@@ -275,12 +317,7 @@ impl SmartSidebar {
 
                         let (_, button_rect) =
                             ui.allocate_space(vec2(settings.rail_width, 28.0));
-                        if ComponentButtons::button(
-                            ui, button_rect, theme,
-                            if selection_mode { "Cancel" } else { "Close" },
-                            self.id.with("close"), ButtonVariant::Secondary,
-                            ButtonContent::Text, true,
-                        ) {
+                        if ComponentButtons::button(ui, ButtonSpec { rect: button_rect, theme, label: if selection_mode { "Cancel" } else { "Close" }, id: self.id.with("close"), variant: ButtonVariant::Secondary, content: ButtonContent::Text, enabled: true }) {
                             ui.ctx().data_mut(|data| data.insert_temp(open_id, false));
                             selection.clicked = true;
                             selection.open_changed = true;
@@ -343,7 +380,7 @@ impl SmartSidebar {
             items.len() + 1
         };
         let total_cells = {
-            let rows = ((min_cells + columns - 1) / columns).max(2);
+            let rows = min_cells.div_ceil(columns).max(2);
             rows * columns
         };
 
@@ -563,16 +600,15 @@ impl SmartSidebar {
         response
     }
 
-    fn accumulate_drag(
-        &self,
-        ui: &mut Ui,
-        id: Id,
-        delta_x: f32,
-        settings: &SmartSidebarSettings,
-        open_id: Id,
-        open: &mut bool,
-        selection: &mut SmartSidebarSelection,
-    ) {
+    fn accumulate_drag(&self, ui: &mut Ui, drag: SidebarDragState<'_>) {
+        let SidebarDragState {
+            id,
+            delta_x,
+            settings,
+            open_id,
+            open,
+            selection,
+        } = drag;
         let mut accumulated = ui.ctx().data(|data| data.get_temp(id).unwrap_or(0.0_f32));
         accumulated += delta_x;
 
@@ -614,8 +650,8 @@ impl SmartSidebar {
         ui.ctx().request_repaint();
     }
 
-    fn edge_inset(&self, edge: SidebarEdge) -> f32 {
-        let (left, _, _, right) = safe_insets();
+    fn edge_inset(&self, edge: SidebarEdge, pixels_per_point: f32) -> f32 {
+        let (left, _, _, right) = safe_insets(pixels_per_point);
 
         match edge {
             SidebarEdge::Left => left,
@@ -625,6 +661,6 @@ impl SmartSidebar {
 }
 
 fn sidebar_top_offset(ctx: &eframe::egui::Context) -> f32 {
-    let (top, _, _, _) = safe_insets();
+    let (top, _, _, _) = safe_insets(ctx.pixels_per_point());
     top + MapWidget::Favorites.margins(ctx).top
 }

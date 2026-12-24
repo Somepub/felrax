@@ -1,3 +1,5 @@
+//! WebAssembly runtime integration.
+
 use super::{RuntimeCommand, RuntimeHandle, RuntimeShared, RuntimeSnapshot};
 use crate::{platform::PlatformRuntime, runtime::common::process_runtime_once};
 use galileo::SharedMap;
@@ -24,15 +26,15 @@ impl WasmRuntime {
 
             platform
                 .dispatcher
-                .initialize(&mut *map_guard)
+                .initialize(&mut map_guard)
                 .map_err(|err| format!("Failed to initialize dispatcher: {err}"))?;
         }
 
         let (command_tx, command_rx) = crossbeam_channel::unbounded::<RuntimeCommand>();
         let (wake_tx, wake_rx) = crossbeam_channel::bounded::<()>(1);
 
+        platform.dispatcher.set_runtime_waker(wake_tx.clone());
         let dispatcher_handle = platform.dispatcher.handle();
-        dispatcher_handle.set_runtime_waker(wake_tx.clone());
         platform
             .protocol_worker
             .handle()
@@ -47,6 +49,7 @@ impl WasmRuntime {
         }
 
         let map_state = platform.dispatcher.map_state();
+        let map_selection_ui = map_state.read().selection_ui_handles();
         let renderer = platform.dispatcher.renderer();
         let profile = platform.dispatcher.profile();
         let context = platform.context.clone();
@@ -73,6 +76,7 @@ impl WasmRuntime {
             map: map.clone(),
             dispatcher: dispatcher_handle,
             map_state,
+            map_selection_ui,
             renderer,
             profile,
             context,
@@ -93,13 +97,9 @@ impl WasmRuntime {
             return;
         }
 
-        while let Ok(command) = self.shared.command_rx.try_recv() {
-            match command {
-                RuntimeCommand::Stop => {
-                    self.shared.running.store(false, Ordering::SeqCst);
-                    return;
-                }
-            }
+        if let Ok(RuntimeCommand::Stop) = self.shared.command_rx.try_recv() {
+            self.shared.running.store(false, Ordering::SeqCst);
+            return;
         }
 
         while self.shared.wake_rx.try_recv().is_ok() {}

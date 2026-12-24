@@ -1,3 +1,5 @@
+//! Text input and formatting for Android IME.
+
 use std::ops::Range;
 
 pub(super) fn delete_text_after_in_utf16_code_units(

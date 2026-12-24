@@ -30,7 +30,6 @@ int32_t felrax_envelope_group_id(
 
 void* felrax_client_connect();
 
-/* Versioned JSON plugin API. Requests and responses use UTF-8 JSON bytes. */
 int32_t felrax_plugin_request(
     void* client,
     const uint8_t* in_ptr,
@@ -57,9 +56,8 @@ void felrax_client_close(void* client);
 typedef struct DesktopRuntime FelraxRuntime;
 typedef struct FelraxNativeUi FelraxNativeUi;
 typedef enum FelraxGroupProtocol {
-    FELRAX_GROUP_PROTOCOL_MLS = 0,
-    FELRAX_GROUP_PROTOCOL_STATIC_GROUP_KEY = 1,
-    FELRAX_GROUP_PROTOCOL_TRANSPORT_ONLY = 2
+    FELRAX_GROUP_PROTOCOL_STATIC_GROUP_KEY = 2,
+    FELRAX_GROUP_PROTOCOL_TRANSPORT_ONLY = 3
 } FelraxGroupProtocol;
 typedef struct FelraxBuffer {
     uint8_t* data;
@@ -97,17 +95,13 @@ bool felrax_runtime_attach_host_transport(
     const char* transport_id
 );
 
+FelraxBuffer felrax_runtime_server_credentials(FelraxRuntime* runtime);
+
 FelraxRuntime* felrax_runtime_start_with_protocol(
     const char* data_dir,
     const char* ipc_namespace,
     bool gps,
     uint32_t protocol
-);
-
-/* Attach the SDK's built-in REST transport. */
-bool felrax_runtime_attach_rest_transport(
-    FelraxRuntime* runtime,
-    const char* endpoint
 );
 
 bool felrax_runtime_deliver_inbound(
@@ -139,6 +133,12 @@ FelraxResult felrax_runtime_wait_outbound(
     size_t* out_len
 );
 
+/* Returns UTF-8 JSON: {"id","kind","title","body"}. */
+FelraxBuffer felrax_runtime_wait_notification(
+    FelraxRuntime* runtime,
+    uint64_t timeout_ms
+);
+
 bool felrax_runtime_set_transport_connected(
     FelraxRuntime* runtime,
     bool connected,
@@ -159,14 +159,16 @@ FelraxBuffer felrax_runtime_wait_event(
     uint64_t timeout_ms
 );
 
-/* Host power/resource snapshot as UTF-8 JSON. Free with felrax_buffer_free. */
 FelraxBuffer felrax_runtime_power_snapshot(FelraxRuntime* runtime);
 
 void felrax_buffer_free(FelraxBuffer buffer);
 const char* felrax_runtime_last_error(void);
 void felrax_runtime_stop(FelraxRuntime* runtime);
 
+#define FELRAX_NATIVE_UI_ABI_VERSION 1
+
 uint32_t felrax_native_ui_abi_version(void);
+const char* felrax_native_ui_abi_fingerprint(void);
 FelraxNativeUi* felrax_native_ui_create(
     FelraxRuntime* runtime,
     const void* egui_context,

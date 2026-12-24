@@ -1,8 +1,0 @@
-{
-  "name": "milsymbol-gen",
-  "private": true,
-  "type": "module",
-  "dependencies": {
-    "milsymbol": "^3.0.3"
-  }
-}

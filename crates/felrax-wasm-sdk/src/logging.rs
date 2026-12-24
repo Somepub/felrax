@@ -1,5 +1,7 @@
+//! Logging handling for the WebAssembly SDK.
+
 use std::sync::RwLock;
-use wasm_bindgen::prelude::*;
+use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 
 const DEFAULT_SPEC: &str = "warn,felrax=debug";
 
@@ -40,7 +42,7 @@ impl Filter {
             }
         }
 
-        directives.sort_by(|left, right| right.target.len().cmp(&left.target.len()));
+        directives.sort_by_key(|directive| std::cmp::Reverse(directive.target.len()));
 
         Self {
             default_level,

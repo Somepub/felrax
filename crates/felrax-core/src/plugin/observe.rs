@@ -1,3 +1,5 @@
+//! Publish plugin events for changes in groups, map objects, and publication status.
+
 use super::{
     MAX_SESSION_EVENTS, OwnedObject, PluginEvent, PluginEventContext, PluginEventEnvelope,
     PluginGroup, PluginHost, PluginObjectPersistence,
@@ -6,6 +8,7 @@ use super::{
 };
 use crate::{
     group::display_group_id, network::bus::PublishUpdateKind, notifications::NotificationEvent,
+    notifications::NotificationKind,
 };
 use std::collections::HashMap;
 
@@ -188,7 +191,7 @@ impl PluginHost {
                             .remove(id)
                             .unwrap_or_else(system_context);
                         events.push(PluginEvent::MapObjectAdded {
-                            object: object.clone(),
+                            object: Box::new(object.clone()),
                             context,
                         })
                     }
@@ -199,8 +202,8 @@ impl PluginHost {
                             .remove(id)
                             .unwrap_or_else(system_context);
                         events.push(PluginEvent::MapObjectUpdated {
-                            before,
-                            object: object.clone(),
+                            before: Box::new(before),
+                            object: Box::new(object.clone()),
                             context,
                         })
                     }
@@ -218,7 +221,10 @@ impl PluginHost {
                     .pending_context
                     .remove(&id)
                     .unwrap_or_else(system_context);
-                events.push(PluginEvent::MapObjectRemoved { object, context });
+                events.push(PluginEvent::MapObjectRemoved {
+                    object: Box::new(object),
+                    context,
+                });
             }
             let removed_owned = state
                 .owners
@@ -239,28 +245,81 @@ impl PluginHost {
 
     pub(super) fn publish(&self, event: PluginEvent) {
         let mut state = self.state.lock();
-        let notification = match &event {
-            PluginEvent::NearbyInviteUpdated { invite } => Some(NotificationEvent {
-                id: format!("invite:{}", invite.request_id),
-                title: "Group invite".to_owned(),
-                body: format!("Join {}", invite.group_name),
-            }),
-            PluginEvent::ChatUpdated { chats } => chats.iter().find_map(|conversation| {
-                conversation.messages.iter().rev().find_map(|message| {
-                    if message.from_self
-                        || !state.notified_chat_messages.insert(message.uid.clone())
-                    {
-                        return None;
+        let mut notifications = Vec::new();
+        let profile_snapshot = state.ui_profile.as_ref().map(|profile| {
+            (
+                profile.device_id.clone(),
+                profile.settings.notifications.clone(),
+            )
+        });
+        let group_names = state
+            .groups
+            .values()
+            .map(|group| (group.id.clone(), group.name.clone()))
+            .collect::<HashMap<_, _>>();
+        match &event {
+            PluginEvent::NearbyInviteUpdated { invite } => {
+                let sender_callsign = invite
+                    .members
+                    .get(&invite.sender_device_id)
+                    .map(|member| member.display_name.trim())
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or("Group member");
+                notifications.push(NotificationEvent {
+                    id: format!("invite:{}", invite.request_id),
+                    kind: NotificationKind::GroupInvite,
+                    title: "Group invitation".to_owned(),
+                    body: format!(
+                        "{sender_callsign} invited you to join {}",
+                        invite.group_name
+                    ),
+                    created_at: invite.expires_at.saturating_sub(10 * 60),
+                });
+            }
+            PluginEvent::ChatUpdated { chats } => {
+                let own_uid = profile_snapshot
+                    .as_ref()
+                    .map(|(device_id, _)| device_id.as_str())
+                    .unwrap_or_default();
+                for conversation in chats {
+                    for message in &conversation.messages {
+                        if message.from_self
+                            || (!own_uid.is_empty() && message.sender_uid == own_uid)
+                            || !state.notified_chat_messages.insert(message.uid.clone())
+                        {
+                            continue;
+                        }
+                        let group_name = group_names.get(&conversation.device_id).cloned();
+                        let sender_name = {
+                            let name = message.sender_name.trim();
+                            (!name.is_empty() && name != message.sender_uid)
+                                .then(|| name.to_owned())
+                        }
+                        .unwrap_or_else(|| "Group member".to_owned());
+                        notifications.push(NotificationEvent {
+                            id: format!("chat:{}", message.uid),
+                            kind: NotificationKind::Chat,
+                            title: group_name.map_or_else(
+                                || format!("Chat from {sender_name}"),
+                                |group_name| format!("Chat from {sender_name} in {group_name}"),
+                            ),
+                            body: if message.text.trim().is_empty() {
+                                "Sent a message".to_owned()
+                            } else {
+                                message.text.clone()
+                            },
+                            created_at: message.ts,
+                        });
                     }
-                    Some(NotificationEvent {
-                        id: format!("chat:{}", message.uid),
-                        title: format!("Message from {}", conversation.device_id),
-                        body: message.text.clone(),
-                    })
-                })
-            }),
-            _ => None,
-        };
+                }
+            }
+            _ => {}
+        }
+        if let Some((_, settings)) = profile_snapshot {
+            notifications.retain(|event| settings.allows(event.kind));
+        } else {
+            notifications.clear();
+        }
         state.cursor = state.cursor.saturating_add(1);
         let cursor = state.cursor;
         for session in state.sessions.values_mut() {
@@ -298,13 +357,15 @@ impl PluginHost {
             session.event_signal.notify();
         }
         drop(state);
-        if let Some(notification) = notification {
+        for notification in notifications {
             self.notifications.publish(notification);
         }
     }
 }
 
 fn push_event(session: &mut super::Session, cursor: u64, event: PluginEvent) {
+    // Reserve room for both an overflow marker and the new event. The marker
+    // tells consumers to refresh snapshots; this deque is not a durable replay log.
     while session.events.len() >= MAX_SESSION_EVENTS - 1 {
         session.events.pop_front();
         session.dropped = session.dropped.saturating_add(1);

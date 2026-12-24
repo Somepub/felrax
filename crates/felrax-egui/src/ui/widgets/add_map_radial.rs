@@ -1,13 +1,19 @@
-use super::radial_menu::{MapRadialMenu, MapRadialMode, RadialAction, RadialItem};
+//! Add map radial handling for reusable UI widgets.
+
+use super::radial_menu::{MapRadialMenu, MapRadialMode, RadialAction, RadialItem, RadialMenuStyle};
 use crate::ui::components::UiIcon;
 use eframe::egui::{Id, Pos2, Rect, Ui};
-use felrax_core::profile::CoordinateFormat;
+use felrax_core::{map::MapSymbolSize, profile::CoordinateFormat};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum AddMapDrawing {
     Rectangle,
     Circle,
+    Ellipse,
+    Shape,
+    Freehand,
+    Line,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -32,8 +38,11 @@ pub enum AddMapAction {
         label_rgba: Option<[u8; 4]>,
         #[serde(default)]
         label_size: u32,
+        #[serde(default = "default_phosphor_icon_size_points")]
+        size_points: u32,
         rgba: [u8; 4],
     },
+    ImagePreset,
     DrawingPreset {
         drawing: AddMapDrawing,
         rgba: [u8; 4],
@@ -50,8 +59,11 @@ pub enum AddMapAction {
         sidc: String,
         label: String,
         text_fields: std::collections::HashMap<String, String>,
-        standard: u32,
     },
+}
+
+fn default_phosphor_icon_size_points() -> u32 {
+    MapSymbolSize::FeaturePhosphorIcon.points() as u32
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,7 +90,7 @@ pub struct AddObjectRadialMenu {
 
 impl AddObjectRadialMenu {
     pub fn new(
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         map_rect: Rect,
         center: Pos2,
         latitude: f64,
@@ -87,7 +99,7 @@ impl AddObjectRadialMenu {
         coordinate_format: CoordinateFormat,
     ) -> Self {
         Self {
-            id: Id::new(id),
+            id: Id::unique(id),
             map_rect,
             center,
             latitude,
@@ -98,7 +110,7 @@ impl AddObjectRadialMenu {
     }
 
     pub fn show(self, ui: &mut Ui) -> AddObjectRadialResponse {
-        let items = [
+        let mut items = [
             RadialItem::Action {
                 icon: UiIcon::Plus,
                 action: RadialAction::AddItems,
@@ -119,6 +131,11 @@ impl AddObjectRadialMenu {
             RadialItem::Empty,
         ];
 
+        let radius = RadialMenuStyle::default().outer_radius;
+        let rotation = inward_rotation(self.center, self.map_rect, radius);
+        if rotation.is_some() {
+            items.swap(1, 3);
+        }
         let result = MapRadialMenu::new(
             self.id,
             MapRadialMode::AddObject,
@@ -128,6 +145,7 @@ impl AddObjectRadialMenu {
             Some((self.latitude, self.longitude)),
             self.coordinate_format,
         )
+        .rotated(rotation.unwrap_or_default())
         .show(ui);
 
         AddObjectRadialResponse {
@@ -139,4 +157,21 @@ impl AddObjectRadialMenu {
             close: result.close,
         }
     }
+}
+
+// Place two adjacent sectors either side of the inward direction. The map
+// anchor stays fixed even when part of the ring extends beyond the viewport.
+pub(super) fn inward_rotation(center: Pos2, rect: Rect, radius: f32) -> Option<f32> {
+    let inward = |value: f32, min: f32, max: f32| -> f32 {
+        if (value - min).min(max - value) >= radius {
+            0.0
+        } else if value < (min + max) * 0.5 {
+            1.0
+        } else {
+            -1.0
+        }
+    };
+    let x = inward(center.x, rect.left(), rect.right());
+    let y = inward(center.y, rect.top(), rect.bottom());
+    (x != 0.0 || y != 0.0).then(|| y.atan2(x) + std::f32::consts::FRAC_PI_3)
 }

@@ -22,7 +22,25 @@ enum GroupMemberStatus {
 
 enum GroupProtocol {
   GROUP_PROTOCOL_UNSPECIFIED = 0;
-  GROUP_PROTOCOL_MLS = 1;
-  GROUP_PROTOCOL_STATIC_GROUP_KEY = 2;
-  GROUP_PROTOCOL_TRANSPORT_ONLY = 3;
+  GROUP_PROTOCOL_STATIC_GROUP_KEY = 1;
+  GROUP_PROTOCOL_TRANSPORT_ONLY = 2;
+}
+
+enum GroupAuditAction {
+  GROUP_AUDIT_ACTION_UNSPECIFIED = 0;
+  GROUP_MEMBER_INVITED = 1;
+  GROUP_MEMBER_REMOVED = 2;
+  GROUP_MEMBER_ROLE_CHANGED = 3;
+}
+
+message GroupAuditEntry {
+  string id = 1;
+  GroupAuditAction action = 2;
+  string actor_device_id = 3;
+  string actor_display_name = 4;
+  string target_device_id = 5;
+  string target_display_name = 6;
+  GroupMemberRole previous_role = 7;
+  GroupMemberRole role = 8;
+  uint64 timestamp = 9;
 }

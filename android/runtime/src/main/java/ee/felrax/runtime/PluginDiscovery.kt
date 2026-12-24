@@ -5,11 +5,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import androidx.core.net.toUri
 
 data class DiscoveredPlugin(
     val packageName: String,
@@ -23,7 +23,7 @@ data class DiscoveredPlugin(
 )
 
 object PluginDiscovery {
-    private const val TAG = "ee.felrax.android"
+    private const val TAG = "app.felrax"
     private const val STOPPED = 0
     private const val STARTING = 1
     private const val RUNNING = 2
@@ -221,10 +221,9 @@ object PluginDiscovery {
     @Synchronized
     fun status(pluginId: String): Int = states[pluginId] ?: STOPPED
 
-    /** Opens Android's system-owned uninstall confirmation screen. */
     @JvmStatic
     fun uninstall(ctx: Context, packageName: String): Boolean = try {
-        val intent = Intent(Intent.ACTION_DELETE, Uri.parse("package:$packageName"))
+        val intent = Intent(Intent.ACTION_DELETE, "package:$packageName".toUri())
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         ctx.applicationContext.startActivity(intent)
         true
@@ -233,7 +232,6 @@ object PluginDiscovery {
         false
     }
 
-    /** Unbind every plugin during an explicit full application exit. */
     @JvmStatic
     @Synchronized
     fun shutdown(ctx: Context) {

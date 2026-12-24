@@ -1,5 +1,9 @@
+//! Shared IPC host behavior for IPC transport.
+
 use super::frame::{read_frame, write_frame};
-use crate::plugin::{PluginHost, PluginResponseEnvelope};
+use crate::plugin::{
+    PluginCommand, PluginError, PluginHost, PluginRequestEnvelope, PluginResponseEnvelope,
+};
 use crossbeam_channel::{Sender, bounded};
 use std::io::{self, Read, Write};
 use std::sync::{
@@ -82,9 +86,38 @@ fn host_read_loop<R: Read>(
         }
         let out = match frame[0] {
             0x10 => {
-                let response = plugins.handle_json(&frame[1..]);
+                let request = serde_json::from_slice::<PluginRequestEnvelope>(&frame[1..]).ok();
+                let authorized = request.as_ref().is_none_or(|request| {
+                    matches!(&request.command, PluginCommand::Connect { .. })
+                        || request.session_id.is_some_and(|session_id| {
+                            plugin_sessions
+                                .lock()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .contains(&session_id)
+                        })
+                });
+                let response = if authorized {
+                    plugins.handle_json(&frame[1..])
+                } else {
+                    let request = request.as_ref().expect("parsed request when unauthorized");
+                    serde_json::to_vec(&PluginResponseEnvelope {
+                        request_id: request.request_id.clone(),
+                        session_id: request.session_id,
+                        ok: false,
+                        result: None,
+                        error: Some(PluginError {
+                            code: "sessionUnauthorized".to_owned(),
+                            message: "plugin session belongs to another IPC connection".to_owned(),
+                        }),
+                    })
+                    .unwrap_or_default()
+                };
                 let mut new_session = None;
                 if let Ok(parsed) = serde_json::from_slice::<PluginResponseEnvelope>(&response)
+                    && parsed.ok
+                    && request.as_ref().is_some_and(|request| {
+                        matches!(&request.command, PluginCommand::Connect { .. })
+                    })
                     && let Some(session_id) = parsed.session_id
                     && !plugin_sessions
                         .lock()

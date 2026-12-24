@@ -1,3 +1,5 @@
+//! Orientation handling for platform services.
+
 use super::jni::with_activity;
 use crate::profile::ScreenOrientation;
 use jni::objects::{JObject, JValue};
@@ -11,8 +13,8 @@ pub fn set_orientation(orientation: ScreenOrientation) {
     if let Err(error) = with_activity(|env, activity| {
         env.call_method(
             activity,
-            "setRequestedOrientation",
-            "(I)V",
+            jni::jni_str!("setRequestedOrientation"),
+            jni::jni_sig!("(I)V"),
             &[JValue::Int(value)],
         )
         .map_err(|e| format!("setRequestedOrientation failed: {e:?}"))?;
@@ -31,8 +33,8 @@ pub fn is_landscape() -> bool {
         let window_manager = env
             .call_method(
                 context,
-                "getSystemService",
-                "(Ljava/lang/String;)Ljava/lang/Object;",
+                jni::jni_str!("getSystemService"),
+                jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
                 &[JValue::Object(&service)],
             )
             .map_err(|e| format!("getSystemService: {e:?}"))?
@@ -41,15 +43,20 @@ pub fn is_landscape() -> bool {
         let display = env
             .call_method(
                 window_manager,
-                "getDefaultDisplay",
-                "()Landroid/view/Display;",
+                jni::jni_str!("getDefaultDisplay"),
+                jni::jni_sig!("()Landroid/view/Display;"),
                 &[],
             )
             .map_err(|e| format!("getDefaultDisplay: {e:?}"))?
             .l()
             .map_err(|e| format!("getDefaultDisplay returned invalid object: {e:?}"))?;
         let rotation = env
-            .call_method(display, "getRotation", "()I", &[])
+            .call_method(
+                display,
+                jni::jni_str!("getRotation"),
+                jni::jni_sig!("()I"),
+                &[],
+            )
             .map_err(|e| format!("getRotation: {e:?}"))?
             .i()
             .map_err(|e| format!("getRotation returned invalid value: {e:?}"))?;

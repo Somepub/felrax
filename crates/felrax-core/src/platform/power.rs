@@ -1,3 +1,5 @@
+//! Power handling for platform services.
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PowerActivityState {
     Active,
@@ -38,8 +40,8 @@ pub fn activity_state() -> PowerActivityState {
         let manager = env
             .call_method(
                 context,
-                "getSystemService",
-                "(Ljava/lang/String;)Ljava/lang/Object;",
+                jni::jni_str!("getSystemService"),
+                jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
                 &[jni::objects::JValue::Object(&jni::objects::JObject::from(
                     service_name,
                 ))],
@@ -50,10 +52,15 @@ pub fn activity_state() -> PowerActivityState {
         if manager.is_null() {
             return Err("power service unavailable".to_owned());
         }
-        env.call_method(manager, "isInteractive", "()Z", &[])
-            .map_err(|error| format!("isInteractive: {error:?}"))?
-            .z()
-            .map_err(|error| format!("interactive state: {error:?}"))
+        env.call_method(
+            manager,
+            jni::jni_str!("isInteractive"),
+            jni::jni_sig!("()Z"),
+            &[],
+        )
+        .map_err(|error| format!("isInteractive: {error:?}"))?
+        .z()
+        .map_err(|error| format!("interactive state: {error:?}"))
     })
     .unwrap_or(true);
 
@@ -100,8 +107,8 @@ pub fn battery_percent() -> Option<u8> {
         let manager = env
             .call_method(
                 context,
-                "getSystemService",
-                "(Ljava/lang/String;)Ljava/lang/Object;",
+                jni::jni_str!("getSystemService"),
+                jni::jni_sig!("(Ljava/lang/String;)Ljava/lang/Object;"),
                 &[JValue::Object(&JObject::from(service_name))],
             )
             .map_err(|error| format!("getSystemService: {error:?}"))?
@@ -110,10 +117,15 @@ pub fn battery_percent() -> Option<u8> {
         if manager.is_null() {
             return Err("battery service unavailable".to_owned());
         }
-        env.call_method(manager, "getIntProperty", "(I)I", &[JValue::Int(4)])
-            .map_err(|error| format!("getIntProperty: {error:?}"))?
-            .i()
-            .map_err(|error| format!("battery level: {error:?}"))
+        env.call_method(
+            manager,
+            jni::jni_str!("getIntProperty"),
+            jni::jni_sig!("(I)I"),
+            &[JValue::Int(4)],
+        )
+        .map_err(|error| format!("getIntProperty: {error:?}"))?
+        .i()
+        .map_err(|error| format!("battery level: {error:?}"))
     })
     .ok()?;
 

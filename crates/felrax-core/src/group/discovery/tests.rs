@@ -1,4 +1,13 @@
-use super::*;
+use super::presence::presence_signing_bytes;
+use super::{
+    BTreeMap, DiscoveryPacket, DiscoveryPayload, DiscoveryRegistry, DiscoveryService, Envelope,
+    GroupMember, Identity, InviteDecision, MemberRole, MemberStatus, NearbyDevice,
+    NearbyInviteRequest, RosterRevisionStatus, Version, WireGroupPresence, capability_flags,
+    decode_presence_group_ids, discovery_packet, envelope, group, group_presence_packets,
+    member_fingerprint, time, uuid_bytes, verify_group_presence,
+};
+use crate::network::bus::NetworkBus;
+use prost::Message as _;
 
 const DISCOVERY_A: &str = "00000000-0000-0000-0000-000000000001";
 const DISCOVERY_B: &str = "00000000-0000-0000-0000-000000000002";
@@ -61,44 +70,20 @@ fn a_new_discovery_id_replaces_the_same_device() {
 }
 
 #[test]
-fn invalid_key_package_response_does_not_consume_pending_request() {
-    let discovery = DiscoveryService::new(Arc::new(NetworkBus::new()));
-    let requester = Identity::generate();
-    let responder = Identity::generate();
-    let device = nearby(&responder, DISCOVERY_A, 200);
-    let request = discovery.request_key_package(&requester, device, 42, 100);
-    let mut response = KeyPackageResponse {
-        request_id: request.request_id.clone(),
-        key_package: vec![1, 2, 3],
-        expires_at: request.expires_at,
-        responder_signing_public_key: Vec::new(),
-        signature: Vec::new(),
-    };
-    sign_key_package_response(&responder, &mut response);
+fn an_older_announcement_cannot_restore_a_stale_callsign() {
+    let mut identity = Identity::generate();
+    identity.callsign = "A4".to_owned();
+    let mut registry = DiscoveryRegistry::default();
 
-    let mut tampered = response.clone();
-    tampered.key_package.push(4);
-    assert!(
-        discovery
-            .take_key_package_response(&tampered, 101)
-            .is_none()
-    );
-    assert!(
-        discovery
-            .take_key_package_response(&response, 101)
-            .is_some()
-    );
-}
+    registry.announce(nearby(&identity, DISCOVERY_B, 300));
 
-#[test]
-fn key_package_request_is_not_recreated_while_pending() {
-    let discovery = DiscoveryService::new(Arc::new(NetworkBus::new()));
-    let requester = Identity::generate();
-    let responder = Identity::generate();
-    let device = nearby(&responder, "00000000-0000-0000-0000-000000000000", 700);
-    let first = discovery.request_key_package(&requester, device.clone(), 77, 100);
-    let second = discovery.request_key_package(&requester, device, 77, 101);
-    assert_eq!(first.request_id, second.request_id);
+    identity.callsign = "MkAndroid".to_owned();
+    registry.announce(nearby(&identity, DISCOVERY_A, 200));
+
+    let visible = registry.visible(100);
+    assert_eq!(visible.len(), 1);
+    assert_eq!(visible[0].discovery_id, DISCOVERY_B);
+    assert_eq!(visible[0].display_name, "A4");
 }
 
 #[test]
@@ -134,6 +119,7 @@ fn fallback_presence_envelope_stays_radio_small() {
         member_id: member_fingerprint(&identity.signing_public_key()).to_vec(),
         observed_at: 700,
         expires_at: 880,
+        display_name: identity.callsign.clone(),
         signature: Vec::new(),
     };
     presence.signature = identity
@@ -197,39 +183,6 @@ fn presence_batches_are_sorted_deduplicated_and_radio_bounded() {
 }
 
 #[test]
-fn targeted_key_package_exchange_has_bounded_packets() {
-    let discovery = DiscoveryService::new(Arc::new(NetworkBus::new()));
-    let requester = Identity::generate();
-    let mut responder = Identity::generate();
-    let device = nearby(&responder, "00000000-0000-0000-0000-000000000000", 700);
-    let request = discovery.request_key_package(&requester, device, 42, 100);
-    let key_package = group::mls::generate_key_package(&mut responder).unwrap();
-    let mut response = KeyPackageResponse {
-        request_id: request.request_id.clone(),
-        key_package,
-        expires_at: request.expires_at,
-        responder_signing_public_key: Vec::new(),
-        signature: Vec::new(),
-    };
-    sign_key_package_response(&responder, &mut response);
-
-    let request_sizes = encoded_sizes(discovery_packet::Body::KeyPackageRequest(request));
-    let response_sizes =
-        encoded_sizes(discovery_packet::Body::KeyPackageResponse(response.clone()));
-    println!(
-        "key request packet={} envelope={}; response packet={} envelope={}",
-        request_sizes.0, request_sizes.1, response_sizes.0, response_sizes.1
-    );
-    assert!(request_sizes.1 <= 200);
-    assert!(response_sizes.1 <= 480);
-    assert!(
-        discovery
-            .take_key_package_response(&response, 101)
-            .is_some()
-    );
-}
-
-#[test]
 fn invite_signature_binds_welcome_and_group_metadata() {
     let identity = Identity::generate();
     let invited_identity = Identity::generate();
@@ -255,8 +208,24 @@ fn invite_signature_binds_welcome_and_group_metadata() {
         sender_signing_public_key: [0; 32],
         target_signing_public_key: invited_identity.signing_public_key(),
         expires_at: time::now_ts().seconds.max(0) as u64 + 600,
-        protocol: group::GroupProtocol::Mls,
+        protocol: group::GroupProtocol::StaticGroupKey,
         static_key_packages: Vec::new(),
+        roster_sync: false,
+        audit_log: vec![group::GroupAuditEntry {
+            id: "audit-1".to_owned(),
+            action: group::GroupAuditAction::MemberInvited,
+            actor_device_id: identity.device_id().to_owned(),
+            actor_display_name: identity.callsign.clone(),
+            target_device_id: invited_identity.device_id().to_owned(),
+            target_display_name: invited_identity.callsign.clone(),
+            previous_role: None,
+            role: None,
+            timestamp: 1,
+        }],
+        full_roster: false,
+        removed_device_ids: Vec::new(),
+        roster_epoch: Vec::new(),
+        roster_revision: 0,
         signature: Vec::new(),
     };
 
@@ -267,6 +236,12 @@ fn invite_signature_binds_welcome_and_group_metadata() {
     assert_eq!(proto.group_id, 42_u128.to_be_bytes());
     assert_eq!(proto.members.len(), 2);
     assert!(proto.members.iter().any(|member| member.role == 1));
+    assert!(
+        proto
+            .members
+            .iter()
+            .any(|member| member.invite_id == INVITE_A)
+    );
 
     invite.request_id = "transport-generated-request".to_owned();
 
@@ -277,6 +252,10 @@ fn invite_signature_binds_welcome_and_group_metadata() {
     assert!(!tampered.verify());
 
     let mut tampered = invite.clone();
+    tampered.audit_log[0].target_display_name = "Forged callsign".to_owned();
+    assert!(!tampered.verify());
+
+    let mut tampered = invite.clone();
     tampered
         .members
         .get_mut(identity.device_id())
@@ -284,9 +263,104 @@ fn invite_signature_binds_welcome_and_group_metadata() {
         .display_name = "Forged callsign".to_owned();
     assert!(!tampered.verify());
 
+    let mut roster = invite.clone();
+    roster.roster_sync = true;
+    let member = roster
+        .members
+        .get_mut(invited_identity.device_id())
+        .unwrap();
+    member.status = MemberStatus::Active;
+    member.invite_id = None;
+    roster.roster_epoch = vec![7; 16];
+    roster.roster_revision = 2;
+    roster.removed_device_ids = vec!["removed-member".to_owned()];
+    roster.welcome.clear();
+    roster.audit_log.clear();
+    roster.sign(&identity);
+    assert!(roster.verify());
+    let roster_proto = roster.to_proto().unwrap();
+    assert!(roster_proto.roster_sync);
+    assert_eq!(roster_proto.roster_revision, 2);
+    assert_eq!(roster_proto.roster_epoch, vec![7; 16]);
+    assert_eq!(roster_proto.removed_device_ids, vec!["removed-member"]);
+    assert!(roster_proto.audit_log.is_empty());
+
     let mut tampered = invite;
     tampered.expires_at += 1;
     assert!(!tampered.verify());
+}
+
+#[test]
+fn roster_delta_packet_is_smaller_than_a_full_roster() {
+    let owner = Identity::generate();
+    let target = Identity::generate();
+    let mut members = BTreeMap::new();
+    let owner_member = group::GroupMember::from_identity(&owner, group::MemberRole::Owner);
+    let owner_device_id = owner_member.device_id.clone();
+    members.insert(owner_device_id.clone(), owner_member);
+    let target_member = group::GroupMember::from_identity(&target, group::MemberRole::Member);
+    let target_device_id = target_member.device_id.clone();
+    members.insert(target_device_id.clone(), target_member);
+    let changed_identity = Identity::generate();
+    let changed_member =
+        group::GroupMember::from_identity(&changed_identity, group::MemberRole::Member);
+    let changed_device_id = changed_member.device_id.clone();
+    members.insert(changed_device_id.clone(), changed_member);
+    for _ in 0..8 {
+        let identity = Identity::generate();
+        let member = group::GroupMember::from_identity(&identity, group::MemberRole::Member);
+        members.insert(member.device_id.clone(), member);
+    }
+
+    let now = time::now_ts().seconds.max(0) as u64;
+    let mut full = NearbyInviteRequest {
+        request_id: "roster-size".to_owned(),
+        invite_id: uuid::Uuid::new_v4().to_string(),
+        discovery_id: String::new(),
+        group_id: 42,
+        welcome: Vec::new(),
+        group_name: "Alpha".to_owned(),
+        owner_device_id,
+        members,
+        sender_device_id: String::new(),
+        sender_signing_public_key: [0; 32],
+        target_signing_public_key: target.signing_public_key(),
+        expires_at: now + 300,
+        protocol: group::GroupProtocol::TransportOnly,
+        static_key_packages: Vec::new(),
+        roster_sync: true,
+        audit_log: Vec::new(),
+        full_roster: true,
+        removed_device_ids: Vec::new(),
+        roster_epoch: vec![8; 16],
+        roster_revision: 1,
+        signature: Vec::new(),
+    };
+    full.sign(&owner);
+    assert!(full.verify());
+    let full_size = encoded_sizes(discovery_packet::Body::Invite(full.to_proto().unwrap())).1;
+
+    let mut delta = full.clone();
+    delta.full_roster = false;
+    delta.roster_revision = 2;
+    delta.members.retain(|device_id, _| {
+        device_id == &delta.owner_device_id
+            || device_id == &target_device_id
+            || device_id == &changed_device_id
+    });
+    delta
+        .members
+        .get_mut(&changed_device_id)
+        .unwrap()
+        .display_name = "Updated member".to_owned();
+    delta.sign(&owner);
+    assert!(delta.verify());
+    let delta_size = encoded_sizes(discovery_packet::Body::Invite(delta.to_proto().unwrap())).1;
+
+    assert!(
+        delta_size < full_size,
+        "delta={delta_size}B full={full_size}B"
+    );
 }
 
 #[test]
@@ -301,13 +375,108 @@ fn invite_decision_is_small_and_binds_the_result() {
         signing_public_key: Vec::new(),
         signature: Vec::new(),
     };
-    sign_invite_decision(&identity, &mut decision);
+    decision.sign(&identity);
 
-    assert!(verify_invite_decision(&decision, 101));
+    assert!(decision.verify(101));
     let (_, envelope_size) =
         encoded_sizes(discovery_packet::Body::InviteDecision(decision.clone()));
     assert!(envelope_size <= 320);
 
     decision.accepted = false;
-    assert!(!verify_invite_decision(&decision, 101));
+    assert!(!decision.verify(101));
+}
+
+#[test]
+fn group_event_is_compact_signed_and_tamper_evident() {
+    use crate::felrax_discovery::{GroupEvent, GroupEventType};
+
+    let identity = Identity::generate();
+    let now = time::now_ts().seconds.max(0) as u64;
+    let event = GroupEvent::signed(
+        &identity,
+        42,
+        GroupEventType::GroupMemberLeft,
+        None,
+        now,
+        None,
+    );
+
+    assert_eq!(
+        event.verify(now),
+        Some((42, identity.device_id().to_owned()))
+    );
+    let (_, envelope_size) = encoded_sizes(discovery_packet::Body::GroupEvent(event.clone()));
+    assert!(
+        envelope_size <= 180,
+        "group event was {envelope_size} bytes"
+    );
+
+    let mut tampered = event;
+    tampered.event_type = GroupEventType::GroupDeleted.into();
+    assert!(tampered.verify(now).is_none());
+
+    let target = Identity::generate();
+    let request = GroupEvent::signed(
+        &identity,
+        42,
+        GroupEventType::GroupRosterRequest,
+        None,
+        now,
+        Some(&target.signing_public_key()),
+    );
+    assert_eq!(
+        request.verify(now),
+        Some((42, identity.device_id().to_owned()))
+    );
+}
+
+#[test]
+fn roster_revisions_require_a_full_baseline_and_detect_gaps() {
+    let service = DiscoveryService::new(std::sync::Arc::new(NetworkBus::new()));
+    let identity = Identity::generate();
+    let sender_key = identity.signing_public_key();
+    let mut members = BTreeMap::new();
+
+    assert_eq!(service.next_roster_revision(42, &members), 1);
+    members.insert(
+        identity.device_id().to_owned(),
+        group::GroupMember::from_identity(&identity, group::MemberRole::Owner),
+    );
+    assert_eq!(service.next_roster_revision(42, &members), 2);
+    assert_eq!(service.next_roster_revision(42, &members), 2);
+
+    let epoch = [4; 16];
+    assert_eq!(
+        service.check_roster_revision(42, sender_key, epoch, 2, false),
+        RosterRevisionStatus::Gap
+    );
+    assert_eq!(
+        service.check_roster_revision(42, sender_key, epoch, 2, true),
+        RosterRevisionStatus::Accept
+    );
+    service.record_roster_revision(42, sender_key, epoch, 2, true);
+    assert_eq!(
+        service.check_roster_revision(42, sender_key, epoch, 2, true),
+        RosterRevisionStatus::Accept
+    );
+    assert_eq!(
+        service.check_roster_revision(42, sender_key, epoch, 3, false),
+        RosterRevisionStatus::Accept
+    );
+    assert_eq!(
+        service.check_roster_revision(42, sender_key, epoch, 3, false),
+        RosterRevisionStatus::Accept
+    );
+    service.record_roster_revision(42, sender_key, epoch, 3, false);
+    assert_eq!(
+        service.check_roster_revision(42, sender_key, epoch, 3, false),
+        RosterRevisionStatus::Duplicate
+    );
+    assert_eq!(
+        service.check_roster_revision(42, sender_key, epoch, 5, false),
+        RosterRevisionStatus::Gap
+    );
+    assert!(service.allow_roster_request(42, 100));
+    assert!(!service.allow_roster_request(42, 120));
+    assert!(service.allow_roster_request(42, 160));
 }

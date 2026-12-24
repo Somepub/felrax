@@ -1,9 +1,7 @@
+//! Desktop handling for platform plugins.
+
 use crate::{
-    platform::{
-        ipc::IPC_NAMESPACE_ENV,
-        plugins::{BackendPluginStatus, InstalledPlugin},
-        try_get_platform_context,
-    },
+    platform::plugins::{BackendPluginStatus, InstalledPlugin},
     plugin::PLUGIN_API_VERSION,
 };
 use parking_lot::RwLock;
@@ -181,13 +179,9 @@ pub fn start(
         BackendPluginStatus::Stopped => {}
     }
 
-    let ipc_namespace = try_get_platform_context()
-        .map(|context| context.ipc_namespace.clone())
-        .unwrap_or_else(|| "default".to_owned());
     let child = match Command::new(&plugin.path)
         .env("FELRAX_PLUGIN_ID", &plugin.id)
         .env("FELRAX_PLUGIN_TOKEN", token)
-        .env(IPC_NAMESPACE_ENV, ipc_namespace)
         .spawn()
     {
         Ok(c) => c,

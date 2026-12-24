@@ -1,3 +1,5 @@
+//! Editable handling for Android IME.
+
 use super::callbacks::ConnectionHandler;
 use super::connection::AndroidImeConnection;
 use super::manager::AndroidImeContext;
@@ -46,7 +48,6 @@ impl AndroidImeEditable {
         }
     }
 
-    // Open keyboard and make sure its active per input key
     pub fn ensure_open_and_active(&mut self) -> anyhow::Result<()> {
         let mut state = self.state.write();
 
@@ -68,7 +69,6 @@ impl AndroidImeEditable {
         Ok(())
     }
 
-    // Hide keyboard
     pub fn detach(&mut self) -> anyhow::Result<()> {
         let mut state = self.state.write();
         let Some(conn) = state.connection.take() else {
@@ -83,6 +83,10 @@ impl AndroidImeEditable {
             return Ok(());
         };
         state.context.view.deactivate(conn.id())
+    }
+
+    pub(super) fn notify_viewport_changed(&self) {
+        self.state.read().handler.viewport_changed();
     }
 }
 
@@ -179,6 +183,10 @@ impl Drop for AndroidImeEditableMut<'_> {
 
 pub trait AndroidImeEditableHandler: 'static + Send + Sync {
     fn text_updated(&self);
+
+    fn viewport_changed(&self) {
+        self.text_updated();
+    }
 
     fn send_key_event(&self, _key_code: i32) -> bool {
         false

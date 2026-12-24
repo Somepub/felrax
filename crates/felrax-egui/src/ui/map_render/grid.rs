@@ -1,3 +1,5 @@
+//! Map grid overlay rendering.
+
 use crate::ui::app::FelraxUi;
 use eframe::egui::{Color32, Stroke, Ui, vec2};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
@@ -7,8 +9,11 @@ const MAX_GRID_LINES_PER_AXIS: usize = 64;
 
 impl FelraxUi {
     pub(crate) fn paint_map_grid(&self, ui: &mut Ui) {
-        let map = self.map_state.map();
-        let view = map.view();
+        let view = self.map_state.last_rendered_view().cloned();
+        let Some(view) = view else {
+            ui.ctx().request_repaint();
+            return;
+        };
         let size = view.size();
         let corners = [
             Point2::new(0.0, 0.0),
@@ -46,9 +51,6 @@ impl FelraxUi {
             return;
         }
 
-        // Web Mercator uses the same projected unit on both axes. One shared
-        // interval therefore produces square cells instead of degree-based
-        // latitude/longitude rectangles.
         let units_per_pixel =
             ((max_x - min_x) / size.width().max(1.0)).max((max_y - min_y) / size.height().max(1.0));
         let step = nice_grid_step(units_per_pixel * TARGET_CELL_SIZE_PX);

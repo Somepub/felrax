@@ -1,4 +1,7 @@
+//! UI design tokens for reusable UI components.
+
 use eframe::egui::Color32;
+use felrax_core::ui_profile;
 
 pub(crate) const R8: f32 = 8.0;
 pub(crate) const R10: f32 = 10.0;
@@ -64,16 +67,12 @@ pub(crate) const S2: f32 = 2.0;
 
 pub(crate) const BUTTON_H_COMPACT: f32 = 28.0;
 pub(crate) fn button_h_tiny() -> f32 {
-    if felrax_core::platform::ui_profile::compact_ui() {
-        20.0
-    } else {
-        24.0
-    }
+    if ui_profile::compact_ui() { 20.0 } else { 24.0 }
 }
 pub(crate) const BUTTON_H_REGULAR: f32 = 34.0;
 pub(crate) const BUTTON_H_LARGE: f32 = 40.0;
-pub(crate) const FPS_MIN_W_COMPACT: f32 = 44.0;
-pub(crate) const FPS_MIN_W: f32 = 72.0;
+pub(crate) const FPS_WIDTH_COMPACT: f32 = 180.0;
+pub(crate) const FPS_WIDTH: f32 = 236.0;
 pub(crate) const FPS_FONT_COMPACT: f32 = F9;
 pub(crate) const FPS_PADDING_COMPACT: i8 = 5;
 pub(crate) const FPS_PADDING: i8 = 8;

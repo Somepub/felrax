@@ -1,10 +1,15 @@
+//! Hosted browser runtime setup for the WebAssembly SDK.
+
+use felrax_core::group::display_group_id;
+use felrax_core::group::{GroupAuditEntry, GroupMember};
+use felrax_core::plugin::PluginEventEnvelope;
 use felrax_core::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     felrax_message::{Pli, Point},
     group::{Group, GroupId, discovery},
     map::{FeatureInput, MapObjectInfo, MapStateHandle},
     platform::{
-        gps::{GpsLocation, LocationStatus, apply_profile_settings},
+        location::{GpsLocation, LocationStatus, apply_profile_settings, searching_status_for},
         try_get_platform_context,
     },
     plugin::{
@@ -15,7 +20,7 @@ use felrax_core::{
     profile::{LocationMode, ProfileHandle, Settings},
 };
 use std::{cell::RefCell, collections::BTreeMap};
-use wasm_bindgen::prelude::*;
+use wasm_bindgen::prelude::{JsValue, wasm_bindgen};
 
 #[wasm_bindgen]
 extern "C" {
@@ -90,15 +95,17 @@ pub(crate) fn forward_feature(event: FeatureInput) -> Result<(), JsValue> {
         },
         FeatureInput::Share { uid, groups, .. } => PluginCommand::PublishMapObject {
             id: uid,
-            groups: groups
-                .into_iter()
-                .map(felrax_core::group::display_group_id)
-                .collect(),
+            groups: groups.into_iter().map(display_group_id).collect(),
         },
         FeatureInput::Remove { uid } => PluginCommand::RemoveMapObject {
             id: uid,
             expected_revision: None,
         },
+        FeatureInput::SendToTak { .. } => {
+            return Err(JsValue::from_str(
+                "TAK Server delivery requires the native runtime",
+            ));
+        }
         FeatureInput::MirrorUpsert { .. } | FeatureInput::MirrorRemove { .. } => return Ok(()),
     };
     forward_command(command)
@@ -162,10 +169,7 @@ pub fn complete_command(command: JsValue, result: JsValue) -> Result<(), JsValue
     if let Some(groups) = shared_groups {
         forward_command(PluginCommand::PublishMapObject {
             id: object.id,
-            groups: groups
-                .into_iter()
-                .map(felrax_core::group::display_group_id)
-                .collect(),
+            groups: groups.into_iter().map(display_group_id).collect(),
         })?;
     }
     Ok(())
@@ -231,7 +235,7 @@ pub fn apply_snapshot(value: JsValue) -> Result<(), JsValue> {
             state
                 .dispatcher
                 .dispatch_feature(FeatureInput::MirrorUpsert {
-                    info: map_object_info(object, &own_uid)?,
+                    info: Box::new(map_object_info(object, &own_uid)?),
                 });
         }
         Ok(())
@@ -259,7 +263,7 @@ fn apply_invites(invites: Vec<discovery::NearbyInviteRequest>) {
 
 #[wasm_bindgen(js_name = apply_hosted_event)]
 pub fn apply_event(value: JsValue) -> Result<(), JsValue> {
-    let event: felrax_core::plugin::PluginEventEnvelope = serde_wasm_bindgen::from_value(value)
+    let event: PluginEventEnvelope = serde_wasm_bindgen::from_value(value)
         .map_err(|error| js_error("invalid native UI event", error))?;
     let result = HOSTED_STATE.with(|state| {
         let state = state.borrow();
@@ -285,7 +289,7 @@ pub fn apply_event(value: JsValue) -> Result<(), JsValue> {
                 state
                     .dispatcher
                     .dispatch_feature(FeatureInput::MirrorUpsert {
-                        info: map_object_info(object, &own_uid)?,
+                        info: Box::new(map_object_info(*object, &own_uid)?),
                     });
             }
             PluginEvent::MapObjectRemoved { object, .. } => {
@@ -298,7 +302,7 @@ pub fn apply_event(value: JsValue) -> Result<(), JsValue> {
                 discovery::remove(&discovery_id);
             }
             PluginEvent::NearbyInviteUpdated { invite } => {
-                discovery::stage_inbound_invite(invite);
+                discovery::stage_inbound_invite(*invite);
             }
             PluginEvent::NearbyInviteRemoved { request_id } => {
                 discovery::take_inbound_invite(&request_id);
@@ -407,10 +411,7 @@ fn apply_hosted_location_settings(state: &HostedState, settings: &Settings) {
     let mirrored_native = (settings.location_mode != LocationMode::WebNetwork).then(|| {
         let map_state = state.map_state.read();
         (
-            felrax_core::platform::gps::searching_status_for(
-                settings.location_mode,
-                settings.native_location_platform,
-            ),
+            searching_status_for(settings.location_mode, settings.native_location_platform),
             map_state.current_gps.read().clone(),
         )
     });
@@ -419,15 +420,11 @@ fn apply_hosted_location_settings(state: &HostedState, settings: &Settings) {
         .borrow()
         .as_ref()
         .is_some_and(|applied| applied == settings);
-    if !already_applied {
-        if let Some(platform) = try_get_platform_context()
-            && let Some(gps) = &platform.gps
-        {
-            match apply_profile_settings(gps, settings) {
-                Ok(()) => *state.applied_location_settings.borrow_mut() = Some(settings.clone()),
-                Err(error) => {
-                    log::warn!("Unable to apply hosted browser location settings: {error}");
-                }
+    if !already_applied && let Some(platform) = try_get_platform_context() {
+        match apply_profile_settings(&platform.location, settings) {
+            Ok(()) => *state.applied_location_settings.borrow_mut() = Some(settings.clone()),
+            Err(error) => {
+                log::warn!("Unable to apply hosted browser location settings: {error}");
             }
         }
     }
@@ -468,7 +465,12 @@ fn apply_identity_and_groups(profile: &ProfileHandle, snapshot: &PluginUiSnapsho
     profile.groups.entries.clear();
     for snapshot in &snapshot.groups {
         if let Ok(id) = parse_group_id(&snapshot.group.id) {
-            let group = group_from_snapshot(id, &snapshot.group, snapshot.members.clone());
+            let group = group_from_snapshot(
+                id,
+                &snapshot.group,
+                snapshot.members.clone(),
+                snapshot.audit_log.clone(),
+            );
             profile.groups.entries.insert(group.name.clone(), group);
         }
     }
@@ -477,7 +479,7 @@ fn apply_identity_and_groups(profile: &ProfileHandle, snapshot: &PluginUiSnapsho
 fn upsert_group(
     profile: &ProfileHandle,
     group: PluginGroup,
-    members: Vec<felrax_core::group::GroupMember>,
+    members: Vec<GroupMember>,
 ) -> Result<(), JsValue> {
     let id = parse_group_id(&group.id)?;
     let mut profile = profile.write();
@@ -487,6 +489,13 @@ fn upsert_group(
         .values()
         .find(|candidate| candidate.id == id)
         .map(|candidate| candidate.members.clone())
+        .unwrap_or_default();
+    let prior_audit_log = profile
+        .groups
+        .entries
+        .values()
+        .find(|candidate| candidate.id == id)
+        .map(|candidate| candidate.audit_log.clone())
         .unwrap_or_default();
     profile
         .groups
@@ -500,6 +509,7 @@ fn upsert_group(
         } else {
             members
         },
+        prior_audit_log,
     );
     profile.groups.entries.insert(group.name.clone(), group);
     Ok(())
@@ -508,7 +518,8 @@ fn upsert_group(
 fn group_from_snapshot(
     id: GroupId,
     snapshot: &PluginGroup,
-    members: Vec<felrax_core::group::GroupMember>,
+    members: Vec<GroupMember>,
+    audit_log: Vec<GroupAuditEntry>,
 ) -> Group {
     Group {
         id,
@@ -521,6 +532,7 @@ fn group_from_snapshot(
             .into_iter()
             .map(|member| (member.device_id.clone(), member))
             .collect::<BTreeMap<_, _>>(),
+        audit_log,
         receive: snapshot.receive,
         send: snapshot.send,
         enabled: snapshot.enabled,
@@ -560,6 +572,7 @@ fn map_object_info(object: PluginMapObject, own_uid: &str) -> Result<MapObjectIn
                     lon: position.lon,
                 }),
                 ts: object.updated_at,
+                ..Pli::default()
             };
             if self_marker {
                 MapObjectInfo::self_marker(pli, object.created_at, object.sender_uid, groups, 0)

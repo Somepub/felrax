@@ -1,8 +1,16 @@
-use crate::ui::components::{ComponentIcons, UiIcon, UiTheme, tokens::*};
+//! Radial menu interaction for reusable UI widgets.
+
+use crate::ui::components::{
+    ComponentIcons, UiIcon, UiTheme,
+    tokens::{
+        FMONO, MAP_RADIAL_DOT_RADIUS, MAP_RADIAL_RING_RADIUS, MAP_RADIAL_RING_W, R6, S2, S12, SW,
+    },
+};
 use eframe::egui::{
     Align2, Area, Color32, FontId, Id, Key, Order, Pos2, Rect, Response, Sense, Shape, Stroke, Ui,
     Vec2, pos2, vec2,
 };
+use felrax_core::ui_profile;
 use felrax_core::{coordinates::format_coordinates, profile::CoordinateFormat};
 use std::f32::consts::{FRAC_PI_2, TAU};
 
@@ -60,13 +68,15 @@ pub struct MapRadialMenu<'a> {
     map_rect: Rect,
     center: Pos2,
     items: &'a [RadialItem],
+    rotation: f32,
+    chat_unread: bool,
     coordinates: Option<(f64, f64)>,
     coordinate_format: CoordinateFormat,
 }
 
 impl<'a> MapRadialMenu<'a> {
     pub fn new(
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         mode: MapRadialMode,
         map_rect: Rect,
         center: Pos2,
@@ -75,14 +85,26 @@ impl<'a> MapRadialMenu<'a> {
         coordinate_format: CoordinateFormat,
     ) -> Self {
         Self {
-            id: Id::new(id),
+            id: Id::unique(id),
             mode,
             map_rect,
             center,
             items,
+            rotation: 0.0,
+            chat_unread: false,
             coordinates,
             coordinate_format,
         }
+    }
+
+    pub(super) fn rotated(mut self, rotation: f32) -> Self {
+        self.rotation = rotation;
+        self
+    }
+
+    fn with_chat_unread(mut self, unread: bool) -> Self {
+        self.chat_unread = unread;
+        self
     }
 
     pub fn show(self, ui: &mut Ui) -> MapRadialResponse {
@@ -101,20 +123,25 @@ impl<'a> MapRadialMenu<'a> {
             })
             .inner;
 
-        let mut style = RadialMenuStyle::default();
-        style.center_fill = Color32::TRANSPARENT;
-        style.center_stroke = Stroke::NONE;
+        let style = RadialMenuStyle {
+            center_fill: Color32::TRANSPARENT,
+            center_stroke: Stroke::NONE,
+            ..RadialMenuStyle::default()
+        };
         let menu_size = style.outer_radius * 2.0 + 8.0;
         let menu_origin = self.center - Vec2::splat(menu_size * 0.5);
         let result = Area::new(self.id.with("foreground"))
             .order(Order::Foreground)
             .fixed_pos(menu_origin)
+            .constrain(self.mode != MapRadialMode::AddObject)
             .movable(false)
             .interactable(true)
             .show(ui.ctx(), |ui| {
                 ui.set_min_size(Vec2::splat(menu_size));
                 let result = RadialMenu::new(self.id.with("radial"), self.center, self.items)
                     .style(style)
+                    .rotated(self.rotation)
+                    .with_chat_unread(self.chat_unread)
                     .show(ui);
                 if self.mode == MapRadialMode::AddObject {
                     let theme = UiTheme::tactical_dark();
@@ -134,9 +161,16 @@ impl<'a> MapRadialMenu<'a> {
             .inner;
 
         if let Some((latitude, longitude)) = self.coordinates {
+            let mut offset = style.outer_radius + 17.0;
+            if self.mode == MapRadialMode::AddObject
+                && self.center.y + offset + 12.0 > self.map_rect.bottom()
+                && self.center.y > self.map_rect.center().y
+            {
+                offset = -offset;
+            }
             MapCoordinateBadge::new(
                 self.id.with("coordinates"),
-                self.center + vec2(0.0, style.outer_radius + 17.0),
+                self.center + vec2(0.0, offset),
                 latitude,
                 longitude,
                 self.coordinate_format,
@@ -156,7 +190,7 @@ pub struct SelectObjectRadialMenu<'a>(MapRadialMenu<'a>);
 
 impl<'a> SelectObjectRadialMenu<'a> {
     pub fn new(
-        id: impl std::hash::Hash,
+        id: impl std::hash::Hash + std::fmt::Debug,
         map_rect: Rect,
         center: Pos2,
         items: &'a [RadialItem],
@@ -172,6 +206,11 @@ impl<'a> SelectObjectRadialMenu<'a> {
             coordinates,
             coordinate_format,
         ))
+    }
+
+    pub(crate) fn with_chat_unread(mut self, unread: bool) -> Self {
+        self.0 = self.0.with_chat_unread(unread);
+        self
     }
 
     pub fn show(self, ui: &mut Ui) -> MapRadialResponse {
@@ -257,12 +296,11 @@ pub struct RadialMenuStyle {
 impl Default for RadialMenuStyle {
     fn default() -> Self {
         let theme = UiTheme::tactical_dark();
-        let (inner_radius, outer_radius, icon_size) =
-            if felrax_core::platform::ui_profile::compact_ui() {
-                (34.0, 72.0, 18.0)
-            } else {
-                (48.0, 98.0, 22.0)
-            };
+        let (inner_radius, outer_radius, icon_size) = if ui_profile::compact_ui() {
+            (34.0, 72.0, 18.0)
+        } else {
+            (48.0, 98.0, 22.0)
+        };
 
         Self {
             inner_radius,
@@ -289,20 +327,38 @@ pub struct RadialMenu<'a> {
     center: Pos2,
     items: &'a [RadialItem],
     style: RadialMenuStyle,
+    rotation: f32,
+    chat_unread: bool,
 }
 
 impl<'a> RadialMenu<'a> {
-    pub fn new(id: impl std::hash::Hash, center: Pos2, items: &'a [RadialItem]) -> Self {
+    pub fn new(
+        id: impl std::hash::Hash + std::fmt::Debug,
+        center: Pos2,
+        items: &'a [RadialItem],
+    ) -> Self {
         Self {
-            id: Id::new(id),
+            id: Id::unique(id),
             center,
             items,
             style: RadialMenuStyle::default(),
+            rotation: 0.0,
+            chat_unread: false,
         }
     }
 
     pub fn style(mut self, style: RadialMenuStyle) -> Self {
         self.style = style;
+        self
+    }
+
+    pub(super) fn rotated(mut self, rotation: f32) -> Self {
+        self.rotation = rotation;
+        self
+    }
+
+    fn with_chat_unread(mut self, unread: bool) -> Self {
+        self.chat_unread = unread;
         self
     }
 
@@ -324,6 +380,7 @@ impl<'a> RadialMenu<'a> {
                     self.style.inner_radius,
                     self.style.outer_radius,
                     self.items.len(),
+                    self.rotation,
                 )
             })
             .filter(|index| {
@@ -375,7 +432,7 @@ impl<'a> RadialMenu<'a> {
         );
 
         let sector_angle = TAU / self.items.len() as f32;
-        let start_offset = -FRAC_PI_2 - sector_angle * 0.5;
+        let start_offset = self.rotation - FRAC_PI_2 - sector_angle * 0.5;
 
         for (index, item) in self.items.iter().enumerate() {
             let angle_start = start_offset + index as f32 * sector_angle + self.style.sector_gap;
@@ -407,7 +464,12 @@ impl<'a> RadialMenu<'a> {
             ui.painter()
                 .add(Shape::convex_polygon(points, fill, stroke));
 
-            if let RadialItem::Action { icon, enabled, .. } = item {
+            if let RadialItem::Action {
+                icon,
+                action,
+                enabled,
+            } = item
+            {
                 let middle_angle = (angle_start + angle_end) * 0.5;
                 let icon_radius = (self.style.inner_radius + self.style.outer_radius) * 0.5;
                 let icon_position =
@@ -424,19 +486,14 @@ impl<'a> RadialMenu<'a> {
                 } else {
                     self.style.icon_size
                 };
-                if *icon == UiIcon::Chat && *enabled {
+                ComponentIcons::paint(ui, icon_position, *icon, icon_color, icon_size);
+                if self.chat_unread && *action == RadialAction::Chat {
                     ui.painter().circle_filled(
-                        icon_position,
-                        icon_size * 0.78,
-                        theme.radial.badge_bg,
-                    );
-                    ui.painter().circle_stroke(
-                        icon_position,
-                        icon_size * 0.78,
-                        Stroke::new(1.5, theme.radial.badge_border),
+                        icon_position + vec2(icon_size * 0.45, -icon_size * 0.45),
+                        5.0,
+                        theme.toolbar_badge,
                     );
                 }
-                ComponentIcons::paint(ui, icon_position, *icon, icon_color, icon_size);
             }
         }
 
@@ -531,6 +588,7 @@ fn radial_item_at(
     inner_radius: f32,
     outer_radius: f32,
     item_count: usize,
+    rotation: f32,
 ) -> Option<usize> {
     if item_count == 0 {
         return None;
@@ -544,10 +602,45 @@ fn radial_item_at(
     }
 
     let sector_angle = TAU / item_count as f32;
-    let start_offset = -FRAC_PI_2 - sector_angle * 0.5;
+    let start_offset = rotation - FRAC_PI_2 - sector_angle * 0.5;
     let pointer_angle = delta.y.atan2(delta.x);
     let normalized_angle = (pointer_angle - start_offset).rem_euclid(TAU);
     let index = (normalized_angle / sector_angle).floor() as usize;
 
     Some(index.min(item_count - 1))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::add_map_radial::inward_rotation;
+    use super::*;
+
+    #[test]
+    fn add_actions_stay_inside_and_clickable_at_edges_and_corners() {
+        let rect = Rect::from_min_size(pos2(12., 30.), vec2(210., 230.));
+        for (inner, outer) in [(34., 72.), (48., 98.)] {
+            assert_eq!(inward_rotation(rect.center(), rect, outer), None);
+            for center in [
+                rect.left_top(),
+                rect.right_top(),
+                rect.left_bottom(),
+                rect.right_bottom(),
+                rect.center_top(),
+                rect.center_bottom(),
+                rect.left_center(),
+                rect.right_center(),
+            ] {
+                let rotation = inward_rotation(center, rect, outer).unwrap();
+                for index in 0..2 {
+                    let angle = rotation - FRAC_PI_2 + index as f32 * TAU / 6.;
+                    let icon = center + Vec2::angled(angle) * ((inner + outer) * 0.5);
+                    assert!(rect.shrink(12.).contains(icon));
+                    assert_eq!(
+                        radial_item_at(icon, center, inner, outer, 6, rotation),
+                        Some(index)
+                    );
+                }
+            }
+        }
+    }
 }

@@ -1,7 +1,7 @@
-use super::MilSymbolOptions;
-use super::tables::DStandard;
-use super::*;
+//! Meta handling for the military symbol renderer.
 
+use super::MilSymbolOptions;
+use super::{Affiliation, Condition, Context, Dimension, Echelon, Leadership, Mobility, tables};
 #[derive(Debug, Clone)]
 pub struct SymbolMetadata {
     pub affiliation: Affiliation,
@@ -13,12 +13,12 @@ pub struct SymbolMetadata {
     pub space: bool,
     pub activity: bool,
     pub installation: bool,
-    pub cyberspace: bool,
     pub headquarters: bool,
     pub task_force: bool,
     pub feint_dummy: bool,
     pub echelon: Option<Echelon>,
     pub mobility: Option<Mobility>,
+    pub leadership: Option<Leadership>,
     pub condition: Option<Condition>,
     pub not_present: Option<&'static str>,
     pub frame: bool,
@@ -29,7 +29,6 @@ pub struct SymbolMetadata {
     pub number_sidc: bool,
     pub function_id: String,
     pub symbol_set: String,
-    pub standard: DStandard,
 }
 
 pub fn parse_sidc(sidc: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
@@ -287,12 +286,12 @@ impl SidcParser for LetterSidc {
             space: dim_ch == 'P' && self.coding() != 'O',
             activity: self.coding() == 'O' && matches!(dim_ch, 'V' | 'O' | 'R'),
             installation: m1 == 'H',
-            cyberspace: false,
             headquarters,
             task_force,
             feint_dummy,
             echelon: self.resolve_echelon(),
             mobility: self.resolve_mobility(),
+            leadership: None,
             condition: self.resolve_condition(),
             not_present: self.resolve_not_present(),
             frame,
@@ -303,7 +302,6 @@ impl SidcParser for LetterSidc {
             number_sidc: false,
             function_id: func_id.to_string(),
             symbol_set: String::new(),
-            standard: self.opts.standard,
         }
     }
 }
@@ -337,6 +335,10 @@ impl NumberSidc {
         self.char_at(7)
     }
 
+    fn frame_identifier(&self) -> char {
+        self.char_at(22)
+    }
+
     fn echelon_mobility_code(&self) -> u32 {
         self.slice_or(8, 2).parse().unwrap_or(0)
     }
@@ -356,14 +358,15 @@ impl NumberSidc {
     }
 
     fn resolve_dimension(&self) -> Dimension {
-        match self.subsector() {
-            "01" | "02" | "05" | "06" | "50" | "51" => Dimension::Air,
-            "10" | "11" | "12" | "20" | "40" | "60" => Dimension::Ground,
-            "00" | "30" | "53" => Dimension::Sea,
-            "35" | "36" | "39" | "54" => Dimension::Subsurface,
-            "15" | "52" => Dimension::Sea,
-            "27" => Dimension::LandDismountedIndividual,
-            _ => Dimension::Ground,
+        match self.frame_identifier() {
+            '1' | '2' => Dimension::Air,
+            '3' | '5' | '8' | '9' => Dimension::Ground,
+            '4' => Dimension::Sea,
+            '6' => Dimension::LandDismountedIndividual,
+            '7' => Dimension::Subsurface,
+            _ => tables::symbol_set(self.subsector())
+                .map(|symbol_set| symbol_set.dimension)
+                .unwrap_or(Dimension::Ground),
         }
     }
 
@@ -424,6 +427,16 @@ impl NumberSidc {
         }
     }
 
+    fn resolve_leadership(&self) -> Option<Leadership> {
+        if self.subsector() != "27" {
+            return None;
+        }
+        match self.echelon_mobility_code() {
+            71 => Some(Leadership::Leader),
+            _ => None,
+        }
+    }
+
     fn resolve_not_present(&self) -> Option<&'static str> {
         if matches!(self.affiliation_code(), '0' | '2' | '5') {
             return Some("4,4");
@@ -435,12 +448,14 @@ impl NumberSidc {
     }
 
     fn resolve_civilian(&self) -> bool {
+        if self.frame_identifier() != '0' {
+            return false;
+        }
         let subsec = self.subsector();
         let fid = self.func_id();
         (subsec == "01" && fid.starts_with("12"))
             || (subsec == "05" && fid.starts_with("12"))
             || subsec == "11"
-            || (subsec == "12" && fid.starts_with("12"))
             || (subsec == "15" && fid.starts_with("16"))
             || (subsec == "30" && fid.starts_with("14"))
             || (subsec == "35" && fid.starts_with("12"))
@@ -464,12 +479,16 @@ impl SidcParser for NumberSidc {
         }
 
         let subsec = self.subsector();
+        let frame_identifier = self.frame_identifier();
         let mut frame = self.opts.frame;
         let mut fill = self.opts.fill;
         if subsec == "36" {
             fill = false;
         }
         if subsec == "25" {
+            frame = false;
+        }
+        if frame_identifier == 'A' {
             frame = false;
         }
         if self.opts.mono_color {
@@ -483,15 +502,15 @@ impl SidcParser for NumberSidc {
             base_affiliation,
             base_dimension,
             civilian: self.resolve_civilian(),
-            space: matches!(subsec, "05" | "06" | "50"),
-            activity: subsec == "40",
-            installation: subsec == "20",
-            cyberspace: subsec == "60",
+            space: matches!(subsec, "05" | "06" | "50") || frame_identifier == '1',
+            activity: subsec == "40" || frame_identifier == '8',
+            installation: subsec == "20" || frame_identifier == '5',
             headquarters: matches!(self.hq_tf_fd_code(), '2' | '3' | '6' | '7'),
             task_force: matches!(self.hq_tf_fd_code(), '4' | '5' | '6' | '7'),
             feint_dummy: matches!(self.hq_tf_fd_code(), '1' | '3' | '5' | '7'),
             echelon: self.resolve_echelon(),
             mobility: self.resolve_mobility(),
+            leadership: self.resolve_leadership(),
             condition: self.resolve_condition(),
             not_present: self.resolve_not_present(),
             frame,
@@ -502,7 +521,6 @@ impl SidcParser for NumberSidc {
             number_sidc: true,
             function_id: self.func_id().to_string(),
             symbol_set: self.subsector().to_string(),
-            standard: self.opts.standard,
         }
     }
 }

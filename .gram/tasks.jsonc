@@ -1,0 +1,26 @@
+[
+  {
+    "label": "Felrax: IDE Target — Linux",
+    "command": "python3",
+    "args": ["scripts/select_target.py", "gram", "linux"],
+    "save": "all",
+  },
+  {
+    "label": "Felrax: IDE Target — Windows",
+    "command": "python3",
+    "args": ["scripts/select_target.py", "gram", "windows"],
+    "save": "all",
+  },
+  {
+    "label": "Felrax: IDE Target — Android (ARM64)",
+    "command": "python3",
+    "args": ["scripts/select_target.py", "gram", "android"],
+    "save": "all",
+  },
+  {
+    "label": "Felrax: IDE Target — WebAssembly",
+    "command": "python3",
+    "args": ["scripts/select_target.py", "gram", "wasm"],
+    "save": "all",
+  },
+]

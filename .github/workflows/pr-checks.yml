@@ -1,0 +1,329 @@
+name: Felrax quality checks
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  linux-app-metadata:
+    name: Linux app metadata
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Install AppStream and desktop file validators
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends appstream desktop-file-utils
+
+      - name: Validate AppStream metadata
+        run: appstreamcli validate --no-net --pedantic desktop/packaging/linux/app.felrax.Felrax.metainfo.xml
+
+      - name: Validate desktop entry
+        run: desktop-file-validate desktop/packaging/linux/felrax.desktop
+
+  dependency-audit:
+    name: Audit Rust dependencies
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Install Rust 1.100.1
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+
+      - name: Install cargo-audit
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: cargo-audit@0.23.0
+          fallback: none
+
+      - name: Check advisories and yanked dependencies
+        run: cargo audit --deny yanked
+
+  wasm:
+    name: Felrax WASM checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out Felrax and Galileo
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install dependencies for WASM and native Rust tests
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential pkg-config clang libclang-dev cmake \
+            libfontconfig1-dev libudev-dev protobuf-compiler libprotobuf-dev
+
+      - name: Install Rust 1.100.1 and the WebAssembly target
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.100.1
+          rustup target add wasm32-unknown-unknown --toolchain 1.100.1
+          rustup default 1.100.1
+
+      - name: Set up Node.js for WASM SDK tests
+        uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+
+      - uses: ./.github/actions/rust-cache
+
+      - name: Run WASM lint
+        run: cargo run --locked --no-default-features --package felrax -- lint --platform wasm
+
+      - name: Run WASM tests
+        run: cargo run --locked --no-default-features --package felrax -- test --platform wasm
+
+  linux:
+    name: Felrax Linux checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Read pinned Galileo revision
+        id: galileo-revision
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:galileo)" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out Galileo
+        uses: actions/checkout@v7
+        with:
+          repository: Somepub/galileo
+          ref: ${{ steps.galileo-revision.outputs.sha }}
+          path: galileo
+          submodules: recursive
+
+      - name: Reclaim unused Linux runner disk space
+        run: |
+          sudo rm -rf \
+            /usr/local/lib/android/sdk \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/powershell
+          sudo docker image prune --all --force || true
+          df -h /
+
+      - name: Install Linux desktop build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential pkg-config clang libclang-dev cmake \
+            libfontconfig1-dev libudev-dev protobuf-compiler libprotobuf-dev
+
+      - name: Install Linux dependencies for Tauri lint checks
+        if: github.event_name != 'pull_request'
+        run: sudo apt-get install --yes --no-install-recommends libgtk-3-dev libwebkit2gtk-4.1-dev libdbus-1-dev
+
+      - name: Install Rust 1.100.1
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal --component rustfmt,clippy
+          rustup default 1.100.1
+
+      - uses: ./.github/actions/rust-cache
+
+      - name: Check Rust formatting
+        if: github.event_name == 'pull_request'
+        run: |
+          cargo fmt \
+            --package felrax-egui \
+            --package felrax-core \
+            --package felrax-network-engine \
+            --package felrax-network-plugin \
+            --package felrax \
+            --package felrax-desktop-sdk \
+            --package felrax-tauri-plugin \
+            --package felrax-wasm-sdk \
+            --package felrax-server \
+            --package felrax-desktop \
+            --package felrax-android \
+            -- --check
+
+      - name: Check Linux packages
+        if: github.event_name == 'pull_request'
+        run: |
+          cargo check --locked --all-targets \
+            --package felrax-core \
+            --package felrax-egui \
+            --package felrax-network-engine \
+            --package felrax-network-plugin \
+            --package felrax \
+            --package felrax-server \
+            --package felrax-desktop-sdk \
+            --package felrax-desktop
+
+      - name: Build Linux Desktop SDK for plugin checks
+        if: github.event_name != 'pull_request'
+        run: cargo run --locked --no-default-features --package felrax -- build desktop
+
+      - name: Run Linux formatting and strict Clippy checks
+        if: github.event_name != 'pull_request'
+        run: cargo run --locked --no-default-features --package felrax -- lint --platform linux
+
+      - name: Run Linux tests
+        if: github.event_name != 'pull_request'
+        run: cargo run --locked --no-default-features --package felrax -- test --platform linux
+
+  windows:
+    name: Felrax Windows checks
+    if: github.event_name != 'pull_request'
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      CFLAGS_x86_64-pc-windows-msvc: -DHAVE_INTRIN_H
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Read pinned Galileo revision
+        id: galileo-revision
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:galileo)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out Galileo
+        uses: actions/checkout@v7
+        with:
+          repository: Somepub/galileo
+          ref: ${{ steps.galileo-revision.outputs.sha }}
+          path: galileo
+          submodules: recursive
+
+      - name: Install Protocol Buffers compiler
+        uses: arduino/setup-protoc@v3
+        with:
+          repo-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Rust 1.100.1
+        shell: bash
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.100.1
+          rustup default 1.100.1
+
+      - uses: ./.github/actions/rust-cache
+
+      - name: Build Windows Desktop SDK for plugin checks
+        run: cargo run --locked --no-default-features --package felrax -- build desktop
+
+      - name: Run Windows formatting and strict Clippy checks
+        run: cargo run --locked --no-default-features --package felrax -- lint --platform windows
+
+      - name: Run Windows tests
+        run: cargo run --locked --no-default-features --package felrax -- test --platform windows
+
+  android:
+    name: Felrax Android checks
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      FELRAX_ANDROID_TARGET: x86_64-linux-android
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Read pinned Galileo revision
+        id: galileo-revision
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:galileo)" >> "$GITHUB_OUTPUT"
+
+      - name: Check out Galileo
+        uses: actions/checkout@v7
+        with:
+          repository: Somepub/galileo
+          ref: ${{ steps.galileo-revision.outputs.sha }}
+          path: galileo
+          submodules: recursive
+
+      - name: Reclaim unused Linux runner disk space
+        run: |
+          sudo rm -rf \
+            /usr/share/dotnet \
+            /opt/ghc \
+            /usr/local/.ghcup \
+            /opt/hostedtoolcache/CodeQL \
+            /usr/local/share/powershell
+          sudo docker image prune --all --force || true
+          df -h /
+
+      - name: Install Android build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential cmake pkg-config protobuf-compiler libprotobuf-dev
+
+      - name: Install Rust 1.100.1 and Android target
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup component add rustfmt clippy --toolchain 1.100.1
+          rustup target add x86_64-linux-android --toolchain 1.100.1
+          rustup default 1.100.1
+
+      - uses: ./.github/actions/rust-cache
+
+      - name: Install Android SDK and NDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android NDK
+        run: |
+          sdkmanager --install "emulator" "platform-tools" "ndk;30.0.14904198"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.14904198" >> "$GITHUB_ENV"
+
+      - name: Lint Android without the emulator
+        run: cargo run --locked --no-default-features --package felrax -- lint --platform android
+
+      - name: Enable KVM for the runner
+        run: |
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -accel-check
+
+      - name: Check available disk space for Android emulator
+        run: df -h / /home/runner
+
+      - name: Run Android tests on an x86_64 emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disk-size: 4G
+          disable-linux-hw-accel: false
+          emulator-boot-timeout: 900
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -no-metrics
+          pre-emulator-launch-script: |
+            adb start-server
+            df -h /
+          disable-animations: true
+          script: |
+            adb devices -l
+            cargo run --locked --no-default-features --package felrax -- test --platform android
+
+      - name: Report disk usage after Android checks
+        if: always()
+        run: df -h / /home/runner

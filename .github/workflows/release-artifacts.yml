@@ -1,0 +1,897 @@
+name: Felrax release artifacts
+
+on:
+  workflow_dispatch:
+    inputs:
+      npm_release_tag:
+        description: Publish only the WASM SDK to npm from this existing prerelease tag
+        required: false
+        type: string
+  push:
+    tags:
+      - "*.*.*"
+      - "*.*.*-beta*"
+      - "*.*.*-rc*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-artifacts-${{ inputs.npm_release_tag && format('npm-{0}', inputs.npm_release_tag) || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  version:
+    name: Resolve release version
+    if: github.event_name != 'workflow_dispatch' || inputs.npm_release_tag == ''
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Read version
+        id: version
+        shell: bash
+        run: |
+          workspace_version="$(sed -n '/^\[workspace\.package\]/,/^\[/{s/^version = "\([^"]*\)"/\1/p;}' Cargo.toml | head -n 1)"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            version="${GITHUB_REF_NAME}"
+            if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-(beta[0-9]+|rc[0-9]*))?$ ]]; then
+              echo "Unsupported release tag: ${GITHUB_REF_NAME}" >&2
+              echo "Use tags such as 0.1.0-beta1, 0.1.0-rc1, or 0.1.0." >&2
+              exit 1
+            fi
+            if [[ "${version}" != "${workspace_version}" ]]; then
+              echo "Tag ${version} does not match workspace version ${workspace_version}" >&2
+              exit 1
+            fi
+            tag_commit="$(git rev-parse "${GITHUB_REF_NAME}^{commit}")"
+            if [[ "${version}" == *-beta* ]]; then
+              allowed_branch='^origin/beta/'
+            elif [[ "${version}" == *-rc* ]]; then
+              allowed_branch='^origin/rc/'
+            else
+              allowed_branch='^origin/main$'
+            fi
+            if ! git for-each-ref --format='%(refname:short)' --contains "${tag_commit}" refs/remotes/origin \
+              | grep -Eq "${allowed_branch}"; then
+              echo "Tag ${version} must point to a commit on its matching release branch." >&2
+              echo "Beta tags use beta/*, RC tags use rc/*, and stable tags use main." >&2
+              exit 1
+            fi
+          else
+            version="${workspace_version}.ci.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version=${version}" >> "${GITHUB_OUTPUT}"
+
+  quality:
+    name: Full cross-platform quality gate
+    needs: version
+    uses: ./.github/workflows/pr-checks.yml
+    secrets: inherit
+
+  linux:
+    name: Linux desktop products
+    needs: [version, quality]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Read pinned Galileo revision
+        id: galileo-revision
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:galileo)" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out Galileo
+        uses: actions/checkout@v7
+        with:
+          repository: Somepub/galileo
+          ref: ${{ steps.galileo-revision.outputs.sha }}
+          path: galileo
+          submodules: recursive
+
+      - name: Install packaging tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends gnupg rpm
+
+      - name: Install Rust 1.100.1
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+
+      - uses: ./.github/actions/rust-cache
+
+      - name: Build Linux desktop and SDK against glibc 2.35
+        run: bash scripts/release/build-linux-desktop.sh
+
+      - name: Package Linux products
+        run: |
+          mkdir -p target/desktop-products
+          python3 scripts/release/stage-desktop-sdk.py linux
+          bash scripts/release/package-linux-desktop.sh \
+            --binary target/release/felrax-desktop \
+            --version "${{ needs.version.outputs.version }}" \
+            --arch x86_64 \
+            --output target/desktop-products
+
+      - name: Check native dependencies on Ubuntu 22.04 and Debian 12
+        run: |
+          for image in ubuntu:22.04 debian:12-slim; do
+            docker run --rm -v "$PWD/target/desktop-products:/packages:ro" \
+              -v "$PWD/target/release/libfelrax_desktop_sdk.so:/sdk.so:ro" \
+              "$image" bash -euc '
+                apt-get update -qq
+                DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /packages/*.deb
+                for file in /usr/bin/felrax /sdk.so; do
+                  deps=$(ldd -r "$file" 2>&1)
+                  echo "$deps"
+                  if grep -Eq "not found|undefined symbol" <<< "$deps"; then exit 1; fi
+                done
+              '
+          done
+
+      - name: Package Arch Linux product
+        env:
+          FELRAX_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          docker run --rm \
+            --volume "$GITHUB_WORKSPACE:/workspace" \
+            --workdir /workspace \
+            --env FELRAX_VERSION \
+            archlinux:base-devel \
+            bash -euc '
+              pacman -Syu --noconfirm --needed base-devel
+              host_uid="$(stat -c %u /workspace)"
+              host_gid="$(stat -c %g /workspace)"
+              if ! getent group "$host_gid" >/dev/null; then
+                groupadd --gid "$host_gid" felrax-builder
+              fi
+              if getent passwd "$host_uid" >/dev/null; then
+                builder="$(getent passwd "$host_uid" | cut -d: -f1)"
+              else
+                builder=felrax-builder
+                useradd --uid "$host_uid" --gid "$host_gid" \
+                  --home-dir /tmp/felrax-builder --create-home "$builder"
+              fi
+              mkdir -p /tmp/felrax-builder
+              chown "$host_uid:$host_gid" /tmp/felrax-builder
+              runuser --user "$builder" -- env HOME=/tmp/felrax-builder \
+                bash scripts/release/package-linux-desktop.sh \
+                  --binary /workspace/target/release/felrax-desktop \
+                  --version "$FELRAX_VERSION" \
+                  --arch x86_64 \
+                  --output /workspace/target/desktop-products
+            '
+
+      - name: Sign Linux release products
+        id: linux-signing
+        shell: bash
+        env:
+          LINUX_SIGNING_PRIVATE_KEY: ${{ secrets.LINUX_SIGNING_PRIVATE_KEY }}
+          LINUX_SIGNING_PASSPHRASE: ${{ secrets.LINUX_SIGNING_PASSPHRASE }}
+          LINUX_SIGNING_KEY_FINGERPRINT: ${{ vars.LINUX_SIGNING_KEY_FINGERPRINT }}
+        run: |
+          missing=()
+          for name in LINUX_SIGNING_PRIVATE_KEY LINUX_SIGNING_PASSPHRASE LINUX_SIGNING_KEY_FINGERPRINT; do
+            if [[ -z "${!name}" ]]; then
+              missing+=("${name}")
+            fi
+          done
+
+          if (( ${#missing[@]} > 0 )); then
+            if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+              printf 'Missing GitHub secret or variable: %s\n' "${missing[@]}" >&2
+              exit 1
+            fi
+            echo "configured=false" >> "${GITHUB_OUTPUT}"
+            echo "::warning::Linux artifacts are unsigned because release signing is not configured."
+            exit 0
+          fi
+
+          echo "configured=true" >> "${GITHUB_OUTPUT}"
+          bash scripts/release/sign-linux-products.sh target/desktop-products
+
+      - name: Upload Linux products
+        uses: actions/upload-artifact@v7
+        with:
+          name: felrax-desktop-linux-${{ needs.version.outputs.version }}
+          path: target/desktop-products/*
+          if-no-files-found: error
+
+  windows:
+    name: Windows desktop installer
+    needs: [version, quality]
+    runs-on: windows-latest
+    env:
+      RUSTFLAGS: -C target-feature=+crt-static
+      CFLAGS_x86_64-pc-windows-msvc: -DHAVE_INTRIN_H
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Read pinned Galileo revision
+        id: galileo-revision
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:galileo)" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out Galileo
+        uses: actions/checkout@v7
+        with:
+          repository: Somepub/galileo
+          ref: ${{ steps.galileo-revision.outputs.sha }}
+          path: galileo
+          submodules: recursive
+
+      - name: Install build tools
+        shell: powershell
+        run: choco install protoc innosetup --yes --no-progress
+
+      - name: Install Rust 1.100.1
+        shell: powershell
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+
+      - uses: ./.github/actions/rust-cache
+
+      - name: Build Felrax desktop
+        shell: powershell
+        run: cargo build --locked --release -p felrax-desktop -p felrax-desktop-sdk
+
+      - name: Check Azure Artifact Signing configuration
+        id: azure-signing
+        shell: powershell
+        env:
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          AZURE_CERTIFICATE_PROFILE: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+        run: |
+          $required = @(
+            "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET",
+            "AZURE_ARTIFACT_SIGNING_ENDPOINT", "AZURE_SIGNING_ACCOUNT", "AZURE_CERTIFICATE_PROFILE"
+          )
+          $missing = @()
+          foreach ($name in $required) {
+            if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) {
+              $missing += $name
+            }
+          }
+          if ($missing.Count -gt 0) {
+            if ($missing.Count -ne $required.Count) {
+              throw "Incomplete Azure Artifact Signing configuration. Missing: $($missing -join ', ')"
+            }
+            [System.IO.File]::AppendAllText(
+              $env:GITHUB_OUTPUT,
+              "configured=false$([Environment]::NewLine)",
+              [System.Text.UTF8Encoding]::new($false)
+            )
+            Write-Warning "Azure Artifact Signing is not configured. The GitHub installer will be marked unsigned."
+          } else {
+            [System.IO.File]::AppendAllText(
+              $env:GITHUB_OUTPUT,
+              "configured=true$([Environment]::NewLine)",
+              [System.Text.UTF8Encoding]::new($false)
+            )
+          }
+
+      - name: Sign Felrax executable
+        if: steps.azure-signing.outputs.configured == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          files: ${{ github.workspace }}\target\release\felrax-desktop.exe
+
+      - name: Build Windows installer
+        shell: powershell
+        env:
+          FELRAX_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $output = Join-Path $env:GITHUB_WORKSPACE "target/desktop-products"
+          $releaseDir = Join-Path $env:GITHUB_WORKSPACE "target/release"
+          $noticeDir = Join-Path $releaseDir "third_party_licenses"
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "LICENSE") -Destination $releaseDir -Force
+          $iconPath = Join-Path $env:GITHUB_WORKSPACE "crates/felrax-core/assets/imgs/felrax.ico"
+          if (-not (Test-Path -LiteralPath $iconPath)) {
+            throw "Installer icon not found: $iconPath"
+          }
+          New-Item -ItemType Directory -Force $output | Out-Null
+          New-Item -ItemType Directory -Force $noticeDir | Out-Null
+          Copy-Item -LiteralPath (Join-Path $env:GITHUB_WORKSPACE "THIRD_PARTY_NOTICES.md") -Destination $releaseDir -Force
+          Copy-Item -Path (Join-Path $env:GITHUB_WORKSPACE "third_party_licenses/*") -Destination $noticeDir -Force
+          iscc `
+            "/DAppVersion=$env:FELRAX_VERSION" `
+            "/DSourceDir=$(Join-Path $env:GITHUB_WORKSPACE 'target/release')" `
+            "/DOutputDir=$output" `
+            "/DIconPath=$iconPath" `
+            (Join-Path $env:GITHUB_WORKSPACE 'desktop/packaging/windows/Felrax.iss')
+
+      - name: Sign Windows installer
+        if: steps.azure-signing.outputs.configured == 'true'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_CERTIFICATE_PROFILE }}
+          files: ${{ github.workspace }}\target\desktop-products\felrax-${{ needs.version.outputs.version }}-windows-x86_64-installer.exe
+
+      - name: Mark unsigned Windows installer
+        if: steps.azure-signing.outputs.configured != 'true'
+        shell: powershell
+        env:
+          FELRAX_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          $path = Join-Path $env:GITHUB_WORKSPACE "target/desktop-products/felrax-$env:FELRAX_VERSION-windows-x86_64-installer.exe"
+          Rename-Item -LiteralPath $path -NewName "felrax-$env:FELRAX_VERSION-windows-x86_64-installer-unsigned.exe"
+
+      - name: Stage Windows plugin and embed SDK
+        run: python scripts/release/stage-desktop-sdk.py windows
+
+      - name: Upload Windows installer and SDK
+        uses: actions/upload-artifact@v7
+        with:
+          name: felrax-desktop-windows-${{ needs.version.outputs.version }}
+          path: |
+            target/desktop-products/*.exe
+            target/desktop-products/*-windows-sdk.zip
+          if-no-files-found: error
+
+  android-native:
+    name: Android native libraries (${{ matrix.abi }})
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, armeabi-v7a, x86_64, x86]
+    needs: [version, quality]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Read pinned Galileo revision
+        id: galileo-revision
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:galileo)" >> "${GITHUB_OUTPUT}"
+
+      - name: Check out Galileo
+        uses: actions/checkout@v7
+        with:
+          repository: Somepub/galileo
+          ref: ${{ steps.galileo-revision.outputs.sha }}
+          path: galileo
+          submodules: recursive
+
+      - name: Install native build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            build-essential cmake pkg-config protobuf-compiler libprotobuf-dev
+
+      - name: Set up Rust
+        run: |
+          rustup toolchain install 1.100.1 --profile minimal
+          rustup default 1.100.1
+
+      - uses: ./.github/actions/rust-cache
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android NDK
+        run: |
+          sdkmanager --channel=3 "ndk;30.0.14904198"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
+          echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
+
+      - name: Build native libraries with Cargo and the NDK
+        run: bash scripts/release/build-android-native.sh "${{ matrix.abi }}"
+
+      - name: Report disk usage after native compilation
+        if: always()
+        run: |
+          df -h /
+          du -sh target ~/.cargo/registry 2>/dev/null || true
+
+      - name: Upload native libraries with their ABI directory
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-jni-${{ matrix.abi }}
+          path: target/android-jni/
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+
+  android:
+    name: Signed Android APK and App Bundle
+    needs: [version, android-native]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out Felrax
+        uses: actions/checkout@v7
+
+      - name: Set up Java
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK and NDK
+        run: |
+          sdkmanager --channel=3 "platforms;android-37.0" "build-tools;37.0.0" "ndk;30.0.14904198"
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
+          echo "ANDROID_NDK_ROOT=${ANDROID_HOME}/ndk/30.0.14904198" >> "${GITHUB_ENV}"
+
+      - name: Collect native libraries from all four runners
+        uses: actions/download-artifact@v7
+        with:
+          pattern: android-jni-*
+          merge-multiple: true
+          path: android/runtime/build/generated/felrax-jni-libs/release
+
+      - name: Verify native libraries before signing
+        working-directory: android/runtime/build/generated/felrax-jni-libs/release
+        run: |
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do
+            for lib in libfelrax_android.so libfelrax_android_network_engine.so libc++_shared.so; do
+              test -s "$abi/$lib" || { echo "Missing $abi/$lib" >&2; exit 1; }
+            done
+          done
+
+      - name: Configure Android signing key
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [[ -z "${!name}" ]]; then
+              echo "Missing GitHub secret for Android signing: ${name}" >&2
+              exit 1
+            fi
+          done
+          keystore="${RUNNER_TEMP}/felrax-release.jks"
+          printf '%s' "${KEYSTORE_BASE64}" | base64 --decode > "${keystore}"
+          chmod 600 "${keystore}"
+          {
+            printf 'FELRAX_ANDROID_KEYSTORE=%s\n' "${keystore}"
+            printf 'FELRAX_ANDROID_STORE_PASSWORD=%s\n' "${STORE_PASSWORD}"
+            printf 'FELRAX_ANDROID_KEY_ALIAS=%s\n' "${KEY_ALIAS}"
+            printf 'FELRAX_ANDROID_KEY_PASSWORD=%s\n' "${KEY_PASSWORD}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Build signed APK and AAB
+        working-directory: android
+        env:
+          FELRAX_VERSION: ${{ needs.version.outputs.version }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          FELRAX_ANDROID_ABIS: arm64-v8a,armeabi-v7a,x86_64,x86
+        run: |
+          df -h /
+          ./gradlew :app:assembleRelease :app:bundleRelease publishAndroidFullSdk \
+            -x :runtime:buildRustRelease -x :runtime:buildEmbeddedNetworkEngineRelease \
+            "-PfelraxVersion=${FELRAX_VERSION}" \
+            "-PandroidVersionCode=${ANDROID_VERSION_CODE}"
+
+      - name: Report disk usage after Android build
+        if: always()
+        run: |
+          df -h /
+          du -sh target android/*/build ~/.cargo/registry ~/.gradle/caches 2>/dev/null || true
+
+      - name: Verify and stage Android APKs
+        working-directory: android
+        env:
+          FELRAX_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          from shutil import copy2
+          from zipfile import ZipFile
+
+          abis = ("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
+          libraries = ("libfelrax_android.so", "libfelrax_android_network_engine.so")
+          apk_dir = Path("app/build/outputs/apk/release")
+          apk_paths = sorted(apk_dir.glob("*.apk"))
+          if len(apk_paths) != len(abis) + 1:
+              raise SystemExit(
+                  f"Expected one universal APK and {len(abis)} ABI APKs in {apk_dir}; "
+                  f"found {len(apk_paths)}"
+              )
+
+          version = os.environ["FELRAX_VERSION"]
+          staged = Path("../target/android-products")
+          staged.mkdir(parents=True, exist_ok=True)
+          seen = set()
+          for apk in apk_paths:
+              with ZipFile(apk) as archive:
+                  entries = set(archive.namelist())
+              apk_abis = {
+                  abi for abi in abis
+                  if all(f"lib/{abi}/{library}" in entries for library in libraries)
+              }
+              if any(
+                  f"lib/{abi}/{library}" in entries
+                  for abi in abis
+                  for library in libraries
+              ) and not apk_abis:
+                  raise SystemExit(f"{apk} has an incomplete set of Felrax native libraries")
+
+              if apk_abis == set(abis):
+                  destination = staged / f"felrax-{version}-android-universal.apk"
+              elif len(apk_abis) == 1:
+                  abi = next(iter(apk_abis))
+                  if abi in seen:
+                      raise SystemExit(f"Multiple APKs found for ABI {abi}")
+                  seen.add(abi)
+                  destination = staged / f"felrax-{version}-android-{abi}.apk"
+              else:
+                  raise SystemExit(f"{apk} contains unexpected native ABIs: {sorted(apk_abis)}")
+
+              copy2(apk, destination)
+              print(f"{apk}: staged as {destination}")
+
+          if seen != set(abis):
+              raise SystemExit(f"Missing ABI APKs: {sorted(set(abis) - seen)}")
+
+          bundle = Path("app/build/outputs/bundle/release/app-release.aab")
+          with ZipFile(bundle) as archive:
+              entries = set(archive.namelist())
+          missing = [
+              f"base/lib/{abi}/{library}"
+              for abi in abis
+              for library in libraries
+              if f"base/lib/{abi}/{library}" not in entries
+          ]
+          if missing:
+              raise SystemExit(
+                  f"{bundle} is missing native ABI libraries: {', '.join(missing)}"
+              )
+          print(f"{bundle}: all four ABIs contain both Felrax native libraries")
+          PY
+
+      - name: Stage signed Android products
+        shell: bash
+        env:
+          FELRAX_VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p target/android-products
+          cp android/app/build/outputs/bundle/release/app-release.aab \
+            "target/android-products/felrax-${FELRAX_VERSION}-android.aab"
+
+      - name: Stage Android plugin and embed SDKs
+        run: bash scripts/release/stage-android-sdk.sh
+
+      - name: Keep signed AAB for Google Play in Actions only
+        uses: actions/upload-artifact@v7
+        with:
+          name: felrax-google-play-${{ needs.version.outputs.version }}
+          path: target/android-products/*.aab
+          if-no-files-found: error
+
+      - name: Upload Android products
+        uses: actions/upload-artifact@v7
+        with:
+          name: felrax-android-${{ needs.version.outputs.version }}
+          path: |
+            target/android-products/*.apk
+            target/android-products/*-android-sdk.zip
+          if-no-files-found: error
+
+  flatpak:
+    name: Linux Flatpak bundle
+    if: github.ref_type == 'tag'
+    needs: [version, quality]
+    runs-on: ubuntu-24.04
+    outputs:
+      manifest-present: ${{ steps.manifest.outputs.present }}
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
+      options: --privileged
+    permissions:
+      contents: read
+    steps:
+      - name: Check out Felrax and its required source
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Check for the manually maintained Flatpak manifest
+        id: manifest
+        shell: bash
+        run: |
+          if [[ -f desktop/packaging/flatpak/app.felrax.Felrax.yml ]]; then
+            echo "present=true" >> "${GITHUB_OUTPUT}"
+          else
+            echo "present=false" >> "${GITHUB_OUTPUT}"
+            echo "::notice::Flatpak bundle skipped until the Flatpak manifest is added."
+          fi
+
+      - name: Build Flatpak bundle
+        if: steps.manifest.outputs.present == 'true'
+        uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: desktop/packaging/flatpak/app.felrax.Felrax.yml
+          bundle: felrax-${{ needs.version.outputs.version }}-linux-x86_64.flatpak
+          artifact-name: felrax-flatpak
+
+  wasm:
+    name: Build and package WASM SDK
+    needs: [version, quality]
+    if: >-
+      ${{ !cancelled() &&
+      ((needs.version.result == 'success' && needs.quality.result == 'success') ||
+      (github.event_name == 'workflow_dispatch' && inputs.npm_release_tag != '')) }}
+    env:
+      RELEASE_TAG: ${{ inputs.npm_release_tag || (github.ref_type == 'tag' && github.ref_name) || '' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Validate manual prerelease tag
+        if: inputs.npm_release_tag != ''
+        shell: bash
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-(rc|beta)[0-9]+$ ]]; then
+            echo "Expected a prerelease tag such as 0.1.0-rc6." >&2
+            exit 1
+          fi
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.npm_release_tag && format('refs/tags/{0}', inputs.npm_release_tag) || github.sha }}
+          persist-credentials: false
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Check out Galileo for the WASM build
+        shell: bash
+        run: git submodule update --init --recursive
+
+      - name: Install WASM build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends protobuf-compiler libprotobuf-dev
+          rustup toolchain install 1.100.1 --profile minimal --target wasm32-unknown-unknown
+          rustup default 1.100.1
+
+      # Older tags checked out for npm-only publishing may lack the local action.
+      - uses: ./.github/actions/rust-cache
+        if: inputs.npm_release_tag == ''
+
+      - name: Read wasm-bindgen version from Cargo.lock
+        id: bindgen
+        run: |
+          python3 - <<'PYTHON' >> "$GITHUB_OUTPUT"
+          import tomllib
+          with open("Cargo.lock", "rb") as lock:
+              packages = tomllib.load(lock)["package"]
+          version, = {p["version"] for p in packages if p["name"] == "wasm-bindgen"}
+          print(f"version={version}")
+          PYTHON
+
+      - name: Install prebuilt wasm-bindgen CLI
+        uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+        with:
+          tool: wasm-bindgen@${{ steps.bindgen.outputs.version }}
+          fallback: none
+
+      - name: Compile the WASM module and bindings
+        working-directory: crates/felrax-wasm-sdk
+        run: |
+          bash build-wasm.sh --no-bundle
+          test -s pkg/felrax_wasm_sdk_bg.wasm
+          test -s pkg/felrax_wasm_sdk.js
+
+      - name: Smoke-test exports and pack the npm package
+        working-directory: crates/felrax-wasm-sdk
+        shell: bash
+        run: |
+          node --input-type=commonjs <<'NODE'
+          const fs = require('node:fs');
+          const pkg = JSON.parse(fs.readFileSync('package.json', 'utf8'));
+          if (pkg.name !== '@felrax/wasm-sdk-web' || (process.env.RELEASE_TAG && pkg.version !== process.env.RELEASE_TAG)) {
+            throw new Error(`Unexpected package ${pkg.name}@${pkg.version} for tag ${process.env.RELEASE_TAG}`);
+          }
+          if (!pkg.description || !pkg.keywords?.length || !pkg.repository?.directory) {
+            throw new Error('Missing npm package metadata');
+          }
+          NODE
+          node --input-type=module <<'NODE'
+          import { readFileSync, existsSync } from 'node:fs';
+          import { fileURLToPath } from 'node:url';
+          const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
+          for (const key of Object.keys(pkg.exports)) {
+            const specifier = key === '.' ? pkg.name : pkg.name + key.slice(1);
+            if (key === './wasm-binary') {
+              if (!existsSync(fileURLToPath(import.meta.resolve(specifier)))) throw new Error('Missing WASM binary');
+            } else {
+              await import(specifier);
+            }
+          }
+          NODE
+          package=$(npm pack --silent --pack-destination "$RUNNER_TEMP")
+          echo "SDK_PACKAGE=$package" >> "$GITHUB_ENV"
+          tar -xOzf "$RUNNER_TEMP/$package" package/README.md | grep -Fx '# @felrax/wasm-sdk-web'
+          tar -tzf "$RUNNER_TEMP/$package" | grep -Fx 'package/pkg/felrax_wasm_sdk_bg.wasm'
+          tar -tzf "$RUNNER_TEMP/$package" | grep -Fx 'package/pkg/felrax_wasm_sdk.js'
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: npm-wasm-sdk
+          path: ${{ runner.temp }}/felrax-wasm-sdk-web-*.tgz
+          if-no-files-found: error
+
+      - name: Create GitHub SDK ZIP from the npm tarball
+        if: inputs.npm_release_tag == ''
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/sdk-files"
+          tar -xzf "$RUNNER_TEMP/$SDK_PACKAGE" --strip-components=1 -C "$RUNNER_TEMP/sdk-files"
+          cp -r THIRD_PARTY_NOTICES.md third_party_licenses "$RUNNER_TEMP/sdk-files/"
+          cd "$RUNNER_TEMP/sdk-files"
+          python3 -m zipfile -c "$RUNNER_TEMP/felrax-$VERSION-wasm-sdk.zip" *
+
+      - uses: actions/upload-artifact@v7
+        if: inputs.npm_release_tag == ''
+        with:
+          name: felrax-wasm-sdk
+          path: ${{ runner.temp }}/felrax-*-wasm-sdk.zip
+          if-no-files-found: error
+
+  release:
+    name: Publish release artifacts
+    if: >-
+      ${{ always() && github.ref_type == 'tag' && needs.version.result == 'success' &&
+      needs.linux.result == 'success' && needs.windows.result == 'success' &&
+      needs.android.result == 'success' && needs.wasm.result == 'success' &&
+      needs.flatpak.result == 'success' }}
+    needs: [version, linux, windows, android, wasm, flatpak]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/release
+
+      - name: Download Linux products
+        uses: actions/download-artifact@v7
+        with:
+          name: felrax-desktop-linux-${{ needs.version.outputs.version }}
+          path: release-assets
+
+      - name: Download Windows installer
+        uses: actions/download-artifact@v7
+        with:
+          name: felrax-desktop-windows-${{ needs.version.outputs.version }}
+          path: release-assets
+
+      - name: Download Android products
+        uses: actions/download-artifact@v7
+        with:
+          name: felrax-android-${{ needs.version.outputs.version }}
+          path: release-assets
+
+      - name: Download WASM SDK
+        uses: actions/download-artifact@v7
+        with:
+          name: felrax-wasm-sdk
+          path: release-assets
+
+      - name: Download Flatpak bundle
+        if: needs.flatpak.outputs.manifest-present == 'true'
+        uses: actions/download-artifact@v7
+        with:
+          name: felrax-flatpak
+          path: release-assets
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json body --jq .body > previous-notes.md
+            python3 scripts/release/download-tables.py previous-notes.md > release-notes.md
+            mapfile -t old_assets < <(
+              gh release view "${tag}" --repo "${GITHUB_REPOSITORY}" --json assets --jq '.assets[].name'
+            )
+            for asset in "${old_assets[@]}"; do
+              gh release delete-asset "${tag}" "${asset}" \
+                --repo "${GITHUB_REPOSITORY}" --yes
+            done
+            gh release upload "${tag}" release-assets/* \
+              --repo "${GITHUB_REPOSITORY}" --clobber
+            gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --notes-file release-notes.md
+          else
+            notes=$(python3 scripts/release/download-tables.py)
+            release_flags=()
+            if [[ "${tag}" == *-beta* || "${tag}" == *-rc* ]]; then
+              release_flags+=(--prerelease)
+            fi
+            gh release create "${tag}" release-assets/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "Felrax ${tag}" \
+              --notes "$notes" --generate-notes "${release_flags[@]}"
+          fi
+
+  npm-publish:
+    name: Publish WASM SDK to npm
+    needs: [wasm, release]
+    if: >-
+      ${{ !cancelled() && needs.wasm.result == 'success' &&
+      (needs.release.result == 'success' ||
+      (github.event_name == 'workflow_dispatch' && inputs.npm_release_tag != '')) }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@v7
+        with:
+          name: npm-wasm-sdk
+
+      - name: Publish WASM SDK with npm trusted publishing
+        env:
+          RELEASE_TAG: ${{ inputs.npm_release_tag || github.ref_name }}
+        shell: bash
+        run: |
+          package="./felrax-wasm-sdk-web-${RELEASE_TAG}.tgz"
+          status=$(curl -sS --retry 3 -o metadata.json -w '%{http_code}' \
+            "https://registry.npmjs.org/@felrax%2fwasm-sdk-web/${RELEASE_TAG}")
+          case "$status" in
+            200)
+              published=$(jq -er '.dist.integrity' metadata.json)
+              local_hash="sha512-$(openssl dgst -sha512 -binary "$package" | openssl base64 -A)"
+              if [[ "$published" != "$local_hash" ]]; then
+                echo "::warning::npm already has a different tarball for $RELEASE_TAG. Use a new version to publish changes."
+              fi
+              echo "Skipping already published $RELEASE_TAG"
+              exit 0
+              ;;
+            404) ;;
+            *) echo "npm registry returned HTTP $status" >&2; exit 1 ;;
+          esac
+          dist_tag=latest
+          if [[ "$RELEASE_TAG" == *-* ]]; then dist_tag=next; fi
+          npm publish "$package" --access public --tag "$dist_tag" --ignore-scripts
