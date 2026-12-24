@@ -611,8 +611,6 @@ jobs:
     if: github.ref_type == 'tag'
     needs: [version, quality]
     runs-on: ubuntu-24.04
-    outputs:
-      manifest-present: ${{ steps.manifest.outputs.present }}
     container:
       image: ghcr.io/flathub-infra/flatpak-github-actions:gnome-48
       options: --privileged
@@ -625,19 +623,18 @@ jobs:
           submodules: recursive
           persist-credentials: false
 
-      - name: Check for the manually maintained Flatpak manifest
-        id: manifest
-        shell: bash
+      - name: Set up uv for the Cargo source generator
+        uses: astral-sh/setup-uv@94527f2e458b27549849d47d273a16bec83a01e9 # v7
+        with:
+          enable-cache: false
+
+      - name: Generate offline Flatpak sources from Cargo.lock
         run: |
-          if [[ -f desktop/packaging/flatpak/app.felrax.Felrax.yml ]]; then
-            echo "present=true" >> "${GITHUB_OUTPUT}"
-          else
-            echo "present=false" >> "${GITHUB_OUTPUT}"
-            echo "::notice::Flatpak bundle skipped until the Flatpak manifest is added."
-          fi
+          uv run --no-project --script \
+            https://raw.githubusercontent.com/flatpak/flatpak-builder-tools/9d86d336a39b9af38b86f114b6ce5820fe260f91/cargo/flatpak-cargo-generator.py \
+            Cargo.lock -o desktop/packaging/flatpak/cargo-sources.json
 
       - name: Build Flatpak bundle
-        if: steps.manifest.outputs.present == 'true'
         uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
           manifest-path: desktop/packaging/flatpak/app.felrax.Felrax.yml
@@ -812,7 +809,6 @@ jobs:
           path: release-assets
 
       - name: Download Flatpak bundle
-        if: needs.flatpak.outputs.manifest-present == 'true'
         uses: actions/download-artifact@v7
         with:
           name: felrax-flatpak
