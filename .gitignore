@@ -30,3 +30,4 @@ __pycache__
 .dev
 pkg
 crates/felrax-wasm-sdk/pkg-browser
+/desktop/packaging/flatpak/cargo-sources.json
