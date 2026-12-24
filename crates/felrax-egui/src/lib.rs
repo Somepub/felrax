@@ -31,7 +31,7 @@ use thiserror::Error;
     not(target_os = "android"),
     not(target_arch = "wasm32")
 ))]
-pub use crate::desktop_tray::{set_wayland_window, wait_for_window_reopen};
+pub use crate::desktop_tray::{set_wayland_window, shutdown_tray, wait_for_window_reopen};
 
 #[cfg(all(
     feature = "desktop-tray",

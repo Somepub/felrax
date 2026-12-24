@@ -3,7 +3,7 @@
 use crate::desktop_notifications::mark_window_hidden;
 use eframe::egui::{Context, ViewportCommand};
 use std::{
-    cell::OnceCell,
+    cell::{OnceCell, RefCell},
     sync::atomic::{AtomicBool, Ordering},
     time::Instant,
 };
@@ -37,11 +37,11 @@ pub(crate) fn mark_window_open() {
 }
 
 thread_local! {
-    static TRAY: OnceCell<Option<TrayIcon>> = const { OnceCell::new() };
+    static TRAY: RefCell<OnceCell<Option<TrayIcon>>> = const { RefCell::new(OnceCell::new()) };
 }
 
 pub(crate) fn ensure_tray() {
-    TRAY.with(|tray| {
+    TRAY.with_borrow(|tray| {
         tray.get_or_init(|| {
             create_tray()
                 .inspect_err(|error| log::warn!("Desktop tray is unavailable: {error}"))
@@ -50,8 +50,13 @@ pub(crate) fn ensure_tray() {
     });
 }
 
+pub fn shutdown_tray() {
+    // The Linux tray waits on async-io, which needs its thread-local state during drop.
+    drop(TRAY.take());
+}
+
 pub(crate) fn hide_on_close(ctx: &Context) -> bool {
-    let has_tray = TRAY.with(|tray| tray.get().is_some_and(Option::is_some));
+    let has_tray = TRAY.with_borrow(|tray| tray.get().is_some_and(Option::is_some));
     if !has_tray || !ctx.input(|input| input.viewport().close_requested()) {
         return false;
     }

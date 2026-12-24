@@ -34,6 +34,7 @@ impl DesktopWindowManager {
 
     pub(crate) fn run(mut self) -> Result<(), Box<dyn Error>> {
         let result = self.run_windows();
+        felrax_egui::shutdown_tray();
         // The runtime worker must finish GPU cleanup before the process exits.
         self.runtime.shutdown();
         result

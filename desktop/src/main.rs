@@ -149,6 +149,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     let eframe_state_path = profile_dir.join("desktop-egui-state-v2.ron");
     log::info!("Using Felrax data directory {}", profile_dir.display());
 
+    #[cfg(all(target_os = "linux", feature = "flathub"))]
+    felrax_core::platform::secure_storage::prepare_profile(&profile_dir)?;
     let platform = init_platform(profile_dir)?;
 
     let map = create_map(cache_path.clone())?;

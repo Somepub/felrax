@@ -21,6 +21,9 @@ use unsupported as backend;
 #[cfg(target_os = "windows")]
 use windows as backend;
 
+#[cfg(all(target_os = "linux", feature = "flathub"))]
+pub use linux::portal::prepare_profile;
+
 pub fn protect(plaintext: &[u8]) -> Result<Vec<u8>, String> {
     backend::protect(plaintext)
 }

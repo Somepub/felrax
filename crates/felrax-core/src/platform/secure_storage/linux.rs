@@ -1,5 +1,8 @@
 //! Linux secure credential storage.
 
+#[cfg(feature = "flathub")]
+pub(super) mod portal;
+
 use aes_gcm::{
     Aes256Gcm, Nonce as AesNonce,
     aead::{Aead as AesAead, KeyInit as AesKeyInit, Payload as AesPayload},
@@ -21,6 +24,8 @@ const HEADER_LEN: usize = 1 + 1 + NONCE_LEN;
 enum KeySource {
     Keyring = 0,
     File = 1,
+    #[cfg(feature = "flathub")]
+    Portal = 2,
 }
 
 pub(super) fn protect(plaintext: &[u8]) -> Result<Vec<u8>, String> {
@@ -60,6 +65,8 @@ pub(super) fn unprotect(protected: &[u8]) -> Result<Vec<u8>, String> {
     let source = match protected[1] {
         0 => KeySource::Keyring,
         1 => KeySource::File,
+        #[cfg(feature = "flathub")]
+        2 => KeySource::Portal,
         _ => return Err("Protected Linux profile has an invalid key source".to_owned()),
     };
     let key = load_key(source)?;
@@ -72,13 +79,25 @@ fn entry() -> Result<keyring::Entry, String> {
 }
 
 fn load_key(source: KeySource) -> Result<Zeroizing<[u8; KEY_LEN]>, String> {
+    #[cfg(feature = "flathub")]
+    if portal::enabled() != matches!(source, KeySource::Portal) {
+        return Err(
+            "The profile key source does not match the Flatpak Secret portal environment".into(),
+        );
+    }
     match source {
+        #[cfg(feature = "flathub")]
+        KeySource::Portal => portal::key(),
         KeySource::Keyring => keyring_load_key(),
         KeySource::File => file_load_key(),
     }
 }
 
 fn load_or_create_key() -> Result<(Zeroizing<[u8; KEY_LEN]>, KeySource), String> {
+    #[cfg(feature = "flathub")]
+    if portal::enabled() {
+        return portal::key().map(|key| (key, KeySource::Portal));
+    }
     match keyring_load_or_create_key() {
         Ok(key) => Ok((key, KeySource::Keyring)),
         Err(keyring_error) => {

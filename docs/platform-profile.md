@@ -39,11 +39,17 @@ payloads and from local map-record persistence.
 
 | Platform | Profile protection/integration |
 | --- | --- |
-| Linux | AES-256-GCM, protection key in keyring or a restricted local key file; source encoded in the protected header |
+| Linux (default) | AES-256-GCM with a keyring key or a restricted local key file |
+| Flathub | AES-256-GCM with a key derived from the app-specific Secret portal secret using HKDF-SHA-256 |
 | Windows | User-context Windows DPAPI via `CryptProtectData` / `CryptUnprotectData` |
 | Android | JNI protection backend calling Android AES-GCM/Keystore code |
 | Browser | Selected memory/local/session storage through web adapters; does not inherit native OS profile protection |
 | Other native targets | Explicit unsupported secure-storage backend |
+
+The desktop Cargo feature `flathub` enables the Secret portal inside Flatpak.
+Startup stops if the portal is unavailable or the existing profile cannot be unlocked.
+The Flathub build cannot open profiles encrypted with a native keyring or local
+key file. It leaves them in place and does not migrate them.
 
 Copying only an encrypted native profile may be insufficient to restore it on a
 new machine or account because its protection key is platform-managed or stored
