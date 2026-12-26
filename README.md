@@ -16,7 +16,7 @@
 <p align="center">
   <a href="#android"><img alt="Android" src="https://img.shields.io/badge/Android-333333?logo=android&amp;logoColor=3DDC84"></a>
   <a href="https://apps.microsoft.com/detail/9mv5k54vkxc3"><img alt="Windows" src="https://img.shields.io/badge/Windows-0078D6?logo=data%3Aimage%2Fsvg%2Bxml%3Bbase64%2CPHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJ3aGl0ZSIgc3Ryb2tlLXdpZHRoPSIyIj48cmVjdCB4PSIyIiB5PSIzIiB3aWR0aD0iMjAiIGhlaWdodD0iMTQiIHJ4PSIyIi8%2BPHBhdGggZD0iTTEyIDE3djRNNyAyMWgxMCIvPjwvc3ZnPg%3D%3D"></a>
-  <a href="#linux"><img alt="Linux" src="https://img.shields.io/badge/Linux-333333?logo=linux&amp;logoColor=FCC624"></a>
+  <a href="https://flathub.org/en/apps/app.felrax.Felrax"><img alt="Linux" src="https://img.shields.io/badge/Linux-333333?logo=linux&amp;logoColor=FCC624"></a>
   <a href="https://felrax.app/webapp"><img alt="Web" src="https://img.shields.io/badge/Web-333333?logo=webassembly&amp;logoColor=A89AFF"></a>
 </p>
 
@@ -45,7 +45,7 @@ Felrax lets teams share live positions, exchange messages, and coordinate on a s
 | --- | --- | --- |
 | <a name="android"></a>Android | <a><img src="https://img.shields.io/badge/Google_Play-555555?logo=googleplay&amp;logoColor=aaaaaa&amp;style=for-the-badge" alt="Google Play (unavailable)" height="40"></a> | [GitHub Releases](https://github.com/Somepub/felrax/releases) - Download the **universal APK**. If you prefer a smaller download, choose the APK for your device’s architecture (`arm64-v8a`, `armeabi-v7a`, `x86_64` or `x86`). |
 | Windows | <a href="https://apps.microsoft.com/detail/9mv5k54vkxc3"><img src="https://get.microsoft.com/images/en-us%20dark.svg" alt="View Felrax in the Microsoft Store" height="40"></a> | [Download signed EXE](https://get.microsoft.com/installer/download/9MV5K54VKXC3) · [GitHub Releases](https://github.com/Somepub/felrax/releases) (unsigned) |
-| <a name="linux"></a>Linux | <a><img src="https://img.shields.io/badge/Flathub-555555?logo=flathub&amp;logoColor=aaaaaa&amp;style=for-the-badge" alt="Flathub (unavailable)" height="40"></a> | [GitHub Releases](https://github.com/Somepub/felrax/releases) · Debian / Ubuntu (`.deb`), Fedora and other RPM-based distributions (`.rpm`), Arch Linux / CachyOS (`.pkg.tar.zst`), Flatpak (`.flatpak`) or standalone archive (`.tar.gz`). |
+| <a name="linux"></a>Linux | <a href="https://flathub.org/en/apps/app.felrax.Felrax"><img src="https://flathub.org/api/badge?locale=en" alt="Get Felrax on Flathub" height="40"></a> | [GitHub Releases](https://github.com/Somepub/felrax/releases) · Debian / Ubuntu (`.deb`), Fedora and other RPM-based distributions (`.rpm`), Arch Linux / CachyOS (`.pkg.tar.zst`), Flatpak (`.flatpak`) or standalone archive (`.tar.gz`). |
 
 ## Features
 
