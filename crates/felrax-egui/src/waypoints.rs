@@ -171,7 +171,7 @@ pub fn feature_input(
     };
     let feature = Feature {
         uid,
-        pos: Some(point.clone()),
+        pos: Some(point),
         style: Some(quick_feature_style(
             waypoint.color.to_u8_array(),
             false,
@@ -182,7 +182,6 @@ pub fn feature_input(
             sidc: waypoint.symbol.sidc().to_owned(),
             control_points: vec![point],
         })),
-        ..Default::default()
     };
     if update {
         FeatureInput::Update { feature }
