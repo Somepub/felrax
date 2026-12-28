@@ -1,9 +1,12 @@
 //! Local waypoints and route annotations for embedded Felrax maps.
-use eframe::egui;
+use eframe::egui::{self, FontId, Id, LayerId};
 use std::collections::BTreeMap;
 
 use felrax_core::felrax_message::{Feature, MilGraphic, Point, feature::Geom};
-use felrax_core::map::FeatureInput;
+use felrax_core::map::{
+    FeatureInput, MapObjectInfoStore, MapObjectPayload, quick_feature_style,
+    rasterize_symbol_rgba_contained,
+};
 use felrax_core::map::{lat_lon_to_web_mercator, web_mercator_to_lat_lon};
 use felrax_core::milgraphics::GraphicKind;
 
@@ -19,12 +22,32 @@ pub struct Waypoint {
     pub color: galileo::Color,
 }
 
+/// Return a square RGBA thumbnail of a point with the same style as the map.
+pub fn point_preview(symbol: WaypointSymbol, color: galileo::Color, side: u32) -> Option<Vec<u8>> {
+    use felrax_core::milgraphics::{Cp, MilGraphic as Graphic, MilGraphicOptions};
+    if symbol.kind() != GraphicKind::Point || !(1..=512).contains(&side) {
+        return None;
+    }
+    let graphic = Graphic::with_options(
+        symbol.sidc(),
+        vec![Cp::new(0.0, 0.0)],
+        MilGraphicOptions {
+            stroke: format!("#{:02X}{:02X}{:02X}", color.r(), color.g(), color.b()),
+            fill: String::new(),
+            stroke_width: 4.0,
+            ..Default::default()
+        },
+    );
+    let image = rasterize_symbol_rgba_contained(graphic.as_svg(), side, side, 1.0)?;
+    Some(image.rgba)
+}
+
 pub fn pick(
     view: &galileo::MapView,
     x: f32,
     y: f32,
     default_symbol: WaypointSymbol,
-    objects: Option<&felrax_core::map::MapObjectInfoStore>,
+    objects: Option<&MapObjectInfoStore>,
     excluded_owner: &str,
 ) -> Option<((f64, f64), WaypointSymbol)> {
     if let Some(objects) = objects {
@@ -33,10 +56,8 @@ pub fn pick(
             .filter(|object| object.owner_plugin_id.as_deref() != Some(excluded_owner))
             .filter_map(|object| {
                 let symbol = match &object.payload {
-                    felrax_core::map::MapObjectPayload::Feature(feature) => match &feature.geom {
-                        Some(felrax_core::felrax_message::feature::Geom::Milgraphic(graphic))
-                            if graphic.control_points.len() == 1 =>
-                        {
+                    MapObjectPayload::Feature(feature) => match &feature.geom {
+                        Some(Geom::Milgraphic(graphic)) if graphic.control_points.len() == 1 => {
                             WaypointSymbol::from_code(&graphic.sidc)
                                 .filter(|symbol| symbol.kind() == GraphicKind::Point)
                                 .unwrap_or(default_symbol)
@@ -71,7 +92,7 @@ pub fn feature_input(
     let feature = Feature {
         uid,
         pos: Some(point.clone()),
-        style: Some(felrax_core::map::quick_feature_style(
+        style: Some(quick_feature_style(
             waypoint.color.to_u8_array(),
             false,
             0.0,
@@ -101,9 +122,9 @@ pub fn show_destination_labels(
 ) {
     let painter = ui
         .ctx()
-        .layer_painter(egui::LayerId::new(
+        .layer_painter(LayerId::new(
             egui::Order::Foreground,
-            egui::Id::unique("felrax-waypoints"),
+            Id::unique("felrax-waypoints"),
         ))
         .with_clip_rect(ui.clip_rect());
     let project = |position: (f64, f64)| {
@@ -122,7 +143,7 @@ pub fn show_destination_labels(
             end + egui::vec2(0., -17.),
             egui::Align2::CENTER_BOTTOM,
             format!("{id} / {}", waypoint.symbol.label()),
-            egui::FontId::proportional(13.),
+            FontId::proportional(13.),
             text,
         );
     }

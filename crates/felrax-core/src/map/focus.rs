@@ -80,6 +80,56 @@ pub fn follow_map_position(map: &mut Map, lat: f64, lon: f64, minimum_zoom: Opti
     true
 }
 
+/// Limit an independent viewport to one destination and its associated route.
+pub fn select_map_route(map: &mut Map, destination: Option<&str>) {
+    map.set_view(map.target_view().with_screen_group(destination));
+}
+
+/// Keep both endpoints visible while following. Fall back to the source alone
+/// when the destination has not reached the object store yet.
+pub fn follow_map_route(
+    map: &mut Map,
+    objects: &MapObjectInfoStore,
+    source: &str,
+    destination: &str,
+    initial_zoom: Option<f64>,
+) -> bool {
+    let Some((lat, lon)) = objects.get(source).and_then(MapObjectInfo::focus_position) else {
+        return false;
+    };
+    let Some((end_lat, end_lon)) = objects.get(destination).and_then(MapObjectInfo::position)
+    else {
+        return follow_map_position(map, lat, lon, initial_zoom);
+    };
+    let a = super::lat_lon_to_web_mercator(lat, lon);
+    let b = super::lat_lon_to_web_mercator(end_lat, end_lon);
+    let (lat, lon) =
+        web_mercator_to_lat_lon(Point2::new((a.x() + b.x()) * 0.5, (a.y() + b.y()) * 0.5));
+    let view = map.target_view();
+    let size = view.size();
+    if size.width() <= 1.0 || size.height() <= 1.0 {
+        return false;
+    }
+    let dpi = view.dpi_scale_factor().max(1.0) as f64;
+    let (sin, cos) = view.rotation_z().sin_cos();
+    let dx = a.x() - b.x();
+    let dy = a.y() - b.y();
+    let usable = |length: f64| (length - 112.0 * dpi).max(length * 0.5);
+    let fit = ((dx * cos - dy * sin).abs() / usable(size.width()))
+        .max((dx * sin + dy * cos).abs() / usable(size.height()));
+    let resolution = (fit * dpi).max(web_mercator_resolution_for_zoom(17.0, dpi));
+    if !resolution.is_finite() || !lat.is_finite() || !lon.is_finite() {
+        return false;
+    }
+    let target = view
+        .with_position(&GeoPoint2d::latlon(lat, lon))
+        .with_resolution(resolution);
+    if target.projected_position() != view.projected_position() || resolution != view.resolution() {
+        map.set_view(target);
+    }
+    true
+}
+
 /// Center the view on the current position of an object in the map store.
 /// Returns false when the object has no usable position.
 pub fn follow_map_object(

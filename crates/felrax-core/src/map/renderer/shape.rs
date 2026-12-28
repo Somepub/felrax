@@ -16,7 +16,7 @@ use galileo_types::{
     geometry::Geom,
 };
 use std::borrow::Cow;
-use std::sync::Arc;
+use std::sync::{Arc, Once};
 
 #[cfg(feature = "milgraphics")]
 use crate::map::MapSymbolSize;
@@ -70,7 +70,8 @@ pub enum ShapeStyle {
     },
 
     ScreenImage {
-        route_end: Option<(Point2, u32, Color)>,
+        route_end: Option<(Point2, u32, Color, Arc<str>)>,
+        destination_group: Option<Arc<str>>,
         image: Arc<DecodedImage>,
         anchor: Vector2<f32>,
         size_px: Size<u32>,
@@ -188,6 +189,7 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
 
             ShapeStyle::ScreenImage {
                 route_end,
+                destination_group,
                 image,
                 anchor,
                 size_px,
@@ -197,42 +199,51 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                 };
 
                 // The line and icon must be invalidated and submitted as one feature.
-                if let Some((end, speed_kmh, color)) = route_end {
-                    use galileo_types::cartesian::{CartesianPoint2d, CartesianPoint3d};
-                    let distance = (p.x() - end.x()).hypot(p.y() - end.y());
-                    if distance.is_finite() {
-                        let clearance = [
-                            size_px.width() as f32 * anchor.dx().max(1.0 - anchor.dx()),
-                            size_px.height() as f32 * anchor.dy().max(1.0 - anchor.dy()),
-                        ]
-                        .map(|extent| extent.max(22.0 * render_scale) + 4.0 * render_scale);
-                        add_route_badge(
-                            bundle,
-                            *p,
-                            *end,
-                            *speed_kmh,
-                            render_scale,
-                            clearance,
-                            *color,
-                        );
-                    }
-                    if distance.is_finite() && distance > 0.0 {
-                        bundle.add_segment_arrow(
-                            [[p.x(), p.y()], [end.x(), end.y()]],
-                            render_scale,
-                            26.0 * render_scale,
-                            color.to_u8_array(),
-                        );
-                    }
+                if let Some((end, speed_kmh, color, group)) = route_end {
+                    bundle.screen_group(group, |bundle| {
+                        use galileo_types::cartesian::{CartesianPoint2d, CartesianPoint3d};
+                        let distance = (p.x() - end.x()).hypot(p.y() - end.y());
+                        if distance.is_finite() {
+                            let clearance = [
+                                size_px.width() as f32 * anchor.dx().max(1.0 - anchor.dx()),
+                                size_px.height() as f32 * anchor.dy().max(1.0 - anchor.dy()),
+                            ]
+                            .map(|extent| extent.max(22.0 * render_scale) + 4.0 * render_scale);
+                            add_route_badge(
+                                bundle,
+                                *p,
+                                *end,
+                                *speed_kmh,
+                                render_scale,
+                                clearance,
+                                *color,
+                            );
+                        }
+                        if distance.is_finite() && distance > 0.0 {
+                            bundle.add_segment_arrow(
+                                [[p.x(), p.y()], [end.x(), end.y()]],
+                                render_scale,
+                                26.0 * render_scale,
+                                color.to_u8_array(),
+                            );
+                        }
+                    });
                 }
-                bundle.add_marker(
-                    p,
-                    &MarkerStyle::Image {
-                        image: image.clone(),
-                        anchor: *anchor,
-                        size: Some(*size_px),
-                    },
-                );
+                let draw = |bundle: &mut RenderBundle| {
+                    bundle.add_marker(
+                        p,
+                        &MarkerStyle::Image {
+                            image: image.clone(),
+                            anchor: *anchor,
+                            size: Some(*size_px),
+                        },
+                    );
+                };
+                if let Some(group) = destination_group {
+                    bundle.screen_group(group, draw);
+                } else {
+                    draw(bundle);
+                }
             }
 
             ShapeStyle::WorldImage { image, vertices } => {
@@ -275,7 +286,7 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
     }
 }
 
-fn distance_km(a: (f64, f64), b: (f64, f64)) -> f64 {
+pub(super) fn distance_km(a: (f64, f64), b: (f64, f64)) -> f64 {
     let (lat1, lat2) = (a.0.to_radians(), b.0.to_radians());
     let dlat = (lat2 - lat1) / 2.;
     let dlon = (b.1 - a.1).to_radians() / 2.;
@@ -317,7 +328,7 @@ fn add_route_badge(
         center = width / 2
     );
     let Some(image) = super::rasterize_symbol_svg(&svg, width, height, 2.0) else {
-        static REPORT: std::sync::Once = std::sync::Once::new();
+        static REPORT: Once = Once::new();
         REPORT.call_once(|| log::error!("Felrax could not render the route badge"));
         return;
     };

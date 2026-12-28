@@ -41,7 +41,7 @@ pub use feature::{
 pub use feature_factory::{build_feature_at, quick_feature_style, quick_phosphor_icon_style};
 pub use focus::{
     MapFocusViewport, focus_map_object, focus_map_position, follow_map_object, follow_map_position,
-    map_focus_screen_center,
+    follow_map_route, map_focus_screen_center, select_map_route,
 };
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 pub use handler::{

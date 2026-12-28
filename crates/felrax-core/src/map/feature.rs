@@ -34,6 +34,7 @@ use thiserror::Error;
 use crate::{
     bbox::BBox,
     felrax_message::Rgba,
+    map::rasterize_symbol_rgba_contained,
     milgraphics::{Cp, GraphicKind, GraphicSidc, MilGraphic, MilGraphicOptions},
 };
 
@@ -222,6 +223,7 @@ impl ShapeFeatureBuilder {
                         },
                         |image| ShapeStyle::ScreenImage {
                             route_end: None,
+                            destination_group: None,
                             image,
                             anchor: Vector2::new(0.5, 0.5),
                             size_px: Size::new(size_px, size_px),
@@ -375,6 +377,7 @@ impl ShapeFeatureBuilder {
                     geom: Geom::Point(point),
                     style: ShapeStyle::ScreenImage {
                         route_end: None,
+                        destination_group: None,
                         image: rendered.image,
                         anchor: rendered.anchor,
                         size_px: rendered.size,
@@ -444,7 +447,7 @@ impl ShapeFeatureBuilder {
                     let symbol =
                         MilGraphic::with_options(&graphic.sidc, vec![Cp::new(0.0, 0.0)], options);
                     let side = MapSymbolSize::render_pixels_at_points(44.0, map).round() as u32;
-                    let raster = crate::map::renderer::rasterize_symbol_rgba_contained(
+                    let raster = rasterize_symbol_rgba_contained(
                         symbol.as_svg(),
                         side,
                         side,
@@ -458,6 +461,7 @@ impl ShapeFeatureBuilder {
                         geom: Geom::Point(Point2::new(map_cps[0].x, -map_cps[0].y)),
                         style: ShapeStyle::ScreenImage {
                             route_end: None,
+                            destination_group: None,
                             image: Arc::new(image),
                             anchor: Vector2::new(0.5, 0.5),
                             size_px: Size::new(side, side),
@@ -490,7 +494,7 @@ impl ShapeFeatureBuilder {
                 Ok(ShapeFeature {
                     geom: Geom::Point(Point2::new(map_cps[0].x, -map_cps[0].y)),
                     style: ShapeStyle::MilGraphic {
-                        graphic: std::sync::Arc::new(vector),
+                        graphic: Arc::new(vector),
                         stroke_width_points: if has_explicit_style && style_msg.stroke > 0.0 {
                             style_msg.stroke as f64
                         } else {
