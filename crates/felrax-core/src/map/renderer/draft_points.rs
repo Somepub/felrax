@@ -185,6 +185,7 @@ fn build_draft_milgraphic(map: &Map, points: &[Point2], sidc: &str) -> Option<Sh
         Feature {
             pos: Some(first_point),
             geom: Some(FeatureGeom::Milgraphic(MilGraphic {
+                route: None,
                 sidc: sidc.to_owned(),
                 control_points,
             })),

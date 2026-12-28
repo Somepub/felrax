@@ -215,6 +215,10 @@ impl MapRenderer {
         }
     }
 
+    pub fn route_speed(&self, marker: &str) -> Option<u32> {
+        self.motion.get(marker).and_then(|motion| motion.speed_kmh)
+    }
+
     fn route_end(&self, marker: &str) -> Option<(Point2, u32, Color, Arc<str>)> {
         let (uid, speed_kmh, color) = self.marker_destinations.get(marker)?;
         let speed = self
@@ -642,6 +646,15 @@ impl MapRenderer {
 
     fn remove_feature(&mut self, map: &mut Map, uid: String) -> Result<RenderResult, MapError> {
         self.display_scale_feature_uids.remove(&uid);
+        let detached: Vec<_> = self
+            .marker_destinations
+            .iter()
+            .filter(|(_, (dest, ..))| dest == &uid)
+            .map(|(marker, _)| marker.clone())
+            .collect();
+        for marker in detached {
+            self.set_marker_destination(&marker, None);
+        }
         let Some(feature) = self.registry.remove(&uid) else {
             return Ok(RenderResult::unchanged());
         };

@@ -2,13 +2,14 @@
 use eframe::egui::{self, FontId, Id, LayerId};
 use std::collections::BTreeMap;
 
-use felrax_core::felrax_message::{Feature, MilGraphic, Point, feature::Geom};
+use felrax_core::felrax_message::{Feature, MarkerRoute, MilGraphic, Point, feature::Geom};
 use felrax_core::map::{
     FeatureInput, MapObjectInfoStore, MapObjectPayload, quick_feature_style,
     rasterize_symbol_rgba_contained,
 };
 use felrax_core::map::{lat_lon_to_web_mercator, web_mercator_to_lat_lon};
 use felrax_core::milgraphics::GraphicKind;
+use felrax_core::runtime::RuntimeHandle;
 
 use galileo::galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 
@@ -79,6 +80,85 @@ pub fn pick(
     }
 }
 
+pub fn set_route(
+    runtime: &RuntimeHandle,
+    uid: String,
+    owner: &str,
+    waypoint: &Waypoint,
+    update: bool,
+    marker: &str,
+) -> bool {
+    let speed = runtime
+        .renderer()
+        .read()
+        .route_speed(marker)
+        .unwrap_or(waypoint.speed_kmh);
+    let input = route_input(
+        uid.clone(),
+        owner,
+        waypoint,
+        update,
+        marker.to_owned(),
+        speed,
+    );
+    if !runtime.dispatcher().dispatch_feature(input) {
+        return false;
+    }
+    runtime.renderer().write().set_marker_destination_color(
+        marker,
+        Some((&uid, waypoint.speed_kmh)),
+        waypoint.color,
+    );
+    true
+}
+
+pub fn observe_fix(
+    runtime: &RuntimeHandle,
+    marker: &str,
+    now_ms: u64,
+    sample: Option<(u64, (f64, f64))>,
+    uid: String,
+    waypoint: &Waypoint,
+) -> bool {
+    let renderer = runtime.renderer();
+    let Some(mut renderer) = renderer.try_write() else {
+        return true;
+    };
+    let previous = renderer.route_speed(marker).unwrap_or(waypoint.speed_kmh);
+    renderer.observe_route_fix(marker, now_ms, sample);
+    let speed = renderer.route_speed(marker).unwrap_or(waypoint.speed_kmh);
+    drop(renderer);
+    previous == speed
+        || runtime.dispatcher().dispatch_feature(route_input(
+            uid,
+            "",
+            waypoint,
+            true,
+            marker.to_owned(),
+            speed,
+        ))
+}
+
+fn route_input(
+    uid: String,
+    owner: &str,
+    waypoint: &Waypoint,
+    update: bool,
+    marker: String,
+    speed_kmh: u32,
+) -> FeatureInput {
+    let mut input = feature_input(uid, owner, waypoint, update);
+    if let FeatureInput::AddPlugin { feature, .. } | FeatureInput::Update { feature } = &mut input
+        && let Some(Geom::Milgraphic(graphic)) = &mut feature.geom
+    {
+        graphic.route = Some(MarkerRoute {
+            marker_uid: marker,
+            speed_kmh,
+        });
+    }
+    input
+}
+
 pub fn feature_input(
     uid: String,
     owner_plugin_id: &str,
@@ -98,6 +178,7 @@ pub fn feature_input(
             0.0,
         )),
         geom: Some(Geom::Milgraphic(MilGraphic {
+            route: None,
             sidc: waypoint.symbol.sidc().to_owned(),
             control_points: vec![point],
         })),

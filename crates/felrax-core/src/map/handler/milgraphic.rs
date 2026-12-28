@@ -174,6 +174,7 @@ pub fn finish_graphic_placement(
             uid: random_object_id(),
             pos: Some(first_point),
             geom: Some(Geom::Milgraphic(MilGraphic {
+                route: None,
                 sidc,
                 control_points,
             })),

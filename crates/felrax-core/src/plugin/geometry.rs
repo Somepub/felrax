@@ -173,6 +173,7 @@ impl PluginFeature {
                     validate_point(*point)?;
                 }
                 feature::Geom::Milgraphic(MilGraphic {
+                    route: None,
                     sidc: sidc.clone(),
                     control_points: control_points.iter().copied().map(Point::from).collect(),
                 })

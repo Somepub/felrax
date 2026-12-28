@@ -89,9 +89,15 @@ message CompactPoint {
   sint32 longitude_e7 = 2;
 }
 
+message MarkerRoute {
+  string marker_uid = 1;
+  uint32 speed_kmh = 2;
+}
+
 message CompactMilGraphic {
   string sidc = 1;
   repeated CompactPoint control_points = 2;
+  MarkerRoute route = 3;
 }
 
 message Rgba {
@@ -211,6 +217,7 @@ message MilSymbol {
 message MilGraphic {
   string sidc = 1;
   repeated Point control_points = 2;
+  MarkerRoute route = 3;
 }
 
 message PhosphorIcon {
