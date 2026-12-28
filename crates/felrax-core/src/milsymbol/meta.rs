@@ -4,6 +4,7 @@ use super::MilSymbolOptions;
 use super::{Affiliation, Condition, Context, Dimension, Echelon, Leadership, Mobility, tables};
 #[derive(Debug, Clone)]
 pub struct SymbolMetadata {
+    pub sidc: String,
     pub affiliation: Affiliation,
     pub dimension: Dimension,
     pub context: Context,
@@ -31,6 +32,20 @@ pub struct SymbolMetadata {
     pub symbol_set: String,
 }
 
+impl SymbolMetadata {
+    pub fn modifier_1(&self) -> Option<&str> {
+        self.number_sidc.then(|| self.sidc.get(16..18)).flatten()
+    }
+
+    pub fn modifier_2(&self) -> Option<&str> {
+        self.number_sidc.then(|| self.sidc.get(18..20)).flatten()
+    }
+}
+
+pub fn is_complete_numeric_sidc(sidc: &str) -> bool {
+    sidc.len() == 30 && sidc.bytes().all(|byte| byte.is_ascii_digit())
+}
+
 pub fn parse_sidc(sidc: &str, opts: &MilSymbolOptions) -> SymbolMetadata {
     let bytes = sidc.as_bytes();
     let is_num = bytes.len() >= 2 && bytes[0].is_ascii_digit() && bytes[1].is_ascii_digit();
@@ -55,7 +70,7 @@ trait SidcParser {
     fn slice_or(&self, start: usize, len: usize) -> &str {
         let s = self.raw();
         let end = (start + len).min(s.len());
-        if start >= s.len() { "" } else { &s[start..end] }
+        s.get(start..end).unwrap_or("")
     }
 
     fn parse(&self) -> SymbolMetadata;
@@ -94,11 +109,7 @@ impl LetterSidc {
     }
 
     fn func_id(&self) -> &str {
-        if self.raw.len() >= 10 {
-            &self.raw[4..10]
-        } else {
-            "------"
-        }
+        self.raw.get(4..10).unwrap_or("------")
     }
 
     fn resolve_affiliation(&self) -> Affiliation {
@@ -277,6 +288,7 @@ impl SidcParser for LetterSidc {
             || (dim_ch == 'S' && func_id.starts_with('X'));
 
         SymbolMetadata {
+            sidc: self.raw.clone(),
             affiliation,
             dimension,
             context: self.resolve_context(),
@@ -344,7 +356,7 @@ impl NumberSidc {
     }
 
     fn func_id(&self) -> &str {
-        self.slice_or(10, 10)
+        self.slice_or(10, 6)
     }
 
     fn resolve_affiliation(&self) -> Affiliation {
@@ -496,6 +508,7 @@ impl SidcParser for NumberSidc {
         }
 
         SymbolMetadata {
+            sidc: self.raw.clone(),
             affiliation,
             dimension: base_dimension,
             context: self.resolve_context(),

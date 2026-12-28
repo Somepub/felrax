@@ -20,8 +20,8 @@ mod tests;
 pub use colors::ColorMode;
 use geo::{base_geom, position_marker_geom};
 pub(crate) use legacy::{letter_sidc_to_number, number_sidc_to_letter};
-pub use meta::SymbolMetadata;
 use meta::parse_sidc;
+pub use meta::{SymbolMetadata, is_complete_numeric_sidc};
 use render::{SymbolBuilder, emit_elem};
 use std::fmt::Write as _;
 pub use tables::{

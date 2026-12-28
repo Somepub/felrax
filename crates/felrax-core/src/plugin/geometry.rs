@@ -234,6 +234,16 @@ impl PluginFeature {
                     drawing::Kind::Shape => PluginGeometry::Shape {
                         points: value.points.iter().map(PluginPoint::from).collect(),
                     },
+                    drawing::Kind::Freehand
+                        if feature
+                            .style
+                            .as_ref()
+                            .is_some_and(|style| style.line_style == LineStyle::Dotted as i32) =>
+                    {
+                        PluginGeometry::DottedLine {
+                            points: value.points.iter().map(PluginPoint::from).collect(),
+                        }
+                    }
                     drawing::Kind::Freehand => PluginGeometry::Freehand {
                         points: value.points.iter().map(PluginPoint::from).collect(),
                     },

@@ -522,19 +522,18 @@ impl<'a> SymbolBuilder<'a> {
         if !self.opts.icon || self.meta.function_id.len() < 6 {
             return self;
         }
-        let code6 = &self.meta.function_id[0..6];
-        let Some(svg) = super::lookup_icon(self.meta.number_sidc, &self.meta.symbol_set, code6)
-        else {
+        let Some(code6) = self.meta.function_id.get(..6) else {
             return self;
         };
-
-        let fc = self.frame_col;
-        let colored = svg
-            .replace("stroke=\"black\"", &format!("stroke=\"{fc}\""))
-            .replace("fill=\"black\"", &format!("fill=\"{fc}\""))
-            .replace("font-family=\"Arial\"", "font-family=\"Noto Sans\"")
-            .replace("font-weight=\"bold\"", "font-weight=\"700\"");
-        self.push(Elem::raw_svg(colored));
+        if let Some(svg) = super::lookup_icon(self.meta.number_sidc, &self.meta.symbol_set, code6) {
+            let fc = self.frame_col;
+            let colored = svg
+                .replace("stroke=\"black\"", &format!("stroke=\"{fc}\""))
+                .replace("fill=\"black\"", &format!("fill=\"{fc}\""))
+                .replace("font-family=\"Arial\"", "font-family=\"Noto Sans\"")
+                .replace("font-weight=\"bold\"", "font-weight=\"700\"");
+            self.push(Elem::raw_svg(colored));
+        }
         self
     }
 

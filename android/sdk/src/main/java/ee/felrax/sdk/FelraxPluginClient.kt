@@ -109,6 +109,20 @@ class FelraxPluginClient private constructor(
         request("observeGroupPresence", JSONObject().put("presence", presence))
     }
 
+    fun listDroneFeeds(): JSONArray = request("listDroneFeeds").getJSONArray("feeds")
+
+    fun upsertDroneFeed(feed: JSONObject) {
+        request("upsertDroneFeed", JSONObject().put("feed", feed))
+    }
+
+    fun removeDroneFeed(id: String) {
+        request("removeDroneFeed", JSONObject().put("id", id))
+    }
+
+    fun syncDroneFeeds(feeds: JSONArray) {
+        request("syncDroneFeeds", JSONObject().put("feeds", feeds))
+    }
+
     fun listMapObjects(): JSONArray = request("listMapObjects").getJSONArray("objects")
     fun createMapObject(objectValue: JSONObject, persistent: Boolean = false): JSONObject =
         request(

@@ -36,10 +36,23 @@ const MAX_MILSYMBOL_RASTERS: usize = 64;
 
 #[derive(Clone, Hash, PartialEq, Eq)]
 struct MilSymbolRasterKey {
+    sidc: String,
     svg: String,
     width: u32,
     height: u32,
     dpi_scale: u32,
+}
+
+impl MilSymbolRasterKey {
+    fn new(symbol: &MilSymbol, width: u32, height: u32, dpi_scale: f32) -> Self {
+        Self {
+            sidc: symbol.sidc().to_owned(),
+            svg: symbol.as_svg().to_owned(),
+            width,
+            height,
+            dpi_scale: dpi_scale.max(1.0).to_bits(),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -65,13 +78,7 @@ pub fn rasterize_milsymbol(symbol: &MilSymbol, dpi_scale: f32) -> Option<Rasteri
     let width = width as u32;
     let height = height as u32;
     let (anchor_x, anchor_y) = symbol.anchor();
-    let svg = symbol.as_svg();
-    let key = MilSymbolRasterKey {
-        svg: svg.to_owned(),
-        width,
-        height,
-        dpi_scale: dpi_scale.max(1.0).to_bits(),
-    };
+    let key = MilSymbolRasterKey::new(symbol, width, height, dpi_scale);
     if let Some(raster) = cached_milsymbol_raster(&key) {
         return Some(raster);
     }
@@ -471,6 +478,28 @@ pub fn rasterize_phosphor_unread_icon(name: &str, size_px: u32) -> Option<Arc<De
 #[cfg(test)]
 mod tests {
     use super::{grayscale_rgba, phosphor_icon_svg, rasterize_symbol_rgba};
+
+    #[test]
+    fn raster_cache_separates_sidcs_and_sizes() {
+        use super::{MilSymbol, MilSymbolRasterKey};
+
+        let base = MilSymbol::new("140301000012030000000000000000");
+        let modified = MilSymbol::new("140301000012030099990000000000");
+        let key = MilSymbolRasterKey::new(&base, 40, 40, 1.0);
+        assert!(key != MilSymbolRasterKey::new(&modified, 40, 40, 1.0));
+        assert!(key != MilSymbolRasterKey::new(&base, 80, 80, 1.0));
+        assert!(key != MilSymbolRasterKey::new(&base, 40, 40, 2.0));
+    }
+
+    #[test]
+    fn civilian_symbol_rasterizes_at_requested_size() {
+        use super::{MilSymbol, rasterize_milsymbol};
+
+        let symbol = MilSymbol::new("140301000012030000000000000000");
+        let raster = rasterize_milsymbol(&symbol, 1.0).expect("civilian symbol should rasterize");
+        assert_eq!(raster.size.width(), symbol.width().ceil() as u32);
+        assert_eq!(raster.size.height(), symbol.height().ceil() as u32);
+    }
 
     #[test]
     fn stale_milsymbol_grayscale_preserves_alpha() {

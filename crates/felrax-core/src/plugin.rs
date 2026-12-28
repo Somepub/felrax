@@ -1,5 +1,6 @@
 //! Plugin protocol, permissions, commands, and session state.
 
+mod drone_feed;
 mod geometry;
 mod group_commands;
 mod maintenance;
@@ -26,6 +27,10 @@ use crate::{
     time::now_ts,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+pub use drone_feed::{
+    DRONE_UAV_SIDC, DroneFeed, symbol_object_id as drone_symbol_object_id,
+    trail_object_id as drone_trail_object_id,
+};
 use parking_lot::Mutex;
 use permissions::{plugin_error, require};
 pub use protocol::{

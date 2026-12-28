@@ -120,8 +120,7 @@ message Style {
   float size = 3;
   bool fill = 4;
   Rgba fill_rgba = 5;
-  reserved 6;
-  LineStyle line_style = 7;
+  LineStyle line_style = 6;
 }
 
 message Point {
@@ -308,4 +307,3 @@ message Picture {
   Point pos = 7;
   google.protobuf.Timestamp ts = 8;
 }
-

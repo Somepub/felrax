@@ -352,6 +352,26 @@ impl PluginHost {
             PluginCommand::ObserveGroupPresence { presence } => {
                 self.observe_group_presence(&capabilities, presence)?
             }
+            PluginCommand::ListDroneFeeds => self.list_drone_feeds(&plugin_id, &capabilities)?,
+            PluginCommand::UpsertDroneFeed { feed } => self.sync_drone_feed_changes(
+                session_id,
+                &plugin_id,
+                request_id,
+                &capabilities,
+                vec![feed],
+                false,
+            )?,
+            PluginCommand::RemoveDroneFeed { id } => {
+                self.remove_drone_feed(&plugin_id, request_id, &capabilities, &id)?
+            }
+            PluginCommand::SyncDroneFeeds { feeds } => self.sync_drone_feed_changes(
+                session_id,
+                &plugin_id,
+                request_id,
+                &capabilities,
+                feeds,
+                true,
+            )?,
             PluginCommand::ListMapObjects => self.list_map_objects(&capabilities)?,
             PluginCommand::CreateMapObject {
                 object,

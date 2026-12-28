@@ -115,3 +115,46 @@ fn custom_milsymbol_text_has_a_contrast_outline_by_default() {
     assert!(symbol.as_svg().contains("stroke-width=\"6\""));
     assert!(symbol.as_svg().contains("paint-order=\"stroke fill\""));
 }
+
+#[test]
+fn numeric_sidc_retains_modifiers_and_extension_digits() {
+    let sidc = "140301000012030009041234567890";
+    let symbol = MilSymbol::new(sidc);
+    assert_eq!(symbol.sidc(), sidc);
+    assert_eq!(symbol.metadata().sidc, sidc);
+    assert_eq!(symbol.metadata().function_id, "120300");
+    assert_eq!(symbol.metadata().modifier_1(), Some("09"));
+    assert_eq!(symbol.metadata().modifier_2(), Some("04"));
+}
+
+#[test]
+fn unknown_modifiers_leave_the_base_icon_visible() {
+    let base = MilSymbol::new("140301000012030000000000000000");
+    let modified = MilSymbol::new("140301000012030099990000000000");
+    assert_eq!(base.as_svg(), modified.as_svg());
+    assert_eq!(modified.metadata().modifier_1(), Some("99"));
+    assert_eq!(modified.metadata().modifier_2(), Some("99"));
+}
+
+#[test]
+fn malformed_unicode_does_not_panic_in_symbol_parser() {
+    for sidc in ["14é", "1403010000ééé", "SFGPééé", ""] {
+        let symbol = MilSymbol::new(sidc);
+        assert!(symbol.width() > 0.0);
+    }
+}
+
+#[test]
+fn complete_numeric_sidc_checks_bytes_and_length() {
+    use super::is_complete_numeric_sidc;
+
+    assert!(is_complete_numeric_sidc("140301000012030009041234567890"));
+    for sidc in [
+        "",
+        "140301",
+        "14030100001203000904123456789é",
+        "14030100001203000904123456789X",
+    ] {
+        assert!(!is_complete_numeric_sidc(sidc));
+    }
+}

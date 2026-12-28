@@ -639,3 +639,33 @@ fn publish_returns_operation_id_and_emits_correlated_lifecycle_events() {
     );
     let _ = std::fs::remove_dir_all(directory);
 }
+
+#[test]
+fn drone_snapshot_rejects_duplicate_ids_before_dispatch() {
+    use super::{DroneFeed, PluginPoint};
+
+    let (host, _, session_id, directory, _dispatcher, _worker) = test_host(&[
+        capability::MAP_OBJECTS_READ,
+        capability::MAP_OBJECTS_WRITE_OWN,
+    ]);
+    let feed = DroneFeed::new("alpha", "Alpha", PluginPoint { lat: 1.0, lon: 2.0 });
+    let request = PluginRequestEnvelope {
+        request_id: "sync".into(),
+        session_id: Some(session_id),
+        command: PluginCommand::SyncDroneFeeds {
+            feeds: vec![feed.clone(), feed],
+        },
+    };
+    let wire = serde_json::to_value(&request).unwrap();
+    assert_eq!(wire["type"], "syncDroneFeeds");
+    let response = host.handle(serde_json::from_value(wire).unwrap());
+    assert!(!response.ok);
+    assert_eq!(response.error.unwrap().code, "invalidDroneFeed");
+    let result = host.handle(PluginRequestEnvelope {
+        request_id: "list".into(),
+        session_id: Some(session_id),
+        command: PluginCommand::ListDroneFeeds,
+    });
+    assert!(matches!(result.result, Some(PluginResult::DroneFeeds { feeds }) if feeds.is_empty()));
+    let _ = std::fs::remove_dir_all(directory);
+}

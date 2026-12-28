@@ -16,9 +16,6 @@ use std::{
     time::Duration,
 };
 
-mod drone_feed;
-pub use drone_feed::{DRONE_UAV_SIDC, DroneFeed, DroneFeedPosition};
-
 /// Version of the plugin client C ABI.
 pub const ABI_VERSION: u32 = 1;
 /// Request completed successfully.
@@ -131,7 +128,6 @@ fn init_logger() {
 /// Client for a negotiated plugin session with the local Felrax host.
 pub struct PluginSessionClient {
     transport: PluginSessionTransport,
-    plugin_id: String,
     session_id: u64,
     request_counter: u64,
 }
@@ -178,7 +174,6 @@ impl PluginSessionClient {
         let token = token.or_else(|| std::env::var("FELRAX_PLUGIN_TOKEN").ok());
         let mut client = Self {
             transport,
-            plugin_id: plugin_id.clone(),
             session_id: 0,
             request_counter: 0,
         };
@@ -255,88 +250,31 @@ impl PluginSessionClient {
         }
     }
 
-    /// List this plugin's UAV feed objects, excluding unrelated map objects.
-    pub fn list_drone_feeds(&mut self) -> Result<Vec<DroneFeed>, String> {
-        let objects = match self.request(PluginCommand::ListMapObjects)? {
-            PluginResult::MapObjects { objects } => objects,
-            _ => return Err("host returned an unexpected map-object result".to_owned()),
-        };
-        Ok(drone_feed::decode_feeds(&self.plugin_id, &objects))
-    }
-
-    /// Create or update a drone symbol and its dotted route history.
-    pub fn upsert_drone_feed(&mut self, feed: DroneFeed) -> Result<(), String> {
-        drone_feed::validate_feed(&feed)?;
-        let existing = match self.request(PluginCommand::ListMapObjects)? {
-            PluginResult::MapObjects { objects } => objects,
-            _ => return Err("host returned an unexpected map-object result".to_owned()),
-        };
-        let symbol_id = drone_feed::symbol_object_id(&self.plugin_id, &feed.id);
-        let trail_id = drone_feed::trail_object_id(&self.plugin_id, &feed.id);
-        let symbol_exists = existing.iter().any(|object| {
-            object.owner_plugin_id.as_deref() == Some(&self.plugin_id) && object.id == symbol_id
-        });
-        let symbol = drone_feed::symbol_feature(&feed);
-        let symbol_command = if symbol_exists {
-            PluginCommand::UpdateMapObject {
-                object: symbol,
-                expected_revision: None,
-            }
-        } else {
-            PluginCommand::CreateMapObject {
-                object: symbol,
-                persistence: Default::default(),
-            }
-        };
-        expect_map_object_result(self.request(symbol_command)?)?;
-
-        let trail_exists = existing.iter().any(|object| {
-            object.owner_plugin_id.as_deref() == Some(&self.plugin_id) && object.id == trail_id
-        });
-        if drone_feed::route_points(&feed).len() >= 2 {
-            let trail = drone_feed::trail_feature(&feed);
-            let trail_command = if trail_exists {
-                PluginCommand::UpdateMapObject {
-                    object: trail,
-                    expected_revision: None,
-                }
-            } else {
-                PluginCommand::CreateMapObject {
-                    object: trail,
-                    persistence: Default::default(),
-                }
-            };
-            expect_map_object_result(self.request(trail_command)?)?;
-        } else if trail_exists {
-            expect_accepted(self.request(PluginCommand::RemoveMapObject {
-                id: trail_id,
-                expected_revision: None,
-            })?)?;
+    pub fn list_drone_feeds(&mut self) -> Result<Vec<felrax_core::plugin::DroneFeed>, String> {
+        match self.request(PluginCommand::ListDroneFeeds)? {
+            PluginResult::DroneFeeds { feeds } => Ok(feeds),
+            _ => Err("unexpected drone feed response".into()),
         }
-        Ok(())
     }
 
-    /// Remove only the symbol and trail objects owned by this plugin for `id`.
+    pub fn upsert_drone_feed(
+        &mut self,
+        feed: felrax_core::plugin::DroneFeed,
+    ) -> Result<(), String> {
+        expect_accepted(self.request(PluginCommand::UpsertDroneFeed { feed })?)
+    }
+
     pub fn remove_drone_feed(&mut self, id: &str) -> Result<(), String> {
-        drone_feed::validate_id(id)?;
-        let objects = match self.request(PluginCommand::ListMapObjects)? {
-            PluginResult::MapObjects { objects } => objects,
-            _ => return Err("host returned an unexpected map-object result".to_owned()),
-        };
-        for object_id in [
-            drone_feed::symbol_object_id(&self.plugin_id, id),
-            drone_feed::trail_object_id(&self.plugin_id, id),
-        ] {
-            if objects.iter().any(|object| {
-                object.owner_plugin_id.as_deref() == Some(&self.plugin_id) && object.id == object_id
-            }) {
-                expect_accepted(self.request(PluginCommand::RemoveMapObject {
-                    id: object_id,
-                    expected_revision: None,
-                })?)?;
-            }
-        }
-        Ok(())
+        expect_accepted(self.request(PluginCommand::RemoveDroneFeed { id: id.into() })?)
+    }
+
+    pub fn sync_drone_feeds(
+        &mut self,
+        feeds: &[felrax_core::plugin::DroneFeed],
+    ) -> Result<(), String> {
+        expect_accepted(self.request(PluginCommand::SyncDroneFeeds {
+            feeds: feeds.to_vec(),
+        })?)
     }
 
     fn send_envelope(
@@ -360,13 +298,6 @@ impl PluginSessionClient {
                 .map(|error| format!("{}: {}", error.code, error.message))
                 .unwrap_or_else(|| "plugin request failed".to_owned()))
         }
-    }
-}
-
-fn expect_map_object_result(result: PluginResult) -> Result<(), String> {
-    match result {
-        PluginResult::MapObject { .. } => Ok(()),
-        _ => Err("host returned an unexpected map-object result".to_owned()),
     }
 }
 

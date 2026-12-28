@@ -206,6 +206,16 @@ pub enum PluginCommand {
     ObserveGroupPresence {
         presence: GroupPresence,
     },
+    ListDroneFeeds,
+    UpsertDroneFeed {
+        feed: super::DroneFeed,
+    },
+    RemoveDroneFeed {
+        id: String,
+    },
+    SyncDroneFeeds {
+        feeds: Vec<super::DroneFeed>,
+    },
     ListMapObjects,
     CreateMapObject {
         object: PluginFeature,
@@ -301,6 +311,9 @@ pub enum PluginResult {
     },
     GroupPresence {
         presence: Vec<GroupPresence>,
+    },
+    DroneFeeds {
+        feeds: Vec<super::DroneFeed>,
     },
     MapObjects {
         objects: Vec<PluginMapObject>,
