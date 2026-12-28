@@ -1,7 +1,7 @@
 use felrax_core::milsymbol::selectable_main_icon;
 use felrax_core::plugin::{
-    PluginColor, PluginFeature, PluginGeometry, PluginMapObject, PluginMapPayload, PluginPoint,
-    PluginStyle,
+    PluginColor, PluginFeature, PluginGeometry, PluginLineStyle, PluginMapObject, PluginMapPayload,
+    PluginPoint, PluginStyle,
 };
 use std::collections::BTreeMap;
 
@@ -160,6 +160,7 @@ pub(super) fn trail_feature(feed: &DroneFeed) -> PluginFeature {
         id: local_trail_id(&feed.id),
         position: None,
         style: Some(PluginStyle {
+            line_style: PluginLineStyle::Dotted,
             color: Some(PluginColor {
                 r: 64,
                 g: 207,
@@ -171,7 +172,7 @@ pub(super) fn trail_feature(feed: &DroneFeed) -> PluginFeature {
             fill: false,
             fill_color: None,
         }),
-        geometry: PluginGeometry::DottedLine {
+        geometry: PluginGeometry::Freehand {
             points: route_points(feed)
                 .into_iter()
                 .map(PluginPoint::from)
@@ -235,6 +236,14 @@ pub(super) fn decode_feeds(plugin_id: &str, objects: &[PluginMapObject]) -> Vec<
             };
             match &feature.geometry {
                 PluginGeometry::DottedLine { points } => Some(points),
+                PluginGeometry::Freehand { points }
+                    if feature
+                        .style
+                        .as_ref()
+                        .is_some_and(|style| style.line_style == PluginLineStyle::Dotted) =>
+                {
+                    Some(points)
+                }
                 _ => None,
             }
         }) {
@@ -306,7 +315,7 @@ mod tests {
         let trail = trail_feature(&feed);
         assert_eq!(trail.id, "drone-feed/alpha-1/trail");
         assert!(
-            matches!(trail.geometry, PluginGeometry::DottedLine { ref points } if points.len() == 2)
+            matches!(trail.geometry, PluginGeometry::Freehand { ref points } if points.len() == 2)
         );
     }
 

@@ -608,9 +608,21 @@ pub struct PluginPoint {
     pub lon: f64,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PluginLineStyle {
+    #[default]
+    Solid,
+    Dashed,
+    Dotted,
+    DashDot,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginStyle {
+    #[serde(default)]
+    pub line_style: PluginLineStyle,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<PluginColor>,
     #[serde(default)]

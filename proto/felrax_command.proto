@@ -101,13 +101,21 @@ message Rgba {
   uint32 a = 4;
 }
 
+enum LineStyle {
+  LINE_STYLE_SOLID = 0;
+  LINE_STYLE_DASHED = 1;
+  LINE_STYLE_DOTTED = 2;
+  LINE_STYLE_DASH_DOT = 3;
+}
+
 message Style {
   Rgba rgba = 1;
   float stroke = 2;
   float size = 3;
   bool fill = 4;
   Rgba fill_rgba = 5;
-  repeated float dasharray = 6;
+  reserved 6;
+  LineStyle line_style = 7;
 }
 
 message Point {

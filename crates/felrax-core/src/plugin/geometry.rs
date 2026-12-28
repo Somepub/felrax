@@ -1,19 +1,17 @@
 //! Geometry handling for the plugin system.
 
 use super::{
-    PluginColor, PluginError, PluginFeature, PluginGeometry, PluginMapObject, PluginMapPayload,
-    PluginPoint, PluginStyle, plugin_error,
+    PluginColor, PluginError, PluginFeature, PluginGeometry, PluginLineStyle, PluginMapObject,
+    PluginMapPayload, PluginPoint, PluginStyle, plugin_error,
 };
 use crate::{
     felrax_message::{
-        Circle, Dot, Drawing, Feature, MilGraphic, MilSymbol, PhosphorIcon, Point, Rectangle, Rgba,
-        Style, Text, drawing, feature,
+        Circle, Dot, Drawing, Feature, LineStyle, MilGraphic, MilSymbol, PhosphorIcon, Point,
+        Rectangle, Rgba, Style, Text, drawing, feature,
     },
     group::display_group_id,
     map::{MapObjectInfo, MapObjectPayload, MapSymbolSize},
 };
-
-const SHORT_ROUND_DOT_DASH: [f32; 2] = [1.0, 4.0];
 
 pub(super) fn same_object_content(left: &PluginMapObject, right: &PluginMapObject) -> bool {
     let mut left = left.clone();
@@ -195,7 +193,7 @@ impl PluginFeature {
         };
         let style = if matches!(&self.geometry, PluginGeometry::DottedLine { .. }) {
             let mut style = self.style.as_ref().map(Style::from).unwrap_or_default();
-            style.dasharray = SHORT_ROUND_DOT_DASH.to_vec();
+            style.line_style = LineStyle::Dotted as i32;
             Some(style)
         } else {
             self.style.as_ref().map(Style::from)
@@ -235,16 +233,6 @@ impl PluginFeature {
                     drawing::Kind::Shape => PluginGeometry::Shape {
                         points: value.points.iter().map(PluginPoint::from).collect(),
                     },
-                    drawing::Kind::Freehand
-                        if feature
-                            .style
-                            .as_ref()
-                            .is_some_and(|style| is_short_round_dot_dash(&style.dasharray)) =>
-                    {
-                        PluginGeometry::DottedLine {
-                            points: value.points.iter().map(PluginPoint::from).collect(),
-                        }
-                    }
                     drawing::Kind::Freehand => PluginGeometry::Freehand {
                         points: value.points.iter().map(PluginPoint::from).collect(),
                     },
@@ -292,10 +280,6 @@ impl PluginFeature {
             geometry,
         })
     }
-}
-
-fn is_short_round_dot_dash(dasharray: &[f32]) -> bool {
-    dasharray == SHORT_ROUND_DOT_DASH
 }
 
 fn validate_drawing_points(points: &[PluginPoint], minimum: usize) -> Result<(), PluginError> {
@@ -385,7 +369,12 @@ impl From<&PluginStyle> for Style {
             size: value.size,
             fill: value.fill,
             fill_rgba: value.fill_color.map(Rgba::from),
-            dasharray: Vec::new(),
+            line_style: match value.line_style {
+                PluginLineStyle::Solid => LineStyle::Solid,
+                PluginLineStyle::Dashed => LineStyle::Dashed,
+                PluginLineStyle::Dotted => LineStyle::Dotted,
+                PluginLineStyle::DashDot => LineStyle::DashDot,
+            } as i32,
         }
     }
 }
@@ -393,6 +382,12 @@ impl From<&PluginStyle> for Style {
 impl From<&Style> for PluginStyle {
     fn from(value: &Style) -> Self {
         Self {
+            line_style: match LineStyle::try_from(value.line_style).unwrap_or(LineStyle::Solid) {
+                LineStyle::Solid => PluginLineStyle::Solid,
+                LineStyle::Dashed => PluginLineStyle::Dashed,
+                LineStyle::Dotted => PluginLineStyle::Dotted,
+                LineStyle::DashDot => PluginLineStyle::DashDot,
+            },
             color: value.rgba.as_ref().map(PluginColor::from),
             stroke: value.stroke,
             size: value.size,
@@ -407,7 +402,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn dotted_line_round_trips_with_short_round_dot_dash() {
+    fn dotted_line_uses_typed_style() {
         let feature = PluginFeature {
             id: "route".to_owned(),
             position: None,
@@ -432,14 +427,16 @@ mod tests {
                 .style
                 .as_ref()
                 .expect("dotted line style")
-                .dasharray,
-            SHORT_ROUND_DOT_DASH
+                .line_style,
+            LineStyle::Dotted as i32
         );
         assert_eq!(
             PluginFeature::from_feature(&wire_feature)
                 .expect("round-tripped dotted line")
-                .geometry,
-            feature.geometry
+                .style
+                .expect("dotted line style")
+                .line_style,
+            PluginLineStyle::Dotted
         );
     }
 }
