@@ -7,7 +7,7 @@ use crate::{
     map::{
         chat::ChatHandle,
         handler::{DrawingStateHandle, GraphicMetaHandle, MarkerStateHandle},
-        object_info::MapObjectInfoStore,
+        object_info::{MapObjectInfoStore, MapObjectPayload},
         pli::PliStateHandle,
         route::RouteHistoryStore,
         route::RouteStateHandle,
@@ -200,9 +200,33 @@ pub struct MapState {
     pub object_info: Arc<RwLock<MapObjectInfoStore>>,
     pub hidden_feature_uids: Arc<RwLock<HashSet<String>>>,
     pub pending_feature_shares: Arc<RwLock<VecDeque<Feature>>>,
+    pub confirmed_share_requests: Arc<RwLock<HashSet<String>>>,
 }
 
 impl MapState {
+    /// Queue a feature for the group picker, requiring explicit confirmation.
+    pub fn request_feature_share(&self, uid: &str) -> Result<(), String> {
+        let objects = self.object_info.try_read().ok_or("Map objects are busy")?;
+        let Some(MapObjectPayload::Feature(feature)) =
+            objects.get(uid).map(|object| &object.payload)
+        else {
+            return Err("Map feature is not ready".into());
+        };
+        let mut pending = self
+            .pending_feature_shares
+            .try_write()
+            .ok_or("Map sharing is busy")?;
+        let mut confirmations = self
+            .confirmed_share_requests
+            .try_write()
+            .ok_or("Map sharing is busy")?;
+        confirmations.insert(feature.uid.clone());
+        if !pending.iter().any(|item| item.uid == feature.uid) {
+            pending.push_back(feature.clone());
+        }
+        Ok(())
+    }
+
     pub(crate) fn selection_handles(&self) -> MapSelectionHandles {
         MapSelectionHandles {
             selected_features: self.selected_features.clone(),
@@ -255,6 +279,7 @@ impl MapState {
             object_info: Arc::new(RwLock::new(MapObjectInfoStore::default())),
             hidden_feature_uids: Arc::new(RwLock::new(HashSet::default())),
             pending_feature_shares: Arc::new(RwLock::new(VecDeque::new())),
+            confirmed_share_requests: Arc::new(RwLock::new(HashSet::default())),
         }
     }
 }

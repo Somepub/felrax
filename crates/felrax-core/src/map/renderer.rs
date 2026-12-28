@@ -16,7 +16,7 @@ use crate::ui_profile::{
     embedded_map_render_scale, map_drawing_stroke_scale, map_render_target_scale,
 };
 use crate::{
-    felrax_message::{self, Feature as FeatureProto},
+    felrax_message::{Feature as FeatureProto, feature::Geom as FeatureGeom},
     map::{
         MapError, MapObjectPayload,
         feature::{ShapeFeatureBuilder, feature_layer_kind},
@@ -27,7 +27,8 @@ use crate::{
 };
 pub use draft_points::DraftPointRenderer;
 pub use events::{FeatureSource, RenderEvent, RenderResult};
-use galileo::{Map, layer::FeatureId};
+use galileo::{Color, Map, layer::FeatureId};
+use galileo_types::{cartesian::Point2, geometry::Geom};
 pub use layers::LayerRegistry;
 use parking_lot::RwLock;
 pub use pli::PliRenderer;
@@ -60,11 +61,41 @@ pub trait RenderReceiver {
 
 type TextBounds = Arc<HashMap<String, [f32; 4]>>;
 
+#[derive(Default)]
+struct RouteMotion {
+    baseline: Option<(u64, (f64, f64))>,
+    speed_kmh: Option<u32>,
+}
+
+impl RouteMotion {
+    fn observe(&mut self, now_ms: u64, sample: Option<(u64, (f64, f64))>) {
+        let Some((time, position)) =
+            sample.filter(|(time, _)| now_ms.checked_sub(*time).is_some_and(|age| age <= 5_000))
+        else {
+            *self = Self::default();
+            return;
+        };
+        if let Some((previous, start)) = self.baseline {
+            let elapsed = time.saturating_sub(previous);
+            if elapsed < 1_000 {
+                return;
+            }
+            let speed = shape::distance_km(start, position) * 3_600_000.0 / elapsed as f64;
+            self.speed_kmh =
+                (elapsed <= 5_000 && (1.0..=500.0).contains(&speed)).then(|| speed.round() as u32);
+        }
+        self.baseline = Some((time, position));
+    }
+}
+
 pub struct MapRenderer {
     pub layers: LayerRegistry,
     pub self_marker: SelfMarkerRenderer,
     pub pli: PliRenderer,
     pub registry: FeatureRegistry,
+    marker_destinations: HashMap<String, (String, u32, Color)>,
+    motion: HashMap<String, RouteMotion>,
+    marker_revision: u64,
     pub draft_points: DraftPointRenderer,
     // Last painted text bounds in logical points relative to each map anchor.
     text_bounds: RwLock<Option<TextBounds>>,
@@ -102,12 +133,11 @@ impl DisplayScale {
 
 fn feature_uses_display_scale(feature: &FeatureProto) -> bool {
     match feature.geom.as_ref() {
-        Some(
-            felrax_message::feature::Geom::Dot(_)
-            | felrax_message::feature::Geom::Milsymbol(_)
-            | felrax_message::feature::Geom::PhosphorIcon(_),
-        ) => true,
-        Some(felrax_message::feature::Geom::Image(image)) => !image.show_on_map,
+        Some(FeatureGeom::Dot(_) | FeatureGeom::Milsymbol(_) | FeatureGeom::PhosphorIcon(_)) => {
+            true
+        }
+        Some(FeatureGeom::Image(image)) => !image.show_on_map,
+        Some(FeatureGeom::Milgraphic(graphic)) => graphic.control_points.len() == 1,
         _ => false,
     }
 }
@@ -128,12 +158,164 @@ impl Default for MapRenderer {
 }
 
 impl MapRenderer {
+    /// Bind by UID so either endpoint can arrive first or be replaced by a later update.
+    pub fn set_marker_destination(&mut self, marker: &str, destination: Option<(&str, u32)>) {
+        self.set_marker_destination_color(marker, destination, Color::from_hex("#7EDCFF"));
+    }
+
+    /// Set the link and its shared line and badge accent. Speed is in km/h.
+    pub fn set_marker_destination_color(
+        &mut self,
+        marker: &str,
+        destination: Option<(&str, u32)>,
+        color: Color,
+    ) {
+        let previous = self.marker_destinations.get(marker).map(|d| d.0.clone());
+        if let Some((destination, speed_kmh)) = destination {
+            self.marker_destinations.insert(
+                marker.to_owned(),
+                (destination.to_owned(), speed_kmh.max(1), color),
+            );
+        } else {
+            self.marker_destinations.remove(marker);
+            self.motion.remove(marker);
+        }
+        if let Some(uid) = previous
+            && destination.is_none_or(|(next, _)| next != uid)
+        {
+            self.refresh_destination_group(&uid);
+        }
+        if let Some((uid, _)) = destination {
+            self.refresh_destination_group(uid);
+        }
+        self.refresh_marker_route(marker);
+        self.marker_revision = self.marker_revision.wrapping_add(1);
+    }
+
+    /// Update ground speed from a timestamped (latitude, longitude) fix.
+    /// Missing, stale or stationary fixes restore the configured estimate.
+    pub fn observe_route_fix(
+        &mut self,
+        marker: &str,
+        now_ms: u64,
+        sample: Option<(u64, (f64, f64))>,
+    ) {
+        if !self.marker_destinations.contains_key(marker) {
+            return;
+        }
+        let motion = match self.motion.get_mut(marker) {
+            Some(motion) => motion,
+            None => self.motion.entry(marker.to_owned()).or_default(),
+        };
+        let previous = motion.speed_kmh;
+        motion.observe(now_ms, sample);
+        if previous != motion.speed_kmh {
+            self.refresh_marker_route(marker);
+            self.marker_revision = self.marker_revision.wrapping_add(1);
+        }
+    }
+
+    pub fn route_speed(&self, marker: &str) -> Option<u32> {
+        self.motion.get(marker).and_then(|motion| motion.speed_kmh)
+    }
+
+    fn route_end(&self, marker: &str) -> Option<(Point2, u32, Color, Arc<str>)> {
+        let (uid, speed_kmh, color) = self.marker_destinations.get(marker)?;
+        let speed = self
+            .motion
+            .get(marker)
+            .and_then(|motion| motion.speed_kmh)
+            .unwrap_or(*speed_kmh);
+        let target = self.registry.get(uid)?;
+        let layer = match target.layer {
+            LayerType::Draw => self.layers.get_draw_layer()?,
+            LayerType::Marker => self.layers.state().read().marker.clone()?,
+            LayerType::BackgroundImage => return None,
+        };
+        let layer = layer.read();
+        match &layer.features().get(target.feature_id)?.geom {
+            Geom::Point(point) => Some((*point, speed, *color, Arc::from(uid.as_str()))),
+            _ => None,
+        }
+    }
+
+    fn refresh_destination_group(&self, uid: &str) {
+        let Some(target) = self
+            .registry
+            .get(uid)
+            .filter(|f| f.layer == LayerType::Draw)
+        else {
+            return;
+        };
+        let Some(layer) = self.layers.get_draw_layer() else {
+            return;
+        };
+        let group = self
+            .marker_destinations
+            .values()
+            .any(|d| d.0 == uid)
+            .then(|| Arc::<str>::from(uid));
+        let mut layer = layer.write();
+        if let Some(shape) = layer.features_mut().get_mut(target.feature_id)
+            && let ShapeStyle::ScreenImage {
+                destination_group, ..
+            } = &mut shape.style
+            && *destination_group != group
+        {
+            *destination_group = group;
+            layer.update_feature(target.feature_id);
+        }
+    }
+
+    fn refresh_marker_route(&self, marker: &str) {
+        let Some(source) = self
+            .registry
+            .get(marker)
+            .filter(|f| f.layer == LayerType::Marker)
+        else {
+            return;
+        };
+        let Some(layer) = self.layers.state().read().marker.clone() else {
+            return;
+        };
+        let end = self.route_end(marker);
+        let mut layer = layer.write();
+        if let Some(shape) = layer.features_mut().get_mut(source.feature_id)
+            && let ShapeStyle::ScreenImage { route_end, .. } = &mut shape.style
+            && *route_end != end
+        {
+            *route_end = end;
+            layer.update_feature(source.feature_id);
+        }
+    }
+
+    fn refresh_destination(&mut self, uid: &str, layer: LayerType) {
+        let mut changed = layer == LayerType::Marker;
+        for (marker, (destination, _, _)) in &self.marker_destinations {
+            if destination == uid {
+                self.refresh_marker_route(marker);
+                changed = true;
+            }
+        }
+        if changed {
+            self.marker_revision = self.marker_revision.wrapping_add(1);
+        }
+    }
+
+    /// Independent views can cache a texture until a marker or its route changes.
+    pub fn marker_revision(&self) -> u64 {
+        self.marker_revision
+    }
+
     pub fn new() -> Self {
         Self {
             layers: LayerRegistry::new(),
             self_marker: SelfMarkerRenderer::new(),
             pli: PliRenderer::new(),
             registry: FeatureRegistry::new(),
+            marker_destinations: HashMap::new(),
+            motion: HashMap::new(),
+            marker_revision: 0,
             draft_points: DraftPointRenderer::default(),
             text_bounds: RwLock::default(),
             display_scale: None,
@@ -360,7 +542,23 @@ impl MapRenderer {
             LayerType::BackgroundImage => LayerType::BackgroundImage,
         };
 
-        let shape = ShapeFeatureBuilder::from_proto(feature.clone(), map)?;
+        let mut shape = ShapeFeatureBuilder::from_proto(feature.clone(), map)?;
+        if kind == LayerType::Marker
+            && let ShapeStyle::ScreenImage { route_end, .. } = &mut shape.style
+        {
+            *route_end = self.route_end(&feature.uid);
+        }
+        if kind == LayerType::Draw
+            && self
+                .marker_destinations
+                .values()
+                .any(|d| d.0 == feature.uid)
+            && let ShapeStyle::ScreenImage {
+                destination_group, ..
+            } = &mut shape.style
+        {
+            *destination_group = Some(Arc::from(feature.uid.as_str()));
+        }
         if feature_uses_display_scale(&feature) {
             self.display_scale_feature_uids.insert(feature.uid.clone());
         } else {
@@ -374,6 +572,7 @@ impl MapRenderer {
         let id = self.add_shape(map, kind, shape);
 
         self.registry.insert(feature.uid.clone(), registry_kind, id);
+        self.refresh_destination(&feature.uid, kind);
 
         log::trace!("Rendered feature: {:?}", feature);
 
@@ -447,11 +646,21 @@ impl MapRenderer {
 
     fn remove_feature(&mut self, map: &mut Map, uid: String) -> Result<RenderResult, MapError> {
         self.display_scale_feature_uids.remove(&uid);
+        let detached: Vec<_> = self
+            .marker_destinations
+            .iter()
+            .filter(|(_, (dest, ..))| dest == &uid)
+            .map(|(marker, _)| marker.clone())
+            .collect();
+        for marker in detached {
+            self.set_marker_destination(&marker, None);
+        }
         let Some(feature) = self.registry.remove(&uid) else {
             return Ok(RenderResult::unchanged());
         };
 
         let changed = self.remove_shape(map, feature.layer, feature.feature_id);
+        self.refresh_destination(&uid, feature.layer);
 
         Ok(RenderResult {
             map_changed: changed,

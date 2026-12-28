@@ -1,13 +1,13 @@
 //! Geometry handling for the plugin system.
 
 use super::{
-    PluginColor, PluginError, PluginFeature, PluginGeometry, PluginMapObject, PluginMapPayload,
-    PluginPoint, PluginStyle, plugin_error,
+    PluginColor, PluginError, PluginFeature, PluginGeometry, PluginLineStyle, PluginMapObject,
+    PluginMapPayload, PluginPoint, PluginStyle, plugin_error,
 };
 use crate::{
     felrax_message::{
-        Circle, Dot, Drawing, Feature, MilGraphic, MilSymbol, PhosphorIcon, Point, Rectangle, Rgba,
-        Style, Text, drawing, feature,
+        Circle, Dot, Drawing, Feature, LineStyle, MilGraphic, MilSymbol, PhosphorIcon, Point,
+        Rectangle, Rgba, Style, Text, drawing, feature,
     },
     group::display_group_id,
     map::{MapObjectInfo, MapObjectPayload, MapSymbolSize},
@@ -145,6 +145,16 @@ impl PluginFeature {
                     points: points.iter().copied().map(Point::from).collect(),
                 })
             }
+            PluginGeometry::DottedLine { points } => {
+                validate_drawing_points(points, 2)?;
+                feature::Geom::Drawing(Drawing {
+                    kind: drawing::Kind::Freehand as i32,
+                    width_m: 0.0,
+                    height_m: 0.0,
+                    rotation_degrees: 0.0,
+                    points: points.iter().copied().map(Point::from).collect(),
+                })
+            }
             PluginGeometry::Text { value, size } => feature::Geom::Text(Text {
                 value: value.clone(),
                 size: *size,
@@ -163,6 +173,7 @@ impl PluginFeature {
                     validate_point(*point)?;
                 }
                 feature::Geom::Milgraphic(MilGraphic {
+                    route: None,
                     sidc: sidc.clone(),
                     control_points: control_points.iter().copied().map(Point::from).collect(),
                 })
@@ -181,9 +192,16 @@ impl PluginFeature {
                 size_points: MapSymbolSize::resolve_phosphor_icon_size_points(*size_points),
             }),
         };
+        let style = if matches!(&self.geometry, PluginGeometry::DottedLine { .. }) {
+            let mut style = self.style.as_ref().map(Style::from).unwrap_or_default();
+            style.line_style = LineStyle::Dotted as i32;
+            Some(style)
+        } else {
+            self.style.as_ref().map(Style::from)
+        };
         Ok(Feature {
             uid: self.id.clone(),
-            style: self.style.as_ref().map(Style::from),
+            style,
             pos: self.position.map(Point::from),
             geom: Some(geometry),
         })
@@ -352,6 +370,12 @@ impl From<&PluginStyle> for Style {
             size: value.size,
             fill: value.fill,
             fill_rgba: value.fill_color.map(Rgba::from),
+            line_style: match value.line_style {
+                PluginLineStyle::Solid => LineStyle::Solid,
+                PluginLineStyle::Dashed => LineStyle::Dashed,
+                PluginLineStyle::Dotted => LineStyle::Dotted,
+                PluginLineStyle::DashDot => LineStyle::DashDot,
+            } as i32,
         }
     }
 }
@@ -359,11 +383,61 @@ impl From<&PluginStyle> for Style {
 impl From<&Style> for PluginStyle {
     fn from(value: &Style) -> Self {
         Self {
+            line_style: match LineStyle::try_from(value.line_style).unwrap_or(LineStyle::Solid) {
+                LineStyle::Solid => PluginLineStyle::Solid,
+                LineStyle::Dashed => PluginLineStyle::Dashed,
+                LineStyle::Dotted => PluginLineStyle::Dotted,
+                LineStyle::DashDot => PluginLineStyle::DashDot,
+            },
             color: value.rgba.as_ref().map(PluginColor::from),
             stroke: value.stroke,
             size: value.size,
             fill: value.fill,
             fill_color: value.fill_rgba.as_ref().map(PluginColor::from),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dotted_line_uses_typed_style() {
+        let feature = PluginFeature {
+            id: "route".to_owned(),
+            position: None,
+            style: None,
+            geometry: PluginGeometry::DottedLine {
+                points: vec![
+                    PluginPoint {
+                        lat: 59.3,
+                        lon: 24.6,
+                    },
+                    PluginPoint {
+                        lat: 59.4,
+                        lon: 24.7,
+                    },
+                ],
+            },
+        };
+
+        let wire_feature = feature.to_feature().expect("valid dotted line");
+        assert_eq!(
+            wire_feature
+                .style
+                .as_ref()
+                .expect("dotted line style")
+                .line_style,
+            LineStyle::Dotted as i32
+        );
+        assert_eq!(
+            PluginFeature::from_feature(&wire_feature)
+                .expect("round-tripped dotted line")
+                .style
+                .expect("dotted line style")
+                .line_style,
+            PluginLineStyle::Dotted
+        );
     }
 }

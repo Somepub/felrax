@@ -89,9 +89,15 @@ message CompactPoint {
   sint32 longitude_e7 = 2;
 }
 
+message MarkerRoute {
+  string marker_uid = 1;
+  uint32 speed_kmh = 2;
+}
+
 message CompactMilGraphic {
   string sidc = 1;
   repeated CompactPoint control_points = 2;
+  MarkerRoute route = 3;
 }
 
 message Rgba {
@@ -101,12 +107,21 @@ message Rgba {
   uint32 a = 4;
 }
 
+enum LineStyle {
+  LINE_STYLE_SOLID = 0;
+  LINE_STYLE_DASHED = 1;
+  LINE_STYLE_DOTTED = 2;
+  LINE_STYLE_DASH_DOT = 3;
+}
+
 message Style {
   Rgba rgba = 1;
   float stroke = 2;
   float size = 3;
   bool fill = 4;
   Rgba fill_rgba = 5;
+  reserved 6;
+  LineStyle line_style = 7;
 }
 
 message Point {
@@ -202,6 +217,7 @@ message MilSymbol {
 message MilGraphic {
   string sidc = 1;
   repeated Point control_points = 2;
+  MarkerRoute route = 3;
 }
 
 message PhosphorIcon {

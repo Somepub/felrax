@@ -1,6 +1,8 @@
 use super::{FeatureError, MapError, MapSymbolSize};
 use crate::envelope::EnvelopeError;
-use crate::felrax_message::{Feature as FeatureProto, Rgba, Style, feature as proto_feature};
+use crate::felrax_message::{
+    Feature as FeatureProto, LineStyle, Rgba, Style, feature as proto_feature,
+};
 use crate::map::renderer::{LayerType, ShapeStyle};
 use galileo::Color;
 use galileo_types::{
@@ -55,6 +57,12 @@ pub(super) fn polygon_style(style_msg: &Style, rgba_msg: &Rgba) -> ShapeStyle {
 }
 
 pub(super) fn line_style(style_msg: &Style, rgba_msg: &Rgba) -> ShapeStyle {
+    let dasharray = match LineStyle::try_from(style_msg.line_style).unwrap_or(LineStyle::Solid) {
+        LineStyle::Solid => None,
+        LineStyle::Dashed => Some(vec![12.0, 6.0]),
+        LineStyle::Dotted => Some(vec![1.0, 4.0]),
+        LineStyle::DashDot => Some(vec![12.0, 4.0, 1.0, 4.0]),
+    };
     ShapeStyle::Line {
         color: Color::rgba(
             rgba_msg.r as u8,
@@ -63,6 +71,7 @@ pub(super) fn line_style(style_msg: &Style, rgba_msg: &Rgba) -> ShapeStyle {
             rgba_msg.a as u8,
         ),
         stroke_width_points: effective_stroke(style_msg),
+        dasharray,
     }
 }
 
@@ -138,4 +147,25 @@ pub(super) fn circle_polygon(center: Point2, radius: f64, points: usize) -> Poly
 
     let contour = ClosedContour::new(pts);
     Polygon::new(contour, vec![])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_style_uses_the_selected_pattern() {
+        let style = Style {
+            rgba: None,
+            stroke: 2.0,
+            size: 0.0,
+            fill: false,
+            fill_rgba: None,
+            line_style: LineStyle::Dotted as i32,
+        };
+        let ShapeStyle::Line { dasharray, .. } = line_style(&style, &Rgba::default()) else {
+            panic!("expected a line style");
+        };
+        assert_eq!(dasharray, Some(vec![1.0, 4.0]));
+    }
 }

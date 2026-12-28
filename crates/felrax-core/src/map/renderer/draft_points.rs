@@ -58,6 +58,7 @@ impl DraftPointRenderer {
                     style: ShapeStyle::Line {
                         color: Color::rgba(255, 210, 0, 230),
                         stroke_width_points: 2.0,
+                        dasharray: None,
                     },
                 });
                 self.path_ids.push(id);
@@ -184,6 +185,7 @@ fn build_draft_milgraphic(map: &Map, points: &[Point2], sidc: &str) -> Option<Sh
         Feature {
             pos: Some(first_point),
             geom: Some(FeatureGeom::Milgraphic(MilGraphic {
+                route: None,
                 sidc: sidc.to_owned(),
                 control_points,
             })),

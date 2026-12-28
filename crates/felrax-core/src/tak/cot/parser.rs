@@ -273,6 +273,7 @@ impl TakCotParser {
         let geom = match shape {
             Some(TakShape::Drawing(points)) if explicit_sidc.is_some() => {
                 feature::Geom::Milgraphic(MilGraphic {
+                    route: None,
                     sidc: explicit_sidc.clone().unwrap_or_default(),
                     control_points: points,
                 })

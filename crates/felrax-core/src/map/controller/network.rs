@@ -8,7 +8,9 @@ use crate::{
     camera::stream_announcement_is_fresh,
     diagnostics::{feature_kind, short_binary_id, short_id},
     envelope::{EnvelopeError, builder},
-    felrax_message::{Envelope, Pli, Point, UpdateFeature, command::Cmd, envelope::Body},
+    felrax_message::{
+        Envelope, Pli, Point, UpdateFeature, command::Cmd, envelope::Body, feature::Geom,
+    },
     map::{
         MapError, MapObjectInfo, MapObjectPayload,
         controller::{
@@ -25,6 +27,7 @@ use crate::{
     text::normalize_feature_text,
     time::now_ts,
 };
+use galileo::Color;
 use galileo::Map;
 use metadata::{body_kind, content_timestamp, network_feature_info};
 use notifications::{
@@ -189,6 +192,7 @@ impl GroupApplicationReceiver for MapController {
                 let feature_uid = feature.uid.clone();
                 let result = self.receive_feature(map, feature, false)?;
                 self.selection.object_info.write().upsert(info);
+                self.sync_received_route(&feature_uid);
                 self.persist_object(&feature_uid);
                 Ok(result)
             }
@@ -252,6 +256,7 @@ impl GroupApplicationReceiver for MapController {
                 let feature_uid = feature.uid.clone();
                 let result = self.receive_feature(map, feature, false)?;
                 self.selection.object_info.write().upsert(info);
+                self.sync_received_route(&feature_uid);
                 self.persist_object(&feature_uid);
                 Ok(result)
             }
@@ -637,6 +642,57 @@ impl GroupApplicationReceiver for MapController {
 }
 
 impl MapController {
+    fn sync_received_route(&self, uid: &str) {
+        let objects = self.selection.object_info.read();
+        let Some(info) = objects.get(uid) else { return };
+        if info.internal {
+            return;
+        }
+        let MapObjectPayload::Feature(feature) = &info.payload else {
+            return;
+        };
+        let route = |target: &MapObjectInfo| {
+            let MapObjectPayload::Feature(point) = &target.payload else {
+                return None;
+            };
+            let Geom::Milgraphic(graphic) = point.geom.as_ref()? else {
+                return None;
+            };
+            let link = graphic.route.as_ref()?;
+            let source = objects.get(&link.marker_uid)?;
+            if target.internal
+                || source.internal
+                || source.sender_uid != target.sender_uid
+                || !source.groups.iter().any(|id| target.groups.contains(id))
+                || !matches!(&source.payload, MapObjectPayload::Feature(f) if matches!(f.geom, Some(Geom::Milsymbol(_))))
+            {
+                return None;
+            }
+            let c = point.style.as_ref()?.rgba.as_ref()?;
+            Some((
+                link.marker_uid.clone(),
+                point.uid.clone(),
+                link.speed_kmh.max(1),
+                Color::rgba(c.r as u8, c.g as u8, c.b as u8, c.a as u8),
+            ))
+        };
+        let link = match feature.geom.as_ref() {
+            Some(Geom::Milgraphic(_)) => route(info),
+            Some(Geom::Milsymbol(_)) => objects
+                .all()
+                .find_map(|target| route(target).filter(|(marker, ..)| marker == uid)),
+            _ => None,
+        };
+        drop(objects);
+        if let Some((marker, target, speed, color)) = link {
+            self.renderer.write().set_marker_destination_color(
+                &marker,
+                Some((&target, speed)),
+                color,
+            );
+        }
+    }
+
     pub(crate) fn receive_network_control(
         &mut self,
         env: Envelope,

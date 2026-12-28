@@ -500,6 +500,7 @@ fn draw_style(style: DrawStyle) -> Style {
         size: 1.0,
         fill: style.fill,
         fill_rgba: Some(fill_rgba(style.color)),
+        ..Default::default()
     }
 }
 

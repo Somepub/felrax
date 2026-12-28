@@ -31,10 +31,10 @@ use permissions::{plugin_error, require};
 pub use protocol::{
     PLUGIN_API_VERSION, PluginChatConversation, PluginColor, PluginCommand, PluginError,
     PluginEvent, PluginEventContext, PluginEventEnvelope, PluginFeature, PluginGeometry,
-    PluginGroup, PluginGroupSnapshot, PluginManagedPlugin, PluginManagedState, PluginManifest,
-    PluginMapObject, PluginMapPayload, PluginObjectPersistence, PluginPoint, PluginRequestEnvelope,
-    PluginResponseEnvelope, PluginResult, PluginSessionHealth, PluginSessionStatus, PluginStyle,
-    PluginUiProfile, PluginUiSnapshot, capability,
+    PluginGroup, PluginGroupSnapshot, PluginLineStyle, PluginManagedPlugin, PluginManagedState,
+    PluginManifest, PluginMapObject, PluginMapPayload, PluginObjectPersistence, PluginPoint,
+    PluginRequestEnvelope, PluginResponseEnvelope, PluginResult, PluginSessionHealth,
+    PluginSessionStatus, PluginStyle, PluginUiProfile, PluginUiSnapshot, capability,
 };
 use session::{OwnedObject, PluginPolicy, PublicationOperation, Session};
 use state::HostState;
