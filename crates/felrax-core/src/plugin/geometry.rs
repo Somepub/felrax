@@ -13,6 +13,8 @@ use crate::{
     map::{MapObjectInfo, MapObjectPayload, MapSymbolSize},
 };
 
+const SHORT_ROUND_DOT_DASH: [f32; 2] = [1.0, 4.0];
+
 pub(super) fn same_object_content(left: &PluginMapObject, right: &PluginMapObject) -> bool {
     let mut left = left.clone();
     let mut right = right.clone();
@@ -145,6 +147,16 @@ impl PluginFeature {
                     points: points.iter().copied().map(Point::from).collect(),
                 })
             }
+            PluginGeometry::DottedLine { points } => {
+                validate_drawing_points(points, 2)?;
+                feature::Geom::Drawing(Drawing {
+                    kind: drawing::Kind::Freehand as i32,
+                    width_m: 0.0,
+                    height_m: 0.0,
+                    rotation_degrees: 0.0,
+                    points: points.iter().copied().map(Point::from).collect(),
+                })
+            }
             PluginGeometry::Text { value, size } => feature::Geom::Text(Text {
                 value: value.clone(),
                 size: *size,
@@ -181,9 +193,16 @@ impl PluginFeature {
                 size_points: MapSymbolSize::resolve_phosphor_icon_size_points(*size_points),
             }),
         };
+        let style = if matches!(&self.geometry, PluginGeometry::DottedLine { .. }) {
+            let mut style = self.style.as_ref().map(Style::from).unwrap_or_default();
+            style.dasharray = SHORT_ROUND_DOT_DASH.to_vec();
+            Some(style)
+        } else {
+            self.style.as_ref().map(Style::from)
+        };
         Ok(Feature {
             uid: self.id.clone(),
-            style: self.style.as_ref().map(Style::from),
+            style,
             pos: self.position.map(Point::from),
             geom: Some(geometry),
         })
@@ -216,6 +235,16 @@ impl PluginFeature {
                     drawing::Kind::Shape => PluginGeometry::Shape {
                         points: value.points.iter().map(PluginPoint::from).collect(),
                     },
+                    drawing::Kind::Freehand
+                        if feature
+                            .style
+                            .as_ref()
+                            .is_some_and(|style| is_short_round_dot_dash(&style.dasharray)) =>
+                    {
+                        PluginGeometry::DottedLine {
+                            points: value.points.iter().map(PluginPoint::from).collect(),
+                        }
+                    }
                     drawing::Kind::Freehand => PluginGeometry::Freehand {
                         points: value.points.iter().map(PluginPoint::from).collect(),
                     },
@@ -263,6 +292,10 @@ impl PluginFeature {
             geometry,
         })
     }
+}
+
+fn is_short_round_dot_dash(dasharray: &[f32]) -> bool {
+    dasharray == SHORT_ROUND_DOT_DASH
 }
 
 fn validate_drawing_points(points: &[PluginPoint], minimum: usize) -> Result<(), PluginError> {
@@ -352,6 +385,7 @@ impl From<&PluginStyle> for Style {
             size: value.size,
             fill: value.fill,
             fill_rgba: value.fill_color.map(Rgba::from),
+            dasharray: Vec::new(),
         }
     }
 }
@@ -365,5 +399,47 @@ impl From<&Style> for PluginStyle {
             fill: value.fill,
             fill_color: value.fill_rgba.as_ref().map(PluginColor::from),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dotted_line_round_trips_with_short_round_dot_dash() {
+        let feature = PluginFeature {
+            id: "route".to_owned(),
+            position: None,
+            style: None,
+            geometry: PluginGeometry::DottedLine {
+                points: vec![
+                    PluginPoint {
+                        lat: 59.3,
+                        lon: 24.6,
+                    },
+                    PluginPoint {
+                        lat: 59.4,
+                        lon: 24.7,
+                    },
+                ],
+            },
+        };
+
+        let wire_feature = feature.to_feature().expect("valid dotted line");
+        assert_eq!(
+            wire_feature
+                .style
+                .as_ref()
+                .expect("dotted line style")
+                .dasharray,
+            SHORT_ROUND_DOT_DASH
+        );
+        assert_eq!(
+            PluginFeature::from_feature(&wire_feature)
+                .expect("round-tripped dotted line")
+                .geometry,
+            feature.geometry
+        );
     }
 }

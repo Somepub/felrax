@@ -4,7 +4,7 @@ mod ffi;
 
 use crate::{
     DesktopTransport, DesktopTransportStatus, HostTransport, HostTransportHandle,
-    transport::DesktopTransportBinding,
+    PluginSessionClient, transport::DesktopTransportBinding,
 };
 use crossbeam_channel::Receiver;
 use felrax_core::network::monitor::NetworkIngressSource;
@@ -149,6 +149,19 @@ impl DesktopRuntime {
     ) {
         self.plugins
             .register_trusted_plugin(plugin_id, capabilities);
+    }
+
+    /// Connect a plugin session directly to this runtime's host.
+    ///
+    /// Register the plugin with [`Self::register_plugin`] first. The connection is in-process and
+    /// cannot accidentally address a separate Felrax instance through the default IPC endpoint.
+    pub fn connect_plugin_session(
+        &self,
+        plugin_id: impl Into<String>,
+        capabilities: Vec<String>,
+        token: Option<String>,
+    ) -> Result<PluginSessionClient, String> {
+        PluginSessionClient::connect_with_host(self.plugins.clone(), plugin_id, capabilities, token)
     }
 
     /// Handle one JSON command from a registered plugin.

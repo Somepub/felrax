@@ -55,6 +55,13 @@ pub(super) fn polygon_style(style_msg: &Style, rgba_msg: &Rgba) -> ShapeStyle {
 }
 
 pub(super) fn line_style(style_msg: &Style, rgba_msg: &Rgba) -> ShapeStyle {
+    let dasharray = style_msg
+        .dasharray
+        .iter()
+        .copied()
+        .map(f64::from)
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .collect::<Vec<_>>();
     ShapeStyle::Line {
         color: Color::rgba(
             rgba_msg.r as u8,
@@ -63,6 +70,7 @@ pub(super) fn line_style(style_msg: &Style, rgba_msg: &Rgba) -> ShapeStyle {
             rgba_msg.a as u8,
         ),
         stroke_width_points: effective_stroke(style_msg),
+        dasharray: (!dasharray.is_empty()).then_some(dasharray),
     }
 }
 
@@ -138,4 +146,25 @@ pub(super) fn circle_polygon(center: Point2, radius: f64, points: usize) -> Poly
 
     let contour = ClosedContour::new(pts);
     Polygon::new(contour, vec![])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_style_preserves_only_positive_finite_dash_lengths() {
+        let style = Style {
+            rgba: None,
+            stroke: 2.0,
+            size: 0.0,
+            fill: false,
+            fill_rgba: None,
+            dasharray: vec![1.0, 4.0, 0.0, f32::NAN],
+        };
+        let ShapeStyle::Line { dasharray, .. } = line_style(&style, &Rgba::default()) else {
+            panic!("expected a line style");
+        };
+        assert_eq!(dasharray, Some(vec![1.0, 4.0]));
+    }
 }

@@ -58,6 +58,7 @@ impl DraftPointRenderer {
                     style: ShapeStyle::Line {
                         color: Color::rgba(255, 210, 0, 230),
                         stroke_width_points: 2.0,
+                        dasharray: None,
                     },
                 });
                 self.path_ids.push(id);

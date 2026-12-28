@@ -29,6 +29,7 @@ use std::collections::HashSet;
 #[derive(Default)]
 pub struct GroupSendWidget {
     current: Option<Feature>,
+    confirm_selection: bool,
     selected_groups: HashSet<GroupId>,
     selected_rooms: HashSet<(String, Vec<String>)>,
     selected_tak_destinations: HashSet<TakDeliveryDestination>,
@@ -53,7 +54,16 @@ impl GroupSendWidget {
                 ui.ctx().request_repaint();
                 return;
             };
+            let Some(mut confirmations) = state.confirmed_share_requests.try_write() else {
+                ui.ctx().request_repaint();
+                return;
+            };
             self.current = pending.pop_front();
+            self.confirm_selection = self
+                .current
+                .as_ref()
+                .is_some_and(|feature| confirmations.remove(&feature.uid));
+            drop(confirmations);
             drop(pending);
             self.selected_groups.clear();
             self.selected_tak_destinations.clear();
@@ -229,7 +239,8 @@ impl GroupSendWidget {
         } else {
             groups.iter().find(|group| group.enabled && group.auto_send)
         };
-        if tak_destinations.is_empty()
+        if !self.confirm_selection
+            && tak_destinations.is_empty()
             && let Some(group) = default_group
             && group_disabled_reason(group, sent_groups.contains(&group.id)).is_none()
         {
@@ -513,6 +524,7 @@ impl GroupSendWidget {
 
     fn close(&mut self) {
         self.current = None;
+        self.confirm_selection = false;
         self.selected_rooms.clear();
         self.selected_groups.clear();
         self.selected_tak_destinations.clear();

@@ -269,6 +269,7 @@ impl EnvelopeBuilder {
                 size: FeatureDot.points(),
                 fill: false,
                 fill_rgba: None,
+                ..Default::default()
             },
 
             Geom::Milsymbol(_) => Style {
@@ -277,6 +278,7 @@ impl EnvelopeBuilder {
                 size: FeatureMilSymbol.points(),
                 fill: false,
                 fill_rgba: None,
+                ..Default::default()
             },
 
             Geom::PhosphorIcon(icon) => Style {
@@ -285,6 +287,7 @@ impl EnvelopeBuilder {
                 size: MapSymbolSize::phosphor_icon_points(icon.size_points),
                 fill: false,
                 fill_rgba: None,
+                ..Default::default()
             },
 
             Geom::Image(_) => Style {
@@ -298,6 +301,7 @@ impl EnvelopeBuilder {
                 size: MapSymbolSize::FeaturePhosphorIcon.points(),
                 fill: false,
                 fill_rgba: None,
+                ..Default::default()
             },
 
             Geom::Rectangle(_) | Geom::Circle(_) => Style {
@@ -306,6 +310,7 @@ impl EnvelopeBuilder {
                 size: 1.0,
                 fill: false,
                 fill_rgba: Some(Self::default_fill_rgba()),
+                ..Default::default()
             },
 
             Geom::Drawing(drawing) => {
@@ -316,6 +321,7 @@ impl EnvelopeBuilder {
                     size: 1.0,
                     fill: matches!(kind, Some(drawing::Kind::Ellipse | drawing::Kind::Shape)),
                     fill_rgba: Some(Self::default_fill_rgba()),
+                    ..Default::default()
                 }
             }
 
@@ -325,6 +331,7 @@ impl EnvelopeBuilder {
                 size: FeatureDot.points(),
                 fill: false,
                 fill_rgba: None,
+                ..Default::default()
             },
         }
     }

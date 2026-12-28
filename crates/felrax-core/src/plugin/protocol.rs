@@ -657,6 +657,9 @@ pub enum PluginGeometry {
     Line {
         points: Vec<PluginPoint>,
     },
+    DottedLine {
+        points: Vec<PluginPoint>,
+    },
     Text {
         value: String,
         size: u32,

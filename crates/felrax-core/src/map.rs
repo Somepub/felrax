@@ -39,7 +39,10 @@ pub use feature::{
     decode_image_feature, feature_milsymbol,
 };
 pub use feature_factory::{build_feature_at, quick_feature_style, quick_phosphor_icon_style};
-pub use focus::{MapFocusViewport, focus_map_object, focus_map_position, map_focus_screen_center};
+pub use focus::{
+    MapFocusViewport, focus_map_object, focus_map_position, follow_map_object, follow_map_position,
+    map_focus_screen_center,
+};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 pub use handler::{
     DrawMode, DrawingHandler, DrawingStateHandle, GraphicMetaHandle, GraphicMode, MarkerHandler,

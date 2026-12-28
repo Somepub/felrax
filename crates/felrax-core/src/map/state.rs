@@ -200,6 +200,7 @@ pub struct MapState {
     pub object_info: Arc<RwLock<MapObjectInfoStore>>,
     pub hidden_feature_uids: Arc<RwLock<HashSet<String>>>,
     pub pending_feature_shares: Arc<RwLock<VecDeque<Feature>>>,
+    pub confirmed_share_requests: Arc<RwLock<HashSet<String>>>,
 }
 
 impl MapState {
@@ -255,6 +256,7 @@ impl MapState {
             object_info: Arc::new(RwLock::new(MapObjectInfoStore::default())),
             hidden_feature_uids: Arc::new(RwLock::new(HashSet::default())),
             pending_feature_shares: Arc::new(RwLock::new(VecDeque::new())),
+            confirmed_share_requests: Arc::new(RwLock::new(HashSet::default())),
         }
     }
 }

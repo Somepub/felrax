@@ -4,7 +4,7 @@ use felrax_core::felrax_message::Envelope;
 use felrax_core::{
     platform::ipc::ClientInner,
     plugin::{
-        PLUGIN_API_VERSION, PluginCommand, PluginEventEnvelope, PluginRequestEnvelope,
+        PLUGIN_API_VERSION, PluginCommand, PluginEventEnvelope, PluginHost, PluginRequestEnvelope,
         PluginResponseEnvelope, PluginResult,
     },
 };
@@ -15,6 +15,9 @@ use std::{
     ptr,
     time::Duration,
 };
+
+mod drone_feed;
+pub use drone_feed::{DRONE_UAV_SIDC, DroneFeed, DroneFeedPosition};
 
 /// Version of the plugin client C ABI.
 pub const ABI_VERSION: u32 = 1;
@@ -127,9 +130,15 @@ fn init_logger() {
 
 /// Client for a negotiated plugin session with the local Felrax host.
 pub struct PluginSessionClient {
-    inner: ClientInner,
+    transport: PluginSessionTransport,
+    plugin_id: String,
     session_id: u64,
     request_counter: u64,
+}
+
+enum PluginSessionTransport {
+    Ipc(ClientInner),
+    InProcess(std::sync::Arc<PluginHost>),
 }
 
 impl PluginSessionClient {
@@ -139,10 +148,37 @@ impl PluginSessionClient {
         capabilities: Vec<String>,
         token: Option<String>,
     ) -> Result<Self, String> {
-        let plugin_id = plugin_id.into();
+        let transport =
+            PluginSessionTransport::Ipc(ClientInner::connect().map_err(|error| error.to_string())?);
+        Self::connect_transport(transport, plugin_id.into(), capabilities, token)
+    }
+
+    /// Connect directly to an embedded Felrax host without using the global IPC endpoint.
+    /// The plugin must already be registered with the host and granted the requested capabilities.
+    pub fn connect_with_host(
+        host: std::sync::Arc<PluginHost>,
+        plugin_id: impl Into<String>,
+        capabilities: Vec<String>,
+        token: Option<String>,
+    ) -> Result<Self, String> {
+        Self::connect_transport(
+            PluginSessionTransport::InProcess(host),
+            plugin_id.into(),
+            capabilities,
+            token,
+        )
+    }
+
+    fn connect_transport(
+        transport: PluginSessionTransport,
+        plugin_id: String,
+        capabilities: Vec<String>,
+        token: Option<String>,
+    ) -> Result<Self, String> {
         let token = token.or_else(|| std::env::var("FELRAX_PLUGIN_TOKEN").ok());
         let mut client = Self {
-            inner: ClientInner::connect().map_err(|error| error.to_string())?,
+            transport,
+            plugin_id: plugin_id.clone(),
             session_id: 0,
             request_counter: 0,
         };
@@ -150,7 +186,7 @@ impl PluginSessionClient {
             request_id: "connect".to_owned(),
             session_id: None,
             command: PluginCommand::Connect {
-                plugin_id,
+                plugin_id: plugin_id.clone(),
                 api_version: PLUGIN_API_VERSION,
                 token,
                 capabilities,
@@ -182,11 +218,13 @@ impl PluginSessionClient {
 
     /// Poll once for an event associated with this plugin session.
     pub fn poll_event(&mut self) -> Result<Option<PluginEventEnvelope>, String> {
-        let Some(bytes) = self
-            .inner
-            .poll_plugin_event()
-            .map_err(|error| error.to_string())?
-        else {
+        let event = match &mut self.transport {
+            PluginSessionTransport::Ipc(inner) => inner
+                .poll_plugin_event()
+                .map_err(|error| error.to_string())?,
+            PluginSessionTransport::InProcess(host) => host.poll_json(self.session_id),
+        };
+        let Some(bytes) = event else {
             return Ok(None);
         };
         serde_json::from_slice(&bytes)
@@ -217,15 +255,101 @@ impl PluginSessionClient {
         }
     }
 
+    /// List this plugin's UAV feed objects, excluding unrelated map objects.
+    pub fn list_drone_feeds(&mut self) -> Result<Vec<DroneFeed>, String> {
+        let objects = match self.request(PluginCommand::ListMapObjects)? {
+            PluginResult::MapObjects { objects } => objects,
+            _ => return Err("host returned an unexpected map-object result".to_owned()),
+        };
+        Ok(drone_feed::decode_feeds(&self.plugin_id, &objects))
+    }
+
+    /// Create or update a drone symbol and its dotted route history.
+    pub fn upsert_drone_feed(&mut self, feed: DroneFeed) -> Result<(), String> {
+        drone_feed::validate_feed(&feed)?;
+        let existing = match self.request(PluginCommand::ListMapObjects)? {
+            PluginResult::MapObjects { objects } => objects,
+            _ => return Err("host returned an unexpected map-object result".to_owned()),
+        };
+        let symbol_id = drone_feed::symbol_object_id(&self.plugin_id, &feed.id);
+        let trail_id = drone_feed::trail_object_id(&self.plugin_id, &feed.id);
+        let symbol_exists = existing.iter().any(|object| {
+            object.owner_plugin_id.as_deref() == Some(&self.plugin_id) && object.id == symbol_id
+        });
+        let symbol = drone_feed::symbol_feature(&feed);
+        let symbol_command = if symbol_exists {
+            PluginCommand::UpdateMapObject {
+                object: symbol,
+                expected_revision: None,
+            }
+        } else {
+            PluginCommand::CreateMapObject {
+                object: symbol,
+                persistence: Default::default(),
+            }
+        };
+        expect_map_object_result(self.request(symbol_command)?)?;
+
+        let trail_exists = existing.iter().any(|object| {
+            object.owner_plugin_id.as_deref() == Some(&self.plugin_id) && object.id == trail_id
+        });
+        if drone_feed::route_points(&feed).len() >= 2 {
+            let trail = drone_feed::trail_feature(&feed);
+            let trail_command = if trail_exists {
+                PluginCommand::UpdateMapObject {
+                    object: trail,
+                    expected_revision: None,
+                }
+            } else {
+                PluginCommand::CreateMapObject {
+                    object: trail,
+                    persistence: Default::default(),
+                }
+            };
+            expect_map_object_result(self.request(trail_command)?)?;
+        } else if trail_exists {
+            expect_accepted(self.request(PluginCommand::RemoveMapObject {
+                id: trail_id,
+                expected_revision: None,
+            })?)?;
+        }
+        Ok(())
+    }
+
+    /// Remove only the symbol and trail objects owned by this plugin for `id`.
+    pub fn remove_drone_feed(&mut self, id: &str) -> Result<(), String> {
+        drone_feed::validate_id(id)?;
+        let objects = match self.request(PluginCommand::ListMapObjects)? {
+            PluginResult::MapObjects { objects } => objects,
+            _ => return Err("host returned an unexpected map-object result".to_owned()),
+        };
+        for object_id in [
+            drone_feed::symbol_object_id(&self.plugin_id, id),
+            drone_feed::trail_object_id(&self.plugin_id, id),
+        ] {
+            if objects.iter().any(|object| {
+                object.owner_plugin_id.as_deref() == Some(&self.plugin_id) && object.id == object_id
+            }) {
+                expect_accepted(self.request(PluginCommand::RemoveMapObject {
+                    id: object_id,
+                    expected_revision: None,
+                })?)?;
+            }
+        }
+        Ok(())
+    }
+
     fn send_envelope(
         &mut self,
         request: PluginRequestEnvelope,
     ) -> Result<PluginResponseEnvelope, String> {
         let bytes = serde_json::to_vec(&request).map_err(|error| error.to_string())?;
-        let response = self
-            .inner
-            .send_plugin_request(&bytes)
-            .map_err(|error| error.to_string())?;
+        let response = match &mut self.transport {
+            PluginSessionTransport::Ipc(inner) => inner
+                .send_plugin_request(&bytes)
+                .map_err(|error| error.to_string())?,
+            PluginSessionTransport::InProcess(host) => host.handle_json(&bytes),
+        };
         let response: PluginResponseEnvelope =
             serde_json::from_slice(&response).map_err(|error| error.to_string())?;
         if response.ok {
@@ -239,10 +363,38 @@ impl PluginSessionClient {
     }
 }
 
+fn expect_map_object_result(result: PluginResult) -> Result<(), String> {
+    match result {
+        PluginResult::MapObject { .. } => Ok(()),
+        _ => Err("host returned an unexpected map-object result".to_owned()),
+    }
+}
+
+fn expect_accepted(result: PluginResult) -> Result<(), String> {
+    match result {
+        PluginResult::Accepted => Ok(()),
+        _ => Err("host returned an unexpected acknowledgement".to_owned()),
+    }
+}
+
 impl Drop for PluginSessionClient {
     fn drop(&mut self) {
-        if self.session_id != 0 {
-            let _ = self.request(PluginCommand::Disconnect);
+        if self.session_id != 0
+            && let Err(error) = self.request(PluginCommand::Disconnect)
+        {
+            log::debug!("Could not disconnect Felrax plugin session: {error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PluginSessionClient;
+
+    #[test]
+    fn plugin_session_client_can_run_on_a_worker_thread() {
+        fn assert_send<T: Send>() {}
+
+        assert_send::<PluginSessionClient>();
     }
 }

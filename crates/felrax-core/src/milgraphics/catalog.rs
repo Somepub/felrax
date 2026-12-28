@@ -60,6 +60,7 @@ impl GraphicSidc {
     pub const DropZone: Self = Self(69);
     pub const LandingZone: Self = Self(70);
     pub const PickupZone: Self = Self(72);
+    pub const Control: Self = Self(117);
     pub const FortifiedArea: Self = Self(140);
     pub const ObstacleZone: Self = Self(142);
 

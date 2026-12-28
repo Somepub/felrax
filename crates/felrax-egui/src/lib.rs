@@ -3,6 +3,8 @@
 mod map;
 mod ui;
 mod ui_runtime;
+#[cfg(feature = "milgraphics")]
+pub mod waypoints;
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 mod desktop_notifications;

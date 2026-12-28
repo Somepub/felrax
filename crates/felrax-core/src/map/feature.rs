@@ -34,7 +34,7 @@ use thiserror::Error;
 use crate::{
     bbox::BBox,
     felrax_message::Rgba,
-    milgraphics::{Cp, MilGraphic, MilGraphicOptions},
+    milgraphics::{Cp, GraphicKind, GraphicSidc, MilGraphic, MilGraphicOptions},
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -221,6 +221,7 @@ impl ShapeFeatureBuilder {
                             diameter_points: MapSymbolSize::FeatureImageIcon.points() as f64,
                         },
                         |image| ShapeStyle::ScreenImage {
+                            route_end: None,
                             image,
                             anchor: Vector2::new(0.5, 0.5),
                             size_px: Size::new(size_px, size_px),
@@ -373,6 +374,7 @@ impl ShapeFeatureBuilder {
                 Ok(ShapeFeature {
                     geom: Geom::Point(point),
                     style: ShapeStyle::ScreenImage {
+                        route_end: None,
                         image: rendered.image,
                         anchor: rendered.anchor,
                         size_px: rendered.size,
@@ -434,6 +436,34 @@ impl ShapeFeatureBuilder {
                     font_size: decoration_world_size * 4.0,
                     ..Default::default()
                 };
+                if map_cps.len() == 1
+                    && GraphicSidc::from_code(&graphic.sidc)
+                        .is_some_and(|symbol| symbol.kind() == GraphicKind::Point)
+                {
+                    // Render in local coordinates so zoom only changes the anchor position.
+                    let symbol =
+                        MilGraphic::with_options(&graphic.sidc, vec![Cp::new(0.0, 0.0)], options);
+                    let side = MapSymbolSize::render_pixels_at_points(44.0, map).round() as u32;
+                    let raster = crate::map::renderer::rasterize_symbol_rgba_contained(
+                        symbol.as_svg(),
+                        side,
+                        side,
+                        MapSymbolSize::FeatureMilSymbol.raster_scale(map),
+                    )
+                    .ok_or(FeatureError::InvalidSymbol)?;
+                    let image =
+                        DecodedImage::from_raw(raster.rgba, Size::new(raster.width, raster.height))
+                            .map_err(|_| FeatureError::InvalidSymbol)?;
+                    return Ok(ShapeFeature {
+                        geom: Geom::Point(Point2::new(map_cps[0].x, -map_cps[0].y)),
+                        style: ShapeStyle::ScreenImage {
+                            route_end: None,
+                            image: Arc::new(image),
+                            anchor: Vector2::new(0.5, 0.5),
+                            size_px: Size::new(side, side),
+                        },
+                    });
+                }
                 let rendered = MilGraphic::with_options(&graphic.sidc, map_cps.clone(), options);
                 let bb = rendered.bbox();
 

@@ -185,5 +185,20 @@ impl MilGraphic {
             self.options.stroke_width,
             self.options.font_size,
         );
+        // usvg applies the viewBox translation. Map layers need the original coordinates.
+        if let Some(vector) = &mut self.vector {
+            for path in &mut vector.paths {
+                for contour in &mut path.contours {
+                    for (x, y) in &mut contour.points {
+                        *x += bbox.x1();
+                        *y += bbox.y1();
+                    }
+                }
+            }
+            for label in &mut vector.labels {
+                label.position.0 += bbox.x1();
+                label.position.1 += bbox.y1();
+            }
+        }
     }
 }

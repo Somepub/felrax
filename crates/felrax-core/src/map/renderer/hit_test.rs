@@ -37,6 +37,8 @@ impl MapRenderer {
         };
         let geometry_tolerance = map.view().resolution() * 3.0;
 
+        let screen_scale =
+            (map.view().dpi_scale_factor() * map_render_target_scale()).max(0.01) as f64;
         if self.object_layer_visible(map, MapObjectLayer::Drawings)
             && let Some(draw_layer) = self.layers.get_draw_layer()
         {
@@ -54,6 +56,18 @@ impl MapRenderer {
             #[cfg(feature = "milgraphics")]
             for (feature_id, feature) in read.features().iter() {
                 let corners = match &feature.style {
+                    ShapeStyle::ScreenImage { size_px, .. } => {
+                        if let Geom::Point(point) = &feature.geom
+                            && let Some(center) = map.view().map_to_screen(*point)
+                            && screen_distance(screen_position, center)
+                                <= size_px.width() as f64 / (2.0 * screen_scale) + 2.0
+                            && let Some(uid) = self.feature_uid(feature_id, LayerType::Draw)
+                            && !hits.contains(&uid)
+                        {
+                            hits.push(uid);
+                        }
+                        continue;
+                    }
                     ShapeStyle::MilGraphic { corners, .. } => corners,
                     _ => continue,
                 };
@@ -80,8 +94,6 @@ impl MapRenderer {
                     LayerType::BackgroundImage,
                 ),
             ];
-            let screen_scale =
-                (map.view().dpi_scale_factor() * map_render_target_scale()).max(0.01) as f64;
             let text_bounds = self.text_bounds.read().clone();
             let mut marker_hits = Vec::new();
             for (marker_layer, layer_type) in marker_layers {

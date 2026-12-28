@@ -15,6 +15,7 @@ use galileo_types::{
     cartesian::{Point2, Point3, Size, Vector2},
     geometry::Geom,
 };
+use std::borrow::Cow;
 use std::sync::Arc;
 
 #[cfg(feature = "milgraphics")]
@@ -33,9 +34,6 @@ use galileo::render::text::{
 
 #[cfg(feature = "milgraphics")]
 use galileo_types::impls::{ClosedContour, Contour, Polygon};
-
-#[cfg(feature = "milgraphics")]
-use std::borrow::Cow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LayerType {
@@ -61,6 +59,7 @@ pub enum ShapeStyle {
     Line {
         color: Color,
         stroke_width_points: f64,
+        dasharray: Option<Vec<f64>>,
     },
 
     ScreenCircle {
@@ -71,6 +70,7 @@ pub enum ShapeStyle {
     },
 
     ScreenImage {
+        route_end: Option<(Point2, u32, Color)>,
         image: Arc<DecodedImage>,
         anchor: Vector2<f32>,
         size_px: Size<u32>,
@@ -148,6 +148,7 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
             ShapeStyle::Line {
                 color,
                 stroke_width_points,
+                dasharray,
             } => {
                 let Geom::Contour(contour) = geometry else {
                     return;
@@ -159,7 +160,7 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                         width: *stroke_width_points * stroke_render_scale as f64,
                         offset: 0.0,
                         line_cap: LineCap::Round,
-                        dasharray: None,
+                        dasharray: dasharray.as_ref().map(|values| Cow::Owned(values.clone())),
                     },
                     min_resolution,
                 );
@@ -186,6 +187,7 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
             }
 
             ShapeStyle::ScreenImage {
+                route_end,
                 image,
                 anchor,
                 size_px,
@@ -194,6 +196,35 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
                     return;
                 };
 
+                // The line and icon must be invalidated and submitted as one feature.
+                if let Some((end, speed_kmh, color)) = route_end {
+                    use galileo_types::cartesian::{CartesianPoint2d, CartesianPoint3d};
+                    let distance = (p.x() - end.x()).hypot(p.y() - end.y());
+                    if distance.is_finite() {
+                        let clearance = [
+                            size_px.width() as f32 * anchor.dx().max(1.0 - anchor.dx()),
+                            size_px.height() as f32 * anchor.dy().max(1.0 - anchor.dy()),
+                        ]
+                        .map(|extent| extent.max(22.0 * render_scale) + 4.0 * render_scale);
+                        add_route_badge(
+                            bundle,
+                            *p,
+                            *end,
+                            *speed_kmh,
+                            render_scale,
+                            clearance,
+                            *color,
+                        );
+                    }
+                    if distance.is_finite() && distance > 0.0 {
+                        bundle.add_segment_arrow(
+                            [[p.x(), p.y()], [end.x(), end.y()]],
+                            render_scale,
+                            26.0 * render_scale,
+                            color.to_u8_array(),
+                        );
+                    }
+                }
                 bundle.add_marker(
                     p,
                     &MarkerStyle::Image {
@@ -242,6 +273,66 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
             }
         }
     }
+}
+
+fn distance_km(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (lat1, lat2) = (a.0.to_radians(), b.0.to_radians());
+    let dlat = (lat2 - lat1) / 2.;
+    let dlon = (b.1 - a.1).to_radians() / 2.;
+    let h = dlat.sin().powi(2) + lat1.cos() * lat2.cos() * dlon.sin().powi(2);
+    12_742. * h.clamp(0., 1.).sqrt().asin()
+}
+
+fn add_route_badge(
+    bundle: &mut RenderBundle,
+    start: Point3,
+    end: Point2,
+    speed_kmh: u32,
+    scale: f32,
+    clearance: [f32; 2],
+    color: Color,
+) {
+    use crate::map::web_mercator_to_lat_lon;
+    use galileo_types::cartesian::{CartesianPoint2d, CartesianPoint3d};
+
+    let km = distance_km(
+        web_mercator_to_lat_lon(Point2::new(start.x(), start.y())),
+        web_mercator_to_lat_lon(end),
+    );
+    let minutes = (km * 60.0 / f64::from(speed_kmh.max(1))).ceil() as u64;
+    let label = if km < 1.0 {
+        format!("{:.0} m, {minutes} min", km * 1000.0)
+    } else {
+        format!("{km:.1} km, {minutes} min")
+    };
+    let width = label.len() as u32 * 8 + 16;
+    let height = 26;
+    let svg = format!(
+        r##"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}">
+        <rect x="1" y="1" width="{inner}" height="24" rx="6" fill="#191919" stroke="{accent}" stroke-width="1.5"/>
+        <text x="{center}" y="18" text-anchor="middle" font-family="Noto Sans" font-weight="bold" font-size="14" fill="white">{label}</text>
+    </svg>"##,
+        inner = width - 2,
+        accent = format_args!("#{:02X}{:02X}{:02X}", color.r(), color.g(), color.b()),
+        center = width / 2
+    );
+    let Some(image) = super::rasterize_symbol_svg(&svg, width, height, 2.0) else {
+        static REPORT: std::sync::Once = std::sync::Once::new();
+        REPORT.call_once(|| log::error!("Felrax could not render the route badge"));
+        return;
+    };
+    bundle.add_segment_marker(
+        [[start.x(), start.y()], [end.x(), end.y()]],
+        clearance,
+        &MarkerStyle::Image {
+            image,
+            anchor: Vector2::new(0.5, 0.5),
+            size: Some(Size::new(
+                (width as f32 * scale).round() as u32,
+                (height as f32 * scale).round() as u32,
+            )),
+        },
+    );
 }
 
 #[cfg(feature = "milgraphics")]

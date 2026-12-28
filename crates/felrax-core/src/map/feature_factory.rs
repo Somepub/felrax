@@ -26,6 +26,7 @@ pub fn quick_feature_style(rgba: [u8; 4], fill: bool, stroke_width: f32) -> Styl
         size: MapSymbolSize::FeatureDot.points(),
         fill,
         fill_rgba: fill.then_some(Rgba { a: 40, ..color }),
+        ..Default::default()
     }
 }
 

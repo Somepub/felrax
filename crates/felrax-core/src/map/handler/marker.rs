@@ -334,6 +334,7 @@ impl UserEventHandler for MarkerHandler {
                     ),
                     fill: false,
                     fill_rgba: None,
+                    ..Default::default()
                 }),
             ),
 
@@ -364,6 +365,7 @@ fn dot_style(color: Color32) -> Style {
         size: MapSymbolSize::FeatureDot.points(),
         fill: false,
         fill_rgba: None,
+        ..Default::default()
     }
 }
 

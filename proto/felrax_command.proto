@@ -107,6 +107,7 @@ message Style {
   float size = 3;
   bool fill = 4;
   Rgba fill_rgba = 5;
+  repeated float dasharray = 6;
 }
 
 message Point {
