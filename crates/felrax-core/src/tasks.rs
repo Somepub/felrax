@@ -105,6 +105,13 @@ pub fn apply(
     additional: &BTreeSet<String>,
     plugin: Option<&str>,
 ) -> Result<TaskRecord, &'static str> {
+    if let Change::Create(task) | Change::Update(task) | Change::UpdateSharing(task, _) = &change
+        && !task.destination_symbol.is_empty()
+        && !crate::milgraphics::GraphicSidc::from_code(&task.destination_symbol)
+            .is_some_and(|symbol| symbol.is_task_point())
+    {
+        return Err("Choose a standard MilGraph point graphic");
+    }
     // Existing references may be temporarily unavailable while offline.
     let (check_location, check_assignee) = match &change {
         Change::Create(_) => (true, true),
@@ -139,6 +146,7 @@ pub fn apply(
         && let Change::Create(task) | Change::Update(task) | Change::UpdateSharing(task, _) =
             &change
         && !task.assignee_feature_uid.is_empty()
+        && task.assignee_feature_uid != profile.read().identity.uid
         && !map
             .read()
             .object_info
@@ -440,6 +448,58 @@ pub(crate) fn receive(profile: &mut LocalProfile, cmd: Cmd, group: GroupId, send
 mod tests {
     use super::*;
     use crate::felrax_message::Point;
+
+    #[test]
+    fn self_assignment_survives_deleting_an_earlier_task_without_a_location_fix() {
+        use parking_lot::RwLock;
+        use std::sync::Arc;
+
+        let profile = Arc::new(RwLock::new(LocalProfile::default()));
+        let map: MapStateHandle = Default::default();
+        let (dispatcher, _events) = DispatcherHandle::recording();
+        let task = MapTask {
+            title: "Inspection".into(),
+            assignee_feature_uid: profile.read().identity.uid.clone(),
+            location: Some(Location::Position(Point {
+                lat: 59.4,
+                lon: 24.7,
+            })),
+            ..Default::default()
+        };
+        let groups = BTreeSet::new();
+        let first = apply(
+            &profile,
+            &map,
+            &dispatcher,
+            Change::Create(task.clone()),
+            &groups,
+            None,
+        )
+        .unwrap();
+        apply(
+            &profile,
+            &map,
+            &dispatcher,
+            Change::Remove(first.task.uid.clone(), first.task.revision),
+            &groups,
+            None,
+        )
+        .unwrap();
+        let second = apply(
+            &profile,
+            &map,
+            &dispatcher,
+            Change::Create(task),
+            &groups,
+            None,
+        )
+        .unwrap();
+        assert_ne!(first.task.uid, second.task.uid);
+        assert_eq!(
+            first.task.assignee_feature_uid,
+            second.task.assignee_feature_uid
+        );
+    }
 
     fn task(revision: u64) -> MapTask {
         MapTask {

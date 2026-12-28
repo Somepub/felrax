@@ -76,11 +76,14 @@ a fixed position, or a reference to an existing feature. Removing a task leaves
 the referenced feature intact.
 
 Tasks can reference a located map object through `assigneeFeatureUid`. The
-`destinationSymbol` field accepts a point code from the Felrax MilGraph
-catalog. Felrax also provides task symbols such as `FELRAX:SURVEY` and
-`FELRAX:DELIVERY`. Set `estimatedDurationMinutes` to an optional estimate in
-minutes. Zero leaves the estimate unset. Distance on the map is the straight-line
-distance from the assignee to the destination.
+optional `destinationSymbol` field accepts a task graphic from the Felrax
+MilGraph catalog, such as `TG:Control`. The default is the existing Felrax
+point-of-interest graphic, `GFGPPOI-------X`. Older `FELRAX:SURVEY` and
+`FELRAX:DELIVERY` values can still be read from existing tasks and display as
+the point of interest. Set
+`estimatedDurationMinutes` to the estimated task duration in minutes. Zero
+leaves it unset. The map shows straight-line distance from the assignee to the
+destination and estimates travel time when a valid speed is available.
 
 - `openMapTasks` opens the native panel in `browse`, `create` or `selectLocation` mode.
   Supply `externalReference` to scope the panel to a host record.

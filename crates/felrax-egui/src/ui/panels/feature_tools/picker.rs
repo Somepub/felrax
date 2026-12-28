@@ -18,11 +18,31 @@ use eframe::egui::{
 };
 
 /// Shared point catalog selector for feature tools and tasks.
+#[cfg(feature = "milgraphics")]
 pub(crate) fn point_symbol_picker(
     ui: &mut Ui,
     theme: UiTheme,
     id: &str,
     selected: Option<GraphicSidc>,
+) -> Option<GraphicSidc> {
+    point_picker(ui, theme, id, selected, GraphicSidc::all_points())
+}
+
+pub(crate) fn task_point_picker(
+    ui: &mut Ui,
+    theme: UiTheme,
+    id: &str,
+    selected: Option<GraphicSidc>,
+) -> Option<GraphicSidc> {
+    point_picker(ui, theme, id, selected, GraphicSidc::task_points())
+}
+
+fn point_picker(
+    ui: &mut Ui,
+    theme: UiTheme,
+    id: &str,
+    selected: Option<GraphicSidc>,
+    points: &[GraphicSidc],
 ) -> Option<GraphicSidc> {
     let mut result = None;
     let label = selected.map_or("Choose symbol", GraphicSidc::label);
@@ -39,7 +59,7 @@ pub(crate) fn point_symbol_picker(
         eframe::egui::ScrollArea::vertical()
             .max_height(280.)
             .show(ui, |ui| {
-                for &graphic in GraphicSidc::all_points() {
+                for &graphic in points {
                     if !query.is_empty() && !graphic.label().to_lowercase().contains(&query) {
                         continue;
                     }

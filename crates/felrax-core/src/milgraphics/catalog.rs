@@ -75,7 +75,34 @@ impl GraphicSidc {
 
     pub fn all() -> &'static [Self] {
         static ALL: OnceLock<Vec<GraphicSidc>> = OnceLock::new();
-        ALL.get_or_init(|| (0..UPSTREAM_COUNT + 8).map(Self).collect())
+        ALL.get_or_init(|| (0..UPSTREAM_COUNT + 4).map(Self).collect())
+    }
+
+    /// Graphics available for task destinations, including the native point of interest.
+    pub fn task_points() -> &'static [Self] {
+        static POINTS: OnceLock<Vec<GraphicSidc>> = OnceLock::new();
+        POINTS.get_or_init(|| {
+            Self::all_points()
+                .iter()
+                .copied()
+                .filter(|point| point.is_task_point())
+                .collect()
+        })
+    }
+
+    pub fn is_task_point(self) -> bool {
+        self == Self::PointOfInterest
+            || self.upstream_index().is_some()
+                && matches!(
+                    self.name(),
+                    "Control"
+                        | "CordonAndSearch"
+                        | "Isolate"
+                        | "Retain"
+                        | "Secure"
+                        | "Contain"
+                        | "Occupy"
+                )
     }
 
     pub fn all_points() -> &'static [Self] {

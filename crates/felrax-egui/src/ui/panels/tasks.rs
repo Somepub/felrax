@@ -55,7 +55,9 @@ impl TasksPanel {
             status: "open".into(),
             title: "Survey".into(),
             kind: "Survey".into(),
-            destination_symbol: suggested_symbol("Survey").into(),
+            destination_symbol: felrax_core::milgraphics::GraphicSidc::PointOfInterest
+                .sidc()
+                .into(),
             external_reference: self.scope.clone().unwrap_or_default(),
             ..Default::default()
         });
@@ -127,6 +129,7 @@ impl TasksPanel {
             ui.ctx().request_repaint();
             return;
         };
+        let my_fix = state.current_gps.read().clone();
         let Some(objects) = state.object_info.try_read() else {
             ui.ctx().request_repaint();
             return;
@@ -149,6 +152,7 @@ impl TasksPanel {
             })
             .collect::<Vec<_>>();
         let mut labels = Vec::new();
+        let mut travel_badges = Vec::new();
         for record in profile.tasks.records.values() {
             if record.task.status == "done"
                 || self
@@ -166,9 +170,23 @@ impl TasksPanel {
             let Some(center) = pos.and_then(screen_position) else {
                 continue;
             };
-            let assignee = objects
-                .get(&record.task.assignee_feature_uid)
-                .and_then(|o| o.position());
+            let assignee_object = objects.get(&record.task.assignee_feature_uid);
+            let assigned_to_me = !record.task.assignee_feature_uid.is_empty()
+                && record.task.assignee_feature_uid == profile.identity.uid;
+            let local_fix = my_fix
+                .as_ref()
+                .filter(|gps| assigned_to_me && valid_task_position(gps.latitude, gps.longitude));
+            let assignee = assignee_object
+                .and_then(|o| o.position())
+                .or_else(|| local_fix.map(|gps| (gps.latitude, gps.longitude)));
+            let distance = assignee.zip(pos).map(|(a, b)| distance_meters(a, b));
+            let speed = assignee_object
+                .and_then(|object| match &object.payload {
+                    MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli) => pli.speed_mps,
+                    MapObjectPayload::Feature(_) => None,
+                })
+                .or_else(|| local_fix.and_then(|gps| gps.speed));
+            let measurement = distance.map(|meters| travel_badge(meters, speed));
             let color = task_color(&record.task.kind);
             if let Some(start) = assignee.and_then(screen_position) {
                 let delta = center - start;
@@ -179,17 +197,37 @@ impl TasksPanel {
                     if let Some((a, b)) = clip_segment(start, end, rect) {
                         painter.extend(Shape::dashed_line(
                             &[a, b],
-                            Stroke::new(1.5, color),
+                            Stroke::new(4.5, eframe::egui::Color32::from_rgb(15, 20, 27)),
                             6.,
                             5.,
                         ));
+                        painter.extend(Shape::dashed_line(
+                            &[a, b],
+                            Stroke::new(2.2, color),
+                            6.,
+                            5.,
+                        ));
+                        if let Some(badge) = &measurement {
+                            travel_badges.push((
+                                record.task.uid.clone(),
+                                a,
+                                b,
+                                badge.clone(),
+                                color,
+                            ));
+                        }
                     }
                     if rect.contains(end) {
-                        painter.arrow(
-                            end - direction * 10.,
-                            direction * 10.,
-                            Stroke::new(1.5, color),
-                        );
+                        let side = vec2(-direction.y, direction.x);
+                        painter.add(Shape::convex_polygon(
+                            vec![
+                                end,
+                                end - direction * 11. + side * 5.,
+                                end - direction * 11. - side * 5.,
+                            ],
+                            color,
+                            Stroke::new(1.5, eframe::egui::Color32::from_rgb(15, 20, 27)),
+                        ));
                     }
                 }
             }
@@ -198,36 +236,59 @@ impl TasksPanel {
             }
             occupied.push(Rect::from_center_size(center, vec2(36., 36.)));
             let symbol_rect = Rect::from_center_size(center, vec2(32., 32.));
-            crate::ui::panels::feature_tools::paint_milgraphic_tool_preview(
+            paint_task_graphic(
                 ui,
                 symbol_rect,
-                symbol_or_default(&record.task.destination_symbol),
-                "Task destination",
-                1,
+                &record.task.destination_symbol,
                 color,
+                true,
             );
-            let distance = assignee.zip(pos).map(|(a, b)| distance_meters(a, b));
-            labels.push((center, &record.task, distance, color));
+            labels.push((center, &record.task, measurement, color));
         }
-        for (center, task, distance, color) in labels {
+        let mut badged_tasks = BTreeSet::new();
+        for (uid, a, b, badge, color) in travel_badges {
+            let galley = painter.layout_no_wrap(
+                badge,
+                FontId::proportional(12.),
+                eframe::egui::Color32::WHITE,
+            );
+            let size = galley.size() + vec2(12., 6.);
+            if let Some(bounds) = place_travel_badge(a, b, size, rect, &occupied) {
+                badged_tasks.insert(uid);
+                occupied.push(bounds.expand(2.));
+                painter.rect_filled(bounds, 4., eframe::egui::Color32::from_rgb(15, 20, 27));
+                painter.rect_stroke(
+                    bounds,
+                    4.,
+                    Stroke::new(1., color),
+                    eframe::egui::StrokeKind::Inside,
+                );
+                painter.galley(
+                    bounds.min + vec2(6., 3.),
+                    galley,
+                    eframe::egui::Color32::WHITE,
+                );
+            }
+        }
+        for (center, task, measurement, color) in labels {
             let colors = ui.visuals();
             let title = fit_label(ui, &task.title, 180., 14.);
             let label =
                 painter.layout_no_wrap(title, FontId::proportional(14.), colors.text_color());
-            let mut badges = Vec::new();
-            if let Some(meters) = distance {
-                badges.push(if meters >= 1000. {
-                    format!("{:.1} km", meters / 1000.)
-                } else {
-                    format!("{meters:.0} m")
-                });
-            }
-            if task.estimated_duration_minutes > 0 {
-                badges.push(duration_label(task.estimated_duration_minutes));
-            }
-            let badge = (!badges.is_empty()).then(|| {
-                painter.layout_no_wrap(badges.join(" · "), FontId::proportional(11.), color)
-            });
+            let measurement = if badged_tasks.contains(&task.uid) {
+                None
+            } else {
+                measurement
+            };
+            let measurement = match (measurement, task.estimated_duration_minutes) {
+                (Some(text), minutes) if minutes > 0 => {
+                    Some(format!("{text} · Task {}", duration_label(minutes)))
+                }
+                (None, minutes) if minutes > 0 => Some(format!("Task {}", duration_label(minutes))),
+                (text, _) => text,
+            };
+            let badge = measurement
+                .map(|text| painter.layout_no_wrap(text, FontId::proportional(11.), color));
             let size = vec2(
                 label
                     .size()
@@ -258,13 +319,12 @@ impl TasksPanel {
             {
                 let color = task_color(&task.kind);
                 painter.circle_stroke(center, 20., Stroke::new(1.5, color));
-                crate::ui::panels::feature_tools::paint_milgraphic_tool_preview(
+                paint_task_graphic(
                     ui,
                     Rect::from_center_size(center, vec2(32., 32.)),
-                    symbol_or_default(&task.destination_symbol),
-                    "Task destination",
-                    1,
+                    &task.destination_symbol,
                     color,
+                    true,
                 );
             }
         }
@@ -367,10 +427,14 @@ impl TasksPanel {
                             if !task.assignee_feature_uid.is_empty() {
                                 let state = map_state.read();
                                 let objects = state.object_info.read();
-                                let name = objects
-                                    .get(&task.assignee_feature_uid)
-                                    .map(object_name)
-                                    .unwrap_or_else(|| "Object unavailable".into());
+                                let name = if task.assignee_feature_uid == me {
+                                    "Me".into()
+                                } else {
+                                    objects
+                                        .get(&task.assignee_feature_uid)
+                                        .map(object_name)
+                                        .unwrap_or_else(|| "Object unavailable".into())
+                                };
                                 ui.label(format!("Assignee · {name}"));
                             }
                             if !task.description.is_empty() {
@@ -448,7 +512,16 @@ impl TasksPanel {
                     self.viewing = None;
                 }
                 if edit || pick_destination {
-                    self.draft = Some(task.clone());
+                    let mut draft = task.clone();
+                    if felrax_core::milgraphics::GraphicSidc::from_code(&draft.destination_symbol)
+                        .is_none_or(|symbol| !symbol.is_task_point())
+                    {
+                        draft.destination_symbol =
+                            felrax_core::milgraphics::GraphicSidc::PointOfInterest
+                                .sidc()
+                                .into();
+                    }
+                    self.draft = Some(draft);
                     self.added.clear();
                     self.unshared.clear();
                     self.confirm_delete = false;
@@ -554,7 +627,11 @@ impl TasksPanel {
                             if !task.kind.is_empty() {
                                 parts.push(task.kind.clone());
                             }
-                            if !task.assignee_feature_uid.is_empty() {
+                            if !task.assignee_feature_uid.is_empty()
+                                && task.assignee_feature_uid == me
+                            {
+                                parts.push("Me".into());
+                            } else if !task.assignee_feature_uid.is_empty() {
                                 let state = map_state.read();
                                 let objects = state.object_info.read();
                                 if let Some(object) = objects.get(&task.assignee_feature_uid) {
@@ -574,13 +651,12 @@ impl TasksPanel {
                                     .subtitle(&subtitle)
                                     .icon(UiIcon::MapPin),
                                 |ui, rect| {
-                                    crate::ui::panels::feature_tools::paint_milgraphic_tool_preview(
+                                    paint_task_graphic(
                                         ui,
                                         rect,
-                                        symbol_or_default(&task.destination_symbol),
-                                        "Task destination",
-                                        1,
+                                        &task.destination_symbol,
                                         task_color(&task.kind),
+                                        false,
                                     );
                                 },
                                 |ui| {
@@ -655,7 +731,7 @@ impl TasksPanel {
                         ui.colored_label(theme.danger, "Task unavailable or group disabled");
                     }
                     ui.add_enabled_ui(editable, |ui| {
-                        task_fields(ui, theme, task, &map_state);
+                        task_fields(ui, theme, task, &map_state, &me);
                         symbol_fields(ui, theme, task);
                         location_fields(ui, theme, task, runtime, &mut self.picking, menu);
                         ui.collapsing(RichText::new("Sharing").color(theme.text), |ui| {
@@ -903,21 +979,6 @@ fn choice(ui: &mut Ui, theme: UiTheme, label: &str, value: &mut String, choices:
     });
 }
 
-fn default_symbol() -> &'static str {
-    felrax_core::milgraphics::GraphicSidc::PointOfInterest.sidc()
-}
-
-fn suggested_symbol(kind: &str) -> &'static str {
-    use felrax_core::milgraphics::GraphicSidc;
-    match kind {
-        "Survey" => GraphicSidc::SurveyPoint.sidc(),
-        "Delivery" => GraphicSidc::DeliveryPoint.sidc(),
-        "Inspection" => GraphicSidc::InspectionPoint.sidc(),
-        "Emergency" => GraphicSidc::EmergencyPoint.sidc(),
-        _ => default_symbol(),
-    }
-}
-
 fn distance_meters(a: (f64, f64), b: (f64, f64)) -> f64 {
     let (lat1, lat2) = (a.0.to_radians(), b.0.to_radians());
     let dlat = lat2 - lat1;
@@ -933,6 +994,37 @@ fn duration_label(minutes: u32) -> String {
         (hours, 0) => format!("{hours} h"),
         (hours, rest) => format!("{hours} h {rest} min"),
     }
+}
+
+fn travel_badge(meters: f64, speed_mps: Option<f64>) -> String {
+    let distance = if meters >= 1000. {
+        format!("{:.1} km", meters / 1000.)
+    } else {
+        format!("{meters:.0} m")
+    };
+    let minutes = speed_mps
+        .filter(|speed| speed.is_finite() && *speed > 0.1)
+        .map(|speed| (meters / speed / 60.).ceil().clamp(1., u32::MAX as f64) as u32);
+    match minutes {
+        Some(minutes) => format!("{distance}, {}", duration_label(minutes)),
+        None => distance,
+    }
+}
+
+fn place_travel_badge(
+    start: Pos2,
+    end: Pos2,
+    size: eframe::egui::Vec2,
+    viewport: Rect,
+    occupied: &[Rect],
+) -> Option<Rect> {
+    [0.5, 0.35, 0.65, 0.2, 0.8]
+        .into_iter()
+        .map(|fraction| Rect::from_center_size(start + (end - start) * fraction, size))
+        .find(|candidate| {
+            viewport.contains_rect(*candidate)
+                && !occupied.iter().any(|other| other.intersects(*candidate))
+        })
 }
 
 fn clip_segment(a: Pos2, b: Pos2, rect: Rect) -> Option<(Pos2, Pos2)> {
@@ -983,12 +1075,33 @@ fn place_task_label(
     })
 }
 
-fn symbol_or_default(symbol: &str) -> &str {
-    if symbol.is_empty() {
-        default_symbol()
+fn paint_task_graphic(
+    ui: &mut Ui,
+    rect: Rect,
+    sidc: &str,
+    color: eframe::egui::Color32,
+    map: bool,
+) {
+    let sidc = task_destination_graphic(sidc).sidc();
+    if map {
+        crate::ui::panels::feature_tools::paint_milgraphic_map_symbol(ui, rect, sidc, color);
     } else {
-        symbol
+        crate::ui::panels::feature_tools::paint_milgraphic_tool_preview(
+            ui,
+            rect,
+            sidc,
+            "Task destination",
+            1,
+            color,
+        );
     }
+}
+
+fn task_destination_graphic(sidc: &str) -> felrax_core::milgraphics::GraphicSidc {
+    use felrax_core::milgraphics::GraphicSidc;
+    GraphicSidc::from_code(sidc)
+        .filter(|graphic| graphic.is_task_point())
+        .unwrap_or(GraphicSidc::PointOfInterest)
 }
 
 fn task_color(kind: &str) -> eframe::egui::Color32 {
@@ -1007,6 +1120,7 @@ fn task_fields(
     theme: UiTheme,
     task: &mut MapTask,
     map: &felrax_core::map::MapStateHandle,
+    self_uid: &str,
 ) {
     ComponentLayout::card(ui, theme, |ui| {
         ui.colored_label(theme.text_muted, "Task type");
@@ -1016,11 +1130,6 @@ fn task_fields(
                     let old = task.kind.clone();
                     if task.title.is_empty() || task.title == old {
                         task.title = kind.into();
-                    }
-                    if task.destination_symbol.is_empty()
-                        || task.destination_symbol == suggested_symbol(&old)
-                    {
-                        task.destination_symbol = suggested_symbol(kind).into();
                     }
                     task.kind = kind.into();
                 }
@@ -1045,16 +1154,20 @@ fn task_fields(
         );
         let state = map.read();
         let objects = state.object_info.read();
-        let selected = objects
-            .get(&task.assignee_feature_uid)
-            .map(object_name)
-            .unwrap_or_else(|| {
-                if task.assignee_feature_uid.is_empty() {
-                    "Unassigned".into()
-                } else {
-                    "Object unavailable".into()
-                }
-            });
+        let selected = if !self_uid.is_empty() && task.assignee_feature_uid == self_uid {
+            "Me".into()
+        } else {
+            objects
+                .get(&task.assignee_feature_uid)
+                .map(object_name)
+                .unwrap_or_else(|| {
+                    if task.assignee_feature_uid.is_empty() {
+                        "Unassigned".into()
+                    } else {
+                        "Object unavailable".into()
+                    }
+                })
+        };
         ComponentSelect::combo(ui, theme, "task_assignee", &selected, 230., |ui| {
             if option(
                 ui,
@@ -1067,9 +1180,22 @@ fn task_fields(
                 task.assignee_feature_uid.clear();
                 task.assignee.clear();
             }
+            if !self_uid.is_empty()
+                && option(
+                    ui,
+                    theme,
+                    "self",
+                    "Me",
+                    task.assignee_feature_uid == self_uid,
+                    UiIcon::Crosshair,
+                )
+            {
+                task.assignee_feature_uid = self_uid.to_owned();
+                task.assignee.clear();
+            }
             let mut available = objects
                 .all()
-                .filter(|o| o.position().is_some())
+                .filter(|o| o.object_id != self_uid && o.position().is_some())
                 .collect::<Vec<_>>();
             available.sort_by_cached_key(|o| object_name(o));
             for object in available {
@@ -1092,24 +1218,26 @@ fn task_fields(
 fn symbol_fields(ui: &mut Ui, theme: UiTheme, task: &mut MapTask) {
     use felrax_core::milgraphics::GraphicSidc;
     section(ui, theme, UiIcon::MapPin, "Destination symbol");
-    let symbol = GraphicSidc::from_code(symbol_or_default(&task.destination_symbol))
-        .unwrap_or(GraphicSidc::PointOfInterest);
-    let (preview, _) = ui.allocate_exact_size(vec2(32., 32.), Sense::hover());
-    crate::ui::panels::feature_tools::paint_milgraphic_tool_preview(
-        ui,
-        preview,
-        symbol.sidc(),
-        symbol.label(),
-        1,
-        task_color(&task.kind),
-    );
-    if let Some(selected) = crate::ui::panels::feature_tools::point_symbol_picker(
-        ui,
-        theme,
-        "task_symbol",
-        Some(symbol),
-    ) {
+    let symbol = Some(task_destination_graphic(&task.destination_symbol));
+    if let Some(symbol) = symbol {
+        let (preview, _) = ui.allocate_exact_size(vec2(32., 32.), Sense::hover());
+        paint_task_graphic(ui, preview, symbol.sidc(), task_color(&task.kind), false);
+    }
+    if let Some(selected) =
+        crate::ui::panels::feature_tools::task_point_picker(ui, theme, "task_symbol", symbol)
+    {
         task.destination_symbol = selected.sidc().into();
+    }
+    if symbol != Some(GraphicSidc::PointOfInterest)
+        && action(
+            ui,
+            theme,
+            "Use default symbol",
+            ButtonVariant::Ghost,
+            UiIcon::ArrowLeft,
+        )
+    {
+        task.destination_symbol = GraphicSidc::PointOfInterest.sidc().into();
     }
 }
 
@@ -1122,6 +1250,13 @@ fn location_fields(
     menu: &UiStateHandle,
 ) {
     let map_state = runtime.map_state();
+    let my_position = {
+        let state = map_state.read();
+        let gps = state.current_gps.read();
+        gps.as_ref()
+            .filter(|gps| valid_task_position(gps.latitude, gps.longitude))
+            .map(|gps| (gps.latitude, gps.longitude))
+    };
     section(ui, theme, UiIcon::MapPin, "Location");
     ComponentLayout::card(ui, theme, |ui| {
         match &task.location {
@@ -1145,6 +1280,21 @@ fn location_fields(
             None => {}
         }
         ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled_ui(my_position.is_some(), |ui| {
+                    action(
+                        ui,
+                        theme,
+                        "Use my current location",
+                        ButtonVariant::Secondary,
+                        UiIcon::Crosshair,
+                    )
+                })
+                .inner
+                && let Some((lat, lon)) = my_position
+            {
+                task.location = Some(Location::Position(Point { lat, lon }));
+            }
             if action(
                 ui,
                 theme,
@@ -1161,6 +1311,9 @@ fn location_fields(
                 task.location = None;
             }
         });
+        if my_position.is_none() {
+            ui.colored_label(theme.text_muted, "My location is unavailable");
+        }
         ComponentSelect::combo(ui, theme, "task_object", "Use object", 230., |ui| {
             let state = map_state.read();
             let objects = state.object_info.read();
@@ -1184,14 +1337,13 @@ fn location_fields(
                     UiIcon::MapPin,
                 ) {
                     task.location = Some(Location::FeatureUid(info.object_id.clone()));
-                    if (task.destination_symbol.is_empty()
-                        || task.destination_symbol == suggested_symbol(&task.kind))
+                    if task.destination_symbol.is_empty()
                         && let MapObjectPayload::Feature(feature) = &info.payload
                         && let Some(felrax_core::felrax_message::feature::Geom::Milgraphic(graphic)) =
                             &feature.geom
                         && let Some(symbol) =
                             felrax_core::milgraphics::GraphicSidc::from_code(&graphic.sidc)
-                        && symbol.kind() == felrax_core::milgraphics::GraphicKind::Point
+                        && symbol.is_task_point()
                     {
                         task.destination_symbol = symbol.sidc().into();
                     }
@@ -1199,6 +1351,10 @@ fn location_fields(
             }
         });
     });
+}
+
+fn valid_task_position(lat: f64, lon: f64) -> bool {
+    (-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon)
 }
 
 fn details(ui: &mut Ui, theme: UiTheme, task: &mut MapTask) {
@@ -1255,12 +1411,68 @@ mod tests {
     }
 
     #[test]
-    fn task_types_suggest_distinct_catalog_points() {
-        let mut symbols = BTreeSet::new();
-        for kind in ["Survey", "Delivery", "Inspection", "Emergency"] {
-            let code = suggested_symbol(kind);
-            assert!(felrax_core::milgraphics::GraphicSidc::from_code(code).is_some());
-            assert!(symbols.insert(code));
-        }
+    fn travel_badges_show_distance_and_available_duration() {
+        assert_eq!(travel_badge(820., Some(8.)), "820 m, 2 min");
+        assert_eq!(travel_badge(4900., Some(17.)), "4.9 km, 5 min");
+        assert_eq!(travel_badge(999., Some(0.)), "999 m");
+        assert_eq!(travel_badge(1000., Some(f64::NAN)), "1.0 km");
+        let viewport = Rect::from_min_size(pos2(0., 0.), vec2(200., 100.));
+        let badge = place_travel_badge(
+            pos2(10., 50.),
+            pos2(190., 50.),
+            vec2(40., 20.),
+            viewport,
+            &[],
+        )
+        .unwrap();
+        assert_eq!(badge.center(), pos2(100., 50.));
+    }
+
+    #[test]
+    fn task_graphics_use_the_tactical_graphics_catalog() {
+        use felrax_core::milgraphics::GraphicSidc;
+        assert!(
+            GraphicSidc::from_code("TG:Control")
+                .unwrap()
+                .is_task_point()
+        );
+        assert!(
+            !GraphicSidc::from_code("FELRAX:INSPECTION")
+                .unwrap()
+                .is_task_point()
+        );
+        assert!(GraphicSidc::PointOfInterest.is_task_point());
+        assert_eq!(task_destination_graphic(""), GraphicSidc::PointOfInterest);
+        assert_eq!(
+            task_destination_graphic("FELRAX:INSPECTION"),
+            GraphicSidc::PointOfInterest
+        );
+        assert_eq!(task_destination_graphic("TG:Control"), GraphicSidc::Control);
+    }
+
+    #[test]
+    fn distance_remaining_changes_with_assignee_position() {
+        let destination = (59.4, 24.7);
+        let far = distance_meters((59.4, 24.68), destination);
+        let near = distance_meters((59.4, 24.695), destination);
+        assert!(far > near);
+        assert!(travel_badge(far, None).ends_with("km"));
+        assert!(travel_badge(near, None).ends_with("m"));
+    }
+
+    #[test]
+    fn legacy_task_paints_a_visible_destination_graphic() {
+        use eframe::egui::{Color32, Context, RawInput};
+
+        let context = Context::default();
+        let mut output = context.run_ui(RawInput::default(), |ui| {
+            let rect = Rect::from_center_size(ui.max_rect().center(), vec2(32., 32.));
+            paint_task_graphic(ui, rect, "FELRAX:INSPECTION", Color32::LIGHT_BLUE, true);
+        });
+        output.textures_delta.clear();
+        assert!(output.shapes.iter().any(|shape| matches!(
+            &shape.shape,
+            Shape::Path(path) if path.points.len() >= 4
+        )));
     }
 }

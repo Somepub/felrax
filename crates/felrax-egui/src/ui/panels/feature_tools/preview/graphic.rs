@@ -12,6 +12,15 @@ pub(super) struct ToolGraphicPath {
 #[derive(Clone)]
 pub(super) struct ToolGraphicPreview {
     pub(super) paths: Vec<ToolGraphicPath>,
+    pub(super) labels: Vec<ToolGraphicLabel>,
+    pub(super) anchor: Option<Pos2>,
+}
+
+#[derive(Clone)]
+pub(super) struct ToolGraphicLabel {
+    pub(super) position: Pos2,
+    pub(super) text: String,
+    pub(super) size: f32,
 }
 
 pub(super) fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPreview> {
@@ -50,6 +59,16 @@ pub(super) fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPrevie
             max.1 = max.1.max(point.1);
         }
     }
+    if graphic.is_task_point() {
+        for label in &vector.labels {
+            let size = 16. * label.size_ratio;
+            let half_width = size * label.text.chars().count() as f64 * 0.35;
+            min.0 = min.0.min(label.position.0 - half_width);
+            max.0 = max.0.max(label.position.0 + half_width);
+            min.1 = min.1.min(label.position.1 - size);
+            max.1 = max.1.max(label.position.1);
+        }
+    }
     if !min.0.is_finite() || !min.1.is_finite() || !max.0.is_finite() || !max.1.is_finite() {
         return None;
     }
@@ -64,6 +83,25 @@ pub(super) fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPrevie
     let scale = (1.0 - PREVIEW_INSET * 2.0) / largest_span as f32;
     let center_x = (min.0 + max.0) as f32 * 0.5;
     let center_y = (min.1 + max.1) as f32 * 0.5;
+    let anchor = graphic
+        .is_task_point()
+        .then(|| pos2(0.5 - center_x * scale, 0.5 - center_y * scale));
+    let labels = if graphic.is_task_point() {
+        vector
+            .labels
+            .iter()
+            .map(|label| ToolGraphicLabel {
+                position: pos2(
+                    0.5 + (label.position.0 as f32 - center_x) * scale,
+                    0.5 + (label.position.1 as f32 - center_y) * scale,
+                ),
+                text: label.text.clone(),
+                size: (16. * label.size_ratio) as f32 * scale,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
     let mut paths = Vec::new();
     for path in vector.paths {
         for contour in path.contours {
@@ -85,7 +123,11 @@ pub(super) fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPrevie
             });
         }
     }
-    (!paths.is_empty()).then_some(ToolGraphicPreview { paths })
+    (!paths.is_empty()).then_some(ToolGraphicPreview {
+        paths,
+        labels,
+        anchor,
+    })
 }
 
 fn is_convex(points: &[(f64, f64)]) -> bool {
