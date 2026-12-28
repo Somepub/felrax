@@ -68,10 +68,14 @@ impl GraphicSidc {
     pub const Target: Self = Self(UPSTREAM_COUNT + 1);
     pub const PointOfInterest: Self = Self(UPSTREAM_COUNT + 2);
     pub const CbrnPoint: Self = Self(UPSTREAM_COUNT + 3);
+    pub const SurveyPoint: Self = Self(UPSTREAM_COUNT + 4);
+    pub const DeliveryPoint: Self = Self(UPSTREAM_COUNT + 5);
+    pub const InspectionPoint: Self = Self(UPSTREAM_COUNT + 6);
+    pub const EmergencyPoint: Self = Self(UPSTREAM_COUNT + 7);
 
     pub fn all() -> &'static [Self] {
         static ALL: OnceLock<Vec<GraphicSidc>> = OnceLock::new();
-        ALL.get_or_init(|| (0..UPSTREAM_COUNT + 4).map(Self).collect())
+        ALL.get_or_init(|| (0..UPSTREAM_COUNT + 8).map(Self).collect())
     }
 
     pub fn all_points() -> &'static [Self] {
@@ -88,6 +92,13 @@ impl GraphicSidc {
 
     pub fn from_code(code: &str) -> Option<Self> {
         let normalized = code.trim().to_ascii_uppercase().replace('*', "-");
+        match normalized.as_str() {
+            "FELRAX:SURVEY" => return Some(Self::SurveyPoint),
+            "FELRAX:DELIVERY" => return Some(Self::DeliveryPoint),
+            "FELRAX:INSPECTION" => return Some(Self::InspectionPoint),
+            "FELRAX:EMERGENCY" => return Some(Self::EmergencyPoint),
+            _ => {}
+        }
         let legacy = match normalized.as_str() {
             value if value.starts_with("GFGPGLFC") => Some(Self::FinalCoordinationLine),
             value if value.starts_with("GFGPGLF") => Some(Self::ForwardLineOfOwnTroops),
@@ -129,6 +140,10 @@ impl GraphicSidc {
             value if value == UPSTREAM_COUNT + 1 => "Target",
             value if value == UPSTREAM_COUNT + 2 => "PointOfInterest",
             value if value == UPSTREAM_COUNT + 3 => "CbrnPoint",
+            value if value == UPSTREAM_COUNT + 4 => "SurveyPoint",
+            value if value == UPSTREAM_COUNT + 5 => "DeliveryPoint",
+            value if value == UPSTREAM_COUNT + 6 => "InspectionPoint",
+            value if value == UPSTREAM_COUNT + 7 => "EmergencyPoint",
             index => upstream::scene(index).name.as_str(),
         }
     }
@@ -139,6 +154,10 @@ impl GraphicSidc {
             value if value == UPSTREAM_COUNT + 1 => "Target",
             value if value == UPSTREAM_COUNT + 2 => "Point of Interest",
             value if value == UPSTREAM_COUNT + 3 => "CBRN Point",
+            value if value == UPSTREAM_COUNT + 4 => "Survey point",
+            value if value == UPSTREAM_COUNT + 5 => "Delivery point",
+            value if value == UPSTREAM_COUNT + 6 => "Inspection point",
+            value if value == UPSTREAM_COUNT + 7 => "Emergency point",
             index => upstream::scene(index).display_name.as_str(),
         }
     }
@@ -165,6 +184,10 @@ impl GraphicSidc {
             Self::Target => "GFGPPT--------X",
             Self::PointOfInterest => "GFGPPOI-------X",
             Self::CbrnPoint => "GFGPNB--------X",
+            Self::SurveyPoint => "FELRAX:SURVEY",
+            Self::DeliveryPoint => "FELRAX:DELIVERY",
+            Self::InspectionPoint => "FELRAX:INSPECTION",
+            Self::EmergencyPoint => "FELRAX:EMERGENCY",
             _ => upstream::scene(self.0).code.as_str(),
         }
     }

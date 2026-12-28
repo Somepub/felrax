@@ -1,8 +1,113 @@
 //! Point placement tools for military graphic geometry.
 
-use crate::milgraphics::draw::{emit_circle, emit_label};
+use crate::milgraphics::draw::{emit_circle, emit_label, emit_path_stroked, polyline_d};
 use crate::milgraphics::{BBox, Cp, MilGraphicOptions};
 use std::fmt::Write as _;
+
+// Felrax task symbols share the same vector renderer and catalog as other point graphics.
+fn task_point(
+    pts: &[Cp],
+    opts: &MilGraphicOptions,
+    out: &mut String,
+    bbox: &mut BBox,
+    paths: &[&[(f64, f64)]],
+) {
+    let Some(&center) = pts.first() else { return };
+    let radius = pts.get(1).map_or(20.0, |p| center.dist(p)).max(0.001);
+    for path in paths {
+        let points = path
+            .iter()
+            .map(|&(x, y)| Cp::new(center.x + x * radius, center.y + y * radius))
+            .collect::<Vec<_>>();
+        emit_path_stroked(out, &polyline_d(&points), opts);
+    }
+    bbox.expand(center.x - radius, center.y - radius);
+    bbox.expand(center.x + radius, center.y + radius);
+    if let Some(label) = &opts.label {
+        emit_label(out, center.x, center.y - radius - 4.0, label, opts);
+    }
+}
+
+pub fn survey_point(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, bbox: &mut BBox) {
+    task_point(
+        pts,
+        opts,
+        out,
+        bbox,
+        &[
+            &[
+                (-1., -0.65),
+                (-0.35, -1.),
+                (0.35, -0.65),
+                (1., -1.),
+                (1., 0.65),
+                (0.35, 1.),
+                (-0.35, 0.65),
+                (-1., 1.),
+                (-1., -0.65),
+            ],
+            &[(-0.35, -1.), (-0.35, 0.65)],
+            &[(0.35, -0.65), (0.35, 1.)],
+        ],
+    );
+}
+
+pub fn delivery_point(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, bbox: &mut BBox) {
+    task_point(
+        pts,
+        opts,
+        out,
+        bbox,
+        &[
+            &[
+                (-1., -0.5),
+                (0., -1.),
+                (1., -0.5),
+                (1., 0.5),
+                (0., 1.),
+                (-1., 0.5),
+                (-1., -0.5),
+                (0., 0.),
+                (1., -0.5),
+            ],
+            &[(0., 0.), (0., 1.)],
+        ],
+    );
+}
+
+pub fn inspection_point(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, bbox: &mut BBox) {
+    task_point(
+        pts,
+        opts,
+        out,
+        bbox,
+        &[
+            &[
+                (-0.75, -1.),
+                (0.75, -1.),
+                (0.75, 1.),
+                (-0.75, 1.),
+                (-0.75, -1.),
+            ],
+            &[(-0.45, -0.2), (-0.15, 0.15), (0.45, -0.55)],
+            &[(-0.45, 0.55), (0.45, 0.55)],
+        ],
+    );
+}
+
+pub fn emergency_point(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, bbox: &mut BBox) {
+    task_point(
+        pts,
+        opts,
+        out,
+        bbox,
+        &[
+            &[(0., -1.), (1., 0.85), (-1., 0.85), (0., -1.)],
+            &[(0., -0.4), (0., 0.2)],
+            &[(0., 0.42), (0., 0.58)],
+        ],
+    );
+}
 
 pub fn target(pts: &[Cp], opts: &MilGraphicOptions, out: &mut String, bbox: &mut BBox) {
     if pts.is_empty() {

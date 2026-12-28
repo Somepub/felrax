@@ -1,6 +1,5 @@
 //! Feature preview display for feature tool application panels.
 
-#[cfg(feature = "milgraphics")]
 mod graphic;
 #[cfg(all(test, feature = "milgraphics"))]
 mod tests {
@@ -54,7 +53,6 @@ mod tests {
     }
 }
 
-#[cfg(feature = "milgraphics")]
 use graphic::{ToolGraphicPreview, build_tool_graphic_preview};
 
 use super::{
@@ -70,9 +68,7 @@ use felrax_core::map::{rasterize_symbol_rgba_with_outline, vehicle_model_svg};
 use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
 use felrax_core::text::ellipsize;
 
-#[cfg(feature = "milgraphics")]
 use eframe::egui::Shape;
-#[cfg(feature = "milgraphics")]
 use felrax_core::milgraphics::GraphicSidc;
 
 pub(super) fn style_row(
@@ -558,8 +554,7 @@ pub(super) fn paint_feature_preview(
     }
 }
 
-#[cfg(feature = "milgraphics")]
-pub(super) fn paint_milgraphic_tool_preview(
+pub(crate) fn paint_milgraphic_tool_preview(
     ui: &mut Ui,
     rect: Rect,
     sidc: &str,

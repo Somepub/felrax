@@ -77,3 +77,18 @@ await init({ module_or_path: "/assets/felrax_wasm_sdk_bg.wasm" });
 Call `runtime.close()` when you finish using the runtime.
 
 See [Browser support](browser.md) for origin storage and relay connectivity.
+
+
+## Map tasks in a hosted view
+
+The native UI exposes `felrax_native_ui_open_tasks` for opening the task
+browser on a specific map view. Call it on the UI thread with the live native
+UI handle. Mode 0 browses, 1 opens a new task, and 2 waits for a map location
+before opening the editor. Pass an optional UTF-8 external reference to scope
+the browser or prefill the new task. A failure leaves any current edit intact;
+read `felrax_runtime_last_error` for the reason.
+
+The plugin API also supports `listMapTasks` and `openMapTasks`. Use the native
+view entry point when the host has multiple map views and the request must
+open on a particular view. See [Build a plugin](plugins.md) for task storage,
+sharing and revision behavior.

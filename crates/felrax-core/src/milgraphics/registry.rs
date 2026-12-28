@@ -9,6 +9,10 @@ pub fn lookup(sidc: &str) -> Option<DrawFn> {
     let s = sidc.to_ascii_uppercase().replace('*', "-").replace(' ', "");
     let s = s.as_str();
     match s {
+        "FELRAX:SURVEY" => Some(graphics::points::survey_point),
+        "FELRAX:DELIVERY" => Some(graphics::points::delivery_point),
+        "FELRAX:INSPECTION" => Some(graphics::points::inspection_point),
+        "FELRAX:EMERGENCY" => Some(graphics::points::emergency_point),
         s if s.starts_with("GFGPGLP") => Some(graphics::lines::phase_line),
         s if s.starts_with("GFGPGLFC") => Some(graphics::lines::final_coord_line),
         s if s.starts_with("GFGPGLF") => Some(graphics::lines::flot),

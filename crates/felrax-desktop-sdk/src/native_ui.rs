@@ -4,7 +4,7 @@ use crate::{DesktopRuntime, runtime::set_last_error};
 use eframe::egui_wgpu;
 use felrax_core::{
     map::{
-        create_draw_handler, create_graphic_handler, create_marker_handler,
+        MapTaskUiRequest, create_draw_handler, create_graphic_handler, create_marker_handler,
         create_selection_handler,
     },
     runtime::RuntimeHandle,
@@ -129,6 +129,62 @@ pub unsafe extern "C" fn felrax_native_ui_render(
         return false;
     }
     true
+}
+
+/// Open the task interface on this specific hosted map view.
+/// # Safety
+/// `native_ui` must be a live UI pointer. If `reference_len` is nonzero,
+/// `reference` must point to that many readable UTF-8 bytes.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn felrax_native_ui_open_tasks(
+    native_ui: *mut c_void,
+    mode: u32,
+    reference: *const u8,
+    reference_len: usize,
+) -> bool {
+    if native_ui.is_null() || (reference_len != 0 && reference.is_null()) {
+        set_last_error("Invalid map task interface arguments");
+        return false;
+    }
+    let result = std::panic::catch_unwind(AssertUnwindSafe(|| {
+        let reference = if reference_len == 0 {
+            None
+        } else {
+            // SAFETY: The caller provides a readable buffer of reference_len bytes.
+            let bytes = unsafe { std::slice::from_raw_parts(reference, reference_len) };
+            Some(
+                std::str::from_utf8(bytes)
+                    .map_err(|_| "Invalid UTF-8 reference")?
+                    .to_owned(),
+            )
+        };
+        let request = match mode {
+            0 => MapTaskUiRequest::Browse {
+                external_reference: reference,
+            },
+            1 => MapTaskUiRequest::Create {
+                external_reference: reference,
+            },
+            2 => MapTaskUiRequest::SelectLocation {
+                external_reference: reference,
+            },
+            _ => return Err("Invalid map task interface mode"),
+        };
+        // SAFETY: The caller owns a live native UI pointer and calls on its UI thread.
+        let ui = unsafe { &mut *native_ui.cast::<FelraxNativeUi>() };
+        ui.ui.open_map_tasks(request)
+    }));
+    match result {
+        Ok(Ok(())) => true,
+        Ok(Err(error)) => {
+            set_last_error(error);
+            false
+        }
+        Err(_) => {
+            set_last_error("Unable to open map tasks");
+            false
+        }
+    }
 }
 
 #[unsafe(no_mangle)]

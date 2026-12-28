@@ -1,5 +1,6 @@
 //! User profile, identity, group, and map source persistence.
 
+use crate::tasks::TaskStore;
 mod groups;
 mod identity;
 mod map_sources;
@@ -61,6 +62,8 @@ pub struct LocalProfile {
     pub settings: Settings,
     pub groups: Groups,
     #[serde(default)]
+    pub tasks: TaskStore,
+    #[serde(default)]
     pub group_notifications: Vec<GroupNotification>,
     #[serde(default)]
     pub map_camera: Option<MapCamera>,
@@ -87,6 +90,7 @@ impl Default for LocalProfile {
             identity: Identity::generate(),
             settings: Settings::default(),
             groups: Groups::default(),
+            tasks: Default::default(),
             group_notifications: Vec::new(),
             map_camera: None,
         }

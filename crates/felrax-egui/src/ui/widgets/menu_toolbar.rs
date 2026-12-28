@@ -62,6 +62,11 @@ const TOOLBAR: &[ToolbarItem] = &[
 ];
 
 const MORE_MENU: &[ToolbarItem] = &[
+    ToolbarItem {
+        panel: Panel::Tasks,
+        icon: UiIcon::Check,
+        label: "Tasks",
+    },
     #[cfg(not(target_arch = "wasm32"))]
     ToolbarItem {
         panel: Panel::Camera,

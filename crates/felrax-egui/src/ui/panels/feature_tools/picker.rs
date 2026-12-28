@@ -1,3 +1,6 @@
+use crate::ui::components::ComponentSelect;
+use felrax_core::milgraphics::GraphicSidc;
+
 use super::{
     FeatureToolsMode, FeatureToolsPanel, FeatureToolsPickerResult,
     preview::{action_display_label, action_icon_fallback, paint_feature_preview},
@@ -13,6 +16,57 @@ use crate::ui::{
 use eframe::egui::{
     Align2, FontId, Frame, Id, Margin, Rect, RichText, Sense, Stroke, Ui, pos2, vec2,
 };
+
+/// Shared point catalog selector for feature tools and tasks.
+pub(crate) fn point_symbol_picker(
+    ui: &mut Ui,
+    theme: UiTheme,
+    id: &str,
+    selected: Option<GraphicSidc>,
+) -> Option<GraphicSidc> {
+    let mut result = None;
+    let label = selected.map_or("Choose symbol", GraphicSidc::label);
+    ComponentSelect::combo(ui, theme, id, label, 240., |ui| {
+        let search_id = ui.make_persistent_id((id, "point_search"));
+        let mut search = ui
+            .ctx()
+            .data(|data| data.get_temp::<String>(search_id))
+            .unwrap_or_default();
+        ui.add(eframe::egui::TextEdit::singleline(&mut search).hint_text("Search symbols"));
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(search_id, search.clone()));
+        let query = search.trim().to_lowercase();
+        eframe::egui::ScrollArea::vertical()
+            .max_height(280.)
+            .show(ui, |ui| {
+                for &graphic in GraphicSidc::all_points() {
+                    if !query.is_empty() && !graphic.label().to_lowercase().contains(&query) {
+                        continue;
+                    }
+                    if ComponentSelect::option_row(
+                        ui,
+                        graphic,
+                        selected == Some(graphic),
+                        graphic.label(),
+                        |ui, rect| {
+                            super::preview::paint_milgraphic_tool_preview(
+                                ui,
+                                rect,
+                                graphic.sidc(),
+                                graphic.label(),
+                                1,
+                                theme.text,
+                            );
+                        },
+                    ) {
+                        result = Some(graphic);
+                        ui.close();
+                    }
+                }
+            });
+    });
+    result
+}
 
 impl FeatureToolsPanel {
     pub(super) fn show_picker_footer(&mut self, ui: &mut Ui, rect: Rect, theme: UiTheme) {

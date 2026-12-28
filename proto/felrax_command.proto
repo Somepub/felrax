@@ -25,6 +25,10 @@ message Command {
     UpdateStream update_stream = 8;
     PublishCameraSignal publish_camera_signal = 9;
     SetGroupMemberRole set_group_member_role = 10;
+    AddTask add_task = 11;
+    UpdateTask update_task = 12;
+    RemoveTask remove_task = 13;
+    UnshareTask unshare_task = 14;
   }
 }
 
@@ -49,6 +53,37 @@ message Feature {
     ImageFeature image = 17;
     Drawing drawing = 18;
   }
+}
+
+message MapTask {
+  string uid = 1;
+  string title = 2;
+  string description = 3;
+  string kind = 4;
+  string status = 5;
+  string assignee = 6;
+  string external_reference = 7;
+  oneof location {
+    Point position = 8;
+    string feature_uid = 9;
+  }
+  uint64 revision = 10;
+  string editor_uid = 11;
+  string owner_uid = 12;
+  string destination_symbol = 13;
+  string assignee_feature_uid = 14;
+  uint32 estimated_duration_minutes = 15;
+}
+
+message AddTask { MapTask task = 1; }
+message UpdateTask { MapTask task = 1; }
+message RemoveTask {
+  string uid = 1;
+  uint64 revision = 2;
+}
+message UnshareTask {
+  string uid = 1;
+  uint64 revision = 2;
 }
 
 message AddFeature {

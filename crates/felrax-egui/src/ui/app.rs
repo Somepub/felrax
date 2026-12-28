@@ -1,7 +1,7 @@
 //! Application UI composition for the Felrax UI.
 
 use crate::map;
-use crate::ui::panels::show_first_launch_prompt;
+use crate::ui::panels::{show_first_launch_prompt, tasks::TasksPanel};
 use crate::ui_runtime::UiRuntime;
 use crate::{
     request_memory_trim, shutdown_requested,
@@ -24,7 +24,7 @@ use felrax_core::{
     felrax_message::Point,
     map::{
         FeatureInput, MaintenanceInput, MapCameraStartup, MapClickContext, MapObjectPayload,
-        MapSelectionUiHandles, MarkerStateHandle,
+        MapSelectionUiHandles, MapTaskUiRegistration, MapTaskUiRequest, MarkerStateHandle,
     },
     platform::location::{GpsLocation, GpsOrigin, GpsStateHandle, apply_profile_settings},
     plugin::PluginCommand,
@@ -105,6 +105,8 @@ pub struct FelraxUi {
     pub(super) groups: GroupsPanel,
     pub(super) object_info: ObjectInfoPanel,
     pub(super) map_objects: MapObjectsPanel,
+    pub(super) tasks: TasksPanel,
+    pub(super) _task_ui_registration: MapTaskUiRegistration,
     pub(super) network_monitor: NetworkMonitorPanel,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) power_profiler: PowerProfilerPanel,
@@ -135,6 +137,11 @@ pub(super) enum AddMapFlow {
 }
 
 impl FelraxUi {
+    /// Open the task interface on this map view.
+    pub fn open_map_tasks(&mut self, request: MapTaskUiRequest) -> Result<(), &'static str> {
+        self.tasks.open(request, &self.menu_state)
+    }
+
     /// Release map and tile caches in response to platform memory pressure.
     pub fn trim_map_memory(&mut self, aggressive: bool) {
         if !self.map_state.try_trim_memory(aggressive) {
@@ -257,7 +264,12 @@ impl FelraxUi {
             self.object_info.close();
         }
 
-        if self.manual_location_placement {
+        if self.tasks.picking_location() {
+            if let Some(context) = add_menu_request.or(empty_map_click) {
+                self.tasks.set_location(context.latitude, context.longitude);
+                self.menu_state.write().open_panel(Panel::Tasks);
+            }
+        } else if self.manual_location_placement {
             if let Some(context) = add_menu_request.or(empty_map_click) {
                 self.set_manual_location(context, &dispatcher);
             }
@@ -296,6 +308,7 @@ impl FelraxUi {
                     self.paint_map_grid(ui);
                 }
                 if let Some(view) = self.map_state.last_rendered_view().cloned() {
+                    self.tasks.paint(ui, &self.runtime, &view, self.map_rect);
                     if self.routes.paint_overlay(ui, &view, self.map_rect) {
                         self.map_state.request_redraw();
                     }
@@ -328,6 +341,13 @@ impl FelraxUi {
                     let panels_started = Instant::now();
                     self.show_panels(ui);
                     panels_ms = panels_started.elapsed().as_millis();
+                } else {
+                    self.tasks.show(
+                        ui,
+                        &self.runtime,
+                        &self.menu_state,
+                        &mut self.pending_map_focus,
+                    );
                 }
                 overlays_ms = overlays_started_at.elapsed().as_millis();
             });

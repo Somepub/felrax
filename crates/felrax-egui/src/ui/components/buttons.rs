@@ -503,7 +503,7 @@ impl ComponentButtons {
     }
 }
 
-fn fit_label(ui: &Ui, label: &str, max_width: f32, font_size: f32) -> String {
+pub(crate) fn fit_label(ui: &Ui, label: &str, max_width: f32, font_size: f32) -> String {
     let font = FontId::proportional(font_size);
     if ui
         .painter()

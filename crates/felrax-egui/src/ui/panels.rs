@@ -10,6 +10,7 @@ mod object_info;
 mod plugins;
 mod servers;
 mod settings;
+pub(crate) mod tasks;
 mod tiles;
 mod track_history;
 

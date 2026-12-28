@@ -53,6 +53,7 @@ export async function startFelraxRuntime(options = {}) {
           })
           .catch(error => {
             console.error("Felrax canvas command failed", error);
+            refreshSnapshot();
           });
       };
       await wasm.start_hosted_map();
@@ -70,7 +71,7 @@ export async function startFelraxRuntime(options = {}) {
           return;
         }
         wasm.apply_hosted_event(event.detail);
-        if (event.detail.type.startsWith("group") || event.detail.type.startsWith("nearby")) {
+        if (event.detail.type.startsWith("group") || event.detail.type.startsWith("nearby") || event.detail.type === "mapTasksChanged") {
           refreshSnapshot();
         }
       });

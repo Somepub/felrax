@@ -69,6 +69,7 @@ fn default_phosphor_icon_size_points() -> u32 {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AddObjectRadialChoice {
     AddItems,
+    Task,
     SidebarShortcut,
 }
 
@@ -116,7 +117,11 @@ impl AddObjectRadialMenu {
                 action: RadialAction::AddItems,
                 enabled: true,
             },
-            RadialItem::Empty,
+            RadialItem::Action {
+                icon: UiIcon::Check,
+                action: RadialAction::Task,
+                enabled: true,
+            },
             RadialItem::Empty,
             if self.favorites_enabled {
                 RadialItem::Action {
@@ -151,6 +156,7 @@ impl AddObjectRadialMenu {
         AddObjectRadialResponse {
             choice: match result.clicked_action {
                 Some(RadialAction::AddItems) => Some(AddObjectRadialChoice::AddItems),
+                Some(RadialAction::Task) => Some(AddObjectRadialChoice::Task),
                 Some(RadialAction::SidebarShortcut) => Some(AddObjectRadialChoice::SidebarShortcut),
                 _ => None,
             },

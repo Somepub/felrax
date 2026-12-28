@@ -1,0 +1,1266 @@
+//! Map task browser and editor, shared by standalone and hosted maps.
+
+use crate::{
+    ui::{
+        components::{
+            ActionButtonSpec, ActionRow, ButtonContent, ButtonSize, ButtonVariant,
+            ComponentButtons, ComponentDisplay, ComponentIcons, ComponentInputs, ComponentLayout,
+            ComponentRows, ComponentSelect, EmptyStateContent, PanelShell, PillState,
+            SectionHeader, TextInputSpec, UiIcon, UiTheme, default_footer_h, fit_label,
+        },
+        state::{Panel, UiStateHandle},
+    },
+    ui_runtime::UiRuntime,
+};
+use eframe::egui::{
+    Align, Align2, Area, FontId, Frame, Id, Layout, Pos2, Rect, RichText, Sense, Shape, Stroke,
+    TextEdit, Ui, pos2, vec2,
+};
+use felrax_core::{
+    felrax_message::{MapTask, Point, map_task::Location},
+    group::display_group_id,
+    map::{MapObjectInfo, MapObjectPayload, MapTaskUiRequest, lat_lon_to_web_mercator},
+    tasks::{self, Change},
+};
+use galileo::MapView;
+use galileo_types::cartesian::CartesianPoint2d as _;
+use std::collections::BTreeSet;
+
+#[derive(Default)]
+pub(crate) struct TasksPanel {
+    scope: Option<String>,
+    draft: Option<MapTask>,
+    added: BTreeSet<String>,
+    unshared: BTreeSet<String>,
+    picking: bool,
+    error: Option<String>,
+    confirm_delete: bool,
+    filter: TaskFilter,
+    viewing: Option<String>,
+}
+
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum TaskFilter {
+    #[default]
+    Active,
+    Completed,
+    All,
+}
+
+impl TasksPanel {
+    fn create(&mut self, location: Option<Location>) {
+        self.viewing = None;
+        self.draft = Some(MapTask {
+            location,
+            status: "open".into(),
+            title: "Survey".into(),
+            kind: "Survey".into(),
+            destination_symbol: suggested_symbol("Survey").into(),
+            external_reference: self.scope.clone().unwrap_or_default(),
+            ..Default::default()
+        });
+        self.added.clear();
+        self.unshared.clear();
+        self.error = None;
+        self.confirm_delete = false;
+    }
+    pub(crate) fn start_at(&mut self, lat: f64, lon: f64) {
+        if self.draft.is_none() {
+            self.scope = None;
+            self.create(Some(Location::Position(Point { lat, lon })));
+        } else {
+            self.error = Some("Finish the current task first".into());
+        }
+    }
+    pub(crate) fn open(
+        &mut self,
+        request: MapTaskUiRequest,
+        menu: &UiStateHandle,
+    ) -> Result<(), &'static str> {
+        if self.draft.is_some() || self.picking {
+            return Err("A task is already being edited");
+        }
+        self.error = None;
+        self.viewing = None;
+        match request {
+            MapTaskUiRequest::Browse { external_reference } => self.scope = external_reference,
+            MapTaskUiRequest::Create { external_reference } => {
+                self.scope = external_reference;
+                self.create(None);
+            }
+            MapTaskUiRequest::SelectLocation { external_reference } => {
+                self.scope = external_reference;
+                self.create(None);
+                self.picking = true;
+            }
+        }
+        if self.picking {
+            menu.write().close_all();
+        } else {
+            menu.write().open_panel(Panel::Tasks);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn picking_location(&self) -> bool {
+        self.picking
+    }
+
+    pub(crate) fn set_location(&mut self, lat: f64, lon: f64) {
+        self.picking = false;
+        if let Some(task) = &mut self.draft {
+            task.location = Some(Location::Position(Point { lat, lon }));
+        }
+    }
+
+    pub(crate) fn paint(&self, ui: &mut Ui, runtime: &UiRuntime, view: &MapView, rect: Rect) {
+        let profile = runtime.profile();
+        let Some(profile) = profile.try_read() else {
+            ui.ctx().request_repaint();
+            return;
+        };
+        if profile.tasks.records.is_empty() && self.draft.is_none() {
+            return;
+        }
+        let state = runtime.map_state();
+        let Some(state) = state.try_read() else {
+            ui.ctx().request_repaint();
+            return;
+        };
+        let Some(objects) = state.object_info.try_read() else {
+            ui.ctx().request_repaint();
+            return;
+        };
+        let painter = ui.painter().with_clip_rect(rect);
+        let screen_position = |(lat, lon): (f64, f64)| {
+            if !lat.is_finite() || !lon.is_finite() || lat.abs() > 90. || lon.abs() > 180. {
+                return None;
+            }
+            let screen = view.map_to_screen(lat_lon_to_web_mercator(lat, lon))?;
+            let point = rect.min + vec2(screen.x() as f32, screen.y() as f32);
+            (point.x.is_finite() && point.y.is_finite()).then_some(point)
+        };
+        let mut occupied = objects
+            .all()
+            .filter_map(|object| {
+                let point = screen_position(object.position()?)?;
+                rect.contains(point)
+                    .then(|| Rect::from_center_size(point, vec2(34., 34.)))
+            })
+            .collect::<Vec<_>>();
+        let mut labels = Vec::new();
+        for record in profile.tasks.records.values() {
+            if record.task.status == "done"
+                || self
+                    .draft
+                    .as_ref()
+                    .is_some_and(|draft| draft.uid == record.task.uid)
+            {
+                continue;
+            }
+            let pos = match &record.task.location {
+                Some(Location::Position(p)) => Some((p.lat, p.lon)),
+                Some(Location::FeatureUid(id)) => objects.get(id).and_then(|o| o.position()),
+                None => None,
+            };
+            let Some(center) = pos.and_then(screen_position) else {
+                continue;
+            };
+            let assignee = objects
+                .get(&record.task.assignee_feature_uid)
+                .and_then(|o| o.position());
+            let color = task_color(&record.task.kind);
+            if let Some(start) = assignee.and_then(screen_position) {
+                let delta = center - start;
+                let length = delta.length();
+                if length > 40. {
+                    let direction = delta / length;
+                    let end = center - direction * 19.;
+                    if let Some((a, b)) = clip_segment(start, end, rect) {
+                        painter.extend(Shape::dashed_line(
+                            &[a, b],
+                            Stroke::new(1.5, color),
+                            6.,
+                            5.,
+                        ));
+                    }
+                    if rect.contains(end) {
+                        painter.arrow(
+                            end - direction * 10.,
+                            direction * 10.,
+                            Stroke::new(1.5, color),
+                        );
+                    }
+                }
+            }
+            if !rect.contains(center) {
+                continue;
+            }
+            occupied.push(Rect::from_center_size(center, vec2(36., 36.)));
+            let symbol_rect = Rect::from_center_size(center, vec2(32., 32.));
+            crate::ui::panels::feature_tools::paint_milgraphic_tool_preview(
+                ui,
+                symbol_rect,
+                symbol_or_default(&record.task.destination_symbol),
+                "Task destination",
+                1,
+                color,
+            );
+            let distance = assignee.zip(pos).map(|(a, b)| distance_meters(a, b));
+            labels.push((center, &record.task, distance, color));
+        }
+        for (center, task, distance, color) in labels {
+            let colors = ui.visuals();
+            let title = fit_label(ui, &task.title, 180., 14.);
+            let label =
+                painter.layout_no_wrap(title, FontId::proportional(14.), colors.text_color());
+            let mut badges = Vec::new();
+            if let Some(meters) = distance {
+                badges.push(if meters >= 1000. {
+                    format!("{:.1} km", meters / 1000.)
+                } else {
+                    format!("{meters:.0} m")
+                });
+            }
+            if task.estimated_duration_minutes > 0 {
+                badges.push(duration_label(task.estimated_duration_minutes));
+            }
+            let badge = (!badges.is_empty()).then(|| {
+                painter.layout_no_wrap(badges.join(" · "), FontId::proportional(11.), color)
+            });
+            let size = vec2(
+                label
+                    .size()
+                    .x
+                    .max(badge.as_ref().map_or(0., |b| b.size().x))
+                    + 8.,
+                label.size().y + badge.as_ref().map_or(0., |b| b.size().y + 2.) + 6.,
+            );
+            if let Some(bounds) = place_task_label(center, size, rect, &occupied) {
+                occupied.push(bounds.expand(2.));
+                painter.rect_filled(bounds, 3., colors.panel_fill);
+                painter.galley(bounds.min + vec2(4., 3.), label, colors.text_color());
+                if let Some(badge) = badge {
+                    let y = bounds.bottom() - badge.size().y - 3.;
+                    painter.galley(pos2(bounds.left() + 4., y), badge, color);
+                }
+            }
+        }
+        if let Some(task) = &self.draft {
+            let position = match &task.location {
+                Some(Location::Position(p)) => Some((p.lat, p.lon)),
+                Some(Location::FeatureUid(id)) => objects.get(id).and_then(|o| o.position()),
+                None => None,
+            };
+            if let Some(center) = position
+                .and_then(screen_position)
+                .filter(|p| rect.contains(*p))
+            {
+                let color = task_color(&task.kind);
+                painter.circle_stroke(center, 20., Stroke::new(1.5, color));
+                crate::ui::panels::feature_tools::paint_milgraphic_tool_preview(
+                    ui,
+                    Rect::from_center_size(center, vec2(32., 32.)),
+                    symbol_or_default(&task.destination_symbol),
+                    "Task destination",
+                    1,
+                    color,
+                );
+            }
+        }
+    }
+    pub(crate) fn show(
+        &mut self,
+        ui: &mut Ui,
+        runtime: &UiRuntime,
+        menu: &UiStateHandle,
+        focus: &mut Option<(f64, f64)>,
+    ) {
+        let map_state = runtime.map_state();
+        if self.draft.is_none() && !self.picking {
+            let request = map_state.read().task_ui_request.write().take();
+            if let Some(request) = request
+                && let Err(error) = self.open(request, menu)
+            {
+                log::warn!("Unable to open map tasks: {error}");
+            }
+        }
+        if self.picking {
+            Area::new(Id::unique("task_location_picker"))
+                .anchor(Align2::CENTER_TOP, [0.0, 12.0])
+                .show(ui.ctx(), |ui| {
+                    let theme = UiTheme::tactical_dark();
+                    Frame::new()
+                        .fill(theme.card)
+                        .corner_radius(10.)
+                        .inner_margin(10.)
+                        .stroke(Stroke::new(1., theme.border))
+                        .show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(RichText::new("Select task location").color(theme.text));
+                                if action(
+                                    ui,
+                                    theme,
+                                    "Cancel",
+                                    ButtonVariant::Secondary,
+                                    UiIcon::ArrowLeft,
+                                ) {
+                                    self.picking = false;
+                                    menu.write().open_panel(Panel::Tasks);
+                                }
+                            })
+                        });
+                });
+        }
+        if !menu.read().is_open(Panel::Tasks) {
+            return;
+        }
+
+        let profile = runtime.profile();
+        let (records, groups, me) = {
+            let Some(profile) = profile.try_read() else {
+                ui.ctx().request_repaint();
+                return;
+            };
+            let groups = profile
+                .groups
+                .entries
+                .values()
+                .filter(|g| g.enabled)
+                .map(|g| (display_group_id(g.id), g.name.clone()))
+                .collect::<Vec<_>>();
+            (
+                profile.tasks.records.clone(),
+                groups,
+                profile.identity.uid.clone(),
+            )
+        };
+        if self.draft.is_none()
+            && let Some(id) = self.viewing.clone()
+        {
+            if let Some(record) = records.get(&id) {
+                let task = &record.task;
+                let location = match &task.location {
+                    Some(Location::Position(p)) => Some((p.lat, p.lon)),
+                    Some(Location::FeatureUid(id)) => map_state
+                        .read()
+                        .object_info
+                        .read()
+                        .get(id)
+                        .and_then(|o| o.position()),
+                    None => None,
+                };
+                let mut back = false;
+                let mut edit = false;
+                let mut pick_destination = false;
+                let mut remove = false;
+                let response = PanelShell::new("task_details")
+                    .title(&task.title)
+                    .subtitle(status_label(&task.status))
+                    .icon(UiIcon::Check)
+                    .show_with_footer(
+                        ui,
+                        |ui, theme| {
+                            if !task.kind.is_empty() {
+                                ui.label(&task.kind);
+                            }
+                            if !task.assignee_feature_uid.is_empty() {
+                                let state = map_state.read();
+                                let objects = state.object_info.read();
+                                let name = objects
+                                    .get(&task.assignee_feature_uid)
+                                    .map(object_name)
+                                    .unwrap_or_else(|| "Object unavailable".into());
+                                ui.label(format!("Assignee · {name}"));
+                            }
+                            if !task.description.is_empty() {
+                                ui.label(&task.description);
+                            }
+                            if action(
+                                ui,
+                                theme,
+                                "Show on map",
+                                ButtonVariant::Secondary,
+                                UiIcon::MapPin,
+                            ) && let Some(position) = location
+                            {
+                                *focus = Some(position);
+                                menu.write().close_panel(Panel::Tasks);
+                            }
+                            if location.is_none() {
+                                ui.colored_label(theme.text_muted, "No destination available");
+                            }
+                            for (label, icon) in [
+                                ("Edit", UiIcon::Check),
+                                ("Change destination", UiIcon::MapPin),
+                                ("Change symbol", UiIcon::Map),
+                                ("Change status", UiIcon::Check),
+                                ("Manage sharing", UiIcon::Users),
+                            ] {
+                                if action(ui, theme, label, ButtonVariant::Secondary, icon) {
+                                    if label == "Change destination" {
+                                        pick_destination = true;
+                                    } else {
+                                        edit = true;
+                                    }
+                                }
+                            }
+                            if task.owner_uid == me {
+                                if self.confirm_delete {
+                                    ui.colored_label(
+                                        theme.danger,
+                                        "Delete this task for everyone?",
+                                    );
+                                }
+                                if action(
+                                    ui,
+                                    theme,
+                                    if self.confirm_delete {
+                                        "Confirm delete"
+                                    } else {
+                                        "Delete task"
+                                    },
+                                    ButtonVariant::Danger,
+                                    UiIcon::Trash,
+                                ) {
+                                    if self.confirm_delete {
+                                        remove = true;
+                                    } else {
+                                        self.confirm_delete = true;
+                                    }
+                                }
+                            }
+                            if let Some(error) = &self.error {
+                                ui.colored_label(theme.danger, error);
+                            }
+                        },
+                        |ui, theme| {
+                            back = action(
+                                ui,
+                                theme,
+                                "Back to tasks",
+                                ButtonVariant::Ghost,
+                                UiIcon::ArrowLeft,
+                            );
+                        },
+                    );
+                if back || response.close_clicked {
+                    self.viewing = None;
+                }
+                if edit || pick_destination {
+                    self.draft = Some(task.clone());
+                    self.added.clear();
+                    self.unshared.clear();
+                    self.confirm_delete = false;
+                    self.error = None;
+                    if pick_destination {
+                        self.picking = true;
+                        menu.write().close_all();
+                    }
+                }
+                if remove {
+                    match tasks::apply(
+                        &profile,
+                        &map_state,
+                        &runtime.dispatcher(),
+                        Change::Remove(task.uid.clone(), task.revision),
+                        &BTreeSet::new(),
+                        None,
+                    ) {
+                        Ok(_) => {
+                            self.viewing = None;
+                            self.confirm_delete = false;
+                            self.error = None;
+                        }
+                        Err(error) => self.error = Some(error.into()),
+                    }
+                }
+                if response.close_clicked {
+                    menu.write().close_panel(Panel::Tasks);
+                }
+                return;
+            }
+            self.viewing = None;
+        }
+        let Some(task) = &mut self.draft else {
+            let mut visible = records
+                .values()
+                .filter(|r| {
+                    (match self.filter {
+                        TaskFilter::Active => r.task.status != "done",
+                        TaskFilter::Completed => r.task.status == "done",
+                        TaskFilter::All => true,
+                    }) && self
+                        .scope
+                        .as_ref()
+                        .is_none_or(|s| s == &r.task.external_reference)
+                })
+                .collect::<Vec<_>>();
+            visible.sort_by_cached_key(|r| (r.task.status == "done", r.task.title.to_lowercase()));
+            let mut create = false;
+            let response = PanelShell::new("map_tasks_panel")
+                .title("Tasks")
+                .icon(UiIcon::Check)
+                .subtitle(format!(
+                    "{} open / {} total",
+                    visible.iter().filter(|r| r.task.status == "open").count(),
+                    visible.len()
+                ))
+                .show_with_footer(
+                    ui,
+                    |ui, theme| {
+                        ui.spacing_mut().item_spacing.y = 8.;
+                        ui.horizontal_wrapped(|ui| {
+                            for (filter, label) in [
+                                (TaskFilter::Active, "Active"),
+                                (TaskFilter::Completed, "Completed"),
+                                (TaskFilter::All, "All"),
+                            ] {
+                                if ui.selectable_label(self.filter == filter, label).clicked() {
+                                    self.filter = filter;
+                                }
+                            }
+                        });
+                        if self.scope.is_some()
+                            && action(
+                                ui,
+                                theme,
+                                "All tasks",
+                                ButtonVariant::Ghost,
+                                UiIcon::ArrowLeft,
+                            )
+                        {
+                            self.scope = None;
+                        }
+                        if visible.is_empty() {
+                            ComponentDisplay::framed_empty_state(
+                                ui,
+                                theme,
+                                EmptyStateContent {
+                                    icon: UiIcon::Check,
+                                    title: "No tasks yet",
+                                    body: "Create a task here or pick a point on the map.",
+                                },
+                            );
+                        }
+                        for record in visible {
+                            let task = &record.task;
+                            let sharing = if record.groups.is_empty() {
+                                "Private"
+                            } else {
+                                "Shared"
+                            };
+                            let mut parts = vec![sharing.to_owned()];
+                            if !task.kind.is_empty() {
+                                parts.push(task.kind.clone());
+                            }
+                            if !task.assignee_feature_uid.is_empty() {
+                                let state = map_state.read();
+                                let objects = state.object_info.read();
+                                if let Some(object) = objects.get(&task.assignee_feature_uid) {
+                                    parts.push(object_name(object));
+                                }
+                            } else if !task.assignee.is_empty() {
+                                parts.push(task.assignee.clone());
+                            }
+                            let width = (ui.available_width() - 166.).max(24.);
+                            let title = fit_label(ui, &task.title, width, 14.);
+                            let subtitle = fit_label(ui, &parts.join(" / "), width, 11.);
+                            if ComponentRows::action_row_with_leading(
+                                ui,
+                                theme,
+                                &task.uid,
+                                ActionRow::new(&title)
+                                    .subtitle(&subtitle)
+                                    .icon(UiIcon::MapPin),
+                                |ui, rect| {
+                                    crate::ui::panels::feature_tools::paint_milgraphic_tool_preview(
+                                        ui,
+                                        rect,
+                                        symbol_or_default(&task.destination_symbol),
+                                        "Task destination",
+                                        1,
+                                        task_color(&task.kind),
+                                    );
+                                },
+                                |ui| {
+                                    let (rect, _) =
+                                        ui.allocate_exact_size(vec2(90., 24.), Sense::hover());
+                                    let label = fit_label(ui, status_label(&task.status), 76., 12.);
+                                    ComponentDisplay::status_pill(
+                                        ui,
+                                        rect,
+                                        theme,
+                                        &label,
+                                        if task.status == "done" {
+                                            PillState::Active
+                                        } else {
+                                            PillState::Inactive
+                                        },
+                                    );
+                                },
+                            ) {
+                                self.viewing = Some(task.uid.clone());
+                                self.added.clear();
+                                self.unshared.clear();
+                                self.confirm_delete = false;
+                                self.error = None;
+                            }
+                        }
+                    },
+                    |ui, theme| {
+                        create =
+                            action(ui, theme, "New task", ButtonVariant::Primary, UiIcon::Plus);
+                    },
+                );
+            if create {
+                self.viewing = None;
+                self.create(None);
+            }
+            if response.close_clicked {
+                menu.write().close_panel(Panel::Tasks);
+            }
+            return;
+        };
+        let current = records.get(&task.uid);
+        let new = task.uid.is_empty();
+        let owner = new || current.is_some_and(|r| r.task.owner_uid == me);
+        let editable = new
+            || current.is_some_and(|r| {
+                r.groups
+                    .iter()
+                    .all(|id| groups.iter().any(|(key, _)| key == id))
+            });
+        let mut save = false;
+        let mut cancel = false;
+        let mut remove = false;
+        let mut confirm = self.confirm_delete;
+        let shared = current.is_some_and(|r| !r.groups.is_empty());
+        let response = PanelShell::new("map_task_editor")
+            .footer_height(default_footer_h() + if self.error.is_some() { 46. } else { 0. })
+            .title(if new { "New task" } else { "Edit task" })
+            .subtitle(if shared {
+                "Shared with groups"
+            } else if self.added.is_empty() {
+                "Private"
+            } else {
+                "Share on save"
+            })
+            .icon(UiIcon::Check)
+            .show_with_footer(
+                ui,
+                |ui, theme| {
+                    ui.spacing_mut().item_spacing.y = 8.;
+                    if !editable {
+                        ui.colored_label(theme.danger, "Task unavailable or group disabled");
+                    }
+                    ui.add_enabled_ui(editable, |ui| {
+                        task_fields(ui, theme, task, &map_state);
+                        symbol_fields(ui, theme, task);
+                        location_fields(ui, theme, task, runtime, &mut self.picking, menu);
+                        ui.collapsing(RichText::new("Sharing").color(theme.text), |ui| {
+                            if groups.is_empty() {
+                                ComponentDisplay::info_line(
+                                    ui,
+                                    theme,
+                                    UiIcon::Info,
+                                    "No enabled groups",
+                                );
+                            }
+                            for (id, name) in &groups {
+                                let shared = current.is_some_and(|r| r.groups.contains(id));
+                                let mut selected = (shared && !self.unshared.contains(id))
+                                    || self.added.contains(id);
+                                if !owner {
+                                    if shared {
+                                        ComponentRows::status_row(ui, theme, name, "Shared", true);
+                                    }
+                                } else if ui
+                                    .push_id(id, |ui| {
+                                        ComponentRows::toggle_card(
+                                            ui,
+                                            theme,
+                                            name,
+                                            "",
+                                            &mut selected,
+                                            46.,
+                                            true,
+                                        )
+                                    })
+                                    .inner
+                                {
+                                    if shared {
+                                        if selected {
+                                            self.unshared.remove(id);
+                                        } else {
+                                            self.unshared.insert(id.clone());
+                                        }
+                                    } else if selected {
+                                        self.added.insert(id.clone());
+                                    } else {
+                                        self.added.remove(id);
+                                    }
+                                }
+                            }
+                        });
+                        details(ui, theme, task);
+                        if owner && !new {
+                            if self.confirm_delete {
+                                ui.colored_label(theme.danger, "Delete this task for everyone?");
+                            }
+                            ui.horizontal_wrapped(|ui| {
+                                if action(
+                                    ui,
+                                    theme,
+                                    if self.confirm_delete {
+                                        "Confirm delete"
+                                    } else {
+                                        "Delete task"
+                                    },
+                                    ButtonVariant::Danger,
+                                    UiIcon::Trash,
+                                ) {
+                                    if self.confirm_delete {
+                                        remove = true;
+                                    } else {
+                                        confirm = true;
+                                    }
+                                }
+                                if self.confirm_delete
+                                    && action(
+                                        ui,
+                                        theme,
+                                        "Keep",
+                                        ButtonVariant::Ghost,
+                                        UiIcon::ArrowLeft,
+                                    )
+                                {
+                                    confirm = false;
+                                }
+                            });
+                        }
+                    });
+                },
+                |ui, theme| {
+                    if let Some(error) = &self.error {
+                        ui.colored_label(theme.danger, error);
+                    }
+                    ui.horizontal(|ui| {
+                        cancel =
+                            action(ui, theme, "Cancel", ButtonVariant::Ghost, UiIcon::ArrowLeft);
+                        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                            save = ui
+                                .add_enabled_ui(editable, |ui| {
+                                    action(
+                                        ui,
+                                        theme,
+                                        if new { "Create" } else { "Save" },
+                                        ButtonVariant::Primary,
+                                        UiIcon::Check,
+                                    )
+                                })
+                                .inner;
+                        });
+                    });
+                },
+            );
+        self.confirm_delete = confirm;
+        if cancel || response.close_clicked {
+            self.draft = None;
+            self.error = None;
+            self.picking = false;
+            if response.close_clicked {
+                menu.write().close_panel(Panel::Tasks);
+            }
+        } else if save || remove {
+            if new && task.title.trim().is_empty() {
+                task.title = if task.kind.is_empty() {
+                    "Task".into()
+                } else {
+                    task.kind.clone()
+                };
+            }
+            let change = if remove {
+                self.added.clear();
+                Change::Remove(task.uid.clone(), task.revision)
+            } else if new {
+                Change::Create(task.clone())
+            } else if owner {
+                let mut sharing = current.map_or_else(BTreeSet::new, |r| r.groups.clone());
+                sharing.retain(|id| !self.unshared.contains(id));
+                sharing.extend(self.added.iter().cloned());
+                Change::UpdateSharing(task.clone(), sharing)
+            } else {
+                Change::Update(task.clone())
+            };
+            match tasks::apply(
+                &profile,
+                &map_state,
+                &runtime.dispatcher(),
+                change,
+                &self.added,
+                None,
+            ) {
+                Ok(_) => {
+                    self.draft = None;
+                    self.viewing = None;
+                    self.error = None;
+                }
+                Err(error) => {
+                    log::warn!("Task change rejected: {error}");
+                    self.error = Some(error.into());
+                }
+            }
+        }
+    }
+}
+
+fn section(ui: &mut Ui, theme: UiTheme, icon: UiIcon, title: &'static str) {
+    ComponentLayout::section_header(ui, theme, SectionHeader { icon, title });
+}
+
+fn object_name(info: &MapObjectInfo) -> String {
+    use felrax_core::felrax_message::feature::Geom;
+    let name = match &info.payload {
+        MapObjectPayload::Pli(p) | MapObjectPayload::SelfMarker(p) => Some(p.callsign.as_str()),
+        MapObjectPayload::Feature(f) => match f.geom.as_ref() {
+            Some(Geom::Text(text)) => Some(text.value.as_str()),
+            Some(Geom::PhosphorIcon(icon)) => Some(icon.label.as_str()),
+            Some(Geom::Image(image)) => Some(image.title.as_str()),
+            _ => None,
+        },
+    };
+    if let Some(name) = name.filter(|s| !s.trim().is_empty()) {
+        return name.to_owned();
+    }
+    match info.position() {
+        Some((lat, lon)) => format!("Map object · {lat:.4}, {lon:.4}"),
+        None => "Map object".into(),
+    }
+}
+
+fn action(ui: &mut Ui, theme: UiTheme, label: &str, variant: ButtonVariant, icon: UiIcon) -> bool {
+    ComponentButtons::action_button(
+        ui,
+        ActionButtonSpec {
+            theme,
+            label,
+            id: ui.make_persistent_id(("task", label)),
+            variant,
+            content: ButtonContent::IconLeading(icon),
+            size: ButtonSize::Compact,
+            enabled: ui.is_enabled(),
+        },
+    )
+}
+
+fn option(
+    ui: &mut Ui,
+    theme: UiTheme,
+    id: &str,
+    label: &str,
+    selected: bool,
+    icon: UiIcon,
+) -> bool {
+    let clicked = ComponentSelect::option_row(ui, id, selected, label, |ui, rect| {
+        ComponentIcons::paint(
+            ui,
+            rect.center(),
+            if selected { UiIcon::Check } else { icon },
+            theme.text,
+            16.,
+        );
+    });
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
+fn status_label(status: &str) -> &str {
+    match status {
+        "open" => "Open",
+        "in_progress" => "In progress",
+        "done" => "Done",
+        "" => "Unset",
+        other => other,
+    }
+}
+
+fn choice(ui: &mut Ui, theme: UiTheme, label: &str, value: &mut String, choices: &[(&str, &str)]) {
+    ui.colored_label(theme.text_muted, label);
+    let selected = choices
+        .iter()
+        .find(|(key, _)| key == value)
+        .map_or(value.as_str(), |(_, text)| *text);
+    let caption = fit_label(ui, selected, ui.available_width() - 36., 13.);
+    ComponentSelect::combo(ui, theme, label, &caption, 220., |ui| {
+        for &(key, text) in choices {
+            if option(ui, theme, key, text, key == value, UiIcon::CaretRight) {
+                *value = key.to_owned();
+            }
+        }
+    });
+}
+
+fn default_symbol() -> &'static str {
+    felrax_core::milgraphics::GraphicSidc::PointOfInterest.sidc()
+}
+
+fn suggested_symbol(kind: &str) -> &'static str {
+    use felrax_core::milgraphics::GraphicSidc;
+    match kind {
+        "Survey" => GraphicSidc::SurveyPoint.sidc(),
+        "Delivery" => GraphicSidc::DeliveryPoint.sidc(),
+        "Inspection" => GraphicSidc::InspectionPoint.sidc(),
+        "Emergency" => GraphicSidc::EmergencyPoint.sidc(),
+        _ => default_symbol(),
+    }
+}
+
+fn distance_meters(a: (f64, f64), b: (f64, f64)) -> f64 {
+    let (lat1, lat2) = (a.0.to_radians(), b.0.to_radians());
+    let dlat = lat2 - lat1;
+    let dlon = (b.1 - a.1).to_radians();
+    let h = ((dlat / 2.).sin().powi(2) + lat1.cos() * lat2.cos() * (dlon / 2.).sin().powi(2))
+        .clamp(0., 1.);
+    6_371_000. * 2. * h.sqrt().asin()
+}
+
+fn duration_label(minutes: u32) -> String {
+    match (minutes / 60, minutes % 60) {
+        (0, _) => format!("{minutes} min"),
+        (hours, 0) => format!("{hours} h"),
+        (hours, rest) => format!("{hours} h {rest} min"),
+    }
+}
+
+fn clip_segment(a: Pos2, b: Pos2, rect: Rect) -> Option<(Pos2, Pos2)> {
+    let d = b - a;
+    let (mut low, mut high) = (0_f32, 1_f32);
+    for (p, q) in [
+        (-d.x, a.x - rect.left()),
+        (d.x, rect.right() - a.x),
+        (-d.y, a.y - rect.top()),
+        (d.y, rect.bottom() - a.y),
+    ] {
+        if p.abs() < f32::EPSILON {
+            if q < 0. {
+                return None;
+            }
+        } else {
+            let t = q / p;
+            if p < 0. {
+                low = low.max(t);
+            } else {
+                high = high.min(t);
+            }
+            if low > high {
+                return None;
+            }
+        }
+    }
+    Some((a + d * low, a + d * high))
+}
+
+fn place_task_label(
+    center: Pos2,
+    size: eframe::egui::Vec2,
+    viewport: Rect,
+    occupied: &[Rect],
+) -> Option<Rect> {
+    let gap = 21.;
+    [
+        Rect::from_min_size(center + vec2(gap, -size.y / 2.), size),
+        Rect::from_min_size(center + vec2(-gap - size.x, -size.y / 2.), size),
+        Rect::from_min_size(center + vec2(-size.x / 2., gap), size),
+        Rect::from_min_size(center + vec2(-size.x / 2., -gap - size.y), size),
+    ]
+    .into_iter()
+    .find(|candidate| {
+        viewport.contains_rect(*candidate)
+            && !occupied.iter().any(|other| other.intersects(*candidate))
+    })
+}
+
+fn symbol_or_default(symbol: &str) -> &str {
+    if symbol.is_empty() {
+        default_symbol()
+    } else {
+        symbol
+    }
+}
+
+fn task_color(kind: &str) -> eframe::egui::Color32 {
+    use eframe::egui::Color32;
+    match kind {
+        "Survey" => Color32::from_rgb(74, 160, 224),
+        "Delivery" => Color32::from_rgb(75, 181, 133),
+        "Inspection" => Color32::from_rgb(171, 130, 224),
+        "Emergency" => Color32::from_rgb(231, 139, 67),
+        _ => Color32::from_rgb(125, 163, 205),
+    }
+}
+
+fn task_fields(
+    ui: &mut Ui,
+    theme: UiTheme,
+    task: &mut MapTask,
+    map: &felrax_core::map::MapStateHandle,
+) {
+    ComponentLayout::card(ui, theme, |ui| {
+        ui.colored_label(theme.text_muted, "Task type");
+        ui.horizontal_wrapped(|ui| {
+            for kind in ["Survey", "Delivery", "Inspection", "Emergency"] {
+                if ui.selectable_label(task.kind == kind, kind).clicked() {
+                    let old = task.kind.clone();
+                    if task.title.is_empty() || task.title == old {
+                        task.title = kind.into();
+                    }
+                    if task.destination_symbol.is_empty()
+                        || task.destination_symbol == suggested_symbol(&old)
+                    {
+                        task.destination_symbol = suggested_symbol(kind).into();
+                    }
+                    task.kind = kind.into();
+                }
+            }
+        });
+        ComponentInputs::text_field(
+            ui,
+            theme,
+            TextInputSpec::text("task_title", "Task title"),
+            &mut task.title,
+        );
+        choice(
+            ui,
+            theme,
+            "Status",
+            &mut task.status,
+            &[
+                ("open", "Open"),
+                ("in_progress", "In progress"),
+                ("done", "Completed"),
+            ],
+        );
+        let state = map.read();
+        let objects = state.object_info.read();
+        let selected = objects
+            .get(&task.assignee_feature_uid)
+            .map(object_name)
+            .unwrap_or_else(|| {
+                if task.assignee_feature_uid.is_empty() {
+                    "Unassigned".into()
+                } else {
+                    "Object unavailable".into()
+                }
+            });
+        ComponentSelect::combo(ui, theme, "task_assignee", &selected, 230., |ui| {
+            if option(
+                ui,
+                theme,
+                "none",
+                "Unassigned",
+                task.assignee_feature_uid.is_empty(),
+                UiIcon::Check,
+            ) {
+                task.assignee_feature_uid.clear();
+                task.assignee.clear();
+            }
+            let mut available = objects
+                .all()
+                .filter(|o| o.position().is_some())
+                .collect::<Vec<_>>();
+            available.sort_by_cached_key(|o| object_name(o));
+            for object in available {
+                if option(
+                    ui,
+                    theme,
+                    &object.object_id,
+                    &object_name(object),
+                    task.assignee_feature_uid == object.object_id,
+                    UiIcon::MapPin,
+                ) {
+                    task.assignee_feature_uid = object.object_id.clone();
+                    task.assignee.clear();
+                }
+            }
+        });
+    });
+}
+
+fn symbol_fields(ui: &mut Ui, theme: UiTheme, task: &mut MapTask) {
+    use felrax_core::milgraphics::GraphicSidc;
+    section(ui, theme, UiIcon::MapPin, "Destination symbol");
+    let symbol = GraphicSidc::from_code(symbol_or_default(&task.destination_symbol))
+        .unwrap_or(GraphicSidc::PointOfInterest);
+    let (preview, _) = ui.allocate_exact_size(vec2(32., 32.), Sense::hover());
+    crate::ui::panels::feature_tools::paint_milgraphic_tool_preview(
+        ui,
+        preview,
+        symbol.sidc(),
+        symbol.label(),
+        1,
+        task_color(&task.kind),
+    );
+    if let Some(selected) = crate::ui::panels::feature_tools::point_symbol_picker(
+        ui,
+        theme,
+        "task_symbol",
+        Some(symbol),
+    ) {
+        task.destination_symbol = selected.sidc().into();
+    }
+}
+
+fn location_fields(
+    ui: &mut Ui,
+    theme: UiTheme,
+    task: &mut MapTask,
+    runtime: &UiRuntime,
+    picking: &mut bool,
+    menu: &UiStateHandle,
+) {
+    let map_state = runtime.map_state();
+    section(ui, theme, UiIcon::MapPin, "Location");
+    ComponentLayout::card(ui, theme, |ui| {
+        match &task.location {
+            Some(Location::Position(p)) => ComponentDisplay::info_line(
+                ui,
+                theme,
+                UiIcon::MapPin,
+                &format!("{:.6}, {:.6}", p.lat, p.lon),
+            ),
+            Some(Location::FeatureUid(id)) => {
+                let label = map_state
+                    .read()
+                    .object_info
+                    .read()
+                    .get(id)
+                    .filter(|o| o.position().is_some())
+                    .map(object_name)
+                    .unwrap_or_else(|| "Object unavailable".into());
+                ComponentDisplay::info_line(ui, theme, UiIcon::Map, &label);
+            }
+            None => {}
+        }
+        ui.horizontal_wrapped(|ui| {
+            if action(
+                ui,
+                theme,
+                "Pick on map",
+                ButtonVariant::Secondary,
+                UiIcon::MapPin,
+            ) {
+                *picking = true;
+                menu.write().close_all();
+            }
+            if task.location.is_some()
+                && action(ui, theme, "Clear", ButtonVariant::Ghost, UiIcon::Trash)
+            {
+                task.location = None;
+            }
+        });
+        ComponentSelect::combo(ui, theme, "task_object", "Use object", 230., |ui| {
+            let state = map_state.read();
+            let objects = state.object_info.read();
+            let mut available = objects
+                .all()
+                .filter(|o| o.position().is_some())
+                .collect::<Vec<_>>();
+            available.sort_by_cached_key(|o| object_name(o));
+            if available.is_empty() {
+                ui.colored_label(theme.text_muted, "No located objects");
+            }
+            for info in available {
+                let selected =
+                    matches!(&task.location,Some(Location::FeatureUid(id)) if id==&info.object_id);
+                if option(
+                    ui,
+                    theme,
+                    &info.object_id,
+                    &object_name(info),
+                    selected,
+                    UiIcon::MapPin,
+                ) {
+                    task.location = Some(Location::FeatureUid(info.object_id.clone()));
+                    if (task.destination_symbol.is_empty()
+                        || task.destination_symbol == suggested_symbol(&task.kind))
+                        && let MapObjectPayload::Feature(feature) = &info.payload
+                        && let Some(felrax_core::felrax_message::feature::Geom::Milgraphic(graphic)) =
+                            &feature.geom
+                        && let Some(symbol) =
+                            felrax_core::milgraphics::GraphicSidc::from_code(&graphic.sidc)
+                        && symbol.kind() == felrax_core::milgraphics::GraphicKind::Point
+                    {
+                        task.destination_symbol = symbol.sidc().into();
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn details(ui: &mut Ui, theme: UiTheme, task: &mut MapTask) {
+    ui.collapsing(RichText::new("More details").color(theme.text), |ui| {
+        ComponentLayout::card(ui, theme, |ui| {
+            ui.colored_label(theme.text_muted, "Description");
+            ui.add(
+                TextEdit::multiline(&mut task.description)
+                    .desired_rows(3)
+                    .desired_width(ui.available_width())
+                    .background_color(theme.input)
+                    .text_color(theme.text),
+            );
+            ui.horizontal(|ui| {
+                ui.label("Estimated duration (min)");
+                ui.add(
+                    eframe::egui::DragValue::new(&mut task.estimated_duration_minutes)
+                        .range(0..=10080)
+                        .speed(1),
+                );
+            });
+        });
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn task_labels_avoid_symbols_and_stay_in_view() {
+        let viewport = Rect::from_min_size(pos2(0., 0.), vec2(300., 200.));
+        let center = pos2(100., 100.);
+        let occupied = [
+            Rect::from_center_size(center, vec2(36., 36.)),
+            Rect::from_min_max(pos2(120., 80.), pos2(220., 120.)),
+        ];
+        let label = place_task_label(center, vec2(70., 24.), viewport, &occupied).unwrap();
+        assert!(viewport.contains_rect(label));
+        assert!(!occupied.iter().any(|other| other.intersects(label)));
+        assert!(label.right() < center.x);
+        assert!(place_task_label(center, vec2(500., 24.), viewport, &occupied).is_none());
+    }
+
+    #[test]
+    fn distance_and_clipping_handle_edges() {
+        assert_eq!(distance_meters((0., 0.), (0., 0.)), 0.);
+        assert!(distance_meters((0., 0.), (0., 1.)) > 111_000.);
+        let viewport = Rect::from_min_size(pos2(0., 0.), vec2(100., 100.));
+        let (a, b) = clip_segment(pos2(-100., 50.), pos2(200., 50.), viewport).unwrap();
+        assert_eq!(a, pos2(0., 50.));
+        assert_eq!(b, pos2(100., 50.));
+        assert!(clip_segment(pos2(-10., 0.), pos2(-10., 100.), viewport).is_none());
+    }
+
+    #[test]
+    fn task_types_suggest_distinct_catalog_points() {
+        let mut symbols = BTreeSet::new();
+        for kind in ["Survey", "Delivery", "Inspection", "Emergency"] {
+            let code = suggested_symbol(kind);
+            assert!(felrax_core::milgraphics::GraphicSidc::from_code(code).is_some());
+            assert!(symbols.insert(code));
+        }
+    }
+}

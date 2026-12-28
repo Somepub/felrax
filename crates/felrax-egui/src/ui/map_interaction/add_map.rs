@@ -120,6 +120,11 @@ impl FelraxUi {
         .show(ui);
 
         match response.choice {
+            Some(AddObjectRadialChoice::Task) => {
+                self.tasks.start_at(context.latitude, context.longitude);
+                self.menu_state.write().open_panel(Panel::Tasks);
+                self.add_map_context = None;
+            }
             Some(AddObjectRadialChoice::AddItems) => {
                 self.feature_tools.start_add_map_picker();
                 self.menu_state.write().open_panel(Panel::Marker);

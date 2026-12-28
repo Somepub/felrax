@@ -123,6 +123,38 @@ class FelraxPluginClient private constructor(
         request("syncDroneFeeds", JSONObject().put("feeds", feeds))
     }
 
+    fun listMapTasks(externalReference: String? = null): JSONArray =
+        request("listMapTasks", JSONObject().apply {
+            externalReference?.let { put("externalReference", it) }
+        }).getJSONArray("tasks")
+
+    fun createMapTask(task: JSONObject): JSONObject =
+        request("createMapTask", JSONObject().put("task", task)).getJSONObject("task")
+
+    fun getMapTask(id: String): JSONObject =
+        request("getMapTask", JSONObject().put("id", id)).getJSONObject("task")
+
+    fun updateMapTask(task: JSONObject): JSONObject =
+        request("updateMapTask", JSONObject().put("task", task)).getJSONObject("task")
+
+    fun removeMapTask(id: String, expectedRevision: Long) {
+        request("removeMapTask", JSONObject().put("id", id).put("expectedRevision", expectedRevision))
+    }
+
+    fun publishMapTask(id: String, groups: List<String>, expectedRevision: Long): JSONObject =
+        request("publishMapTask", JSONObject().apply {
+            put("id", id)
+            put("groups", JSONArray(groups))
+            put("expectedRevision", expectedRevision)
+        }).getJSONObject("task")
+
+    fun openMapTasks(externalReference: String? = null, mode: String = "browse") {
+        request("openMapTasks", JSONObject().apply {
+            externalReference?.let { put("externalReference", it) }
+            put("mode", mode)
+        })
+    }
+
     fun listMapObjects(): JSONArray = request("listMapObjects").getJSONArray("objects")
     fun createMapObject(objectValue: JSONObject, persistent: Boolean = false): JSONObject =
         request(

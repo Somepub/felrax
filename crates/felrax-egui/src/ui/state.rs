@@ -67,6 +67,8 @@ pub enum Panel {
     ObjectInfo,
     /// Map object layer visibility and management.
     MapObjects,
+    /// Location-based tasks.
+    Tasks,
     /// Network connection and traffic state.
     NetworkMonitor,
     /// Runtime power and resource metrics.
@@ -106,6 +108,8 @@ pub struct UiState {
     pub show_object_info: bool,
     /// Whether map object layer controls are open.
     pub show_map_objects: bool,
+    /// Whether the task panel is open.
+    pub show_tasks: bool,
     /// Whether the network monitor is open.
     pub show_network_monitor: bool,
     /// Whether the power profiler is open.
@@ -149,6 +153,7 @@ impl UiState {
             show_settings: false,
             show_object_info: false,
             show_map_objects: false,
+            show_tasks: false,
             show_network_monitor: false,
             show_power_profiler: false,
             show_routes: false,
@@ -180,6 +185,8 @@ impl UiState {
             return Some(Panel::Settings);
         } else if self.show_object_info {
             return Some(Panel::ObjectInfo);
+        } else if self.show_tasks {
+            return Some(Panel::Tasks);
         } else if self.show_map_objects {
             return Some(Panel::MapObjects);
         } else if self.show_network_monitor {
@@ -245,6 +252,9 @@ impl UiState {
             Panel::ObjectInfo => {
                 self.show_object_info = true;
             }
+            Panel::Tasks => {
+                self.show_tasks = true;
+            }
             Panel::MapObjects => {
                 self.show_map_objects = true;
             }
@@ -293,6 +303,9 @@ impl UiState {
             Panel::ObjectInfo => {
                 self.show_object_info = false;
             }
+            Panel::Tasks => {
+                self.show_tasks = false;
+            }
             Panel::MapObjects => {
                 self.show_map_objects = false;
             }
@@ -324,6 +337,7 @@ impl UiState {
         self.show_settings = false;
         self.show_object_info = false;
         self.show_map_objects = false;
+        self.show_tasks = false;
         self.show_network_monitor = false;
         self.show_power_profiler = false;
         self.show_routes = false;

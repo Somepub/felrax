@@ -133,6 +133,15 @@ impl PluginHost {
     }
 
     pub(super) fn refresh_map_objects(&self) {
+        let generation = self.profile_store.profile().read().tasks.generation;
+        let changed = {
+            let mut state = self.state.lock();
+            std::mem::replace(&mut state.task_generation, generation) != generation
+        };
+        if changed {
+            self.publish(PluginEvent::MapTasksChanged);
+        }
+
         let infos = self
             .map_state
             .read()
@@ -327,7 +336,8 @@ impl PluginHost {
                 PluginEvent::GroupAdded { .. }
                 | PluginEvent::GroupUpdated { .. }
                 | PluginEvent::GroupRemoved { .. } => session.groups,
-                PluginEvent::MapObjectAdded { .. }
+                PluginEvent::MapTasksChanged
+                | PluginEvent::MapObjectAdded { .. }
                 | PluginEvent::MapObjectUpdated { .. }
                 | PluginEvent::MapObjectRemoved { .. }
                 | PluginEvent::MapObjectPublishQueued { .. }

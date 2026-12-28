@@ -39,7 +39,8 @@ pub use protocol::{
     PluginGroup, PluginGroupSnapshot, PluginLineStyle, PluginManagedPlugin, PluginManagedState,
     PluginManifest, PluginMapObject, PluginMapPayload, PluginObjectPersistence, PluginPoint,
     PluginRequestEnvelope, PluginResponseEnvelope, PluginResult, PluginSessionHealth,
-    PluginSessionStatus, PluginStyle, PluginUiProfile, PluginUiSnapshot, capability,
+    PluginSessionStatus, PluginStyle, PluginTaskUiMode, PluginUiProfile, PluginUiSnapshot,
+    capability,
 };
 use session::{OwnedObject, PluginPolicy, PublicationOperation, Session};
 use state::HostState;

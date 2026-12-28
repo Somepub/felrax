@@ -50,6 +50,7 @@ Felrax lets teams share live positions, exchange messages, and coordinate on a s
 ## Features
 
 - **Clients:** Android, Windows, Linux, and browser/WASM.
+- **Map tasks:** Create, edit, and share location-based tasks through the map or plugin API.
 - **Map objects:** Milsymbol-based military symbols, icons, markers, drawings, and pictures.
 - **Groups:** create and manage groups, membership, invitations, and shared team activity.
 - **Felrax Server:** public or self-hosted server for relaying team messages and position updates, with live delivery and history retrieval. See [server behavior](docs/server-relay.md).

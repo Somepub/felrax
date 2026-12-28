@@ -100,8 +100,31 @@ impl ComponentRows {
         row: ActionRow<'_>,
         add_action: impl FnOnce(&mut Ui),
     ) -> bool {
+        Self::action_row_with_leading(
+            ui,
+            theme,
+            id,
+            row,
+            |ui, rect| {
+                if let Some(icon) = row.icon {
+                    ComponentIcons::paint(ui, rect.center(), icon, theme.text, 15.0);
+                }
+            },
+            add_action,
+        )
+    }
+
+    pub fn action_row_with_leading(
+        ui: &mut Ui,
+        theme: UiTheme,
+        id: impl std::hash::Hash + std::fmt::Debug,
+        row: ActionRow<'_>,
+        paint_leading: impl FnOnce(&mut Ui, Rect),
+        add_action: impl FnOnce(&mut Ui),
+    ) -> bool {
         let width = ui.available_width();
-        let (rect, response) = ui.allocate_exact_size(vec2(width, row.height), Sense::click());
+        let (rect, _) = ui.allocate_exact_size(vec2(width, row.height), Sense::hover());
+        let response = ui.interact(rect, ui.make_persistent_id(id), Sense::click());
 
         let fill = if response.hovered() {
             theme.card_hover
@@ -120,7 +143,7 @@ impl ComponentRows {
         let content_rect = rect.shrink2(vec2(12.0, 8.0));
         let action_w = 96.0;
 
-        let text_left = if let Some(icon) = row.icon {
+        let text_left = if row.icon.is_some() {
             let icon_rect = Rect::from_min_size(
                 pos2(content_rect.left(), content_rect.center().y - 16.0),
                 vec2(32.0, 32.0),
@@ -128,7 +151,7 @@ impl ComponentRows {
 
             ui.painter().rect_filled(icon_rect, 8.0, theme.primary_soft);
 
-            ComponentIcons::paint(ui, icon_rect.center(), icon, theme.text, 15.0);
+            paint_leading(ui, icon_rect);
 
             icon_rect.right() + 10.0
         } else {

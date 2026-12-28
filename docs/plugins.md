@@ -69,6 +69,36 @@ normal manifest capability filtering does not grant it. A trusted web UI receive
 broader object identity behavior; it should not be used as a workaround for a
 third-party plugin that needs a narrower permission.
 
+## Map tasks
+
+Tasks have their own IDs, revisions and group commands. A task may have no location,
+a fixed position, or a reference to an existing feature. Removing a task leaves
+the referenced feature intact.
+
+Tasks can reference a located map object through `assigneeFeatureUid`. The
+`destinationSymbol` field accepts a point code from the Felrax MilGraph
+catalog. Felrax also provides task symbols such as `FELRAX:SURVEY` and
+`FELRAX:DELIVERY`. Set `estimatedDurationMinutes` to an optional estimate in
+minutes. Zero leaves the estimate unset. Distance on the map is the straight-line
+distance from the assignee to the destination.
+
+- `openMapTasks` opens the native panel in `browse`, `create` or `selectLocation` mode.
+  Supply `externalReference` to scope the panel to a host record.
+- `createMapTask` accepts a payload such as
+  `{"task":{"title":"Inspect site","status":"open","location":{"position":{"lat":59.4,"lon":24.7}}}}`.
+  Use `{"featureUid":"existing-id"}` for a linked location.
+- `listMapTasks` optionally filters by `externalReference` and returns `tasks`.
+  Each record contains `task`, `groups` and optional `ownerPluginId`.
+  `getMapTask` takes `id` and returns a single record under `task`.
+- `updateMapTask` takes the full inner task, including its UID and current revision.
+  On `revisionConflict`, reload the record before editing again.
+- New tasks are private. The owner can add groups with `publishMapTask`
+  using `id`, `groups` and `expectedRevision`. Subsequent changes go to those groups.
+  The owner can also remove group access in the native task editor.
+  `removeMapTask` takes `id` and `expectedRevision`.
+- Refresh the list on `mapTasksChanged`. Task access uses the map object read,
+  write and publish capabilities.
+
 ## Object ownership and publication
 
 Non-web-UI object IDs are namespaced by plugin ID. Creating an object requires

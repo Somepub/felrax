@@ -338,7 +338,7 @@ fn decode_feeds(plugin_id: &str, objects: &[PluginMapObject]) -> Vec<DroneFeed> 
                 _ => None,
             }
         }) {
-            let points = trail.iter().copied().collect::<Vec<_>>();
+            let points = trail.to_vec();
             if points.iter().all(|point| validate_position(*point).is_ok()) {
                 feed.trail = points;
             }

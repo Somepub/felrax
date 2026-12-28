@@ -82,6 +82,7 @@ impl PluginHost {
                 current_gps,
                 groups,
                 map_objects,
+                tasks: profile.tasks.records.values().cloned().collect(),
                 nearby_devices: discovery::visible(now_seconds()),
                 pending_invites: discovery::pending_inbound_invites(),
                 chats: self.chat_snapshot(),

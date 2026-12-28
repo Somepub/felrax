@@ -3,13 +3,16 @@ use super::{
     permissions::{plugin_error, require},
     protocol::{
         PLUGIN_API_VERSION, PluginCommand, PluginError, PluginRequestEnvelope,
-        PluginResponseEnvelope, PluginResult, capability,
+        PluginResponseEnvelope, PluginResult, PluginTaskUiMode, capability,
     },
     session::{EventSignal, Session},
 };
 use crate::{
+    felrax_message::map_task::Location,
+    map::MapTaskUiRequest,
     platform::location::GpsLocation,
     profile::{DEVICE_AUTH_SECONDS, LocationMode},
+    tasks::{self, Change},
     time,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
@@ -219,6 +222,19 @@ impl PluginHost {
                 }
             }
             PluginCommand::GetUiSnapshot => self.ui_snapshot(&capabilities)?,
+            PluginCommand::ApplyHostedTask { change, groups } => {
+                require(&capabilities, capability::WEB_UI)?;
+                tasks::apply(
+                    &self.profile_store.profile(),
+                    &self.map_state,
+                    &self.dispatcher,
+                    change,
+                    &groups,
+                    None,
+                )
+                .map_err(|error| plugin_error("invalidMapTask", error))?;
+                PluginResult::Accepted
+            }
             PluginCommand::UpdateUiProfile {
                 callsign,
                 settings,
@@ -372,6 +388,106 @@ impl PluginHost {
                 feeds,
                 true,
             )?,
+            PluginCommand::OpenMapTasks {
+                external_reference,
+                mode,
+            } => {
+                require(&capabilities, capability::MAP_OBJECTS_READ)?;
+                if mode != PluginTaskUiMode::Browse {
+                    require(&capabilities, capability::MAP_OBJECTS_WRITE_OWN)?;
+                }
+                let request = match mode {
+                    PluginTaskUiMode::Browse => MapTaskUiRequest::Browse { external_reference },
+                    PluginTaskUiMode::Create => MapTaskUiRequest::Create { external_reference },
+                    PluginTaskUiMode::SelectLocation => {
+                        MapTaskUiRequest::SelectLocation { external_reference }
+                    }
+                };
+                let state = self.map_state.read();
+                if !state.has_task_ui() {
+                    return Err(plugin_error(
+                        "taskUiUnavailable",
+                        "No Felrax task interface is open",
+                    ));
+                }
+                let mut pending = state.task_ui_request.write();
+                if pending.is_some() {
+                    return Err(plugin_error(
+                        "taskUiBusy",
+                        "A task interface request is already pending",
+                    ));
+                }
+                *pending = Some(request);
+                PluginResult::Accepted
+            }
+            PluginCommand::ListMapTasks { external_reference } => {
+                require(&capabilities, capability::MAP_OBJECTS_READ)?;
+                let profile = self.profile_store.profile();
+                let tasks = profile
+                    .read()
+                    .tasks
+                    .records
+                    .values()
+                    .filter(|r| {
+                        external_reference
+                            .as_ref()
+                            .is_none_or(|key| key == &r.task.external_reference)
+                    })
+                    .cloned()
+                    .collect();
+                PluginResult::MapTasks { tasks }
+            }
+            PluginCommand::GetMapTask { id } => {
+                require(&capabilities, capability::MAP_OBJECTS_READ)?;
+                let record = self
+                    .profile_store
+                    .profile()
+                    .read()
+                    .tasks
+                    .records
+                    .get(&id)
+                    .cloned()
+                    .ok_or_else(|| plugin_error("taskNotFound", "Task unavailable"))?;
+                PluginResult::MapTask {
+                    task: Box::new(record),
+                }
+            }
+            PluginCommand::CreateMapTask { task } => self.write_task(
+                &plugin_id,
+                &capabilities,
+                Change::Create(task),
+                BTreeSet::new(),
+            )?,
+            PluginCommand::UpdateMapTask { task } => self.write_task(
+                &plugin_id,
+                &capabilities,
+                Change::Update(task),
+                BTreeSet::new(),
+            )?,
+            PluginCommand::RemoveMapTask {
+                id,
+                expected_revision,
+            } => self.write_task(
+                &plugin_id,
+                &capabilities,
+                Change::Remove(id, expected_revision),
+                BTreeSet::new(),
+            )?,
+            PluginCommand::PublishMapTask {
+                id,
+                groups,
+                expected_revision,
+            } => {
+                if groups.is_empty() {
+                    return Err(plugin_error("invalidGroups", "Select a group"));
+                }
+                self.write_task(
+                    &plugin_id,
+                    &capabilities,
+                    Change::Publish(id, expected_revision),
+                    groups.into_iter().collect(),
+                )?
+            }
             PluginCommand::ListMapObjects => self.list_map_objects(&capabilities)?,
             PluginCommand::CreateMapObject {
                 object,
@@ -499,5 +615,76 @@ impl PluginHost {
             ));
         }
         Ok(PluginResult::Accepted)
+    }
+}
+
+impl PluginHost {
+    fn write_task(
+        &self,
+        plugin: &str,
+        caps: &BTreeSet<String>,
+        change: Change,
+        groups: BTreeSet<String>,
+    ) -> Result<PluginResult, PluginError> {
+        let profile = self.profile_store.profile();
+        let id = match &change {
+            Change::Create(_) => None,
+            Change::Update(task) | Change::UpdateSharing(task, _) => Some(&task.uid),
+            Change::Remove(id, _) | Change::Publish(id, _) => Some(id),
+        };
+        if let Change::Create(task) | Change::Update(task) | Change::UpdateSharing(task, _) =
+            &change
+            && (matches!(&task.location, Some(Location::FeatureUid(_)))
+                || !task.assignee_feature_uid.is_empty())
+        {
+            require(caps, capability::MAP_OBJECTS_READ)?;
+        }
+        if let Some(id) = id {
+            let profile = profile.read();
+            let record = profile
+                .tasks
+                .records
+                .get(id)
+                .ok_or_else(|| plugin_error("taskNotFound", "Task unavailable"))?;
+            require(
+                caps,
+                if record.owner_plugin_id.as_deref() == Some(plugin) {
+                    capability::MAP_OBJECTS_WRITE_OWN
+                } else {
+                    capability::MAP_OBJECTS_WRITE_ANY
+                },
+            )?;
+            if !record.groups.is_empty() || !groups.is_empty() {
+                require(caps, capability::MAP_OBJECTS_PUBLISH)?;
+            }
+        } else {
+            require(caps, capability::MAP_OBJECTS_WRITE_OWN)?;
+        }
+        let remove = matches!(change, Change::Remove(..));
+        let record = tasks::apply(
+            &profile,
+            &self.map_state,
+            &self.dispatcher,
+            change,
+            &groups,
+            Some(plugin),
+        )
+        .map_err(|message| {
+            plugin_error(
+                if message.starts_with("Task changed") {
+                    "revisionConflict"
+                } else {
+                    "invalidMapTask"
+                },
+                message,
+            )
+        })?;
+        Ok(if remove {
+            PluginResult::Accepted
+        } else {
+            PluginResult::MapTask {
+                task: Box::new(record),
+            }
+        })
     }
 }

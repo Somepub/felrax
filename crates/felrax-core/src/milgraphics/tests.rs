@@ -2,6 +2,21 @@ use super::{
     Cp, GraphicKind, GraphicSidc, MilGraphic, MilGraphicOptions, PlacementKind, PlacementSpec,
     VectorMilGraphic, upstream,
 };
+
+#[test]
+fn task_point_symbols_round_trip_and_render() {
+    for symbol in [
+        GraphicSidc::SurveyPoint,
+        GraphicSidc::DeliveryPoint,
+        GraphicSidc::InspectionPoint,
+        GraphicSidc::EmergencyPoint,
+    ] {
+        assert_eq!(GraphicSidc::from_code(symbol.sidc()), Some(symbol));
+        assert_eq!(symbol.kind(), GraphicKind::Point);
+        let graphic = MilGraphic::new(symbol.sidc(), two_pts());
+        assert!(graphic.as_vector().is_some_and(|v| !v.paths.is_empty()));
+    }
+}
 fn two_pts() -> Vec<Cp> {
     vec![Cp::new(0.0, 0.0), Cp::new(100.0, 0.0)]
 }
