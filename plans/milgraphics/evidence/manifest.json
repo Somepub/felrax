@@ -1,0 +1,70 @@
+{
+  "threshold": 16,
+  "background": [
+    255,
+    255,
+    255
+  ],
+  "metadata": {
+    "reference_revision": "5702c455a3b6a9a549cd6d13d4cc5eeeab72861f",
+    "felrax_revision": "2ae193d4ffc4dfcd6567796d09b7194396f0d16c",
+    "felrax_worktree_modified": true,
+    "renderer_source_sha256": "5a76829dba26ed067d4ec3a3a7d00a115ba35cce8837cbe9804635c379012ece",
+    "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)",
+    "node": "v26.15.0",
+    "rsvg": "rsvg-convert version 2.63.5",
+    "system": "Linux-7.4.0-3-cachyos-x86_64-with-glibc2.44",
+    "sans_serif_font": "NotoSans-Regular.ttf: \"Noto Sans\" \"Regular\"",
+    "viewport": [
+      640,
+      480
+    ],
+    "background": "white",
+    "fixtures": {
+      "AssemblyArea": "5496b810f8f881bf20ac49f773d62663842af3bfeca4439c288fd8d396d9610e",
+      "Control": "4b8b209d05c5a5a540d641d47b516fe9b8eca6829c99ec3613338e1b953e6823",
+      "PhaseLine": "3faf5a77930a374dfa7b8f5265cbcd724d4d0a2fdb62258b432be9c943e4c1a4"
+    }
+  },
+  "captures": [
+    {
+      "name": "PhaseLine",
+      "review": "pending",
+      "fixture_sha256": "3faf5a77930a374dfa7b8f5265cbcd724d4d0a2fdb62258b432be9c943e4c1a4",
+      "width": 640,
+      "height": 480,
+      "reference_foreground": 926,
+      "felrax_foreground": 930,
+      "foreground_iou": 0.9956989247311828,
+      "changed_pixels": 4,
+      "mean_absolute_channel_error": 0.0027799479166666667,
+      "status": "captured"
+    },
+    {
+      "name": "AssemblyArea",
+      "review": "pending",
+      "fixture_sha256": "5496b810f8f881bf20ac49f773d62663842af3bfeca4439c288fd8d396d9610e",
+      "width": 640,
+      "height": 480,
+      "reference_foreground": 2252,
+      "felrax_foreground": 2252,
+      "foreground_iou": 1.0,
+      "changed_pixels": 0,
+      "mean_absolute_channel_error": 0.0,
+      "status": "captured"
+    },
+    {
+      "name": "Control",
+      "review": "pending",
+      "fixture_sha256": "4b8b209d05c5a5a540d641d47b516fe9b8eca6829c99ec3613338e1b953e6823",
+      "width": 640,
+      "height": 480,
+      "reference_foreground": 1150,
+      "felrax_foreground": 1224,
+      "foreground_iou": 0.888623707239459,
+      "changed_pixels": 170,
+      "mean_absolute_channel_error": 0.10119140625,
+      "status": "captured"
+    }
+  ]
+}

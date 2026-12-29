@@ -1,0 +1,12 @@
+{
+  "name": "PhaseLine",
+  "geometry": "LineString",
+  "sidc": "GFGPGLP-------X",
+  "points": [[0, 0], [32000, 0]],
+  "center": [16000, 0],
+  "resolution": 100,
+  "width": 640,
+  "height": 480,
+  "stroke_width": 2,
+  "font_size": 16
+}

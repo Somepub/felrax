@@ -1,0 +1,6 @@
+{
+  "PhaseLine": [
+    { "anchor": "start", "offset": [-28.448, 0] },
+    { "anchor": "end", "offset": [28.448, 0] }
+  ]
+}

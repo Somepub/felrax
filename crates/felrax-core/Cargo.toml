@@ -63,6 +63,9 @@ galileo-mvt = { path = "../../galileo/galileo-mvt", version = "0.2.1" }
 pmtiles2 = "0.3.2"
 
 [target.'cfg(target_os = "android")'.dependencies]
+# Android has no system fontconfig development package. Galileo uses the
+# embedded font data registered by Felrax on this platform.
+galileo = { workspace = true, features = ["fontconfig-dlopen"] }
 android-activity = { version = "0.6.0", features = ["native-activity"] }
 jni = "0.22.4"
 ndk = "0.9.0"

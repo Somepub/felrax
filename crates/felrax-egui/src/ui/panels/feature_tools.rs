@@ -10,17 +10,17 @@ use crate::{
     UiStateHandle,
     ui::{
         components::{
-            ButtonContent, ButtonSpec, ButtonVariant, ComponentButtons, ComponentIcons,
-            ComponentLayout, ComponentMedia, PanelHeaderSpec, ResponsivePanel, UiIcon, UiTheme,
-            default_header_h, paint_named_phosphor_icon, paint_portrait_handle, show_panel_header,
+            ButtonContent, ButtonSpec, ButtonVariant, ComponentButtons, ComponentLayout,
+            PanelHeaderSpec, ResponsivePanel, UiIcon, UiTheme, default_header_h,
+            paint_portrait_handle, show_panel_header,
             tokens::{F9, R8, S4, S10, SW},
         },
         widgets::{AddMapAction, AddMapDrawing},
     },
 };
 use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Frame, Id, Layout, Margin, Rect, RichText, ScrollArea,
-    Sense, Stroke, Ui, UiBuilder, pos2, vec2,
+    self, Align, Align2, Color32, FontId, Frame, Id, Layout, Margin, Rect, ScrollArea, Sense,
+    Stroke, Ui, UiBuilder, pos2, vec2,
 };
 use felrax_core::{
     dispatcher::DispatcherHandle,
@@ -29,7 +29,7 @@ use felrax_core::{
         DrawMode, DrawingStateHandle, GraphicMetaHandle, GraphicMode, InteractionInput,
         MarkerLabelSize, MarkerMode, MarkerStateHandle, VehicleModelIdentity,
     },
-    milsymbol::{Affiliation, MilSymbol, MilSymbolBuilderState, MilSymbolTextState},
+    milsymbol::{MilSymbolBuilderState, MilSymbolTextState},
 };
 pub(crate) use picker::task_point_picker;
 pub(crate) use preview::paint_milgraphic_map_symbol;

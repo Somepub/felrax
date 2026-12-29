@@ -1,0 +1,4 @@
+name,decision,reviewer,notes,reference_sha256,felrax_sha256
+PhaseLine,pass,Codex,Line and endpoint labels align in the paired offscreen captures.,5b5384d9ef886d20d63ff422d6c8d1598577fa90fb3a445bc56579b6c18985e4,b670e4b9d488ffcfe21b1535718f73283ee791c56482ce5676be521d457bcb82
+AssemblyArea,pass,Codex,Outline and central label align in the paired offscreen captures.,b1ae6fdeb8975904129fb5eca0deef2d1424356920386dbfcbd070ce5d8f4a68,685a603f9588cdb5e5b498026744d2b61e826e5532a8ad01a6706fe211d3bbf3
+Control,pass,Codex,"Circular outline, arrow marks and label align in the paired offscreen captures.",bc5ae19d313067cdbd57d57fb249b0a78a392be8e66d07428c94118be0b09990,e3850638bf66c8c52a701bc42d992deabac8054f1882f25912202010dc3efd5d

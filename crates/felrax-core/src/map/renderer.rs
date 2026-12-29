@@ -41,6 +41,8 @@ pub use raster::{
 };
 pub use registry::FeatureRegistry;
 pub use self_marker::SelfMarkerRenderer;
+#[cfg(feature = "milgraphics")]
+pub use shape::MilGraphicRenderSource;
 pub use shape::{LayerType, ShapeFeature, ShapeStyle};
 use std::{
     collections::{HashMap, HashSet, VecDeque},

@@ -1,0 +1,106 @@
+[
+  {
+    "name": "AirSpaceCoordinationAreaRectangular",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "Airfield",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "Ambush",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "ArtilleryTargetIntelligenceZoneRectangular",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "BlueKillBoxRectangular",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "CallForFireZoneRectangular",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "CensorZoneRectangular",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "Contain",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "Cover",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "CriticalFriendlyZoneRectangular",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "DeadSpaceAreaRectangular",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "Destroy",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "FireSupportAreaRectangular",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "FreeFireAreaRectangular",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "FrontalAttack",
+    "reason": "Existing specialized renderer"
+  },
+  {
+    "name": "Guard",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "Interdict",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "Neutralize",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "NoFireAreaRectangular",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "PositionAreaArtilleryRectangular",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "PurpleKillBoxRectangular",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "Pursuit",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "RestrictiveFireAreaRectangular",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "Screen",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "Suppress",
+    "reason": "Existing placement or base geometry differs"
+  },
+  {
+    "name": "TargetAreaRectangular",
+    "reason": "Existing placement or base geometry differs"
+  }
+]

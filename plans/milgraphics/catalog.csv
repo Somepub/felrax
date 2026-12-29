@@ -1,0 +1,325 @@
+name,category,base_geometry,default_standard,specifications,entity_code,felrax_baseline
+Abatis,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,280100,no exact name
+ActiveManeuverArea,Areas,Point,MIL-STD-2525E,MIL-STD-2525|APP-06,200500,no exact name
+AdvanceToContact,Offense Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,342900,no exact name
+AirCorridor,Airspace Coordinating Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,170100,template
+AirSpaceCoordinationAreaCircular,Airspace Coordinating Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240103,template
+AirSpaceCoordinationAreaIrregular,Airspace Coordinating Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240101,template
+AirSpaceCoordinationAreaRectangular,Airspace Coordinating Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240102,template
+AirToAirRefuelingRestrictedOperationsZone,Airspace Coordinating Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,171100,template
+Airfield,Areas,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,131900,template
+AirfieldZone,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,120400,no exact name
+AirheadLine,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,141300,template
+AlternateSupplyRoute,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,330400,template
+Ambush,Offense Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,141700,template
+AntiTankDitchCompleted,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290202,no exact name
+AntiTankDitchReinforcedWithMines,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290203,no exact name
+AntiTankDitchUnderConstruction,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290201,no exact name
+AntiTankWall,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525,290204,no exact name
+Area,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,150100,no exact name
+AreaDefense,Defense Operations Planning,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,152600,template
+AreaGeneric,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,120700,no exact name
+AreaOfOperations,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,120100,template
+ArtilleryManeuverArea,Target Acquisition Control Measures,Polygon,APP-6(E),APP-06,242400,no exact name
+ArtilleryReservedArea,Target Acquisition Control Measures,Polygon,APP-6(E),APP-06,242500,no exact name
+ArtilleryTargetIntelligenceZoneCircular,Target Acquisition Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241103,template
+ArtilleryTargetIntelligenceZoneIrregular,Target Acquisition Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241101,template
+ArtilleryTargetIntelligenceZoneRectangular,Target Acquisition Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241102,template
+AssaultCrossing,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,271300,template
+AssaultPosition,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151500,template
+AssemblyArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,150200,template
+AttackByFire,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,152000,template
+AttackHelicopterAxisOfAdvance,Movement and Maneuver,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151402,template
+AttackPosition,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151600,template
+AvenueOfApproach,Movement and Maneuver,LineString,APP-6(E),APP-06,152300,no exact name
+AviationAxisOfAdvance,Movement and Maneuver,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151401,template
+AviationDirectionOfAttack,Movement and Maneuver,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,140601,template
+BaseCamp,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,120500,template
+BaseDefenseZone,Airspace Coordinating Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,170800,template
+BattlePosition,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151200,template
+BattlePositionPreparedButNotOccupied,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151202,no exact name
+BattlefieldCoordinationLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,260400,no exact name
+BattlefieldHandoverLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,141900,template
+BearingLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,220100,no exact name
+BearingLineAcoustic,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,220103,no exact name
+BearingLineAcousticAmbiguous,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,220104,no exact name
+BearingLineElectroOpticalIntercept,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,220106,no exact name
+BearingLineElectromagneticWarfare,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,220102,no exact name
+BearingLineElectronic,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,220101,no exact name
+BearingLineJammer,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,220107,no exact name
+BearingLineRadioDirectionFinder,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,220108,no exact name
+BearingLineTorpedo,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,220105,no exact name
+BiologicalContaminatedArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,271700,no exact name
+BiologicalContaminatedAreaToxicIndustrialMaterial,Areas,Polygon,APP-6(E),APP-06,271701,no exact name
+Block,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,270501,no exact name
+BlueKillBoxCircular,Target Acquisition Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,242303,template
+BlueKillBoxIrregular,Target Acquisition Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,242301,template
+BlueKillBoxRectangular,Target Acquisition Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,242302,template
+BombArea,Target Acquisition Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,240808,no exact name
+Boundary,Boundaries,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,110100,template
+Breach,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,340200,template
+Bridge,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,271100,template
+Bridgehead,Areas,Polygon,APP-6(E),APP-06,120800,no exact name
+BridgeheadLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,141400,template
+BrigadeSupportArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,310600,template
+Bypass,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,340300,template
+CallForFireZoneCircular,Target Acquisition Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241203,template
+CallForFireZoneIrregular,Target Acquisition Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241201,template
+CallForFireZoneRectangular,Target Acquisition Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241202,template
+Canalize,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,340400,template
+Capture,Tactical Mission Tasks,LineString,APP-6(E),APP-06,343000,no exact name
+CensorZoneCircular,Target Acquisition Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241303,template
+CensorZoneIrregular,Target Acquisition Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241301,template
+CensorZoneRectangular,Target Acquisition Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241302,template
+ChemicalContaminatedArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,271800,no exact name
+ChemicalContaminatedAreaToxicIndustrialMaterial,Areas,Polygon,APP-6(E),APP-06,271801,no exact name
+Clear,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,340500,template
+CommonSensorBoundary,Lines,LineString,FM 1-02.2,FM 1-02.2,,template
+Contain,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151204,template
+Control,Tactical Mission Tasks,Point,FM 1-02.2,FM 1-02.2|APP-06,343200,template
+CoordinatedFireLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,260200,template
+CordonAndKnock,Offense Operations Planning,Point,MIL-STD-2525E,MIL-STD-2525|APP-06,342600,no exact name
+CordonAndSearch,Offense Operations Planning,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,342700,template
+CorpsSupportArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,310800,template
+Counterattack,Offense Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,340600,template
+CounterattackByFire,Offense Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,340700,no exact name
+Cover,Enabling Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,342201,template
+CriticalFriendlyZoneCircular,Target Acquisition Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241403,template
+CriticalFriendlyZoneIrregular,Target Acquisition Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241401,template
+CriticalFriendlyZoneRectangular,Target Acquisition Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241402,template
+CuedAcquisitionDoctrine,Areas,Point,MIL-STD-2525E,MIL-STD-2525|APP-06,200600,no exact name
+DeadSpaceAreaCircular,Target Acquisition Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241503,template
+DeadSpaceAreaIrregular,Target Acquisition Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241501,template
+DeadSpaceAreaRectangular,Target Acquisition Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241502,template
+DecisionLine,Lines,LineString,APP-6(E),APP-06,110500,no exact name
+Defeat,Tactical Mission Tasks,Point,MIL-STD-2525E,MIL-STD-2525|APP-06,344300,no exact name
+DefendedAreaEllipse,Areas,Point,MIL-STD-2525E,MIL-STD-2525|APP-06,200201,no exact name
+DefendedAreaRectangle,Areas,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,200202,no exact name
+Delay,Defense Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,340800,template
+DelayLine,Lines,LineString,FM 1-02.2,FM 1-02.2,,template
+Demonstration,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,343300,no exact name
+Deny,Tactical Mission Tasks,Point,APP-6(E),APP-06,343400,no exact name
+Destroy,Tactical Mission Tasks,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,340900,template
+DetaineeHoldingArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,310100,template
+DirectionOfMainAttack,Movement and Maneuver,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,140602,template
+DirectionOfMainAttackFeint,Movement and Maneuver,LineString,FM 1-02.2,FM 1-02.2|APP-06,140605,template
+DirectionOfSupportingAttack,Movement and Maneuver,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,140603,template
+Disengage,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,344400,template
+Disrupt,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,270502,no exact name
+DivisionSupportArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,310700,template
+DropZone,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,150600,template
+Encirclement,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151800,template
+EnemyPrisonerOfWarHoldingArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,310200,no exact name
+EngagementArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151300,template
+EngineerWorkLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,110300,template
+Envelopment,Movement and Maneuver,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,343500,template
+Escort,Tactical Mission Tasks,LineString,APP-6(E),APP-06,343600,no exact name
+Evacuate,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,344500,no exact name
+Exfiltrate,Tactical Mission Tasks,LineString,FM 1-02.2,FM 1-02.2|APP-06,343700,template
+Exploitation,Offense Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,343100,template
+ExplosivesPlannedStateOfReadiness,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,271201,no exact name
+ExplosivesStateOfReadiness1Safe,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,271202,no exact name
+ExplosivesStateOfReadiness2ArmedButPassable,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,271203,no exact name
+ExtractionZone,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,150700,native
+FerryCrossing,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290700,template
+FieldsOfFire,Fire Support Coordination Control Measures,LineString,FM 1-02.2,FM 1-02.2|APP-06,140500,template
+FighterEngagementZone,Airspace Coordinating Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,171400,no exact name
+FinalCoordinationLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,140700,template
+FinalProtectiveFire,Target Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240703,template
+FinalProtectiveFireLeft,Fire Support Coordination Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525,140501,no exact name
+FinalProtectiveFireRight,Fire Support Coordination Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525,140502,no exact name
+FireSupportAreaCircular,Target Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241003,template
+FireSupportAreaIrregular,Target Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241001,template
+FireSupportAreaRectangular,Target Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,241002,template
+FireSupportCoordinationLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,260100,template
+Fix,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,270503,no exact name
+FollowAndAssume,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,341200,template
+FollowAndSupport,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,341300,template
+FordDifficult,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,271600,template
+FordEasy,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,271500,template
+FortifiedArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151000,template
+FortifiedLine,Field Fortification Symbols,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290900,template
+FortifiedPosition,Field Fortification Symbols,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,291000,no exact name
+ForwardArmingAndRefuelingPoint,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,310300,template
+ForwardEdgeOfBattleArea,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,140400,template
+ForwardLineOfOwnTroops,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,140100,template
+ForwardPassageOfLines,Enabling Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,344100,template
+FreeFireAreaCircular,Fire Support Coordination Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240203,template
+FreeFireAreaIrregular,Fire Support Coordination Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240201,template
+FreeFireAreaRectangular,Fire Support Coordination Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240202,template
+FrontalAttack,Movement and Maneuver,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,152700,template
+Gap,Mobility and Countermobility Control Measures,LineString,FM 1-02.2,FM 1-02.2,,template
+GroupOrSeriesOfTargets,Target Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240805,template
+Guard,Enabling Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,342202,template
+GuerrillaBase,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,120600,template
+HaltedConvoy,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,330200,template
+HandoverLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,141800,no exact name
+HighAltitudeMissileEngagementZone,Airspace Coordinating Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,171800,template
+HighDensityAirspaceControlZone,Airspace Coordinating Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,170900,template
+HoldingLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,141500,no exact name
+HumanTerrain,Areas,Polygon,APP-6(E),APP-06,370100,no exact name
+IdentificationFriendOrFoeOff,Airspace Coordinating Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,190100,template
+IdentificationFriendOrFoeOn,Airspace Coordinating Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,190200,template
+Infiltration,Movement and Maneuver,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,343800,template
+InfiltrationLane,Movement and Maneuver,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,140800,template
+IntelligenceCoordinationLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,300100,template
+Interdict,Tactical Mission Tasks,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,341400,template
+Isolate,Tactical Mission Tasks,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,341500,template
+JointEngagementZone,Airspace Coordinating Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,171500,template
+JointTacticalActionArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,150501,no exact name
+KillZone,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2,242800,template
+LandingZone,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,150800,template
+LaunchAreaEllipse,Areas,Point,MIL-STD-2525E,MIL-STD-2525|APP-06,200101,no exact name
+LightLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,110200,no exact name
+LimitOfAdvance,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,140900,template
+LimitedAccessArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151100,template
+LineGeneric,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,110400,no exact name
+LineOfContact,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,140200,template
+LineOfDeparture,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,141000,template
+LineOfDepartureOrLineOfContact,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,141100,template
+LinearSmokeTarget,Target Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240702,template
+LinearTarget,Target Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240701,template
+Locate,Tactical Mission Tasks,Point,APP-6(E),APP-06,343900,no exact name
+LowAltitudeMissileEngagementZone,Airspace Coordinating Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,171700,template
+LowLevelTransitRoute,Airspace Coordinating Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,170200,template
+MainAxisOfAdvance,Movement and Maneuver,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151403,template
+MainAxisOfAdvanceFeint,Movement and Maneuver,LineString,FM 1-02.2,FM 1-02.2|APP-06,151406,template
+MainSupplyRoute,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,330300,template
+MineCluster,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,290400,no exact name
+MinedArea,Mobility and Countermobility Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,270800,no exact name
+MinedAreaFenced,Mobility and Countermobility Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,270801,no exact name
+MinefieldDynamicDepiction,Mobility and Countermobility Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,270707,no exact name
+MinefieldStaticDepiction,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,270701,no exact name
+Mineline,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,290101,no exact name
+MinimumRiskRoute,Airspace Coordinating Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,170300,template
+MinimumSafeDistanceMultipleStrike,Areas,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,272101,no exact name
+MinimumSafeDistanceZone,Areas,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,272100,no exact name
+MissileEngagementZone,Airspace Coordinating Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,171600,template
+MobileDefense,Defense Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,152800,template
+MobilityCorridor,Lines,LineString,APP-6(E),APP-06,142100,no exact name
+MovementToContact,Offense Operations Planning,Point,FM 1-02.2,FM 1-02.2,,template
+MovingConvoy,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,330100,template
+MunitionFlightPath,Fire Support Coordination Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,260600,template
+NamedAreaOfInterest,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,120200,template
+NamedAreaOfInterestLine,Lines,LineString,APP-6(E),APP-06,142000,no exact name
+NavigationalLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,218400,no exact name
+NavigationalRhumbLine,Lines,LineString,APP-6(E),APP-06,220109,no exact name
+Neutralize,Tactical Mission Tasks,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,341600,template
+NoAttackZone,Areas,Point,MIL-STD-2525E,MIL-STD-2525|APP-06,200300,no exact name
+NoFireAreaCircular,Fire Support Coordination Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240303,template
+NoFireAreaIrregular,Fire Support Coordination Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240301,template
+NoFireAreaRectangular,Fire Support Coordination Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240302,template
+NoFireLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,260300,no exact name
+NuclearContaminatedArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,271900,no exact name
+ObjectiveArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151700,template
+ObstacleBelt,Mobility and Countermobility Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,270100,template
+ObstacleBypassDifficult,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,270602,no exact name
+ObstacleBypassEasy,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,270601,no exact name
+ObstacleBypassImpossible,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,270603,no exact name
+ObstacleFreeArea,Mobility and Countermobility Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,270300,template
+ObstacleGroup,Mobility and Countermobility Control Measures,Polygon,FM 1-02.2,FM 1-02.2,,template
+ObstacleLine,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290100,template
+ObstacleRestrictedArea,Mobility and Countermobility Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,270400,template
+ObstacleZone,Mobility and Countermobility Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,270200,template
+Occupy,Tactical Mission Tasks,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,341700,template
+OverheadWire,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,282003,no exact name
+PassageLane,Mobility and Countermobility Control Measures,LineString,FM 1-02.2,FM 1-02.2,,template
+Penetration,Movement and Maneuver,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,341800,template
+PenetrationBox,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,151900,no exact name
+PhaseLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,140300,template
+PickupZone,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,150900,template
+PositionAreaArtilleryCircular,Fire Support Coordination Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240502,template
+PositionAreaArtilleryIrregular,Fire Support Coordination Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240503,template
+PositionAreaArtilleryRectangular,Fire Support Coordination Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240501,template
+PrincipalDirectionOfFire,Fire Support Coordination Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525,140503,no exact name
+ProbableLineOfDeployment,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,141200,template
+PsyOpsZoneCircular,Areas,Point,APP-6(E),APP-06,242703,no exact name
+PsyOpsZoneIrregular,Areas,Polygon,APP-6(E),APP-06,242701,no exact name
+PsyOpsZoneRectangular,Areas,LineString,APP-6(E),APP-06,242702,no exact name
+PurpleKillBoxCircular,Target Acquisition Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,242306,template
+PurpleKillBoxIrregular,Target Acquisition Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,242304,template
+PurpleKillBoxRectangular,Target Acquisition Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,242305,template
+Pursuit,Offense Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,344000,template
+RadarSearchDoctrine,Areas,Point,MIL-STD-2525E,MIL-STD-2525|APP-06,200700,no exact name
+RadiationDoseRateContourLine,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,272200,no exact name
+RadiologicalContaminatedArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,272000,no exact name
+RadiologicalContaminatedAreaToxicIndustrialMaterial,Areas,Polygon,APP-6(E),APP-06,272001,no exact name
+RaftSite,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,290800,no exact name
+RearwardPassageOfLines,Enabling Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,344200,template
+Recover,Tactical Mission Tasks,LineString,APP-6(E),APP-06,344600,no exact name
+RefugeeHoldingArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,310400,template
+RegimentalSupportArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,310500,no exact name
+ReleaseLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,141600,template
+ReliefInPlace,Enabling Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,341900,template
+RestrictedOperationsZone,Airspace Coordinating Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,171000,template
+RestrictedTerrain,Areas,Polygon,APP-6(E),APP-06,152400,no exact name
+RestrictiveFireAreaCircular,Fire Support Coordination Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240403,template
+RestrictiveFireAreaIrregular,Fire Support Coordination Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240401,template
+RestrictiveFireAreaRectangular,Fire Support Coordination Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240402,template
+RestrictiveFireLine,Lines,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,260500,template
+Retain,Tactical Mission Tasks,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151205,template
+Retirement,Defense Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,342000,template
+RoadblockCompleteExecuted,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,271204,no exact name
+Route,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,330500,template
+SafeLane,Airspace Coordinating Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,170400,template
+SafeLaneOrGap,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,290600,no exact name
+Screen,Enabling Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,342203,template
+SearchArea,Movement and Maneuver,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,152200,no exact name
+SecondaryDirectionOfFire,Fire Support Coordination Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525,140504,no exact name
+Secure,Tactical Mission Tasks,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,342100,template
+Seize,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,342300,no exact name
+SeverelyRestrictedTerrain,Areas,Polygon,APP-6(E),APP-06,152500,no exact name
+ShipAreaOfInterestEllipse,Areas,Point,MIL-STD-2525E,MIL-STD-2525|APP-06,200401,no exact name
+ShipAreaOfInterestRectangle,Areas,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,200402,no exact name
+ShortRangeAirDefenseEngagementZone,Airspace Coordinating Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,171900,template
+SmokeObscurant,Target Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240806,template
+SpecialCorridor,Airspace Coordinating Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,170700,template
+StandardUseArmyAircraftFlightRoute,Airspace Coordinating Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,170500,template
+StrongPoint,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151203,template
+SubmarineActionArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,150502,no exact name
+SubmarineGeneratedActionArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,150503,no exact name
+SupportByFire,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,152100,template
+SupportingAxisOfAdvance,Movement and Maneuver,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,151404,template
+Suppress,Tactical Mission Tasks,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,342800,template
+TacticalBlock,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,340100,template
+TacticalDisrupt,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,341000,template
+TacticalFix,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,341100,template
+TacticalTurn,Tactical Mission Tasks,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,344700,template
+TargetAreaCircular,Target Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240803,template
+TargetAreaIrregular,Target Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240801,template
+TargetAreaOfInterest,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,120300,template
+TargetAreaRectangular,Target Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,240802,template
+TargetAreaSingleTargetAegis,Target Control Measures,LineString,APP-6(E),APP-06,240804,no exact name
+TargetBuildUpAreaCircular,Target Acquisition Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|APP-06,241703,no exact name
+TargetBuildUpAreaIrregular,Target Acquisition Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,241701,no exact name
+TargetBuildUpAreaRectangular,Target Acquisition Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,241702,no exact name
+TargetValueAreaCircular,Target Acquisition Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|APP-06,241803,no exact name
+TargetValueAreaIrregular,Target Acquisition Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,241801,no exact name
+TargetValueAreaRectangular,Target Acquisition Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,241802,no exact name
+TerminallyGuidedMunitionFootprint,Target Acquisition Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,242000,no exact name
+TransitCorridor,Airspace Coordinating Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,170600,template
+TripWire,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290500,no exact name
+Turn,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,270504,no exact name
+TurningMovement,Movement and Maneuver,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,152900,template
+UnexplodedExplosiveOrdnanceArea,Areas,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,271000,template
+UnmannedAircraftCorridor,Airspace Coordinating Measures,LineString,FM 1-02.2,FM 1-02.2,,template
+UnmannedAircraftRestrictedOperationsZone,Airspace Coordinating Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,171200,template
+WeaponEngagementZone,Airspace Coordinating Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,171300,template
+WeaponSensorRangeFanCircular,Target Acquisition Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,242100,template
+WeaponSensorRangeFanSector,Target Acquisition Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,242200,template
+WeaponsFreeZone,Airspace Coordinating Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,172000,template
+WireDoubleApronFence,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290304,no exact name
+WireDoubleFence,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290303,no exact name
+WireDoubleStrandConcertina,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290308,no exact name
+WireHighWireFence,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290306,no exact name
+WireLowWireFence,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290305,no exact name
+WireSingleConcertina,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290307,no exact name
+WireSingleFence,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290302,no exact name
+WireTripleStrandConcertina,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290309,no exact name
+WireUnspecified,Mobility and Countermobility Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,290301,no exact name
+Withdraw,Defense Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,342400,template
+WithdrawUnderPressure,Defense Operations Planning,LineString,MIL-STD-2525E,MIL-STD-2525|FM 1-02.2|APP-06,342500,template
+ZoneOfFire,Target Acquisition Control Measures,Polygon,APP-6(E),APP-06,242600,no exact name
+ZoneOfResponsibilityCircular,Target Acquisition Control Measures,Point,MIL-STD-2525E,MIL-STD-2525|APP-06,241903,no exact name
+ZoneOfResponsibilityIrregular,Target Acquisition Control Measures,Polygon,MIL-STD-2525E,MIL-STD-2525|APP-06,241901,no exact name
+ZoneOfResponsibilityRectangular,Target Acquisition Control Measures,LineString,MIL-STD-2525E,MIL-STD-2525|APP-06,241902,no exact name

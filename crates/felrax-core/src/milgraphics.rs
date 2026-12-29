@@ -14,7 +14,12 @@ pub use crate::bbox::BBox;
 pub use catalog::{GraphicKind, GraphicSidc, PlacementKind, PlacementSpec};
 use registry::lookup;
 use std::fmt::Write as _;
-pub use vector::{VectorContour, VectorLabel, VectorMilGraphic, VectorPath, VectorRgba};
+pub use vector::diagonal_hatch_segments;
+pub use vector::{
+    VectorContour, VectorFillRule, VectorFontStyle, VectorHatch, VectorLabel, VectorLineCap,
+    VectorLineJoin, VectorMilGraphic, VectorPaint, VectorPath, VectorRgba, VectorTextAnchor,
+    VectorTextBaseline, VectorTextOutline, VectorTextStyle,
+};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Cp {
@@ -108,6 +113,7 @@ pub struct MilGraphic {
     svg: String,
     bbox: BBox,
     vector: Option<VectorMilGraphic>,
+    screen_resolution: Option<f64>,
 }
 
 impl MilGraphic {
@@ -116,6 +122,25 @@ impl MilGraphic {
     }
 
     pub fn with_options(sidc: &str, points: Vec<Cp>, opts: MilGraphicOptions) -> Self {
+        Self::with_resolution(sidc, points, opts, None)
+    }
+
+    /// Render using projected units per screen pixel for resolution-dependent marks.
+    pub fn with_options_at_resolution(
+        sidc: &str,
+        points: Vec<Cp>,
+        opts: MilGraphicOptions,
+        resolution: f64,
+    ) -> Self {
+        Self::with_resolution(sidc, points, opts, Some(resolution))
+    }
+
+    fn with_resolution(
+        sidc: &str,
+        points: Vec<Cp>,
+        opts: MilGraphicOptions,
+        screen_resolution: Option<f64>,
+    ) -> Self {
         let mut g = Self {
             sidc: sidc.to_ascii_uppercase().replace('*', "-").replace(' ', ""),
             options: opts,
@@ -123,9 +148,29 @@ impl MilGraphic {
             svg: String::new(),
             bbox: BBox::empty(),
             vector: None,
+            screen_resolution,
         };
         g.build();
         g
+    }
+
+    #[cfg(feature = "milgraphics")]
+    pub(crate) fn vector_at_resolution(
+        sidc: &str,
+        points: &[Cp],
+        options: &MilGraphicOptions,
+        resolution: f64,
+    ) -> Option<VectorMilGraphic> {
+        let index = GraphicSidc::from_code(sidc)?.upstream_index()?;
+        upstream::instantiate_at_resolution(index, points, options, Some(resolution))
+            .map(|(graphic, _)| graphic)
+    }
+
+    #[cfg(feature = "milgraphics")]
+    pub(crate) fn has_resolution_dependent_geometry(sidc: &str) -> bool {
+        GraphicSidc::from_code(sidc)
+            .and_then(GraphicSidc::upstream_index)
+            .is_some_and(upstream::has_screen_offsets)
     }
 
     pub fn sidc(&self) -> &str {
@@ -147,7 +192,15 @@ impl MilGraphic {
     fn build(&mut self) {
         if let Some(graphic) = GraphicSidc::from_code(&self.sidc)
             && let Some(index) = graphic.upstream_index()
-            && let Some((vector, bbox)) = upstream::instantiate(index, &self.points, &self.options)
+            && let Some((vector, bbox)) = match self.screen_resolution {
+                Some(resolution) => upstream::instantiate_at_resolution(
+                    index,
+                    &self.points,
+                    &self.options,
+                    Some(resolution),
+                ),
+                None => upstream::instantiate(index, &self.points, &self.options),
+            }
         {
             self.svg = vector.to_svg(bbox);
             self.vector = Some(vector);

@@ -1,9 +1,9 @@
 //! Catalog handling for the military graphics renderer.
 
-use super::upstream;
+use crate::milgraphics::upstream;
 use std::sync::OnceLock;
 
-const UPSTREAM_COUNT: u16 = 199;
+const UPSTREAM_COUNT: u16 = 326;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GraphicSidc(u16);

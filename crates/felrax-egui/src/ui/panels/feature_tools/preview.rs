@@ -3,7 +3,7 @@
 mod graphic;
 #[cfg(all(test, feature = "milgraphics"))]
 mod tests {
-    use super::build_tool_graphic_preview;
+    use crate::ui::panels::feature_tools::preview::graphic::build_tool_graphic_preview;
     use felrax_core::milgraphics::GraphicSidc;
 
     #[test]
@@ -65,23 +65,29 @@ mod tests {
     }
 }
 
-use graphic::{ToolGraphicPreview, build_tool_graphic_preview};
-
-use super::{
-    AddMapAction, AddMapDrawing, Affiliation, Align, Align2, Color32, ComponentIcons,
-    ComponentMedia, FontId, Id, Layout, MilSymbol, Rect, RichText, Sense, Stroke, TOOL_CHIP_H, Ui,
-    UiBuilder, UiIcon, UiTheme, egui, paint_named_phosphor_icon, pos2, vec2,
-};
 use crate::ui::components::paint_contrast_outlined_galley;
+use crate::ui::components::{
+    ComponentIcons, ComponentMedia, UiIcon, UiTheme, paint_named_phosphor_icon,
+};
+use crate::ui::panels::feature_tools::TOOL_CHIP_H;
+use crate::ui::panels::feature_tools::preview::graphic::{
+    ToolGraphicPreview, build_tool_graphic_preview, dashed_segments,
+};
 use crate::ui::panels::map_objects;
+use crate::ui::widgets::{AddMapAction, AddMapDrawing};
+use eframe::egui::{
+    self, Align, Align2, Color32, FontId, Id, Layout, Rect, RichText, Sense, Stroke, Ui, UiBuilder,
+    pos2, vec2,
+};
 use felrax_core::felrax_message::MilSymbol as WireMilSymbol;
 use felrax_core::map::{MarkerLabelSize, VehicleModelIdentity};
 use felrax_core::map::{rasterize_symbol_rgba_with_outline, vehicle_model_svg};
+use felrax_core::milsymbol::{Affiliation, MilSymbol};
 use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
 use felrax_core::text::ellipsize;
 
 use eframe::egui::Shape;
-use felrax_core::milgraphics::GraphicSidc;
+use felrax_core::milgraphics::{GraphicSidc, VectorTextAnchor};
 
 pub(super) fn style_row(
     ui: &mut Ui,
@@ -650,29 +656,94 @@ fn paint_milgraphic(
                 continue;
             }
             let halo = outline && pass == 0;
+            let stroke_width = (base_stroke * path.stroke_width_ratio).clamp(1.6, 3.2);
             let stroke = Stroke::new(
-                (base_stroke * path.stroke_width_ratio).clamp(1.6, 3.2)
-                    + if halo { 2.5 } else { 0. },
+                stroke_width + if halo { 2.5 } else { 0. },
                 if halo {
                     Color32::from_rgb(15, 20, 27)
                 } else {
                     color
                 },
             );
-            if path.closed && path.filled && points.len() >= 3 {
-                ui.painter().add(Shape::convex_polygon(
-                    points,
-                    if halo {
-                        Color32::from_rgb(15, 20, 27)
-                    } else if GraphicSidc::from_code(sidc)
-                        .is_some_and(|graphic| graphic.is_task_point())
-                    {
-                        color
-                    } else {
-                        color.gamma_multiply(0.12)
-                    },
-                    stroke,
-                ));
+            if !path.fill_triangles.is_empty() {
+                let fill = if halo {
+                    Color32::from_rgb(15, 20, 27)
+                } else if GraphicSidc::from_code(sidc)
+                    .is_some_and(|graphic| graphic.is_task_point())
+                {
+                    color
+                } else {
+                    color.gamma_multiply(0.12)
+                };
+                let mut mesh = egui::Mesh::default();
+                for triangle in &path.fill_triangles {
+                    let first = mesh.vertices.len() as u32;
+                    for point in triangle {
+                        mesh.colored_vertex(
+                            pos2(
+                                canvas.left() + point.x * canvas.width(),
+                                canvas.top() + point.y * canvas.height(),
+                            ),
+                            fill,
+                        );
+                    }
+                    mesh.add_triangle(first, first + 1, first + 2);
+                }
+                ui.painter().add(Shape::mesh(mesh));
+            }
+            if let Some((style, rings)) = &path.hatch {
+                let rings: Vec<Vec<(f64, f64)>> = rings
+                    .iter()
+                    .map(|ring| {
+                        ring.iter()
+                            .map(|point| {
+                                (
+                                    (canvas.left() + point.x * canvas.width()) as f64,
+                                    (canvas.top() + point.y * canvas.height()) as f64,
+                                )
+                            })
+                            .collect()
+                    })
+                    .collect();
+                let color = if halo {
+                    Color32::from_rgb(15, 20, 27)
+                } else {
+                    Color32::from_rgba_unmultiplied(
+                        style.color.r,
+                        style.color.g,
+                        style.color.b,
+                        style.color.a,
+                    )
+                };
+                let stroke = Stroke::new(style.width as f32 + if halo { 2.5 } else { 0.0 }, color);
+                let mut segments =
+                    felrax_core::milgraphics::diagonal_hatch_segments(&rings, style.size);
+                if style.cross {
+                    let reflected: Vec<Vec<_>> = rings
+                        .iter()
+                        .map(|ring| ring.iter().map(|&(x, y)| (x, -y)).collect())
+                        .collect();
+                    segments.extend(
+                        felrax_core::milgraphics::diagonal_hatch_segments(&reflected, style.size)
+                            .into_iter()
+                            .map(|(a, b)| ((a.0, -a.1), (b.0, -b.1))),
+                    );
+                }
+                for (a, b) in segments {
+                    ui.painter().add(Shape::line_segment(
+                        [pos2(a.0 as f32, a.1 as f32), pos2(b.0 as f32, b.1 as f32)],
+                        stroke,
+                    ));
+                }
+            }
+            if !path.has_stroke {
+                continue;
+            }
+            if let Some(pattern) = &path.dasharray {
+                let segments = dashed_segments(&points, path.closed, pattern, stroke_width);
+                for segment in segments {
+                    ui.painter().add(Shape::line_segment(segment, stroke));
+                }
             } else if path.closed {
                 ui.painter().add(Shape::closed_line(points, stroke));
             } else {
@@ -681,23 +752,37 @@ fn paint_milgraphic(
         }
     }
     for label in &preview.labels {
-        let position = pos2(
-            canvas.left() + label.position.x * canvas.width(),
-            canvas.top() + label.position.y * canvas.height(),
-        );
         let font = FontId::proportional((label.size * canvas.width()).max(7.));
+        let offset_scale = font.size / 16.0;
+        let position = pos2(
+            canvas.left() + label.position.x * canvas.width() + label.offset.0 * offset_scale,
+            canvas.top() + label.position.y * canvas.height() + label.offset.1 * offset_scale,
+        );
+        let alignment = match label.anchor {
+            VectorTextAnchor::Start => Align2::LEFT_CENTER,
+            VectorTextAnchor::Middle => Align2::CENTER_CENTER,
+            VectorTextAnchor::End => Align2::RIGHT_CENTER,
+        };
+        let paint_label = |position, color| {
+            if label.rotation.abs() <= f32::EPSILON {
+                ui.painter()
+                    .text(position, alignment, &label.text, font.clone(), color);
+            } else {
+                let galley = ui
+                    .painter()
+                    .layout_no_wrap(label.text.clone(), font.clone(), color);
+                let top_left = alignment.anchor_size(position, galley.size()).min;
+                ui.painter().add(Shape::Text(
+                    eframe::egui::epaint::TextShape::new(top_left, galley, color)
+                        .with_angle_and_anchor(label.rotation, alignment),
+                ));
+            }
+        };
         if outline {
             for offset in [vec2(-1., 0.), vec2(1., 0.), vec2(0., -1.), vec2(0., 1.)] {
-                ui.painter().text(
-                    position + offset,
-                    Align2::CENTER_BOTTOM,
-                    &label.text,
-                    font.clone(),
-                    Color32::from_rgb(15, 20, 27),
-                );
+                paint_label(position + offset, Color32::from_rgb(15, 20, 27));
             }
         }
-        ui.painter()
-            .text(position, Align2::CENTER_BOTTOM, &label.text, font, color);
+        paint_label(position, color);
     }
 }

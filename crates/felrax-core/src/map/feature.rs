@@ -35,6 +35,7 @@ use crate::{
     bbox::BBox,
     felrax_message::Rgba,
     map::rasterize_symbol_rgba_contained,
+    map::renderer::MilGraphicRenderSource,
     milgraphics::{Cp, GraphicKind, GraphicSidc, MilGraphic, MilGraphicOptions},
 };
 
@@ -427,7 +428,7 @@ impl ShapeFeatureBuilder {
                         })
                         .unwrap_or_else(|| stroke.clone())
                 } else {
-                    String::new()
+                    "none".to_owned()
                 };
                 let options = MilGraphicOptions {
                     stroke,
@@ -468,6 +469,14 @@ impl ShapeFeatureBuilder {
                         },
                     });
                 }
+                let source =
+                    MilGraphic::has_resolution_dependent_geometry(&graphic.sidc).then(|| {
+                        Arc::new(MilGraphicRenderSource::new(
+                            graphic.sidc.clone(),
+                            map_cps.clone(),
+                            options.clone(),
+                        ))
+                    });
                 let rendered = MilGraphic::with_options(&graphic.sidc, map_cps.clone(), options);
                 let bb = rendered.bbox();
 
@@ -495,6 +504,7 @@ impl ShapeFeatureBuilder {
                     geom: Geom::Point(Point2::new(map_cps[0].x, -map_cps[0].y)),
                     style: ShapeStyle::MilGraphic {
                         graphic: Arc::new(vector),
+                        source,
                         stroke_width_points: if has_explicit_style && style_msg.stroke > 0.0 {
                             style_msg.stroke as f64
                         } else {

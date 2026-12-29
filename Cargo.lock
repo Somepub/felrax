@@ -3305,6 +3305,7 @@ dependencies = [
  "js-sys",
  "libc",
  "log",
+ "lyon",
  "notify-rust",
  "parking_lot 0.13.0",
  "prost-types",
