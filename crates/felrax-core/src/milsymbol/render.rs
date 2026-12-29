@@ -539,7 +539,11 @@ impl<'a> SymbolBuilder<'a> {
 
     pub fn text_fields(&mut self) -> &mut Self {
         let geom_bbox = self.geom.bbox;
-        let fc = self.outside_frame_color().to_string();
+        let fc = if self.opts.font_color.is_empty() {
+            self.outside_frame_color().to_owned()
+        } else {
+            self.opts.font_color.clone()
+        };
         let sw = self.stroke_width;
 
         let mut ctx = ModifierCtx::new(&mut self.elems, &mut self.bbox, &fc, sw);

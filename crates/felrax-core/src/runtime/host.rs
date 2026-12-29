@@ -112,6 +112,8 @@ impl RuntimeHost {
             started_at: Instant::now(),
             last_pli_maintenance: RwLock::new(Instant::now()),
             last_location_maintenance: RwLock::new(Instant::now()),
+            last_task_arrival_check: RwLock::new(Instant::now()),
+            task_arrivals: Default::default(),
         };
 
         let map_for_thread = map.clone();

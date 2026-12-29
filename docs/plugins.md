@@ -85,6 +85,19 @@ the point of interest. Set
 leaves it unset. The map shows straight-line distance from the assignee to the
 destination and estimates travel time when a valid speed is available.
 
+Arrival detection uses a 25 m radius and 15 seconds of dwell by default.
+`arrivalRadiusMeters` and `arrivalDwellSeconds` override those defaults when
+nonzero, up to 10,000 m and 3,600 seconds. `autoCompleteOnArrival` defaults to
+false. When enabled, arrival also marks the task completed. Otherwise the task
+remains open and `arrivedAt` records the Unix timestamp in seconds. Changing
+the assignee, destination or arrival thresholds clears the recorded arrival.
+
+The owner or the assigned device for a shared task can record arrival. GPS/PLI
+reports must be at most 60 seconds old and provide distinct samples spanning
+the dwell interval. Devices reporting less frequently can detect arrival locally
+on the assigned device when it has fresh fixes. A static map feature can be
+evaluated from its stored position.
+
 - `openMapTasks` opens the native panel in `browse`, `create` or `selectLocation` mode.
   Supply `externalReference` to scope the panel to a host record.
 - `createMapTask` accepts a payload such as

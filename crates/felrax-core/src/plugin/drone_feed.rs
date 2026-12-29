@@ -261,7 +261,7 @@ fn validate_position(position: PluginPoint) -> Result<(), String> {
     }
 }
 
-fn is_uav_sidc(sidc: &str) -> bool {
+pub(crate) fn is_uav_sidc(sidc: &str) -> bool {
     is_complete_numeric_sidc(sidc)
         && sidc.get(4..6) == Some("01")
         && sidc.get(10..16).is_some_and(|entity| {

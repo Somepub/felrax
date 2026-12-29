@@ -136,6 +136,88 @@ pub(super) enum AddMapFlow {
     SidebarPicker,
 }
 
+/// Task controls and annotations for an existing map viewport.
+#[derive(Default)]
+pub struct MapTileTasks {
+    tasks: TasksPanel,
+    menu: UiStateHandle,
+    buttons: [Option<PointerOwner>; NUM_POINTER_BUTTONS],
+    focus: Option<(f64, f64)>,
+    focus_object: Option<String>,
+}
+
+impl MapTileTasks {
+    pub fn new(ctx: &eframe::egui::Context) -> Self {
+        use crate::ui::components::ComponentIcons;
+        ComponentIcons::install_fonts(ctx);
+        Self::default()
+    }
+
+    pub fn open(
+        &mut self,
+        reference: Option<String>,
+        object: Option<String>,
+        label: Option<String>,
+        speed_kmh: Option<u32>,
+    ) -> Result<(), &'static str> {
+        self.tasks
+            .open_object(reference, object.clone(), label, speed_kmh, &self.menu)?;
+        self.focus_object = object;
+        Ok(())
+    }
+
+    pub fn render(&mut self, ui: &mut Ui, map: &mut EguiMapState, runtime: &UiRuntime) {
+        use felrax_core::map::{follow_map_object, follow_map_position, web_mercator_to_lat_lon};
+        use galileo_types::cartesian::Point2;
+        if let Some(uid) = &self.focus_object {
+            let selection = runtime.map_selection_ui();
+            if let Some(objects) = selection.object_info.try_read()
+                && let Some(mut view) = map.shared_map().try_write()
+            {
+                if follow_map_object(&mut view, &objects, uid, Some(15.))
+                    || !self.menu.read().is_open(Panel::Tasks)
+                {
+                    self.focus_object = None;
+                }
+            } else {
+                ui.ctx().request_repaint();
+            }
+        }
+        if let Some((lat, lon)) = self.focus {
+            if let Some(mut view) = map.shared_map().try_write() {
+                follow_map_position(&mut view, lat, lon, None);
+                self.focus = None;
+            } else {
+                ui.ctx().request_repaint();
+            }
+        }
+        let rect = ui.available_rect_before_wrap();
+        with_map_input(ui, rect, &mut self.buttons, |ui| map.render(ui));
+        if let Some(view) = map.last_rendered_view() {
+            if self.tasks.picking_location()
+                && ui.input(|input| input.pointer.primary_clicked())
+                && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
+                && rect.contains(pos)
+                && ui
+                    .ctx()
+                    .layer_id_at(pos)
+                    .is_none_or(|layer| layer == ui.layer_id())
+                && let Some(point) = view.screen_to_map(Point2::new(
+                    (pos.x - rect.left()) as f64,
+                    (pos.y - rect.top()) as f64,
+                ))
+            {
+                let (lat, lon) = web_mercator_to_lat_lon(point);
+                self.tasks.set_location(lat, lon);
+                self.menu.write().open_panel(Panel::Tasks);
+            }
+            self.tasks.paint(ui, runtime, view, rect);
+        }
+        self.tasks
+            .show(ui, runtime, &self.menu, &mut self.focus, true);
+    }
+}
+
 impl FelraxUi {
     /// Open the task interface on this map view.
     pub fn open_map_tasks(&mut self, request: MapTaskUiRequest) -> Result<(), &'static str> {
@@ -347,6 +429,7 @@ impl FelraxUi {
                         &self.runtime,
                         &self.menu_state,
                         &mut self.pending_map_focus,
+                        false,
                     );
                 }
                 overlays_ms = overlays_started_at.elapsed().as_millis();

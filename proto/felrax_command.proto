@@ -73,6 +73,11 @@ message MapTask {
   string destination_symbol = 13;
   string assignee_feature_uid = 14;
   uint32 estimated_duration_minutes = 15;
+  uint32 arrival_radius_meters = 16;
+  uint32 arrival_dwell_seconds = 17;
+  bool auto_complete_on_arrival = 18;
+  uint64 arrived_at = 19;
+  double planned_speed_mps = 20;
 }
 
 message AddTask { MapTask task = 1; }

@@ -15,7 +15,7 @@ mod desktop_notifications;
 ))]
 mod desktop_tray;
 
-pub use crate::ui::{FelraxUi, UiState, UiStateHandle};
+pub use crate::ui::{FelraxUi, MapTileTasks, UiState, UiStateHandle};
 pub use crate::ui::{
     KeyboardHost, KeyboardState, clear_keyboard_host, install_keyboard_host,
     keyboard_editing_active, keyboard_host, keyboard_inset_bottom_px, platform_safe_insets_px,

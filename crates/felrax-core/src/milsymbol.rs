@@ -152,6 +152,7 @@ pub struct MilSymbolOptions {
     pub hq_staff_length: f64,
     pub outside_frame_color: Option<&'static str>,
     pub text_fields: TextFields,
+    /// An empty value inherits the outside frame color.
     pub font_color: String,
     pub text_font_size: f64,
     pub text_outline_color: String,
@@ -175,7 +176,7 @@ impl Default for MilSymbolOptions {
             hq_staff_length: 100.0,
             outside_frame_color: None,
             text_fields: TextFields::default(),
-            font_color: "black".to_string(),
+            font_color: String::new(),
             text_font_size: 28.0,
             text_outline_color: "white".to_string(),
             text_outline_width: 6.0,

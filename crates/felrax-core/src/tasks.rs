@@ -1,4 +1,6 @@
 //! Task records are independent of features and use the protected profile store.
+mod arrival;
+
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
     envelope::random_object_id,
@@ -9,6 +11,8 @@ use crate::{
     map::{InputEvent, MapStateHandle},
     profile::{LocalProfile, ProfileHandle},
 };
+pub(crate) use arrival::{ArrivalTracker, check_arrivals};
+pub use arrival::{DEFAULT_ARRIVAL_DWELL_SECONDS, DEFAULT_ARRIVAL_RADIUS_METERS};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -84,6 +88,12 @@ fn validate(task: &MapTask) -> Result<(), &'static str> {
     {
         return Err("Invalid assignee reference");
     }
+    if !task.planned_speed_mps.is_finite() || !(0.0..=277.78).contains(&task.planned_speed_mps) {
+        return Err("Invalid planned speed");
+    }
+    if task.arrival_radius_meters > 10_000 || task.arrival_dwell_seconds > 3_600 {
+        return Err("Invalid arrival radius or dwell time");
+    }
     match &task.location {
         Some(Location::Position(p))
             if !(-90.0..=90.0).contains(&p.lat) || !(-180.0..=180.0).contains(&p.lon) =>
@@ -101,14 +111,37 @@ pub fn apply(
     profile: &ProfileHandle,
     map: &MapStateHandle,
     dispatcher: &DispatcherHandle,
-    change: Change,
+    mut change: Change,
     additional: &BTreeSet<String>,
     plugin: Option<&str>,
 ) -> Result<TaskRecord, &'static str> {
+    if let Change::Update(task) | Change::UpdateSharing(task, _) = &mut change {
+        let profile = profile.read();
+        if let Some(old) = profile
+            .tasks
+            .records
+            .get(&task.uid)
+            .map(|record| &record.task)
+            && (old.location != task.location
+                || old.assignee_feature_uid != task.assignee_feature_uid
+                || old.arrival_radius_meters != task.arrival_radius_meters
+                || old.arrival_dwell_seconds != task.arrival_dwell_seconds
+                || (old.status == "done" && task.status != "done"))
+        {
+            task.arrived_at = 0;
+        }
+    }
     if let Change::Create(task) | Change::Update(task) | Change::UpdateSharing(task, _) = &change
         && !task.destination_symbol.is_empty()
         && !crate::milgraphics::GraphicSidc::from_code(&task.destination_symbol)
             .is_some_and(|symbol| symbol.is_task_point())
+        && (matches!(change, Change::Create(_))
+            || profile
+                .read()
+                .tasks
+                .records
+                .get(&task.uid)
+                .is_none_or(|old| old.task.destination_symbol != task.destination_symbol))
     {
         return Err("Choose a standard MilGraph point graphic");
     }

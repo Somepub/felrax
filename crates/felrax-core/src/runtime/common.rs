@@ -85,6 +85,7 @@ const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(4);
 const MAP_LOCK_WORK_BUDGET: Duration = Duration::from_millis(2);
 
 const PLI_MAINTENANCE_INTERVAL: Duration = Duration::from_secs(30);
+const TASK_ARRIVAL_CHECK_INTERVAL: Duration = Duration::from_secs(1);
 const DISPLAY_SCALE_REFRESH_BUDGET: usize = 1;
 const SLOW_PASS_THRESHOLD: Duration = Duration::from_millis(250);
 const STARTUP_CONTENTION_WINDOW: Duration = Duration::from_secs(5);
@@ -193,6 +194,18 @@ pub(crate) fn process_runtime_once(
         }
     }
 
+    if shared.last_task_arrival_check.read().elapsed() >= TASK_ARRIVAL_CHECK_INTERVAL {
+        *shared.last_task_arrival_check.write() = Instant::now();
+        if !platform.context.profile_store.is_hosted_view() {
+            crate::tasks::check_arrivals(
+                &platform.context.profile,
+                &platform.dispatcher.map_state(),
+                &platform.dispatcher.handle(),
+                &mut shared.task_arrivals.lock(),
+                now_ts().seconds.max(0) as u64,
+            );
+        }
+    }
     let pli_maintenance_due = {
         let last = *shared.last_pli_maintenance.read();
         last.elapsed() >= PLI_MAINTENANCE_INTERVAL

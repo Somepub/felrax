@@ -33,6 +33,7 @@ impl FelraxUi {
             &self.runtime,
             &self.menu_state,
             &mut self.pending_map_focus,
+            false,
         );
         self.object_info.show(ui, &self.runtime);
         self.network_monitor.show(ui);

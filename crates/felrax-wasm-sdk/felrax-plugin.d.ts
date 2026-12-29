@@ -52,6 +52,11 @@ export interface MapTaskRecord {
     destinationSymbol: string;
     assigneeFeatureUid: string;
     estimatedDurationMinutes: number;
+    plannedSpeedMps: number;
+    arrivalRadiusMeters: number;
+    arrivalDwellSeconds: number;
+    autoCompleteOnArrival: boolean;
+    arrivedAt: number;
     location?: { position: { lat: number; lon: number } } | { featureUid: string } | null;
   };
   groups: string[];

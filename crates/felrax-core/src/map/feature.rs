@@ -659,11 +659,17 @@ pub fn feature_milsymbol(ms: &crate::felrax_message::MilSymbol, size_px: f64) ->
         text_fields.unique_designation = None;
     }
 
-    let opts = MilSymbolOptions {
+    let mut opts = MilSymbolOptions {
         size: size_px,
         text_fields,
         ..Default::default()
     };
 
+    if opts.text_fields.unique_designation.is_some() && crate::plugin::is_uav_sidc(&ms.sidc) {
+        opts.text_font_size = 56.;
+        opts.font_color = "white".into();
+        opts.text_outline_color = "#101419".into();
+        opts.text_outline_width = 8.;
+    }
     MilSymbol::with_options(&ms.sidc, opts)
 }

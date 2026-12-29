@@ -21,7 +21,7 @@ mod widgets;
 #[cfg(not(target_arch = "wasm32"))]
 mod camera_polling;
 
-pub use app::FelraxUi;
+pub use app::{FelraxUi, MapTileTasks};
 pub use platform::keyboard::{
     KeyboardHost, KeyboardState, clear_keyboard_host, install_keyboard_host,
     keyboard_editing_active, keyboard_host, keyboard_inset_bottom_px, platform_safe_insets_px,
