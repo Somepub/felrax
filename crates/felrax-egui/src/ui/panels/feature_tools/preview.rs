@@ -1,6 +1,5 @@
 //! Feature preview display for feature tool application panels.
 
-#[cfg(feature = "milgraphics")]
 mod graphic;
 #[cfg(all(test, feature = "milgraphics"))]
 mod tests {
@@ -12,16 +11,28 @@ mod tests {
         for graphic in GraphicSidc::all() {
             let preview = build_tool_graphic_preview(graphic.sidc())
                 .unwrap_or_else(|| panic!("{} has no preview", graphic.name()));
-            let points = preview
+            let mut points = preview
                 .paths
                 .iter()
                 .flat_map(|path| path.points.iter())
+                .copied()
                 .collect::<Vec<_>>();
             assert!(
                 !points.is_empty(),
                 "{} has no preview points",
                 graphic.name()
             );
+            for label in &preview.labels {
+                let half_width = label.size * label.text.chars().count() as f32 * 0.35;
+                points.push(eframe::egui::pos2(
+                    label.position.x - half_width,
+                    label.position.y - label.size,
+                ));
+                points.push(eframe::egui::pos2(
+                    label.position.x + half_width,
+                    label.position.y,
+                ));
+            }
 
             let min_x = points
                 .iter()
@@ -54,7 +65,6 @@ mod tests {
     }
 }
 
-#[cfg(feature = "milgraphics")]
 use graphic::{ToolGraphicPreview, build_tool_graphic_preview};
 
 use super::{
@@ -70,9 +80,7 @@ use felrax_core::map::{rasterize_symbol_rgba_with_outline, vehicle_model_svg};
 use felrax_core::text::MAP_TEXT_DISPLAY_MAX_CHARS;
 use felrax_core::text::ellipsize;
 
-#[cfg(feature = "milgraphics")]
 use eframe::egui::Shape;
-#[cfg(feature = "milgraphics")]
 use felrax_core::milgraphics::GraphicSidc;
 
 pub(super) fn style_row(
@@ -558,14 +566,28 @@ pub(super) fn paint_feature_preview(
     }
 }
 
-#[cfg(feature = "milgraphics")]
-pub(super) fn paint_milgraphic_tool_preview(
+pub(crate) fn paint_milgraphic_tool_preview(
     ui: &mut Ui,
     rect: Rect,
     sidc: &str,
     _label: &str,
     min_points: usize,
     color: Color32,
+) {
+    paint_milgraphic(ui, rect, sidc, min_points, color, false);
+}
+
+pub(crate) fn paint_milgraphic_map_symbol(ui: &mut Ui, rect: Rect, sidc: &str, color: Color32) {
+    paint_milgraphic(ui, rect, sidc, 1, color, true);
+}
+
+fn paint_milgraphic(
+    ui: &mut Ui,
+    rect: Rect,
+    sidc: &str,
+    min_points: usize,
+    color: Color32,
+    outline: bool,
 ) {
     if !ui.clip_rect().intersects(rect) {
         return;
@@ -599,36 +621,83 @@ pub(super) fn paint_milgraphic_tool_preview(
         return;
     };
 
-    let canvas = rect;
-    let base_stroke = (rect.width().min(rect.height()) * 0.035).clamp(1.15, 2.4);
-    for path in &preview.paths {
-        let points = path
-            .points
-            .iter()
-            .map(|point| {
-                pos2(
-                    canvas.left() + point.x * canvas.width(),
-                    canvas.top() + point.y * canvas.height(),
-                )
-            })
-            .collect::<Vec<_>>();
-        if points.len() < 2 {
-            continue;
-        }
-        let stroke = Stroke::new(
-            (base_stroke * path.stroke_width_ratio).clamp(0.85, 3.2),
-            color,
-        );
-        if path.closed && path.filled && points.len() >= 3 {
-            ui.painter().add(Shape::convex_polygon(
-                points,
-                color.gamma_multiply(0.12),
-                stroke,
-            ));
-        } else if path.closed {
-            ui.painter().add(Shape::closed_line(points, stroke));
+    let canvas = if outline {
+        if let Some(anchor) = preview.anchor {
+            rect.translate(vec2(
+                (0.5 - anchor.x) * rect.width(),
+                (0.5 - anchor.y) * rect.height(),
+            ))
         } else {
-            ui.painter().add(Shape::line(points, stroke));
+            rect
         }
+    } else {
+        rect
+    };
+    let base_stroke = (rect.width().min(rect.height()) * 0.05).clamp(1.6, 2.8);
+    for pass in 0..=usize::from(outline) {
+        for path in &preview.paths {
+            let points = path
+                .points
+                .iter()
+                .map(|point| {
+                    pos2(
+                        canvas.left() + point.x * canvas.width(),
+                        canvas.top() + point.y * canvas.height(),
+                    )
+                })
+                .collect::<Vec<_>>();
+            if points.len() < 2 {
+                continue;
+            }
+            let halo = outline && pass == 0;
+            let stroke = Stroke::new(
+                (base_stroke * path.stroke_width_ratio).clamp(1.6, 3.2)
+                    + if halo { 2.5 } else { 0. },
+                if halo {
+                    Color32::from_rgb(15, 20, 27)
+                } else {
+                    color
+                },
+            );
+            if path.closed && path.filled && points.len() >= 3 {
+                ui.painter().add(Shape::convex_polygon(
+                    points,
+                    if halo {
+                        Color32::from_rgb(15, 20, 27)
+                    } else if GraphicSidc::from_code(sidc)
+                        .is_some_and(|graphic| graphic.is_task_point())
+                    {
+                        color
+                    } else {
+                        color.gamma_multiply(0.12)
+                    },
+                    stroke,
+                ));
+            } else if path.closed {
+                ui.painter().add(Shape::closed_line(points, stroke));
+            } else {
+                ui.painter().add(Shape::line(points, stroke));
+            }
+        }
+    }
+    for label in &preview.labels {
+        let position = pos2(
+            canvas.left() + label.position.x * canvas.width(),
+            canvas.top() + label.position.y * canvas.height(),
+        );
+        let font = FontId::proportional((label.size * canvas.width()).max(7.));
+        if outline {
+            for offset in [vec2(-1., 0.), vec2(1., 0.), vec2(0., -1.), vec2(0., 1.)] {
+                ui.painter().text(
+                    position + offset,
+                    Align2::CENTER_BOTTOM,
+                    &label.text,
+                    font.clone(),
+                    Color32::from_rgb(15, 20, 27),
+                );
+            }
+        }
+        ui.painter()
+            .text(position, Align2::CENTER_BOTTOM, &label.text, font, color);
     }
 }

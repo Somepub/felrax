@@ -22,7 +22,7 @@ use parking_lot::{Mutex, RwLock};
 use std::collections::VecDeque;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 #[derive(Debug, Clone)]
@@ -176,7 +176,24 @@ pub struct MapSelectionUiHandles {
     pub pending_feature_shares: Arc<RwLock<VecDeque<Feature>>>,
 }
 
+#[derive(Debug, Clone)]
+pub enum MapTaskUiRequest {
+    Browse { external_reference: Option<String> },
+    Create { external_reference: Option<String> },
+    SelectLocation { external_reference: Option<String> },
+}
+
+pub struct MapTaskUiRegistration(Arc<AtomicUsize>);
+
+impl Drop for MapTaskUiRegistration {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 pub struct MapState {
+    task_ui_views: Arc<AtomicUsize>,
+    pub task_ui_request: Arc<RwLock<Option<MapTaskUiRequest>>>,
     pub pli: PliStateHandle,
     pub routes: RouteStateHandle,
     pub route_history: RouteHistoryStore,
@@ -256,6 +273,8 @@ impl MapState {
 
     pub fn new() -> Self {
         Self {
+            task_ui_views: Arc::default(),
+            task_ui_request: Arc::default(),
             pli: PliStateHandle::default(),
             routes: RouteStateHandle::default(),
             route_history: RouteHistoryStore::default(),
@@ -285,6 +304,15 @@ impl MapState {
 }
 
 impl MapState {
+    pub fn register_task_ui(&self) -> MapTaskUiRegistration {
+        self.task_ui_views.fetch_add(1, Ordering::SeqCst);
+        MapTaskUiRegistration(self.task_ui_views.clone())
+    }
+
+    pub fn has_task_ui(&self) -> bool {
+        self.task_ui_views.load(Ordering::SeqCst) != 0
+    }
+
     pub fn queue_camera_ui_event(&self, event: CameraUiEvent) {
         self.camera_ui_events.push(event);
     }

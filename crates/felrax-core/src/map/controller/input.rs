@@ -1,5 +1,6 @@
 //! Input handling for map controller.
 
+use crate::tasks::Publication;
 #[cfg(any(target_os = "windows", target_os = "linux", target_os = "macos"))]
 mod camera_publishers;
 
@@ -46,6 +47,7 @@ use crate::camera::desktop_stream::DesktopStreamConfig;
 
 #[derive(Debug, Clone)]
 pub enum InputEvent {
+    Task(Box<Publication>),
     Feature(FeatureInput),
     Chat(ChatInput),
     Interaction(InteractionInput),
@@ -147,6 +149,31 @@ impl InputReceiver for MapController {
         event: InputEvent,
     ) -> Result<ControllerResult, MapError> {
         match event {
+            InputEvent::Task(publication) => {
+                if self.profile_store.is_hosted_view() {
+                    if let Some((change, groups)) = publication.hosted_change {
+                        self.profile_store
+                            .forward_hosted_command(PluginCommand::ApplyHostedTask {
+                                change,
+                                groups,
+                            });
+                    }
+                    return Ok(ControllerResult::changed());
+                }
+                self.profile_store.save();
+                self.broadcast_to(&publication.groups, |identity, group, sequence| {
+                    use crate::{envelope::EnvelopeBuilder, felrax_message::Command};
+                    EnvelopeBuilder::command(
+                        identity,
+                        group,
+                        sequence,
+                        Command {
+                            cmd: Some(publication.command.clone()),
+                        },
+                    )
+                });
+                Ok(ControllerResult::changed())
+            }
             InputEvent::Feature(feature) => self.handle_feature(map, feature),
             InputEvent::Interaction(interaction) => self.handle_interaction(map, interaction),
             InputEvent::Chat(chat) => self.handle_chat(map, chat),

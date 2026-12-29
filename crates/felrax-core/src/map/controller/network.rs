@@ -133,6 +133,20 @@ impl GroupApplicationReceiver for MapController {
         };
         let handler_started = web_time::Instant::now();
         let mut result = match cmd {
+            Some(
+                command @ (Cmd::AddTask(_)
+                | Cmd::UpdateTask(_)
+                | Cmd::RemoveTask(_)
+                | Cmd::UnshareTask(_)),
+            ) => {
+                use crate::tasks;
+                if tasks::receive(&mut self.profile.write(), command, group_id, &sender_uid) {
+                    self.profile_store.save();
+                    Ok(ControllerResult::changed())
+                } else {
+                    Ok(ControllerResult::unchanged())
+                }
+            }
             Some(Cmd::AddFeature(add)) => {
                 let mut feature =
                     builder::expand_feature(add.feature.ok_or(EnvelopeError::MissingFeature)?);

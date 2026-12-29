@@ -27,6 +27,7 @@ use crate::{
     time::now_ts,
 };
 use base64::{Engine as _, engine::general_purpose::STANDARD as BASE64};
+pub(crate) use drone_feed::is_uav_sidc;
 pub use drone_feed::{
     DRONE_UAV_SIDC, DroneFeed, symbol_object_id as drone_symbol_object_id,
     trail_object_id as drone_trail_object_id,
@@ -39,7 +40,8 @@ pub use protocol::{
     PluginGroup, PluginGroupSnapshot, PluginLineStyle, PluginManagedPlugin, PluginManagedState,
     PluginManifest, PluginMapObject, PluginMapPayload, PluginObjectPersistence, PluginPoint,
     PluginRequestEnvelope, PluginResponseEnvelope, PluginResult, PluginSessionHealth,
-    PluginSessionStatus, PluginStyle, PluginUiProfile, PluginUiSnapshot, capability,
+    PluginSessionStatus, PluginStyle, PluginTaskUiMode, PluginUiProfile, PluginUiSnapshot,
+    capability,
 };
 use session::{OwnedObject, PluginPolicy, PublicationOperation, Session};
 use state::HostState;

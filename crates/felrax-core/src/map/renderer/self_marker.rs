@@ -38,6 +38,8 @@ impl Feature for SelfMarkerFeature {
     }
 }
 
+pub type SelfMarkerSelectionGeometry = (Point2, [(f32, f32); 4]);
+
 pub struct SelfMarkerRenderer {
     layer: Option<SelfMarkerLayer>,
     feature_id: Option<FeatureId>,
@@ -211,16 +213,28 @@ impl SelfMarkerRenderer {
         true
     }
 
-    pub fn selection_geometry(&self) -> Option<(Point2, [(f32, f32); 4])> {
-        let layer = self.layer.as_ref()?.try_read()?;
-        let feature = layer.features().get(self.feature_id?)?;
-        let Geom::Point(point) = feature.geom else {
-            return None;
+    pub fn selection_geometry(&self) -> Option<SelfMarkerSelectionGeometry> {
+        self.try_selection_geometry().ok().flatten()
+    }
+
+    /// Returns an error while the layer is busy, and None when the marker is absent.
+    pub fn try_selection_geometry(
+        &self,
+    ) -> Result<Option<SelfMarkerSelectionGeometry>, &'static str> {
+        let (Some(layer), Some(id)) = (self.layer.as_ref(), self.feature_id) else {
+            return Ok(None);
         };
-        Some((
+        let layer = layer.try_read().ok_or("self marker layer is busy")?;
+        let Some(feature) = layer.features().get(id) else {
+            return Ok(None);
+        };
+        let Geom::Point(point) = feature.geom else {
+            return Ok(None);
+        };
+        Ok(Some((
             point,
             screen_arrow(self.heading_idx.load(Ordering::Relaxed)),
-        ))
+        )))
     }
 
     pub fn hit_test(&self, map: &GalileoMap, screen_pos: Point2<f64>) -> bool {

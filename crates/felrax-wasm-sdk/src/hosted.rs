@@ -188,6 +188,15 @@ pub fn apply_snapshot(value: JsValue) -> Result<(), JsValue> {
         let native_location_status = snapshot.location_status.clone();
         let native_current_gps = snapshot.current_gps.clone();
         apply_identity_and_groups(&state.profile, &snapshot);
+        {
+            let mut profile = state.profile.write();
+            profile.tasks.records = snapshot
+                .tasks
+                .iter()
+                .map(|record| (record.task.uid.clone(), record.clone()))
+                .collect();
+            profile.tasks.generation = profile.tasks.generation.wrapping_add(1);
+        }
         apply_chats(&state.map_state, snapshot.chats);
         if let Some(platform) = try_get_platform_context() {
             platform.profile_store.mark_hosted_ready();

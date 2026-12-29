@@ -19,6 +19,7 @@ mod theme;
 pub(crate) mod tokens;
 mod windows;
 
+pub(crate) use buttons::fit_label;
 pub use buttons::{
     ActionButtonSpec, BulkAction, ButtonContent, ButtonSize, ButtonSpec, ButtonVariant,
     ComponentButtons,

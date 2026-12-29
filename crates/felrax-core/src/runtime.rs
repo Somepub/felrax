@@ -239,4 +239,6 @@ pub(crate) struct RuntimeShared {
     pub(crate) started_at: Instant,
     pub(crate) last_pli_maintenance: RwLock<Instant>,
     pub(crate) last_location_maintenance: RwLock<Instant>,
+    pub(crate) last_task_arrival_check: RwLock<Instant>,
+    pub(crate) task_arrivals: parking_lot::Mutex<crate::tasks::ArrivalTracker>,
 }

@@ -569,7 +569,7 @@ pub(super) fn count_badge(count: usize) -> String {
     format!("  {count}  ")
 }
 
-pub(super) fn object_name(info: &MapObjectInfo) -> String {
+pub(crate) fn object_name(info: &MapObjectInfo) -> String {
     match &info.payload {
         MapObjectPayload::Pli(pli) | MapObjectPayload::SelfMarker(pli)
             if !pli.callsign.is_empty() =>

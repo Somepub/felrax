@@ -18,6 +18,22 @@ pub(crate) fn command_publish_policy(
         return PublishPolicy::default();
     };
     let group = group::encode_group_id(group_id);
+    let task_uid = match cmd {
+        Cmd::AddTask(add) => add.task.as_ref().map(|task| &task.uid),
+        Cmd::UpdateTask(update) => update.task.as_ref().map(|task| &task.uid),
+        Cmd::RemoveTask(remove) => Some(&remove.uid),
+        Cmd::UnshareTask(unshare) => Some(&unshare.uid),
+        _ => None,
+    };
+    if let Some(uid) = task_uid {
+        return PublishPolicy {
+            coalesce_key: Some((group, format!("task:{uid}").into_bytes())),
+            persist_state: true,
+            retain_state_history: true,
+            expires_at: 0,
+            state_tombstone: matches!(cmd, Cmd::RemoveTask(_) | Cmd::UnshareTask(_)),
+        };
+    }
     match cmd {
         Cmd::UpdatePli(update) => PublishPolicy {
             coalesce_key: Some((group, format!("pli:{own_uid}").into_bytes())),
@@ -127,6 +143,10 @@ pub(super) fn command_log_summary(content: &ApplicationContent) -> String {
         Some(Cmd::SendPicture(_)) => "action=send kind=picture".to_owned(),
         Some(Cmd::UpdateStream(_)) => "action=update kind=camera-stream".to_owned(),
         Some(Cmd::PublishCameraSignal(_)) => "action=send kind=iroh-offer".to_owned(),
+        Some(Cmd::AddTask(_)) => "action=add kind=task".to_owned(),
+        Some(Cmd::UpdateTask(_)) => "action=update kind=task".to_owned(),
+        Some(Cmd::RemoveTask(_)) => "action=remove kind=task".to_owned(),
+        Some(Cmd::UnshareTask(_)) => "action=unshare kind=task".to_owned(),
         Some(Cmd::SetGroupMemberRole(_)) => "action=update kind=group-role".to_owned(),
         Some(Cmd::MoveFeature(moved)) => {
             format!("action=move kind=feature object={}", short_id(&moved.uid))

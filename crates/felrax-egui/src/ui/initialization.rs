@@ -10,7 +10,7 @@ use crate::{
         panels::{
             ACTIVE_LOCAL_TILE_ID, AboutPanel, CodexPanel, FeatureToolsPanel, GroupsPanel,
             LOCAL_TILES_ID, MapObjectsPanel, NetworkMonitorPanel, ObjectInfoPanel, PluginsPanel,
-            SettingsPanel, SettingsPanelDependencies, TrackHistoryPanel,
+            SettingsPanel, SettingsPanelDependencies, TrackHistoryPanel, tasks::TasksPanel,
         },
         state::{UiSessionState, UiState, UiStateHandle},
         toast::{Toast, Toasts},
@@ -312,6 +312,7 @@ impl FelraxUi {
         let last_map_dpi = 0.0;
         dispatcher.dispatch_maintenance(MaintenanceInput::RefreshDisplayScale);
 
+        let task_ui_registration = runtime.map_state().read().register_task_ui();
         log::info!("UI initialized");
 
         Self {
@@ -361,6 +362,8 @@ impl FelraxUi {
             groups,
             object_info,
             map_objects,
+            tasks: TasksPanel::default(),
+            _task_ui_registration: task_ui_registration,
             network_monitor,
             #[cfg(not(target_arch = "wasm32"))]
             power_profiler,

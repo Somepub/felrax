@@ -88,6 +88,21 @@ export class FelraxPlugin extends EventTarget {
     return this.request("observeGroupPresence", { presence });
   }
 
+  createMapTask(task) { return this.request("createMapTask", { task }); }
+  getMapTask(id) { return this.request("getMapTask", { id }); }
+  updateMapTask(task) { return this.request("updateMapTask", { task }); }
+  removeMapTask(id, expectedRevision) {
+    return this.request("removeMapTask", { id, expectedRevision });
+  }
+  publishMapTask(id, groups, expectedRevision) {
+    return this.request("publishMapTask", { id, groups, expectedRevision });
+  }
+  listMapTasks(externalReference = undefined) {
+    return this.request("listMapTasks", { externalReference });
+  }
+  openMapTasks(externalReference = undefined, mode = "browse") {
+    return this.request("openMapTasks", { externalReference, mode });
+  }
   listMapObjects() { return this.request("listMapObjects"); }
   createMapObject(object, persistence = "session") {
     return this.request("createMapObject", { object, persistence });

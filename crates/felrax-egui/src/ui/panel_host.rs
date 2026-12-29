@@ -28,6 +28,13 @@ impl FelraxUi {
                 self.delete_map_object(&uid, &dispatcher);
             }
         }
+        self.tasks.show(
+            ui,
+            &self.runtime,
+            &self.menu_state,
+            &mut self.pending_map_focus,
+            false,
+        );
         self.object_info.show(ui, &self.runtime);
         self.network_monitor.show(ui);
         #[cfg(not(target_arch = "wasm32"))]

@@ -1,4 +1,8 @@
 //! Protocol handling for the plugin system.
+use crate::{
+    felrax_message::MapTask,
+    tasks::{Change as TaskChange, TaskRecord},
+};
 
 use crate::{
     group::{
@@ -216,6 +220,38 @@ pub enum PluginCommand {
     SyncDroneFeeds {
         feeds: Vec<super::DroneFeed>,
     },
+    OpenMapTasks {
+        #[serde(default)]
+        external_reference: Option<String>,
+        #[serde(default)]
+        mode: PluginTaskUiMode,
+    },
+    ApplyHostedTask {
+        change: TaskChange,
+        groups: std::collections::BTreeSet<String>,
+    },
+    CreateMapTask {
+        task: MapTask,
+    },
+    GetMapTask {
+        id: String,
+    },
+    UpdateMapTask {
+        task: MapTask,
+    },
+    RemoveMapTask {
+        id: String,
+        expected_revision: u64,
+    },
+    PublishMapTask {
+        id: String,
+        groups: Vec<String>,
+        expected_revision: u64,
+    },
+    ListMapTasks {
+        #[serde(default)]
+        external_reference: Option<String>,
+    },
     ListMapObjects,
     CreateMapObject {
         object: PluginFeature,
@@ -315,6 +351,12 @@ pub enum PluginResult {
     DroneFeeds {
         feeds: Vec<super::DroneFeed>,
     },
+    MapTasks {
+        tasks: Vec<TaskRecord>,
+    },
+    MapTask {
+        task: Box<TaskRecord>,
+    },
     MapObjects {
         objects: Vec<PluginMapObject>,
     },
@@ -373,6 +415,7 @@ pub enum PluginEvent {
         group: PluginGroup,
         context: PluginEventContext,
     },
+    MapTasksChanged,
     MapObjectAdded {
         object: Box<PluginMapObject>,
         context: PluginEventContext,
@@ -497,6 +540,8 @@ pub struct PluginUiSnapshot {
     pub current_gps: Option<GpsLocation>,
     pub groups: Vec<PluginGroupSnapshot>,
     pub map_objects: Vec<PluginMapObject>,
+    #[serde(default)]
+    pub tasks: Vec<TaskRecord>,
     pub nearby_devices: Vec<NearbyDevice>,
     pub pending_invites: Vec<NearbyInviteRequest>,
     pub chats: Vec<PluginChatConversation>,
@@ -602,6 +647,15 @@ pub enum PluginMapPayload {
         position: PluginPoint,
         self_marker: bool,
     },
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PluginTaskUiMode {
+    #[default]
+    Browse,
+    Create,
+    SelectLocation,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

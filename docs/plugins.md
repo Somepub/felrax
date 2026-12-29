@@ -69,6 +69,52 @@ normal manifest capability filtering does not grant it. A trusted web UI receive
 broader object identity behavior; it should not be used as a workaround for a
 third-party plugin that needs a narrower permission.
 
+## Map tasks
+
+Tasks have their own IDs, revisions and group commands. A task may have no location,
+a fixed position, or a reference to an existing feature. Removing a task leaves
+the referenced feature intact.
+
+Tasks can reference a located map object through `assigneeFeatureUid`. The
+optional `destinationSymbol` field accepts a task graphic from the Felrax
+MilGraph catalog, such as `TG:Control`. The default is the existing Felrax
+point-of-interest graphic, `GFGPPOI-------X`. Older `FELRAX:SURVEY` and
+`FELRAX:DELIVERY` values can still be read from existing tasks and display as
+the point of interest. Set
+`estimatedDurationMinutes` to the estimated task duration in minutes. Zero
+leaves it unset. The map shows straight-line distance from the assignee to the
+destination and estimates travel time when a valid speed is available.
+
+Arrival detection uses a 25 m radius and 15 seconds of dwell by default.
+`arrivalRadiusMeters` and `arrivalDwellSeconds` override those defaults when
+nonzero, up to 10,000 m and 3,600 seconds. `autoCompleteOnArrival` defaults to
+false. When enabled, arrival also marks the task completed. Otherwise the task
+remains open and `arrivedAt` records the Unix timestamp in seconds. Changing
+the assignee, destination or arrival thresholds clears the recorded arrival.
+
+The owner or the assigned device for a shared task can record arrival. GPS/PLI
+reports must be at most 60 seconds old and provide distinct samples spanning
+the dwell interval. Devices reporting less frequently can detect arrival locally
+on the assigned device when it has fresh fixes. A static map feature can be
+evaluated from its stored position.
+
+- `openMapTasks` opens the native panel in `browse`, `create` or `selectLocation` mode.
+  Supply `externalReference` to scope the panel to a host record.
+- `createMapTask` accepts a payload such as
+  `{"task":{"title":"Inspect site","status":"open","location":{"position":{"lat":59.4,"lon":24.7}}}}`.
+  Use `{"featureUid":"existing-id"}` for a linked location.
+- `listMapTasks` optionally filters by `externalReference` and returns `tasks`.
+  Each record contains `task`, `groups` and optional `ownerPluginId`.
+  `getMapTask` takes `id` and returns a single record under `task`.
+- `updateMapTask` takes the full inner task, including its UID and current revision.
+  On `revisionConflict`, reload the record before editing again.
+- New tasks are private. The owner can add groups with `publishMapTask`
+  using `id`, `groups` and `expectedRevision`. Subsequent changes go to those groups.
+  The owner can also remove group access in the native task editor.
+  `removeMapTask` takes `id` and `expectedRevision`.
+- Refresh the list on `mapTasksChanged`. Task access uses the map object read,
+  write and publish capabilities.
+
 ## Object ownership and publication
 
 Non-web-UI object IDs are namespaced by plugin ID. Creating an object requires

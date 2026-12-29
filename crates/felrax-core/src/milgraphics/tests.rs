@@ -2,6 +2,32 @@ use super::{
     Cp, GraphicKind, GraphicSidc, MilGraphic, MilGraphicOptions, PlacementKind, PlacementSpec,
     VectorMilGraphic, upstream,
 };
+
+#[test]
+fn control_matches_local_tactical_graphics_reference() {
+    // TypeScript Control renderer at [0, 0], radius 30,600 m, in EPSG:3857.
+    let graphic = MilGraphic::new("TG:Control", vec![Cp::new(0., 0.), Cp::new(30_600., 0.)]);
+    let vector = graphic.as_vector().unwrap();
+    let first = vector.paths[0].contours[0].points[0];
+    assert!((first.0 - 29590.415730780616).abs() < 0.001);
+    assert!((first.1 - 7928.697514310639).abs() < 0.001);
+    assert!(vector.labels.iter().any(|label| label.text == "C"));
+}
+
+#[test]
+fn task_point_symbols_round_trip_and_render() {
+    for symbol in [
+        GraphicSidc::SurveyPoint,
+        GraphicSidc::DeliveryPoint,
+        GraphicSidc::InspectionPoint,
+        GraphicSidc::EmergencyPoint,
+    ] {
+        assert_eq!(GraphicSidc::from_code(symbol.sidc()), Some(symbol));
+        assert_eq!(symbol.kind(), GraphicKind::Point);
+        let graphic = MilGraphic::new(symbol.sidc(), two_pts());
+        assert!(graphic.as_vector().is_some_and(|v| !v.paths.is_empty()));
+    }
+}
 fn two_pts() -> Vec<Cp> {
     vec![Cp::new(0.0, 0.0), Cp::new(100.0, 0.0)]
 }

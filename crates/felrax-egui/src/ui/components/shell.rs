@@ -61,6 +61,7 @@ pub struct PanelShell {
     header_actions_width: f32,
     body_scroll: bool,
     footer_h: f32,
+    fill_viewport: bool,
 }
 
 pub(crate) struct PanelHeaderSpec<'a> {
@@ -281,6 +282,7 @@ impl PanelShell {
             header_actions_width: 156.0,
             body_scroll: true,
             footer_h: default_footer_h(),
+            fill_viewport: false,
         }
     }
 
@@ -306,6 +308,11 @@ impl PanelShell {
 
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
+        self
+    }
+
+    pub fn fill_viewport(mut self, fill: bool) -> Self {
+        self.fill_viewport = fill;
         self
     }
 
@@ -429,11 +436,12 @@ impl PanelShell {
         ResponsivePanel::new(self.id)
             .width(self.width)
             .portrait_height_fraction(self.portrait_height_fraction)
+            .fill_viewport(self.fill_viewport)
             .show(ui, |ui, panel| {
                 let full = panel.rect;
                 let theme = panel.theme;
 
-                if panel.portrait {
+                if panel.portrait && !self.fill_viewport {
                     paint_portrait_handle(ui, full, theme);
                 }
 
@@ -594,6 +602,7 @@ pub struct ResponsivePanelContext {
 
 pub struct ResponsivePanel {
     id: Id,
+    fill_viewport: bool,
     width: f32,
     portrait_height_fraction: f32,
 }
@@ -602,6 +611,7 @@ impl ResponsivePanel {
     pub fn new(id: impl std::hash::Hash + std::fmt::Debug) -> Self {
         Self {
             id: Id::unique(id),
+            fill_viewport: false,
             width: DEFAULT_PANEL_W,
             portrait_height_fraction: default_portrait_height_fraction(),
         }
@@ -609,6 +619,11 @@ impl ResponsivePanel {
 
     pub fn width(mut self, width: f32) -> Self {
         self.width = width;
+        self
+    }
+
+    pub fn fill_viewport(mut self, fill: bool) -> Self {
+        self.fill_viewport = fill;
         self
     }
 
@@ -654,6 +669,9 @@ impl ResponsivePanel {
     }
 
     fn panel_rect(&self, screen: Rect, portrait: bool) -> Rect {
+        if self.fill_viewport {
+            return screen;
+        }
         if portrait {
             let height = if screen.height() <= MIN_PORTRAIT_HEIGHT {
                 screen.height()

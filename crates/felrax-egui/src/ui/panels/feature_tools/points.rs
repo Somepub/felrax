@@ -127,6 +127,14 @@ impl FeatureToolsPanel {
         {
             ui.add_space(22.0);
             self.section(ui, theme, "TACTICAL POINTS", |this, ui| {
+                if let Some(graphic) = super::picker::point_symbol_picker(
+                    ui,
+                    theme,
+                    "feature_point_symbol",
+                    this.active_graphic(),
+                ) {
+                    this.start_graphic(graphic);
+                }
                 this.graphic_grid(ui, GraphicSidc::all_points(), this.active_graphic(), theme);
             });
         }

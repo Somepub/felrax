@@ -176,6 +176,8 @@ FelraxNativeUi* felrax_native_ui_create(
     float top_inset
 );
 bool felrax_native_ui_render(FelraxNativeUi* native_ui, void* egui_ui);
+bool felrax_native_ui_open_tasks(FelraxNativeUi* native_ui, uint32_t mode,
+                                const uint8_t* reference, size_t reference_len);
 void felrax_native_ui_destroy(FelraxNativeUi* native_ui);
 
 #ifdef __cplusplus

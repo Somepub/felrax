@@ -261,7 +261,7 @@ fn validate_position(position: PluginPoint) -> Result<(), String> {
     }
 }
 
-fn is_uav_sidc(sidc: &str) -> bool {
+pub(crate) fn is_uav_sidc(sidc: &str) -> bool {
     is_complete_numeric_sidc(sidc)
         && sidc.get(4..6) == Some("01")
         && sidc.get(10..16).is_some_and(|entity| {
@@ -338,7 +338,7 @@ fn decode_feeds(plugin_id: &str, objects: &[PluginMapObject]) -> Vec<DroneFeed> 
                 _ => None,
             }
         }) {
-            let points = trail.iter().copied().collect::<Vec<_>>();
+            let points = trail.to_vec();
             if points.iter().all(|point| validate_position(*point).is_ok()) {
                 feed.trail = points;
             }

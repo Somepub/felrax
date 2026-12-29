@@ -364,6 +364,10 @@ pub(super) fn application_message_type(content: &ApplicationContent) -> String {
         Some(Cmd::SendPicture(_)) => "app/picture/send".to_owned(),
         Some(Cmd::UpdateStream(_)) => "app/stream/update".to_owned(),
         Some(Cmd::PublishCameraSignal(_)) => "app/camera/signal".to_owned(),
+        Some(Cmd::AddTask(_)) => "app/task/add".to_owned(),
+        Some(Cmd::UpdateTask(_)) => "app/task/update".to_owned(),
+        Some(Cmd::RemoveTask(_)) => "app/task/remove".to_owned(),
+        Some(Cmd::UnshareTask(_)) => "app/task/unshare".to_owned(),
         Some(Cmd::SetGroupMemberRole(_)) => "app/group/role".to_owned(),
         None => "app/unknown".to_owned(),
     }

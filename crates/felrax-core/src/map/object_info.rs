@@ -309,6 +309,11 @@ pub struct MapObjectInfoStore {
 }
 
 impl MapObjectInfoStore {
+    /// Changes whenever an object is inserted, updated, or removed.
+    pub fn revision(&self) -> u64 {
+        self.next_revision
+    }
+
     fn bump_revision(&mut self, uid: &str) {
         self.next_revision = self.next_revision.wrapping_add(1).max(1);
         if let Some(revision) = self.revisions.get_mut(uid) {
@@ -524,6 +529,7 @@ impl MapObjectInfoStore {
         let removed = self.entries.remove(uid);
         if removed.is_some() {
             self.revisions.remove(uid);
+            self.next_revision = self.next_revision.wrapping_add(1).max(1);
         }
         removed
     }
@@ -543,6 +549,28 @@ impl MapObjectInfoStore {
 mod tests {
     use super::{Feature, Geom, MapObjectInfo, MapObjectInfoStore, Pli};
     use crate::felrax_message::PhosphorIcon;
+
+    #[test]
+    fn store_revision_changes_on_insert_update_and_remove() {
+        let mut store = MapObjectInfoStore::default();
+        let feature = Feature {
+            uid: "object".into(),
+            ..Default::default()
+        };
+        let info = MapObjectInfo::feature(feature, 1, "sender".into(), vec![], false, 0);
+        let initial = store.revision();
+        store.upsert(info.clone());
+        let inserted = store.revision();
+        assert_ne!(initial, inserted);
+        store.upsert(info);
+        let updated = store.revision();
+        assert_ne!(inserted, updated);
+        store.remove("object");
+        let removed = store.revision();
+        assert_ne!(updated, removed);
+        store.remove("missing");
+        assert_eq!(removed, store.revision());
+    }
 
     #[test]
     fn upsert_preserves_created_time_and_merges_groups() {

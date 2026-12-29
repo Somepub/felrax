@@ -17,6 +17,7 @@ pub mod plugin;
 pub mod profile;
 pub mod runtime;
 pub mod tak;
+pub mod tasks;
 pub mod text;
 pub mod time;
 

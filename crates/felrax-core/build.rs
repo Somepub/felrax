@@ -13,6 +13,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     prost_build::Config::new()
+        .type_attribute(
+            ".felrax_message.MapTask",
+            "#[derive(serde::Serialize, serde::Deserialize)] #[serde(rename_all = \"camelCase\")]",
+        )
+        .message_attribute(".felrax_message.MapTask", "#[serde(default)]")
+        .message_attribute(
+            ".felrax_message.Point",
+            "#[derive(serde::Serialize, serde::Deserialize)]",
+        )
         // Ubuntu 22.04 ships protoc 3.12, which gates proto3 optional fields.
         .protoc_arg("--experimental_allow_proto3_optional")
         .compile_protos(

@@ -307,12 +307,25 @@ impl PliRenderer {
 
     /// Map anchor used by hit testing, including any track playback override.
     pub fn selection_point(&self, uid: &str) -> Option<Point2> {
-        let id = *self.features.get(uid)?;
-        let layer = self.layer.as_ref()?.try_read()?;
-        let Geom::Point(point) = layer.features().get(id)?.geom else {
-            return None;
+        self.try_selection_point(uid).ok().flatten()
+    }
+
+    /// Returns an error while the layer is busy, and None when the point is absent.
+    pub fn try_selection_point(&self, uid: &str) -> Result<Option<Point2>, &'static str> {
+        let Some(id) = self.features.get(uid).copied() else {
+            return Ok(None);
         };
-        Some(point)
+        let Some(layer) = self.layer.as_ref() else {
+            return Ok(None);
+        };
+        let layer = layer.try_read().ok_or("PLI layer is busy")?;
+        let Some(feature) = layer.features().get(id) else {
+            return Ok(None);
+        };
+        let Geom::Point(point) = feature.geom else {
+            return Ok(None);
+        };
+        Ok(Some(point))
     }
 
     pub fn hit_test_all(&self, map: &mut GalileoMap, screen_pos: Point2<f64>) -> Vec<String> {

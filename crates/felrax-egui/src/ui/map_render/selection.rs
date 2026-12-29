@@ -40,17 +40,21 @@ impl FelraxUi {
             .runtime
             .renderer()
             .try_read()
-            .and_then(|renderer| renderer.pli.selection_point(uid));
-        if let Some(point) = current {
-            ui.ctx()
-                .data_mut(|data| data.insert_temp(id, (pass, point)));
-            return Some(point);
+            .ok_or("renderer is busy")
+            .and_then(|renderer| renderer.pli.try_selection_point(uid));
+        if let Ok(current) = current {
+            ui.ctx().data_mut(|data| {
+                if let Some(point) = current {
+                    data.insert_temp(id, (pass, point));
+                } else {
+                    data.remove::<(u64, Point2)>(id);
+                }
+            });
+            return current;
         }
         ui.ctx()
             .request_repaint_after(web_time::Duration::from_millis(16));
-        cached
-            .filter(|(previous, _)| previous.saturating_add(1) == pass)
-            .map(|(_, point)| point)
+        cached.map(|(_, point)| point)
     }
 
     pub(crate) fn self_marker_screen_points(&self, ui: &Ui) -> Option<[Pos2; 4]> {
@@ -58,17 +62,27 @@ impl FelraxUi {
             return None;
         }
         let id = ui.make_persistent_id("rendered_self_arrow");
-        let geometry = self
+        let current = self
             .runtime
             .renderer()
             .try_read()
-            .and_then(|renderer| renderer.self_marker.selection_geometry());
-        let (point, offsets) = if let Some(current) = geometry {
-            ui.ctx().data_mut(|data| data.insert_temp(id, current));
+            .ok_or("renderer is busy")
+            .and_then(|renderer| renderer.self_marker.try_selection_geometry());
+        let geometry = if let Ok(current) = current {
+            ui.ctx().data_mut(|data| {
+                if let Some(current) = current {
+                    data.insert_temp(id, current);
+                } else {
+                    data.remove::<(Point2, [(f32, f32); 4])>(id);
+                }
+            });
             current
         } else {
-            ui.ctx().data(|data| data.get_temp(id))?
+            ui.ctx()
+                .request_repaint_after(web_time::Duration::from_millis(16));
+            ui.ctx().data(|data| data.get_temp(id))
         };
+        let (point, offsets) = geometry?;
         let screen = self.map_state.last_rendered_view()?.map_to_screen(point)?;
         let center = self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32);
         Some(offsets.map(|(x, y)| center + vec2(x, y) * MapSymbolSize::GpsMarker.render_points()))

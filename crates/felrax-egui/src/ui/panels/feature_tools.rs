@@ -31,6 +31,9 @@ use felrax_core::{
     },
     milsymbol::{Affiliation, MilSymbol, MilSymbolBuilderState, MilSymbolTextState},
 };
+pub(crate) use picker::task_point_picker;
+pub(crate) use preview::paint_milgraphic_map_symbol;
+pub(crate) use preview::paint_milgraphic_tool_preview;
 pub(crate) use preview::{add_map_action_color, paint_add_map_action_preview};
 use preview::{feature_preview_chip, style_row};
 

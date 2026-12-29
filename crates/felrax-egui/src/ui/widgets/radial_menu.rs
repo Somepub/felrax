@@ -21,6 +21,7 @@ pub enum RadialAction {
     Delete,
     Send,
     AddItems,
+    Task,
     SidebarShortcut,
     Edit,
     Move,
