@@ -188,5 +188,52 @@ impl eframe::App for FelraxUi {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.show_ui(ui);
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        capture_terrain_preview(ui.ctx());
+    }
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn capture_terrain_preview(ctx: &eframe::egui::Context) {
+    use std::{
+        sync::{
+            OnceLock,
+            atomic::{AtomicBool, Ordering},
+        },
+        time::{Duration, Instant},
+    };
+
+    static PATH: OnceLock<Option<std::path::PathBuf>> = OnceLock::new();
+    let Some(path) = PATH.get_or_init(|| {
+        std::env::var_os("FELRAX_3D_PREVIEW")?;
+        std::env::var_os("FELRAX_3D_PREVIEW_PNG").map(std::path::PathBuf::from)
+    }) else {
+        return;
+    };
+    static START: OnceLock<Instant> = OnceLock::new();
+    static REQUESTED: AtomicBool = AtomicBool::new(false);
+    let remaining =
+        Duration::from_secs(25).saturating_sub(START.get_or_init(Instant::now).elapsed());
+    if !remaining.is_zero() {
+        ctx.request_repaint_after(remaining);
+    } else if !REQUESTED.swap(true, Ordering::Relaxed) {
+        let path = path.clone();
+        ctx.request_screenshot(move |image| {
+            let [width, height] = image.size;
+            let rgba: Vec<u8> = image
+                .pixels
+                .iter()
+                .flat_map(|pixel| pixel.to_array())
+                .collect();
+            if let Err(error) = image::save_buffer(
+                path,
+                &rgba,
+                width as u32,
+                height as u32,
+                image::ColorType::Rgba8,
+            ) {
+                log::warn!("Unable to save terrain preview: {error}");
+            }
+        });
     }
 }

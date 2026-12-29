@@ -282,7 +282,7 @@ impl UserEventHandler for MarkerHandler {
             )
         };
 
-        let Some(position) = map.view().screen_to_map(click.screen_pointer_position) else {
+        let Some(position) = map.screen_to_map(click.screen_pointer_position) else {
             return EventPropagation::Stop;
         };
 

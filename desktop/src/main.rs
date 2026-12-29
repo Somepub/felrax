@@ -3,6 +3,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod single_instance;
+mod terrain_preview;
 mod window_manager;
 
 use eframe::{
@@ -48,11 +49,32 @@ fn create_map(tile_cache_dir: PathBuf) -> Result<Map, Box<dyn Error>> {
 
     raster_layer.set_fade_in_duration(web_time::Duration::ZERO);
 
-    Ok(MapBuilder::default()
+    let mut map = MapBuilder::default()
         .with_latlon(20.0, 0.0)
         .with_z_level(2)
         .with_layer(raster_layer)
-        .build())
+        .build();
+    #[cfg(not(target_arch = "wasm32"))]
+    if std::env::var_os("FELRAX_3D_PREVIEW").is_some() {
+        use galileo::MapDimension;
+        use galileo_types::latlon;
+        let view = map
+            .view()
+            .with_position(&latlon!(59.437, 24.745))
+            .with_resolution(8.0)
+            .with_dimension(MapDimension::ThreeD)
+            .with_rotation(45_f64.to_radians(), 0.0);
+        map.set_view(view);
+        felrax_core::map::toggle_terrain_scene(&mut map);
+        if std::env::var_os("FELRAX_3D_OVERLAY_PREVIEW").is_some() {
+            terrain_preview::add_overlays(&mut map);
+        }
+        if std::env::var_os("FELRAX_3D_DRONE_PREVIEW").is_some() {
+            felrax_core::map::toggle_drone_preview(&mut map)?;
+        }
+        log::info!("3D terrain preview enabled");
+    }
+    Ok(map)
 }
 
 fn create_handlers(runtime: &RuntimeHandle) -> Vec<Box<dyn UserEventHandler>> {

@@ -351,7 +351,7 @@ impl PliRenderer {
                 continue;
             };
 
-            let Some(screen_anchor) = map.view().map_to_screen(point) else {
+            let Some(screen_anchor) = map.map_to_screen(point) else {
                 continue;
             };
             let dx = screen_pos.x() - screen_anchor.x();

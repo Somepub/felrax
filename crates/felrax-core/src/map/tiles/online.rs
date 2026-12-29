@@ -113,7 +113,7 @@ fn build_openfreemap_layer(
     builder.build()
 }
 
-pub(super) fn openfreemap_style(transparent_background: bool) -> VectorTileStyle {
+pub(in crate::map) fn openfreemap_style(transparent_background: bool) -> VectorTileStyle {
     let mut rules = Vec::new();
 
     if !transparent_background {
@@ -309,9 +309,7 @@ pub fn switch_base_layer(
         let mut map = map_state.map_mut();
         let layers = map.layers_mut();
 
-        for _ in 0..previous_layer_count.min(layers.len()) {
-            layers.remove(0);
-        }
+        super::remove_base_layers(layers, previous_layer_count);
 
         match new_layers {
             NewBaseLayers::Raster(layer) => {
@@ -331,6 +329,8 @@ pub fn switch_base_layer(
             }
         }
 
+        #[cfg(not(target_arch = "wasm32"))]
+        crate::map::terrain_scene::refresh_terrain_imagery(&mut map);
         map.redraw();
     }
 

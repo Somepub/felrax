@@ -29,7 +29,7 @@ impl MapRenderer {
             }
         }
 
-        let Some(position) = map.view().screen_to_map(screen_position) else {
+        let Some(position) = map.screen_to_map(screen_position) else {
             log::warn!(
                 "Selection hit-test could not convert screen position {screen_position:?} to map coordinates"
             );
@@ -58,7 +58,7 @@ impl MapRenderer {
                 let corners = match &feature.style {
                     ShapeStyle::ScreenImage { size_px, .. } => {
                         if let Geom::Point(point) = &feature.geom
-                            && let Some(center) = map.view().map_to_screen(*point)
+                            && let Some(center) = map.map_to_screen(*point)
                             && screen_distance(screen_position, center)
                                 <= size_px.width() as f64 / (2.0 * screen_scale) + 2.0
                             && let Some(uid) = self.feature_uid(feature_id, LayerType::Draw)
@@ -73,7 +73,7 @@ impl MapRenderer {
                 };
                 let screen_corners = corners
                     .iter()
-                    .filter_map(|corner| map.view().map_to_screen(*corner))
+                    .filter_map(|corner| map.map_to_screen(*corner))
                     .collect::<Vec<_>>();
                 if screen_corners.len() == 4
                     && distance_to_screen_polygon(screen_position, &screen_corners) <= 2.0
@@ -105,7 +105,7 @@ impl MapRenderer {
                     if let ShapeStyle::WorldImage { vertices, .. } = &feature.style {
                         let screen_corners = vertices
                             .iter()
-                            .filter_map(|corner| map.view().map_to_screen(*corner))
+                            .filter_map(|corner| map.map_to_screen(*corner))
                             .collect::<Vec<_>>();
                         if screen_corners.len() == 4
                             && distance_to_screen_polygon(screen_position, &screen_corners) <= 2.0
@@ -118,7 +118,7 @@ impl MapRenderer {
                     let Geom::Point(point) = feature.geom else {
                         continue;
                     };
-                    let Some(anchor) = map.view().map_to_screen(point) else {
+                    let Some(anchor) = map.map_to_screen(point) else {
                         continue;
                     };
                     let distance = match &feature.style {

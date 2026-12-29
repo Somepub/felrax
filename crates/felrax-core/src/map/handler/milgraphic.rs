@@ -105,7 +105,7 @@ impl UserEventHandler for MilGraphicHandler {
             }
         }
 
-        let Some(map_point) = map.view().screen_to_map(click.screen_pointer_position) else {
+        let Some(map_point) = map.screen_to_map(click.screen_pointer_position) else {
             return EventPropagation::Stop;
         };
 

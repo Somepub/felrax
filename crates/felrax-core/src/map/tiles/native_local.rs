@@ -36,7 +36,7 @@ pub fn switch_local_base_layer(
         galileo::error::GalileoError::Configuration(format!("Unable to open local tiles: {error}"))
     })?;
     enum LocalBaseLayer {
-        Raster(RasterTileLayer),
+        Raster(Box<RasterTileLayer>),
         Vector(Box<VectorTileLayer>),
     }
     let layer = match loader {
@@ -61,23 +61,22 @@ pub fn switch_local_base_layer(
             }
             let mut layer = builder.build()?;
             layer.set_fade_in_duration(web_time::Duration::ZERO);
-            LocalBaseLayer::Raster(layer)
+            LocalBaseLayer::Raster(Box::new(layer))
         }
     };
 
     let mut map = map_state.map_mut();
     let layers = map.layers_mut();
-    for _ in 0..previous_layer_count.min(layers.len()) {
-        layers.remove(0);
-    }
+    super::remove_base_layers(layers, previous_layer_count);
     match layer {
         LocalBaseLayer::Raster(layer) => {
-            layers.insert(0, layer);
+            layers.insert(0, *layer);
         }
         LocalBaseLayer::Vector(layer) => {
             layers.insert(0, *layer);
         }
     }
+    crate::map::terrain_scene::refresh_terrain_imagery(&mut map);
     map.redraw();
     drop(map);
     map_state.request_redraw();

@@ -16,7 +16,7 @@ use felrax_core::{
     },
     platform::location::GpsLocation,
 };
-use galileo::Map;
+use galileo::{Map, MapDimension};
 use web_time::Duration;
 
 pub struct MapControls;
@@ -30,12 +30,24 @@ pub(crate) enum MapControlAction {
         viewport: MapFocusViewport,
     },
     ResetRotation,
+    SetDimension(MapDimension),
+    #[cfg(not(target_arch = "wasm32"))]
+    ToggleTerrain,
+    #[cfg(not(target_arch = "wasm32"))]
+    ToggleDrone,
+    #[cfg(not(target_arch = "wasm32"))]
+    ToggleDetail(felrax_core::map::SceneDetail),
 }
 
 #[derive(Clone, Copy, Default)]
 pub(crate) struct MapControlSnapshot {
     zoom: f64,
     rotation_degrees: f64,
+    dimension: MapDimension,
+    #[cfg(not(target_arch = "wasm32"))]
+    terrain_enabled: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    details: Option<[bool; 3]>,
 }
 
 #[derive(Clone, Copy)]
@@ -77,6 +89,11 @@ impl MapControls {
         let target_view = map.target_view();
         let dpi = target_view.dpi_scale_factor().max(1.0) as f64;
         MapControlSnapshot {
+            dimension: target_view.dimension(),
+            #[cfg(not(target_arch = "wasm32"))]
+            terrain_enabled: felrax_core::map::terrain_scene_enabled(map),
+            #[cfg(not(target_arch = "wasm32"))]
+            details: felrax_core::map::scene_details(map),
             zoom: web_mercator_zoom_for_resolution(target_view.resolution(), dpi),
             rotation_degrees: map.view().rotation_z().to_degrees().rem_euclid(360.0),
         }
@@ -154,6 +171,70 @@ impl MapControls {
                     });
 
                     control_pill(theme, metrics.radius).show(ui, |ui| {
+                        let label = match snapshot.dimension {
+                            MapDimension::Auto => "Auto",
+                            MapDimension::TwoD => "2D",
+                            MapDimension::ThreeD => "3D",
+                        };
+                        ui.menu_button(
+                            eframe::egui::RichText::new(label)
+                                .color(theme.text_muted)
+                                .size(metrics.icon),
+                            |ui| {
+                                for (dimension, name) in [
+                                    (MapDimension::Auto, "Auto"),
+                                    (MapDimension::TwoD, "2D"),
+                                    (MapDimension::ThreeD, "3D"),
+                                ] {
+                                    if ui
+                                        .selectable_label(snapshot.dimension == dimension, name)
+                                        .clicked()
+                                    {
+                                        action = Some(MapControlAction::SetDimension(dimension));
+                                        ui.close();
+                                    }
+                                }
+                                ui.separator();
+                                #[cfg(not(target_arch = "wasm32"))]
+                                if ui
+                                    .selectable_label(
+                                        snapshot.terrain_enabled,
+                                        "Terrain and buildings",
+                                    )
+                                    .clicked()
+                                {
+                                    action = Some(MapControlAction::ToggleTerrain);
+                                    ui.close();
+                                }
+                                #[cfg(not(target_arch = "wasm32"))]
+                                if let Some(details) = snapshot.details {
+                                    use felrax_core::map::SceneDetail;
+                                    for (i, (detail, label)) in [
+                                        (SceneDetail::Terrain, "Terrain"),
+                                        (SceneDetail::Buildings, "Buildings"),
+                                        (SceneDetail::Vegetation, "Vegetation"),
+                                    ]
+                                    .into_iter()
+                                    .enumerate()
+                                    {
+                                        if ui.selectable_label(details[i], label).clicked() {
+                                            action = Some(MapControlAction::ToggleDetail(detail));
+                                            ui.close();
+                                        }
+                                    }
+                                }
+                                #[cfg(not(target_arch = "wasm32"))]
+                                if snapshot.terrain_enabled
+                                    && ui.button("Toggle civilian drone preview").clicked()
+                                {
+                                    action = Some(MapControlAction::ToggleDrone);
+                                    ui.close();
+                                }
+                            },
+                        );
+                    });
+
+                    control_pill(theme, metrics.radius).show(ui, |ui| {
                         if control_button(
                             ui,
                             theme,
@@ -220,6 +301,41 @@ impl MapControls {
             MapControlAction::ZoomOut => change_zoom(map, -1.0),
             MapControlAction::CenterSelf { gps, viewport } => {
                 focus_map_position(map, gps.latitude, gps.longitude, None, viewport);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            MapControlAction::ToggleTerrain => {
+                if felrax_core::map::toggle_terrain_scene(map) {
+                    let view = map
+                        .target_view()
+                        .with_dimension(MapDimension::ThreeD)
+                        .with_rotation_x(45_f64.to_radians());
+                    map.animate_to(view, Duration::from_millis(250));
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            MapControlAction::ToggleDetail(detail) => {
+                felrax_core::map::toggle_scene_detail(map, detail)
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            MapControlAction::ToggleDrone => {
+                if let Err(error) = felrax_core::map::toggle_drone_preview(map) {
+                    log::warn!("Failed to start drone preview: {error}");
+                }
+            }
+            MapControlAction::SetDimension(dimension) => {
+                #[cfg(not(target_arch = "wasm32"))]
+                if dimension == MapDimension::ThreeD
+                    && !felrax_core::map::terrain_scene_enabled(map)
+                {
+                    felrax_core::map::toggle_terrain_scene(map);
+                }
+                let view = map.target_view().clone();
+                let tilt = match dimension {
+                    MapDimension::ThreeD => 45_f64.to_radians(),
+                    MapDimension::TwoD | MapDimension::Auto => 0.0,
+                };
+                let target = view.with_dimension(dimension).with_rotation_x(tilt);
+                map.animate_to(target, Duration::from_millis(250));
             }
             MapControlAction::ResetRotation => {
                 let target = map.target_view().clone().with_rotation(0.0, 0.0);

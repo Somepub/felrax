@@ -563,6 +563,25 @@ impl FelraxUi {
     }
 
     fn map_source_credits(&self, ui: &Ui, cache: &mut MapWidgetsCache) -> Vec<MapCredit> {
+        let mut credits = self.base_map_source_credits(ui, cache);
+        let shared_map = self.map_state.shared_map();
+        if let Some(map) = shared_map.try_read() {
+            for attribution in map.layers().iter().filter_map(|layer| layer.attribution()) {
+                let label = attribution.get_text();
+                if !credits.iter().any(|credit| credit.label == label) {
+                    credits.push(match attribution.get_url() {
+                        Some(url) => MapCredit::link(label, url),
+                        None => MapCredit::label(label),
+                    });
+                }
+            }
+        } else {
+            ui.ctx().request_repaint();
+        }
+        credits
+    }
+
+    fn base_map_source_credits(&self, ui: &Ui, cache: &mut MapWidgetsCache) -> Vec<MapCredit> {
         if self.active_local_tile.is_some() {
             cache.map_credits_for = None;
             cache.map_credits.clear();

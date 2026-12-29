@@ -8,7 +8,7 @@ mod browser_archive;
 #[cfg(target_arch = "wasm32")]
 mod browser_local;
 #[cfg(not(target_arch = "wasm32"))]
-mod cache;
+pub(in crate::map) mod cache;
 #[cfg(not(target_arch = "wasm32"))]
 mod http;
 #[cfg(not(target_arch = "wasm32"))]
@@ -19,6 +19,8 @@ mod vector_archive;
 use crate::profile::OnlineMapSource;
 pub use crate::profile::{LocalTileFormat, LocalTileSource};
 use galileo::error::GalileoError;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(in crate::map) use online::openfreemap_style;
 pub use online::switch_base_layer;
 use serde::{Deserialize, Serialize};
 pub use session::{
@@ -39,6 +41,29 @@ pub use cache::{TileCacheStats, tile_cache_stats, tile_cache_stats_for_tile};
 pub use native_local::switch_local_base_layer;
 
 const MAX_TILE_PAYLOAD_BYTES: usize = 8 * 1024 * 1024;
+
+pub(super) fn remove_base_layers(layers: &mut galileo::LayerCollection, count: usize) {
+    let indices: Vec<_> = layers
+        .iter()
+        .enumerate()
+        .take_while(|(_, layer)| {
+            let base = layer.as_any().is::<galileo::layer::RasterTileLayer>()
+                || layer.as_any().is::<galileo::layer::VectorTileLayer>();
+            #[cfg(not(target_arch = "wasm32"))]
+            let base = base || super::terrain_scene::is_terrain_layer(*layer);
+            base
+        })
+        .filter(|(_, layer)| {
+            layer.as_any().is::<galileo::layer::RasterTileLayer>()
+                || layer.as_any().is::<galileo::layer::VectorTileLayer>()
+        })
+        .take(count)
+        .map(|(index, _)| index)
+        .collect();
+    for index in indices.into_iter().rev() {
+        layers.remove(index);
+    }
+}
 pub const MAX_BROWSER_MBTILES_BYTES: u64 = 128 * 1024 * 1024;
 pub const MAX_BROWSER_PMTILES_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 

@@ -113,6 +113,8 @@ impl FelraxUi {
             embedded_host,
             embedded_layout,
         } = context;
+        #[cfg(not(target_arch = "wasm32"))]
+        felrax_core::map::configure_terrain_cache(&tile_cache_dir.join("scene"));
         ui_profile::set_embedded_host(embedded_layout);
         log::info!("Starting Felrax UI");
         register_shutdown_context(egui_ctx.clone());
@@ -131,8 +133,12 @@ impl FelraxUi {
         ) = {
             let profile = profile_store.profile();
             let profile = profile.read();
+            let guide_tour_prompt = !profile.settings.guide_tour_seen;
+            #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+            let guide_tour_prompt =
+                guide_tour_prompt && std::env::var_os("FELRAX_3D_PREVIEW").is_none();
             (
-                !profile.settings.guide_tour_seen,
+                guide_tour_prompt,
                 profile.settings.local_tile_sources.clone(),
                 profile.identity.uid.clone(),
                 profile.identity.callsign.clone(),

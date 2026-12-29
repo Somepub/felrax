@@ -52,7 +52,6 @@ impl UserEventHandler for SelectionHandler {
         };
 
         let coordinates = map
-            .view()
             .screen_to_map(click.screen_pointer_position)
             .map(web_mercator_to_lat_lon);
 

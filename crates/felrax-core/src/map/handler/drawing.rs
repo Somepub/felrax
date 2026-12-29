@@ -165,7 +165,7 @@ impl UserEventHandler for DrawingHandler {
             return EventPropagation::Propagate;
         }
 
-        let Some(map_point) = map.view().screen_to_map(click.screen_pointer_position) else {
+        let Some(map_point) = map.screen_to_map(click.screen_pointer_position) else {
             return EventPropagation::Stop;
         };
 
@@ -236,7 +236,7 @@ impl DrawingHandler {
             }
             (state.first_point, state.points.clone(), state.style)
         };
-        let Some(cursor) = map.view().screen_to_map(screen_position) else {
+        let Some(cursor) = map.screen_to_map(screen_position) else {
             return;
         };
 
@@ -320,7 +320,7 @@ impl DrawingHandler {
     fn handle_freehand(&self, event: &UserEvent, map: &mut Map) -> EventPropagation {
         match event {
             UserEvent::DragStarted(button, pointer) if freehand_button(*button) => {
-                let Some(point) = map.view().screen_to_map(pointer.screen_pointer_position) else {
+                let Some(point) = map.screen_to_map(pointer.screen_pointer_position) else {
                     return EventPropagation::Stop;
                 };
                 self.drawing.write().points = vec![point];
@@ -328,7 +328,7 @@ impl DrawingHandler {
                 EventPropagation::Consume
             }
             UserEvent::Drag(button, _, pointer) if freehand_button(*button) => {
-                let Some(point) = map.view().screen_to_map(pointer.screen_pointer_position) else {
+                let Some(point) = map.screen_to_map(pointer.screen_pointer_position) else {
                     return EventPropagation::Consume;
                 };
                 let points = {
@@ -340,7 +340,7 @@ impl DrawingHandler {
                 EventPropagation::Consume
             }
             UserEvent::DragEnded(button, pointer) if freehand_button(*button) => {
-                let Some(point) = map.view().screen_to_map(pointer.screen_pointer_position) else {
+                let Some(point) = map.screen_to_map(pointer.screen_pointer_position) else {
                     self.drawing.write().points.clear();
                     self.dispatch_clear_draft();
                     return EventPropagation::Consume;

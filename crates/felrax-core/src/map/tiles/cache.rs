@@ -18,7 +18,7 @@ pub struct TileCacheStats {
     pub bytes: u64,
 }
 
-pub(super) struct BoundedTileCache {
+pub(in crate::map) struct BoundedTileCache {
     root: PathBuf,
     budget_root: PathBuf,
     max_bytes: Option<u64>,
@@ -28,7 +28,7 @@ pub(super) struct BoundedTileCache {
 }
 
 impl BoundedTileCache {
-    pub(super) fn new(
+    pub(in crate::map) fn new(
         root: &Path,
         max_bytes: Option<u64>,
         max_age: std::time::Duration,
@@ -75,7 +75,7 @@ impl BoundedTileCache {
         }
     }
 
-    pub(super) fn get_stale(&self, key: &str) -> Option<Bytes> {
+    pub(in crate::map) fn get_stale(&self, key: &str) -> Option<Bytes> {
         let path = self.path_for(key);
         if fs::metadata(&path).ok()?.len() > MAX_TILE_PAYLOAD_BYTES as u64 {
             self.remove(key);

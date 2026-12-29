@@ -251,7 +251,7 @@ impl SelfMarkerRenderer {
         let Geom::Point(point) = feature.geom else {
             return false;
         };
-        let Some(screen_anchor) = map.view().map_to_screen(point) else {
+        let Some(screen_anchor) = map.map_to_screen(point) else {
             return false;
         };
 
@@ -279,10 +279,10 @@ fn visible_movement(map: &GalileoMap, old: &Geom<Point2>, new: &Geom<Point2>) ->
     let (Geom::Point(old), Geom::Point(new)) = (old, new) else {
         return true;
     };
-    let Some(old) = map.view().map_to_screen(*old) else {
+    let Some(old) = map.map_to_screen(*old) else {
         return true;
     };
-    let Some(new) = map.view().map_to_screen(*new) else {
+    let Some(new) = map.map_to_screen(*new) else {
         return true;
     };
     let dx = old.x() - new.x();

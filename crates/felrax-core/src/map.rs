@@ -18,6 +18,8 @@ mod renderer;
 mod route;
 mod state;
 mod symbol_size;
+#[cfg(not(target_arch = "wasm32"))]
+mod terrain_scene;
 pub mod tiles;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -79,6 +81,11 @@ pub use state::{
     MapTaskUiRequest,
 };
 pub use symbol_size::MapSymbolSize;
+#[cfg(not(target_arch = "wasm32"))]
+pub use terrain_scene::{
+    SceneDetail, configure_terrain_cache, scene_details, terrain_scene_enabled,
+    toggle_drone_preview, toggle_scene_detail, toggle_terrain_scene,
+};
 use thiserror::Error;
 
 #[derive(Debug, Error)]
