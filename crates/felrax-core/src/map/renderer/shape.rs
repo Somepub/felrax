@@ -23,9 +23,9 @@ use crate::map::MapSymbolSize;
 
 #[cfg(feature = "milgraphics")]
 use crate::milgraphics::{
-    Cp, MilGraphic, MilGraphicOptions, VectorFontStyle, VectorLabel, VectorLineCap,
-    VectorMilGraphic, VectorPaint, VectorPath, VectorRgba, VectorTextAnchor, VectorTextBaseline,
-    diagonal_hatch_segments,
+    BBox, Cp, MilGraphic, MilGraphicOptions, VectorFontStyle, VectorHatch, VectorLabel,
+    VectorLineCap, VectorMilGraphic, VectorPaint, VectorPath, VectorRgba, VectorTextAnchor,
+    VectorTextBaseline,
 };
 
 #[cfg(feature = "milgraphics")]
@@ -38,6 +38,12 @@ use galileo::render::text::{
 
 #[cfg(feature = "milgraphics")]
 use galileo_types::impls::{ClosedContour, Contour, Polygon};
+
+#[cfg(feature = "milgraphics")]
+const MIN_MILGRAPHIC_STROKE_PX: f64 = 0.5;
+
+#[cfg(feature = "milgraphics")]
+const MAX_MILGRAPHIC_SPAN_PX: f64 = 131_072.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum LayerType {
@@ -93,57 +99,117 @@ pub enum ShapeStyle {
 
     #[cfg(feature = "milgraphics")]
     MilGraphic {
-        graphic: Arc<VectorMilGraphic>,
-        source: Option<Arc<MilGraphicRenderSource>>,
-        stroke_width_points: f64,
-        label_size_px: f32,
-        corners: [Point2; 4],
+        source: Arc<MilGraphicRenderSource>,
+        stroke_width_points: Option<f64>,
     },
 }
 
-/// Rebuilds resolution-dependent marks when the map scale changes.
 #[cfg(feature = "milgraphics")]
 #[derive(Debug)]
 pub struct MilGraphicRenderSource {
     sidc: String,
     points: Vec<Cp>,
     options: MilGraphicOptions,
-    cached: std::sync::Mutex<Option<(u64, Arc<VectorMilGraphic>)>>,
+    drawn: parking_lot::RwLock<DrawnMilGraphic>,
+}
+
+#[cfg(feature = "milgraphics")]
+#[derive(Clone, Debug)]
+pub struct DrawnMilGraphic {
+    pub graphic: Arc<VectorMilGraphic>,
+    pub bounds: BBox,
+    pub resolution: f64,
+}
+
+#[cfg(feature = "milgraphics")]
+impl DrawnMilGraphic {
+    pub fn corners(&self) -> [Point2; 4] {
+        let bounds = self.bounds;
+        [
+            Point2::new(bounds.x1(), -bounds.y2()),
+            Point2::new(bounds.x1(), -bounds.y1()),
+            Point2::new(bounds.x2(), -bounds.y1()),
+            Point2::new(bounds.x2(), -bounds.y2()),
+        ]
+    }
 }
 
 #[cfg(feature = "milgraphics")]
 impl MilGraphicRenderSource {
-    pub fn new(sidc: String, points: Vec<Cp>, options: MilGraphicOptions) -> Self {
-        Self {
+    pub fn new(
+        sidc: String,
+        points: Vec<Cp>,
+        options: MilGraphicOptions,
+        resolution: f64,
+    ) -> Option<Self> {
+        let drawn = draw_milgraphic(&sidc, &points, &options, resolution)?;
+        Some(Self {
             sidc,
             points,
             options,
-            cached: std::sync::Mutex::new(None),
-        }
+            drawn: parking_lot::RwLock::new(drawn),
+        })
     }
 
-    fn at_resolution(&self, resolution: f64) -> Option<Arc<VectorMilGraphic>> {
-        if !resolution.is_finite() || resolution <= 0.0 {
-            return None;
-        }
-        // Limit rebuilds during smooth zooming to 128 steps per octave.
-        let resolution = 2.0_f64.powf((resolution.log2() * 128.0).round() / 128.0);
-        let key = resolution.to_bits();
-        let mut cache = self.cached.lock().ok()?;
-        if let Some((cached_key, graphic)) = cache.as_ref()
-            && *cached_key == key
-        {
-            return Some(Arc::clone(graphic));
-        }
-        let graphic = Arc::new(MilGraphic::vector_at_resolution(
-            &self.sidc,
-            &self.points,
-            &self.options,
-            resolution,
-        )?);
-        *cache = Some((key, Arc::clone(&graphic)));
-        Some(graphic)
+    pub fn drawn(&self) -> DrawnMilGraphic {
+        self.drawn.read().clone()
     }
+
+    pub fn follows_resolution(&self) -> bool {
+        MilGraphic::has_resolution_dependent_geometry(&self.sidc)
+    }
+
+    pub fn set_resolution(&self, resolution: f64) -> bool {
+        if self.drawn.read().resolution == resolution {
+            return false;
+        }
+        let Some(drawn) = draw_milgraphic(&self.sidc, &self.points, &self.options, resolution)
+        else {
+            return false;
+        };
+        *self.drawn.write() = drawn;
+        true
+    }
+}
+
+#[cfg(feature = "milgraphics")]
+pub fn milgraphic_resolution(view: &galileo::MapView) -> f64 {
+    view.resolution() / f64::from(view.dpi_scale_factor().max(f32::EPSILON))
+}
+
+#[cfg(feature = "milgraphics")]
+fn draw_milgraphic(
+    sidc: &str,
+    points: &[Cp],
+    options: &MilGraphicOptions,
+    resolution: f64,
+) -> Option<DrawnMilGraphic> {
+    if !resolution.is_finite() || resolution <= 0.0 {
+        return None;
+    }
+    let mut controls = BBox::empty();
+    for point in points {
+        controls.expand(point.x, point.y);
+    }
+    let span = controls.width().hypot(controls.height());
+    let pixel =
+        (resolution * f64::from(map_render_target_scale())).max(span / MAX_MILGRAPHIC_SPAN_PX);
+    let (graphic, bounds) = MilGraphic::vector_at_resolution(sidc, points, options, pixel)
+        .or_else(|| {
+            let graphic = MilGraphic::with_options(sidc, points.to_vec(), options.clone());
+            Some((graphic.as_vector()?, graphic.bbox()))
+        })?;
+    let finite = [bounds.x1(), bounds.y1(), bounds.x2(), bounds.y2()]
+        .into_iter()
+        .all(f64::is_finite);
+    if !finite || (graphic.paths.is_empty() && graphic.labels.is_empty()) {
+        return None;
+    }
+    Some(DrawnMilGraphic {
+        graphic: Arc::new(graphic),
+        bounds,
+        resolution,
+    })
 }
 
 #[derive(Clone, Debug)]
@@ -319,22 +385,21 @@ impl Symbol<ShapeFeature> for ShapeSymbol {
 
             #[cfg(feature = "milgraphics")]
             ShapeStyle::MilGraphic {
-                graphic,
                 source,
                 stroke_width_points,
-                label_size_px,
-                ..
             } => {
-                let resolved = source
-                    .as_ref()
-                    .and_then(|source| source.at_resolution(min_resolution));
-                render_milgraphic(
-                    resolved.as_deref().unwrap_or(graphic),
-                    *stroke_width_points * stroke_render_scale as f64,
-                    *label_size_px * render_scale,
-                    min_resolution,
-                    bundle,
-                );
+                let stroke_width = match stroke_width_points {
+                    Some(points) => points * f64::from(stroke_render_scale),
+                    None if source.follows_resolution() => {
+                        f64::from(MapSymbolSize::FeatureTacticalGraphicStroke.points())
+                            * f64::from(render_scale)
+                    }
+                    None => {
+                        f64::from(MapSymbolSize::FeatureMilGraphicStroke.points())
+                            * f64::from(stroke_render_scale)
+                    }
+                };
+                render_milgraphic(&source.drawn(), stroke_width, render_scale, bundle);
             }
         }
     }
@@ -402,48 +467,61 @@ fn add_route_badge(
 
 #[cfg(feature = "milgraphics")]
 fn render_milgraphic(
-    graphic: &VectorMilGraphic,
-    stroke_width_points: f64,
-    label_size_px: f32,
-    min_resolution: f64,
+    drawn: &DrawnMilGraphic,
+    stroke_width: f64,
+    render_scale: f32,
     bundle: &mut RenderBundle,
 ) {
+    let graphic = &drawn.graphic;
+    let origin = [
+        (drawn.bounds.x1() + drawn.bounds.x2()) * 0.5,
+        (drawn.bounds.y1() + drawn.bounds.y2()) * -0.5,
+    ]
+    .map(|value| value as f32);
+    let first_vertex = bundle.world_vertex_count();
     for paint in graphic.ordered_paints() {
         match paint {
             VectorPaint::Path(index) => render_milgraphic_path(
                 &graphic.paths[index],
-                stroke_width_points,
-                min_resolution,
+                stroke_width,
+                render_scale,
+                drawn.resolution,
+                origin,
                 bundle,
             ),
             VectorPaint::Label(index) => {
-                render_milgraphic_label(graphic, &graphic.labels[index], label_size_px, bundle)
+                render_milgraphic_label(&graphic.labels[index], render_scale, bundle)
             }
         }
     }
+    bundle.offset_world_vertices(first_vertex, origin);
 }
 
 #[cfg(feature = "milgraphics")]
 fn render_milgraphic_path(
     path: &VectorPath,
-    stroke_width_points: f64,
-    min_resolution: f64,
+    stroke_width: f64,
+    render_scale: f32,
+    resolution: f64,
+    origin: [f32; 2],
     bundle: &mut RenderBundle,
 ) {
+    let pixel = f64::from(render_scale);
+    let [origin_x, origin_y] = origin.map(f64::from);
+    let local = |x: f64, y: f64| Point3::new(x - origin_x, -y - origin_y, 0.0);
     if path.hatch {
-        let style = path.hatch_style;
-        let hatch_color = style.map_or_else(
-            || VectorRgba {
+        let style = path.hatch_style.unwrap_or(VectorHatch {
+            color: VectorRgba {
                 a: 64,
                 ..path.stroke.unwrap_or(VectorRgba::BLACK)
             },
-            |style| style.color,
-        );
-        let render_scale =
-            embedded_map_render_scale() * map_render_target_scale() * map_drawing_stroke_scale();
+            size: 8.0 * std::f64::consts::SQRT_2,
+            width: 1.0,
+            cross: false,
+        });
         let hatch_paint = LinePaint {
-            color: galileo_color(hatch_color),
-            width: (render_scale as f64 * style.map_or(1.0, |style| style.width)).max(0.1),
+            color: galileo_color(style.color),
+            width: (pixel * style.width).max(0.1),
             offset: 0.0,
             line_cap: LineCap::Butt,
             dasharray: None,
@@ -451,38 +529,13 @@ fn render_milgraphic_path(
         for (exterior, holes) in path.fill_polygons() {
             let rings = std::iter::once(exterior)
                 .chain(holes)
-                .map(|index| {
-                    path.contours[index]
-                        .points
-                        .iter()
-                        .map(|(x, y)| (*x, -*y))
-                        .collect::<Vec<_>>()
-                })
+                .map(|index| path.contours[index].points.clone())
                 .collect::<Vec<_>>();
-            let spacing = min_resolution * style.map_or(8.0, |style| style.size);
-            let mut segments = diagonal_hatch_segments(&rings, spacing);
-            if style.is_some_and(|style| style.cross) {
-                let reflected: Vec<Vec<_>> = rings
-                    .iter()
-                    .map(|ring| ring.iter().map(|&(x, y)| (x, -y)).collect())
-                    .collect();
-                segments.extend(
-                    diagonal_hatch_segments(&reflected, spacing)
-                        .into_iter()
-                        .map(|(a, b)| ((a.0, -a.1), (b.0, -b.1))),
-                );
-            }
-            for (from, to) in segments {
+            for (from, to) in style.segments(&rings, resolution * pixel) {
                 bundle.add_line(
-                    &Contour::new(
-                        vec![
-                            Point3::new(from.0, from.1, 0.0),
-                            Point3::new(to.0, to.1, 0.0),
-                        ],
-                        false,
-                    ),
+                    &Contour::new(vec![local(from.0, from.1), local(to.0, to.1)], false),
                     &hatch_paint,
-                    min_resolution,
+                    resolution,
                 );
             }
         }
@@ -495,7 +548,7 @@ fn render_milgraphic_path(
                     path.contours[index]
                         .points
                         .iter()
-                        .map(|(x, y)| Point3::new(*x, -*y, 0.0))
+                        .map(|(x, y)| local(*x, *y))
                         .collect::<Vec<_>>(),
                 )
             };
@@ -505,7 +558,7 @@ fn render_milgraphic_path(
                 &PolygonPaint {
                     color: galileo_color(fill),
                 },
-                min_resolution,
+                resolution,
             );
         }
     }
@@ -513,8 +566,9 @@ fn render_milgraphic_path(
     if let Some(stroke) = path.stroke {
         let paint = LinePaint {
             color: galileo_color(stroke),
-            width: (stroke_width_points * path.stroke_width_ratio)
-                .max(0.5 * map_render_target_scale() as f64 * map_drawing_stroke_scale() as f64),
+            width: path
+                .stroke_width(stroke_width, pixel)
+                .max(MIN_MILGRAPHIC_STROKE_PX * pixel),
             offset: 0.0,
             line_cap: match path.line_cap {
                 VectorLineCap::Round => LineCap::Round,
@@ -529,13 +583,13 @@ fn render_milgraphic_path(
             let points = contour
                 .points
                 .iter()
-                .map(|(x, y)| Point3::new(*x, -*y, 0.0))
+                .map(|(x, y)| local(*x, *y))
                 .collect::<Vec<_>>();
             if points.len() >= 2 {
                 if contour.closed {
-                    bundle.add_line(&ClosedContour::new(points), &paint, min_resolution);
+                    bundle.add_line(&ClosedContour::new(points), &paint, resolution);
                 } else {
-                    bundle.add_line(&Contour::new(points, false), &paint, min_resolution);
+                    bundle.add_line(&Contour::new(points, false), &paint, resolution);
                 }
             }
         }
@@ -543,26 +597,13 @@ fn render_milgraphic_path(
 }
 
 #[cfg(feature = "milgraphics")]
-fn render_milgraphic_label(
-    graphic: &VectorMilGraphic,
-    label: &VectorLabel,
-    label_size_px: f32,
-    bundle: &mut RenderBundle,
-) {
+fn render_milgraphic_label(label: &VectorLabel, render_scale: f32, bundle: &mut RenderBundle) {
     let position = Point3::new(label.position.0, -label.position.1, 0.0);
-    let endpoint_offset = if label.anchor == VectorTextAnchor::Middle {
-        endpoint_label_offset(graphic, label.position)
-    } else {
-        Vector2::new(0.0, 0.0)
-    };
-    let offset = Vector2::new(
-        endpoint_offset.dx() + label.offset.0,
-        endpoint_offset.dy() + label.offset.1,
-    );
+    let base_size = MapSymbolSize::FeatureMilGraphicLabel.points() * render_scale;
+    let offset = Vector2::new(label.offset.0 * render_scale, label.offset.1 * render_scale);
     let style = TextStyle {
         font_family: vec![label.style.family.clone(), "Noto Sans".into()],
-        font_size: (label_size_px * label.size_ratio as f32)
-            .max(MapSymbolSize::FeatureMilGraphicLabelMin.points()),
+        font_size: base_size * label.size_ratio as f32,
         font_color: galileo_color(label.color),
         horizontal_alignment: match label.anchor {
             VectorTextAnchor::Start => HorizontalAlignment::Left,
@@ -583,19 +624,24 @@ fn render_milgraphic_label(
             VectorFontStyle::Oblique => FontStyle::Oblique,
         },
         outline_width: label.outline.map_or(0.0, |outline| {
-            (label_size_px * outline.width_ratio as f32).max(0.0)
+            (base_size * outline.width_ratio as f32).max(0.0)
         }),
         outline_color: label
             .outline
             .map_or(Color::WHITE, |outline| galileo_color(outline.color)),
     };
-    if label.rotation.abs() > f32::EPSILON {
-        if let Some(marker) = rotated_label_marker(label, style.font_size, offset) {
-            bundle.add_marker(&position, &marker);
-            return;
-        }
+    if label.rotation.abs() > f32::EPSILON
+        && let Some(marker) =
+            rotated_label_marker(label, style.font_size, style.outline_width, offset)
+    {
+        bundle.add_marker(&position, &marker);
+        return;
     }
-    bundle.add_label(&position, &label.text, &style, offset, false, false, None);
+    for (line, drop) in label.lines() {
+        let below = offset.dy() + drop as f32 * style.font_size;
+        let offset = Vector2::new(offset.dx(), -below);
+        bundle.add_label(&position, line, &style, offset, false, false, None);
+    }
 }
 
 /// Galileo labels are screen-aligned. Rasterize the uncommon rotated case at
@@ -604,12 +650,15 @@ fn render_milgraphic_label(
 fn rotated_label_marker(
     label: &VectorLabel,
     font_size: f32,
+    outline_width: f32,
     offset: Vector2<f32>,
 ) -> Option<MarkerStyle> {
     use std::collections::HashMap;
     use std::sync::{Mutex, OnceLock};
 
-    static CACHE: OnceLock<Mutex<HashMap<String, (Arc<DecodedImage>, usize)>>> = OnceLock::new();
+    type Cache = HashMap<String, (Arc<DecodedImage>, usize)>;
+
+    static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
     let escape = |text: &str| {
         text.replace('&', "&amp;")
             .replace('<', "&lt;")
@@ -652,7 +701,7 @@ fn rotated_label_marker(
         format!(
             " stroke=\"{}\" stroke-width=\"{}\" stroke-linejoin=\"round\" paint-order=\"{}\"",
             color(outline.color),
-            font_size * outline.width_ratio as f32,
+            outline_width,
             if outline.behind_fill {
                 "stroke"
             } else {
@@ -661,8 +710,8 @@ fn rotated_label_marker(
         )
     });
     let mut text = String::new();
-    for (index, line) in label.text.lines().enumerate() {
-        let y = center + (index as f32 - (lines - 1) as f32 * 0.5) * font_size * 1.15;
+    for (line, drop) in label.lines() {
+        let y = center + drop as f32 * font_size;
         text.push_str(&format!("<text x=\"{center}\" y=\"{y}\" text-anchor=\"{anchor}\" dominant-baseline=\"{baseline}\">{}</text>", escape(line)));
     }
     let font_style = match label.style.style {
@@ -710,50 +759,25 @@ fn galileo_color(color: VectorRgba) -> Color {
     Color::rgba(color.r, color.g, color.b, color.a)
 }
 
-#[cfg(feature = "milgraphics")]
-fn endpoint_label_offset(graphic: &VectorMilGraphic, label: (f64, f64)) -> Vector2<f32> {
-    const OFFSET_PX: f64 = 12.0;
-
-    for contour in graphic.paths.iter().flat_map(|path| &path.contours) {
-        if contour.points.len() < 2 {
-            continue;
-        }
-        let first = contour.points[0];
-        let second = contour.points[1];
-        if point_distance(first, label) <= 0.01 {
-            return normalized_offset(first.0 - second.0, first.1 - second.1, OFFSET_PX);
-        }
-
-        let last = contour.points[contour.points.len() - 1];
-        let before_last = contour.points[contour.points.len() - 2];
-        if point_distance(last, label) <= 0.01 {
-            return normalized_offset(last.0 - before_last.0, last.1 - before_last.1, OFFSET_PX);
-        }
-    }
-
-    Vector2::new(0.0, 0.0)
-}
-
-#[cfg(feature = "milgraphics")]
-fn normalized_offset(dx: f64, dy: f64, length: f64) -> Vector2<f32> {
-    let magnitude = dx.hypot(dy);
-    if magnitude <= f64::EPSILON {
-        return Vector2::new(0.0, 0.0);
-    }
-    Vector2::new(
-        (dx / magnitude * length) as f32,
-        (dy / magnitude * length) as f32,
-    )
-}
-
-#[cfg(feature = "milgraphics")]
-fn point_distance(a: (f64, f64), b: (f64, f64)) -> f64 {
-    (a.0 - b.0).hypot(a.1 - b.1)
-}
-
 #[cfg(all(test, feature = "milgraphics"))]
-mod hatch_tests {
-    use crate::milgraphics::diagonal_hatch_segments;
+mod milgraphic_tests {
+    use crate::map::renderer::shape::draw_milgraphic;
+    use crate::milgraphics::{Cp, MilGraphicOptions, diagonal_hatch_segments};
+
+    #[test]
+    fn close_zoom_does_not_multiply_the_marks_of_a_long_line() {
+        let points = [Cp::new(0.0, 0.0), Cp::new(100_000.0, 0.0)];
+        let marks = |resolution| {
+            let options = MilGraphicOptions::default();
+            let drawn = draw_milgraphic("TG:ForwardLineOfOwnTroops", &points, &options, resolution);
+            let graphic = drawn.unwrap().graphic;
+            let contours = graphic.paths.iter().flat_map(|path| &path.contours);
+            contours.map(|line| line.points.len()).sum::<usize>()
+        };
+        assert!(marks(10.0) < marks(4.0));
+        assert_eq!(marks(0.5), marks(0.05));
+        assert!(marks(0.05) < 150_000);
+    }
 
     #[test]
     fn hatch_does_not_cross_holes() {

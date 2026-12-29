@@ -253,25 +253,41 @@ pub fn apply(
         record.groups = desired;
     }
     record.groups.extend(additional.iter().cloned());
+    if record.task.owner_uid == me {
+        record.groups.retain(|name| {
+            !old_groups.contains(name)
+                || profile
+                    .groups
+                    .entries
+                    .values()
+                    .any(|group| display_group_id(group.id) == *name)
+        });
+    }
     let removed_groups = old_groups
         .difference(&record.groups)
         .cloned()
         .collect::<Vec<_>>();
+    let sendable = |name: &str| {
+        let id = GroupId::from_str_radix(name, 16).map_err(|_| "Invalid group ID")?;
+        if display_group_id(id) != name {
+            return Err("Invalid group ID");
+        }
+        Ok(profile.groups.send_group(id).map(|_| id))
+    };
     let mut unshare_ids = Vec::new();
     for name in &removed_groups {
-        let id = GroupId::from_str_radix(name, 16).map_err(|_| "Invalid group ID")?;
-        if display_group_id(id) != *name || profile.groups.send_group(id).is_none() {
-            return Err("Task group unavailable for sending");
-        }
-        unshare_ids.push(id);
+        unshare_ids.extend(sendable(name)?);
     }
     let mut groups = Vec::new();
     for name in &record.groups {
-        let id = GroupId::from_str_radix(name, 16).map_err(|_| "Invalid group ID")?;
-        if display_group_id(id) != *name || profile.groups.send_group(id).is_none() {
-            return Err("Task group unavailable for sending");
+        match sendable(name)? {
+            Some(id) => groups.push(id),
+            None if old_groups.contains(name) => {}
+            None => return Err("Task group unavailable for sending"),
         }
-        groups.push(id);
+    }
+    if record.task.owner_uid != me && groups.is_empty() {
+        return Err("Task group unavailable for sending");
     }
     let task = &mut record.task;
     task.editor_uid = me;
@@ -477,6 +493,32 @@ pub(crate) fn receive(profile: &mut LocalProfile, cmd: Cmd, group: GroupId, send
     true
 }
 
+pub(crate) fn relay(
+    profile: &LocalProfile,
+    uid: &str,
+    source: GroupId,
+) -> Option<(Vec<GroupId>, Cmd)> {
+    let own_uid = &profile.identity.uid;
+    let record = profile.tasks.records.get(uid)?;
+    if record.task.owner_uid != *own_uid || record.task.editor_uid == *own_uid {
+        return None;
+    }
+    let groups = profile
+        .groups
+        .active_send_groups()
+        .into_iter()
+        .filter(|id| *id != source && record.groups.contains(&display_group_id(*id)))
+        .collect::<Vec<_>>();
+    if groups.is_empty() {
+        return None;
+    }
+    let task = MapTask {
+        editor_uid: own_uid.clone(),
+        ..record.task.clone()
+    };
+    Some((groups, Cmd::UpdateTask(UpdateTask { task: Some(task) })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -621,5 +663,113 @@ mod tests {
         let decoded: Change = serde_json::from_str(&json).unwrap();
         assert!(matches!(decoded, Change::UpdateSharing(t, groups)
             if t.uid == "task-1" && groups.contains("1")));
+    }
+
+    #[test]
+    fn owner_can_still_change_a_task_after_leaving_one_of_its_groups() {
+        use crate::group::Group;
+        use parking_lot::RwLock;
+        use std::sync::Arc;
+
+        let profile = Arc::new(RwLock::new(LocalProfile::default()));
+        let map: MapStateHandle = Default::default();
+        let (dispatcher, events) = DispatcherHandle::recording();
+        let ids = ["Alpha", "Bravo", "Charlie"].map(|name| {
+            let mut profile = profile.write();
+            let group = Group::new(name, &profile.identity);
+            let id = group.id;
+            profile.groups.entries.insert(name.into(), group);
+            id
+        });
+        let names = ids.map(display_group_id);
+        let change = |change, groups: &BTreeSet<String>| {
+            apply(&profile, &map, &dispatcher, change, groups, None)
+        };
+        let created = change(
+            Change::Create(MapTask {
+                title: "Survey".into(),
+                ..Default::default()
+            }),
+            &names.iter().cloned().collect(),
+        )
+        .unwrap();
+        {
+            let mut profile = profile.write();
+            profile.groups.remove("Bravo");
+            profile.groups.entries.get_mut("Charlie").unwrap().enabled = false;
+        }
+        let mut task = created.task.clone();
+        task.status = "done".into();
+        let updated = change(Change::Update(task), &BTreeSet::new()).unwrap();
+        assert_eq!(
+            updated.groups,
+            BTreeSet::from([names[0].clone(), names[2].clone()])
+        );
+        assert!(
+            change(
+                Change::Publish(updated.task.uid.clone(), updated.task.revision),
+                &BTreeSet::from([names[1].clone()]),
+            )
+            .is_err()
+        );
+        change(
+            Change::Remove(updated.task.uid, updated.task.revision),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        let sent = events
+            .try_iter()
+            .map(|event| match event {
+                DispatcherEvent::Input(InputEvent::Task(publication)) => publication.groups.len(),
+                _ => panic!("expected a task publication"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(sent, [3, 1, 1]);
+    }
+
+    #[test]
+    fn owner_passes_member_edits_to_the_other_groups() {
+        use crate::group::Group;
+
+        let mut owner = LocalProfile::default();
+        let ids = ["Alpha", "Bravo"].map(|name| {
+            let group = Group::new(name, &owner.identity);
+            let id = group.id;
+            owner.groups.entries.insert(name.into(), group);
+            id
+        });
+        let own_uid = owner.identity.uid.clone();
+        let shared = MapTask {
+            owner_uid: own_uid.clone(),
+            editor_uid: own_uid.clone(),
+            ..task(1)
+        };
+        owner.tasks.records.insert(
+            shared.uid.clone(),
+            TaskRecord {
+                task: shared.clone(),
+                groups: ids.map(display_group_id).into(),
+                owner_plugin_id: None,
+            },
+        );
+        assert!(relay(&owner, "task-1", ids[0]).is_none());
+        let done = MapTask {
+            editor_uid: "member".into(),
+            revision: 2,
+            status: "done".into(),
+            ..shared.clone()
+        };
+        let update = Cmd::UpdateTask(UpdateTask { task: Some(done) });
+        assert!(receive(&mut owner, update.clone(), ids[0], "member"));
+        assert!(!receive(&mut owner, update, ids[0], "member"));
+        let (groups, command) = relay(&owner, "task-1", ids[0]).unwrap();
+        assert_eq!(groups, [ids[1]]);
+
+        let mut member = LocalProfile::default();
+        let add = Cmd::AddTask(AddTask { task: Some(shared) });
+        assert!(receive(&mut member, add, ids[1], &own_uid));
+        assert!(receive(&mut member, command, ids[1], &own_uid));
+        assert_eq!(member.tasks.records["task-1"].task.status, "done");
+        assert!(relay(&member, "task-1", ids[1]).is_none());
     }
 }

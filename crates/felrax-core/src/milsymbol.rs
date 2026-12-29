@@ -132,7 +132,7 @@ pub(crate) fn lookup_icon(
     number_sidc: bool,
     symbol_set: &str,
     code6: &str,
-) -> Option<&'static str> {
+) -> Option<&'static tables::IconRow> {
     tables::lookup_icon(number_sidc, symbol_set, code6)
 }
 
@@ -398,11 +398,17 @@ impl MilSymbol {
     }
 
     fn build(&mut self) {
-        let geom = if !self.options.frame && !self.options.icon {
+        let mut geom = if !self.options.frame && !self.options.icon {
             position_marker_geom()
         } else {
             base_geom(self.metadata.dimension, self.metadata.affiliation)
         };
+        let control_measure = self.options.icon && self.metadata.symbol_set == "25";
+        if control_measure
+            && let Some([x1, y1, x2, y2]) = self.metadata.main_icon().and_then(|icon| icon.bbox)
+        {
+            geom.bbox = crate::bbox::BBox::new(x1, y1, x2, y2);
+        }
 
         let aff = self.metadata.affiliation;
         let civ = self.options.civilian_color && self.metadata.civilian;
@@ -419,7 +425,9 @@ impl MilSymbol {
             } else {
                 frame_palette().get_civilian(aff, civ)
             }
-        } else if !self.options.icon {
+        } else if control_measure && aff == Affiliation::Hostile {
+            "rgb(255,0,0)"
+        } else if control_measure || !self.options.icon {
             "black"
         } else {
             ""

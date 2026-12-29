@@ -67,6 +67,8 @@ pub use renderer::{
     MapObjectLayer, RendererHandle, rasterize_symbol_rgba, rasterize_symbol_rgba_contained,
     rasterize_symbol_rgba_with_outline, rasterize_symbol_svg, rasterize_vehicle_model_with_outline,
 };
+#[cfg(feature = "milgraphics")]
+pub use renderer::{MilGraphicRenderSource, milgraphic_resolution};
 pub use renderer::{
     VEHICLE_MODEL_ASSET_PACK_BYTES, VehicleModelCategory, VehicleModelIdentity, vehicle_model_svg,
 };

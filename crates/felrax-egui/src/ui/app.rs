@@ -54,6 +54,8 @@ use crate::ui::panels::CameraFeedPanel;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::panels::NotificationsPanel;
 
+#[cfg(feature = "milgraphics")]
+const ZOOM_REDRAW_OCTAVES: f64 = 0.125;
 const DISPLAY_SCALE_EPSILON: f32 = 0.01;
 #[cfg(not(target_arch = "wasm32"))]
 static STARTUP_PROFILING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -86,6 +88,8 @@ pub struct FelraxUi {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) camera_save_tx: std::sync::mpsc::Sender<MapCamera>,
     pub(super) last_map_dpi: f32,
+    #[cfg(feature = "milgraphics")]
+    pub(super) map_zoom: MapZoomWatch,
     pub(super) startup_started_at: Instant,
     pub(super) last_ui_perf_log_at: Instant,
     pub(super) last_memory_log_at: Instant,
@@ -144,6 +148,8 @@ pub struct MapTileTasks {
     buttons: [Option<PointerOwner>; NUM_POINTER_BUTTONS],
     focus: Option<(f64, f64)>,
     focus_object: Option<String>,
+    #[cfg(feature = "milgraphics")]
+    map_zoom: MapZoomWatch,
 }
 
 impl MapTileTasks {
@@ -194,6 +200,8 @@ impl MapTileTasks {
         let rect = ui.available_rect_before_wrap();
         with_map_input(ui, rect, &mut self.buttons, |ui| map.render(ui));
         if let Some(view) = map.last_rendered_view() {
+            #[cfg(feature = "milgraphics")]
+            self.map_zoom.refresh(ui, runtime, view.resolution());
             if self.tasks.picking_location()
                 && ui.input(|input| input.pointer.primary_clicked())
                 && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
@@ -530,6 +538,8 @@ impl FelraxUi {
                 .dispatcher()
                 .dispatch_maintenance(MaintenanceInput::RefreshDisplayScale);
         }
+        #[cfg(feature = "milgraphics")]
+        self.map_zoom.refresh(ui, &self.runtime, view.resolution());
     }
 
     fn set_manual_location(&mut self, context: MapClickContext, dispatcher: &DispatcherHandle) {
@@ -657,6 +667,45 @@ fn with_map_input(
     ctx.input_mut(|input| input.events = events);
 }
 
+#[cfg(feature = "milgraphics")]
+#[derive(Default)]
+pub(super) struct MapZoomWatch {
+    seen: f64,
+    drawn: f64,
+}
+
+#[cfg(feature = "milgraphics")]
+impl MapZoomWatch {
+    fn refresh(&mut self, ui: &Ui, runtime: &UiRuntime, resolution: f64) {
+        if self.observe(resolution) {
+            runtime
+                .dispatcher()
+                .dispatch_maintenance(MaintenanceInput::RefreshDisplayScale);
+        }
+        if !self.is_settled() {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn observe(&mut self, resolution: f64) -> bool {
+        if !resolution.is_finite() || resolution <= 0.0 {
+            return false;
+        }
+        let stopped = self.seen == resolution;
+        self.seen = resolution;
+        let redraw = !self.is_settled()
+            && (stopped || (resolution / self.drawn).log2().abs() >= ZOOM_REDRAW_OCTAVES);
+        if redraw {
+            self.drawn = resolution;
+        }
+        redraw
+    }
+
+    fn is_settled(&self) -> bool {
+        self.seen == self.drawn
+    }
+}
+
 fn display_scale_changed(previous: f32, current: f32) -> bool {
     (previous - current).abs() > DISPLAY_SCALE_EPSILON
 }
@@ -670,6 +719,22 @@ mod tests {
         CentralPanel, Context, Event, Modifiers, MouseWheelSource, MouseWheelUnit, RawInput, Rect,
         ScrollArea, TouchPhase, pos2, vec2,
     };
+
+    #[cfg(feature = "milgraphics")]
+    #[test]
+    fn zoom_redraws_graphics_in_steps_and_once_more_when_it_stops() {
+        let mut zoom = super::MapZoomWatch::default();
+        assert!(zoom.observe(100.0));
+        assert!(!zoom.observe(100.0));
+        assert!(!zoom.observe(99.0));
+        assert!(!zoom.is_settled());
+        assert!(zoom.observe(99.0));
+        assert!(zoom.is_settled());
+        assert!(!zoom.observe(99.0));
+        assert!(zoom.observe(80.0));
+        assert!(!zoom.observe(f64::NAN));
+        assert!(zoom.is_settled());
+    }
 
     #[test]
     fn wheel_over_a_panel_scrolls_only_the_panel() {

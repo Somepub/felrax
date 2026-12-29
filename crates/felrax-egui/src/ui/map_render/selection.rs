@@ -20,7 +20,10 @@ use galileo_types::cartesian::{CartesianPoint2d as _, Point2, Vector2};
 use std::sync::Arc;
 
 #[cfg(feature = "milgraphics")]
-use felrax_core::milgraphics::{Cp, MilGraphic as RenderMilGraphic};
+use felrax_core::{
+    map::{MilGraphicRenderSource, milgraphic_resolution},
+    milgraphics::{Cp, MilGraphicOptions},
+};
 
 const SELECTION_RENDER_SNAPSHOT_ID: &str = "felrax_selection_render_snapshot";
 
@@ -158,6 +161,8 @@ impl FelraxUi {
                                         revision,
                                         info: Arc::new(info.clone()),
                                         symbol_bounds: Default::default(),
+                                        #[cfg(feature = "milgraphics")]
+                                        graphic: Default::default(),
                                         dpi,
                                     }),
                             )
@@ -397,24 +402,33 @@ impl FelraxUi {
                     }
                     #[cfg(feature = "milgraphics")]
                     Some(FeatureGeom::Milgraphic(graphic)) => {
-                        let control_points = graphic
-                            .control_points
-                            .iter()
-                            .map(|point| {
-                                let projected = lat_lon_to_web_mercator(point.lat, point.lon);
-                                Cp::new(projected.x(), -projected.y())
-                            })
-                            .collect::<Vec<_>>();
-                        if !control_points.is_empty() {
-                            let bounds =
-                                RenderMilGraphic::new(&graphic.sidc, control_points).bbox();
-                            let corners = [
-                                Point2::new(bounds.x1(), -bounds.y2()),
-                                Point2::new(bounds.x1(), -bounds.y1()),
-                                Point2::new(bounds.x2(), -bounds.y1()),
-                                Point2::new(bounds.x2(), -bounds.y2()),
-                            ];
-                            let points = corners
+                        let resolution = milgraphic_resolution(&view);
+                        let source = selected.graphic.get_or_init(|| {
+                            let control_points = graphic
+                                .control_points
+                                .iter()
+                                .map(|point| {
+                                    let projected = lat_lon_to_web_mercator(point.lat, point.lon);
+                                    Cp::new(projected.x(), -projected.y())
+                                })
+                                .collect::<Vec<_>>();
+                            if control_points.is_empty() {
+                                return None;
+                            }
+                            MilGraphicRenderSource::new(
+                                graphic.sidc.clone(),
+                                control_points,
+                                MilGraphicOptions::default(),
+                                resolution,
+                            )
+                        });
+                        if let Some(source) = source {
+                            if source.follows_resolution() {
+                                source.set_resolution(resolution);
+                            }
+                            let points = source
+                                .drawn()
+                                .corners()
                                 .iter()
                                 .filter_map(|corner| map_point_to_screen(*corner))
                                 .collect::<Vec<_>>();
@@ -552,6 +566,8 @@ struct SelectedRenderObject {
     info: Arc<MapObjectInfo>,
     dpi: f32,
     symbol_bounds: Arc<std::sync::OnceLock<Rect>>,
+    #[cfg(feature = "milgraphics")]
+    graphic: Arc<std::sync::OnceLock<Option<MilGraphicRenderSource>>>,
 }
 
 fn paint_selected_frame(ui: &Ui, rect: Rect, theme: UiTheme) {

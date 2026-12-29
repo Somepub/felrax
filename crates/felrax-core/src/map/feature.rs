@@ -35,8 +35,10 @@ use crate::{
     bbox::BBox,
     felrax_message::Rgba,
     map::rasterize_symbol_rgba_contained,
-    map::renderer::MilGraphicRenderSource,
-    milgraphics::{Cp, GraphicKind, GraphicSidc, MilGraphic, MilGraphicOptions},
+    map::renderer::{MilGraphicRenderSource, milgraphic_resolution},
+    milgraphics::{
+        ControlMeasureCode, Cp, GraphicKind, GraphicSidc, MilGraphic, MilGraphicOptions,
+    },
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -407,16 +409,20 @@ impl ShapeFeatureBuilder {
                 });
                 let control_span = control_bb.width().hypot(control_bb.height()).max(1.0);
                 let decoration_world_size = (control_span * 0.0125).clamp(4.0, 25_000.0);
-                let doctrinal_rgba = milgraphic_identity_rgba(&graphic.sidc);
-                let graphic_rgba = if has_explicit_style {
-                    &rgba_msg
-                } else {
-                    &doctrinal_rgba
+                let color = |rgba: &Rgba| {
+                    format!(
+                        "#{:02X}{:02X}{:02X}",
+                        rgba.r as u8, rgba.g as u8, rgba.b as u8
+                    )
                 };
-                let stroke = format!(
-                    "#{:02X}{:02X}{:02X}",
-                    graphic_rgba.r as u8, graphic_rgba.g as u8, graphic_rgba.b as u8,
-                );
+                let stroke = if has_explicit_style {
+                    color(&rgba_msg)
+                } else {
+                    milgraphic_identity_rgba(&graphic.sidc)
+                        .as_ref()
+                        .map(color)
+                        .unwrap_or_default()
+                };
                 let fill_msg = style_msg.fill_rgba.as_ref();
                 let fill = if style_msg.fill {
                     fill_msg
@@ -469,49 +475,21 @@ impl ShapeFeatureBuilder {
                         },
                     });
                 }
-                let source =
-                    MilGraphic::has_resolution_dependent_geometry(&graphic.sidc).then(|| {
-                        Arc::new(MilGraphicRenderSource::new(
-                            graphic.sidc.clone(),
-                            map_cps.clone(),
-                            options.clone(),
-                        ))
-                    });
-                let rendered = MilGraphic::with_options(&graphic.sidc, map_cps.clone(), options);
-                let bb = rendered.bbox();
-
-                if !bb.x1().is_finite()
-                    || !bb.y1().is_finite()
-                    || !bb.x2().is_finite()
-                    || !bb.y2().is_finite()
-                    || bb.width() <= 0.0
-                    || bb.height() <= 0.0
-                {
-                    return Err(FeatureError::InvalidSymbol.into());
-                }
-
-                let vector = rendered
-                    .as_vector()
-                    .filter(|vector| !vector.paths.is_empty())
-                    .ok_or(FeatureError::InvalidSymbol)?;
-
-                let map_bl = Point2::new(bb.x1(), -bb.y2());
-                let map_tl = Point2::new(bb.x1(), -bb.y1());
-                let map_tr = Point2::new(bb.x2(), -bb.y1());
-                let map_br = Point2::new(bb.x2(), -bb.y2());
+                let anchor = Point2::new(map_cps[0].x, -map_cps[0].y);
+                let source = MilGraphicRenderSource::new(
+                    graphic.sidc,
+                    map_cps,
+                    options,
+                    milgraphic_resolution(map.view()),
+                )
+                .ok_or(FeatureError::InvalidSymbol)?;
 
                 Ok(ShapeFeature {
-                    geom: Geom::Point(Point2::new(map_cps[0].x, -map_cps[0].y)),
+                    geom: Geom::Point(anchor),
                     style: ShapeStyle::MilGraphic {
-                        graphic: Arc::new(vector),
-                        source,
-                        stroke_width_points: if has_explicit_style && style_msg.stroke > 0.0 {
-                            style_msg.stroke as f64
-                        } else {
-                            MapSymbolSize::FeatureMilGraphicStroke.points() as f64
-                        },
-                        label_size_px: MapSymbolSize::FeatureMilGraphicLabel.points(),
-                        corners: [map_bl, map_tl, map_tr, map_br],
+                        source: Arc::new(source),
+                        stroke_width_points: (has_explicit_style && style_msg.stroke > 0.0)
+                            .then_some(f64::from(style_msg.stroke)),
                     },
                 })
             }
@@ -644,14 +622,12 @@ fn valid_image_feature(image: &ImageFeature) -> bool {
 }
 
 #[cfg(feature = "milgraphics")]
-fn milgraphic_identity_rgba(sidc: &str) -> Rgba {
-    if sidc.starts_with("TG:") || sidc.starts_with("tg:") {
-        return Rgba {
-            r: 0,
-            g: 0,
-            b: 0,
-            a: 255,
-        };
+fn milgraphic_identity_rgba(sidc: &str) -> Option<Rgba> {
+    if sidc.starts_with("TG:")
+        || sidc.starts_with("tg:")
+        || ControlMeasureCode::parse(sidc).is_some()
+    {
+        return None;
     }
     let affiliation = sidc.chars().nth(1).unwrap_or('U').to_ascii_uppercase();
     let (r, g, b) = match affiliation {
@@ -660,7 +636,7 @@ fn milgraphic_identity_rgba(sidc: &str) -> Rgba {
         'N' | 'L' => (0, 200, 105),
         _ => (255, 205, 0),
     };
-    Rgba { r, g, b, a: 255 }
+    Some(Rgba { r, g, b, a: 255 })
 }
 
 pub fn feature_milsymbol(ms: &crate::felrax_message::MilSymbol, size_px: f64) -> MilSymbol {

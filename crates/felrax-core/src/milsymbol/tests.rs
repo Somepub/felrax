@@ -158,3 +158,88 @@ fn complete_numeric_sidc_checks_bytes_and_length() {
         assert!(!is_complete_numeric_sidc(sidc));
     }
 }
+
+fn control_point(version: &str, identity: char, entity: &str) -> MilSymbol {
+    MilSymbol::new(&format!("{version}0{identity}250000{entity}0000"))
+}
+
+#[test]
+fn every_control_point_draws_its_own_symbol_in_both_editions() {
+    let points: Vec<_> = crate::milsymbol::control_measures()
+        .iter()
+        .filter(|row| row.geometry == "Point")
+        .collect();
+    assert_eq!(points.len(), 254);
+    for row in points {
+        let symbol = control_point("13", '3', &row.code6);
+        let drawn = symbol.as_svg();
+        assert!(symbol.metadata().main_icon().is_some(), "{}", row.code6);
+        assert_eq!(control_point("10", '3', &row.code6).as_svg(), drawn);
+        assert!(symbol.width() > 0.0 && symbol.height() > 0.0);
+        let options = Default::default();
+        let tree = resvg::usvg::Tree::from_str(drawn, &options).unwrap();
+        assert!(tree.root().has_children(), "{} is blank", row.code6);
+        let (x, y) = symbol.anchor();
+        assert!(x.is_finite() && y.is_finite());
+    }
+}
+
+#[test]
+fn control_points_are_black_and_red_when_hostile() {
+    let friendly = control_point("13", '3', "130100");
+    let hostile = control_point("13", '6', "130100");
+    assert!(friendly.as_svg().contains("stroke=\"black\""));
+    assert!(!hostile.as_svg().contains("stroke=\"black\""));
+    assert!(hostile.as_svg().contains("rgb(255,0,0)"));
+}
+
+#[test]
+fn control_point_text_uses_the_slots_of_its_symbol() {
+    let draw = |designation: Option<&str>| {
+        let options = MilSymbolOptions {
+            text_fields: TextFields {
+                unique_designation: designation.map(str::to_owned),
+                dtg: designation.map(|_| "290800Z".to_owned()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        MilSymbol::with_options("13032500001301000000", options)
+    };
+    let named = draw(Some("ALPHA"));
+    assert!(named.as_svg().contains(">ALPHA</text>"));
+    assert!(!draw(None).as_svg().contains("<text"));
+}
+
+#[test]
+fn control_points_can_be_chosen_in_the_symbol_builder() {
+    let set = crate::milsymbol::symbol_set("25").unwrap();
+    assert!(set.main_icon_selectable);
+    let first = crate::milsymbol::first_selectable_main_icon("25").unwrap();
+    let selectable = crate::milsymbol::main_icons()
+        .iter()
+        .filter(|row| row.symbol_set == "25" && crate::milsymbol::main_icon_is_selectable(row))
+        .count();
+    assert_eq!(selectable, 253);
+    assert!(
+        control_point("14", '3', &first.code6)
+            .metadata()
+            .main_icon()
+            .is_some()
+    );
+}
+
+#[test]
+fn identity_coloured_control_points_follow_the_code() {
+    for (digit, color) in [
+        ("1", "rgb(255,255,128)"),
+        ("3", "rgb(128,224,255)"),
+        ("4", "rgb(170,255,170)"),
+        ("6", "rgb(255,0,0)"),
+    ] {
+        let symbol = MilSymbol::new(&format!("130{digit}2500002101000000"));
+        let svg = symbol.as_svg();
+        assert!(svg.contains(&format!("stroke=\"{color}\"")), "{digit}");
+        assert!(!svg.contains("identity"), "{digit}");
+    }
+}

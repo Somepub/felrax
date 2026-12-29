@@ -2,12 +2,12 @@
 
 use super::{
     PluginColor, PluginError, PluginFeature, PluginGeometry, PluginLineStyle, PluginMapObject,
-    PluginMapPayload, PluginPoint, PluginStyle, plugin_error,
+    PluginMapPayload, PluginMarkerRoute, PluginPoint, PluginStyle, plugin_error,
 };
 use crate::{
     felrax_message::{
-        Circle, Dot, Drawing, Feature, LineStyle, MilGraphic, MilSymbol, PhosphorIcon, Point,
-        Rectangle, Rgba, Style, Text, drawing, feature,
+        Circle, Dot, Drawing, Feature, LineStyle, MarkerRoute, MilGraphic, MilSymbol, PhosphorIcon,
+        Point, Rectangle, Rgba, Style, Text, drawing, feature,
     },
     group::display_group_id,
     map::{MapObjectInfo, MapObjectPayload, MapSymbolSize},
@@ -168,12 +168,16 @@ impl PluginFeature {
             PluginGeometry::MilGraphic {
                 sidc,
                 control_points,
+                route,
             } => {
                 for point in control_points {
                     validate_point(*point)?;
                 }
                 feature::Geom::Milgraphic(MilGraphic {
-                    route: None,
+                    route: route.as_ref().map(|route| MarkerRoute {
+                        marker_uid: route.marker_uid.clone(),
+                        speed_kmh: route.speed_kmh,
+                    }),
                     sidc: sidc.clone(),
                     control_points: control_points.iter().copied().map(Point::from).collect(),
                 })
@@ -269,6 +273,10 @@ impl PluginFeature {
             feature::Geom::Milgraphic(value) => PluginGeometry::MilGraphic {
                 sidc: value.sidc.clone(),
                 control_points: value.control_points.iter().map(PluginPoint::from).collect(),
+                route: value.route.as_ref().map(|route| PluginMarkerRoute {
+                    marker_uid: route.marker_uid.clone(),
+                    speed_kmh: route.speed_kmh,
+                }),
             },
             feature::Geom::PhosphorIcon(value) => PluginGeometry::PhosphorIcon {
                 name: value.name.clone(),

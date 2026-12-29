@@ -77,6 +77,7 @@ pub fn usvg_fontdb() -> Arc<Database> {
             fontdb.load_font_data(PHOSPHOR.to_vec());
             #[cfg(not(target_os = "android"))]
             fontdb.load_system_fonts();
+            fontdb.set_sans_serif_family("Noto Sans");
             Arc::new(fontdb)
         })
         .clone()
@@ -86,6 +87,19 @@ pub fn usvg_fontdb() -> Arc<Database> {
 mod tests {
     use super::{FEATURE_TEXT_MAX_CHARS, ellipsize, normalize_feature_text};
     use crate::felrax_message::{Feature, Text, feature::Geom};
+
+    #[test]
+    fn sans_serif_uses_the_bundled_font() {
+        let draw = |family: &str| {
+            let svg = format!(
+                r#"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32"><text x="4" y="24" font-family="{family}" font-weight="700" font-size="20">IN</text></svg>"#
+            );
+            crate::map::rasterize_symbol_svg(&svg, 64, 32, 1.0).unwrap()
+        };
+        let bundled = draw("Noto Sans");
+        assert!(draw("Phosphor") != bundled);
+        assert!(draw("sans-serif") == bundled);
+    }
 
     #[test]
     fn map_text_requires_content_within_the_saved_length() {

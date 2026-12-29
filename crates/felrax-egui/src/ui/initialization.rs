@@ -344,6 +344,8 @@ impl FelraxUi {
             pending_startup_camera: None,
             last_camera_save_at: Instant::now(),
             last_map_dpi,
+            #[cfg(feature = "milgraphics")]
+            map_zoom: Default::default(),
             startup_started_at: Instant::now(),
             last_ui_perf_log_at: Instant::now(),
             last_memory_log_at: Instant::now(),

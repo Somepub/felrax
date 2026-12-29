@@ -3,6 +3,7 @@ use super::{
     PluginMapObject, PluginMapPayload, PluginPoint, PluginResult, PluginStyle, capability,
     plugin_error, require,
 };
+use crate::map::FeatureInput;
 use crate::milsymbol::{is_complete_numeric_sidc, selectable_main_icon};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -217,9 +218,23 @@ impl PluginHost {
             let symbol_id = symbol_object_id(plugin_id, &feed.id);
             let trail_id = trail_object_id(plugin_id, &feed.id);
             let exists = |id: &str| objects.iter().any(|o| o.id == id);
-            let write = |feature: PluginFeature, exists: bool| {
-                if exists {
+            let reserved = |id: &str| {
+                self.state
+                    .lock()
+                    .owners
+                    .get(id)
+                    .is_some_and(|owner| owner.plugin_id == plugin_id)
+            };
+            let write = |mut feature: PluginFeature, id: &str| {
+                if exists(id) {
                     self.update_map_object(plugin_id, request_id, capabilities, feature, None)
+                } else if reserved(id) {
+                    feature.id = id.to_owned();
+                    let mut feature = feature.to_feature()?;
+                    crate::text::normalize_feature_text(&mut feature);
+                    self.dispatcher
+                        .dispatch_feature(FeatureInput::Update { feature });
+                    Ok(PluginResult::Accepted)
                 } else {
                     self.create_map_object(
                         session_id,
@@ -231,11 +246,14 @@ impl PluginHost {
                     )
                 }
             };
-            write(feed.symbol_feature(), exists(&symbol_id))?;
+            write(feed.symbol_feature(), &symbol_id)?;
             if feed.route_points().len() >= 2 {
-                write(feed.trail_feature(), exists(&trail_id))?;
+                write(feed.trail_feature(), &trail_id)?;
             } else if exists(&trail_id) {
                 self.remove_map_object(plugin_id, request_id, capabilities, trail_id, None)?;
+            } else if reserved(&trail_id) {
+                self.dispatcher
+                    .dispatch_feature(FeatureInput::Remove { uid: trail_id });
             }
         }
         if replace {

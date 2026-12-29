@@ -156,6 +156,30 @@ impl DraftPointRenderer {
         true
     }
 
+    #[cfg(feature = "milgraphics")]
+    pub fn refresh_resolution(&self, resolution: f64, layers: &LayerRegistry) -> bool {
+        let refresh = |layer: Option<DrawLayer>, ids: &[FeatureId]| {
+            let Some(layer) = layer else {
+                return false;
+            };
+            let layer = layer.read();
+            let mut changed = false;
+            for &id in ids {
+                if let Some(feature) = layer.features().get(id)
+                    && let ShapeStyle::MilGraphic { source, .. } = &feature.style
+                    && source.follows_resolution()
+                    && source.set_resolution(resolution)
+                {
+                    layer.update_feature(id);
+                    changed = true;
+                }
+            }
+            changed
+        };
+        let graphics = refresh(self.draw_layer.clone(), &self.graphic_ids);
+        refresh(layers.get_preview_layer(), &self.preview_ids) || graphics
+    }
+
     fn clear_preview(&mut self, map: &mut Map, layers: &mut LayerRegistry) -> bool {
         if self.preview_ids.is_empty() {
             return false;
@@ -218,9 +242,10 @@ mod tests {
         )
         .expect("frontal attack draft geometry");
 
-        let ShapeStyle::MilGraphic { graphic, .. } = feature.style else {
+        let ShapeStyle::MilGraphic { source, .. } = feature.style else {
             panic!("draft did not produce milgraphic geometry");
         };
+        let graphic = source.drawn().graphic;
         let rendered_points = graphic
             .paths
             .iter()

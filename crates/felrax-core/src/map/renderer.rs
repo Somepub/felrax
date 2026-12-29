@@ -2,6 +2,8 @@
 
 mod draft_points;
 mod events;
+#[cfg(all(test, feature = "milgraphics", not(target_arch = "wasm32")))]
+mod gpu_tests;
 mod hit_test;
 mod layers;
 mod pli;
@@ -41,9 +43,9 @@ pub use raster::{
 };
 pub use registry::FeatureRegistry;
 pub use self_marker::SelfMarkerRenderer;
-#[cfg(feature = "milgraphics")]
-pub use shape::MilGraphicRenderSource;
 pub use shape::{LayerType, ShapeFeature, ShapeStyle};
+#[cfg(feature = "milgraphics")]
+pub use shape::{MilGraphicRenderSource, milgraphic_resolution};
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     sync::Arc,
@@ -105,6 +107,19 @@ pub struct MapRenderer {
     display_scale_feature_uids: HashSet<String>,
     display_scale_refresh_order: VecDeque<String>,
     display_scale_refresh_pending: HashSet<String>,
+    #[cfg(feature = "milgraphics")]
+    milgraphics: MilGraphicRefresh,
+}
+
+#[cfg(feature = "milgraphics")]
+const MILGRAPHICS_PER_REFRESH_STEP: usize = 8;
+
+#[cfg(feature = "milgraphics")]
+#[derive(Default)]
+struct MilGraphicRefresh {
+    sources: HashMap<String, Arc<MilGraphicRenderSource>>,
+    resolution: Option<f64>,
+    pending: VecDeque<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -217,6 +232,14 @@ impl MapRenderer {
         }
     }
 
+    pub(crate) fn markers_routed_to(&self, uid: &str) -> Vec<String> {
+        self.marker_destinations
+            .iter()
+            .filter(|(_, (destination, ..))| destination == uid)
+            .map(|(marker, _)| marker.clone())
+            .collect()
+    }
+
     pub fn route_speed(&self, marker: &str) -> Option<u32> {
         self.motion.get(marker).and_then(|motion| motion.speed_kmh)
     }
@@ -324,6 +347,8 @@ impl MapRenderer {
             display_scale_feature_uids: HashSet::new(),
             display_scale_refresh_order: VecDeque::new(),
             display_scale_refresh_pending: HashSet::new(),
+            #[cfg(feature = "milgraphics")]
+            milgraphics: MilGraphicRefresh::default(),
         }
     }
 
@@ -445,7 +470,54 @@ impl MapRenderer {
     }
 
     pub fn has_pending_display_scale_refresh(&self) -> bool {
+        #[cfg(feature = "milgraphics")]
+        if !self.milgraphics.pending.is_empty() {
+            return true;
+        }
         !self.display_scale_refresh_order.is_empty()
+    }
+
+    #[cfg(feature = "milgraphics")]
+    fn queue_milgraphic_refresh(&mut self, map: &Map) -> bool {
+        let resolution = milgraphic_resolution(map.view());
+        if self.milgraphics.resolution == Some(resolution) {
+            return false;
+        }
+        self.milgraphics.resolution = Some(resolution);
+        let waiting: HashSet<_> = self.milgraphics.pending.iter().cloned().collect();
+        let queued: Vec<_> = self
+            .milgraphics
+            .sources
+            .keys()
+            .filter(|uid| !waiting.contains(*uid))
+            .cloned()
+            .collect();
+        self.milgraphics.pending.extend(queued);
+        self.draft_points
+            .refresh_resolution(resolution, &self.layers)
+    }
+
+    #[cfg(feature = "milgraphics")]
+    fn refresh_milgraphics(&mut self, map: &mut Map, limit: usize) -> bool {
+        let resolution = milgraphic_resolution(map.view());
+        let mut changed = false;
+        for _ in 0..limit {
+            let Some(uid) = self.milgraphics.pending.pop_front() else {
+                break;
+            };
+            if let Some(source) = self.milgraphics.sources.get(&uid)
+                && source.set_resolution(resolution)
+                && let Some(entry) = self.registry.get(&uid)
+                && let Some(layer) = self.layers.get_draw_layer()
+            {
+                layer.read().update_feature(entry.feature_id);
+                changed = true;
+            }
+        }
+        if changed {
+            map.redraw();
+        }
+        changed
     }
 
     pub fn render_display_scale_refresh_step(
@@ -456,6 +528,10 @@ impl MapRenderer {
     ) -> Result<RenderResult, MapError> {
         let mut processed = 0;
         let mut changed = false;
+        #[cfg(feature = "milgraphics")]
+        {
+            changed |= self.refresh_milgraphics(map, limit * MILGRAPHICS_PER_REFRESH_STEP);
+        }
         while processed < limit {
             let Some(uid) = self.display_scale_refresh_order.pop_front() else {
                 break;
@@ -501,10 +577,19 @@ impl MapRenderer {
             .display_scale
             .is_none_or(|previous| !previous.approximately_eq(current));
 
+        #[cfg(feature = "milgraphics")]
+        let milgraphics_changed = self.queue_milgraphic_refresh(map);
+        #[cfg(not(feature = "milgraphics"))]
+        let milgraphics_changed = false;
+
         if changed {
-            self.refresh_display_scale(map)
+            let mut result = self.refresh_display_scale(map)?;
+            result.map_changed |= milgraphics_changed;
+            Ok(result)
         } else {
-            Ok(RenderResult::unchanged())
+            Ok(RenderResult {
+                map_changed: milgraphics_changed,
+            })
         }
     }
 
@@ -571,6 +656,17 @@ impl MapRenderer {
             self.remove_shape(map, existing.layer, existing.feature_id);
         }
 
+        #[cfg(feature = "milgraphics")]
+        match &shape.style {
+            ShapeStyle::MilGraphic { source, .. } if source.follows_resolution() => {
+                self.milgraphics
+                    .sources
+                    .insert(feature.uid.clone(), Arc::clone(source));
+            }
+            _ => {
+                self.milgraphics.sources.remove(&feature.uid);
+            }
+        }
         let id = self.add_shape(map, kind, shape);
 
         self.registry.insert(feature.uid.clone(), registry_kind, id);
@@ -648,13 +744,9 @@ impl MapRenderer {
 
     fn remove_feature(&mut self, map: &mut Map, uid: String) -> Result<RenderResult, MapError> {
         self.display_scale_feature_uids.remove(&uid);
-        let detached: Vec<_> = self
-            .marker_destinations
-            .iter()
-            .filter(|(_, (dest, ..))| dest == &uid)
-            .map(|(marker, _)| marker.clone())
-            .collect();
-        for marker in detached {
+        #[cfg(feature = "milgraphics")]
+        self.milgraphics.sources.remove(&uid);
+        for marker in self.markers_routed_to(&uid) {
             self.set_marker_destination(&marker, None);
         }
         let Some(feature) = self.registry.remove(&uid) else {
@@ -843,5 +935,93 @@ mod display_scale_tests {
             ..current
         };
         assert!(!current.approximately_eq(embedded_host_change));
+    }
+
+    #[cfg(feature = "milgraphics")]
+    #[test]
+    fn zooming_redraws_graphics_and_keeps_numeric_codes() {
+        use crate::felrax_message::{Feature, MilGraphic, Point, feature::Geom};
+        use crate::map::renderer::FeatureSource;
+
+        let mut map = MapBuilder::default().build();
+        map.set_view(map.view().clone().with_resolution(100.0));
+        let state = Arc::new(RwLock::new(MapState::default()));
+        let mut renderer = MapRenderer::new();
+        renderer
+            .render(&mut map, &state, RenderEvent::InitLayers)
+            .unwrap();
+        let code = "130625000029090000000000000000";
+        for (uid, sidc) in [("name", "TG:FortifiedLine"), ("code", code)] {
+            let feature = Feature {
+                uid: uid.to_owned(),
+                pos: Some(Point {
+                    lat: 58.0,
+                    lon: 25.0,
+                }),
+                geom: Some(Geom::Milgraphic(MilGraphic {
+                    route: None,
+                    sidc: sidc.to_owned(),
+                    control_points: vec![
+                        Point {
+                            lat: 58.0,
+                            lon: 25.0,
+                        },
+                        Point {
+                            lat: 58.2,
+                            lon: 25.6,
+                        },
+                    ],
+                })),
+                ..Default::default()
+            };
+            renderer
+                .render(
+                    &mut map,
+                    &state,
+                    RenderEvent::AddFeature {
+                        feature,
+                        source: FeatureSource::Local,
+                    },
+                )
+                .unwrap();
+        }
+        let segments = |renderer: &MapRenderer| -> Vec<usize> {
+            let mut uids: Vec<_> = renderer.milgraphics.sources.keys().collect();
+            uids.sort();
+            uids.into_iter()
+                .map(|uid| {
+                    let graphic = renderer.milgraphics.sources[uid].drawn().graphic;
+                    let points = |path: &crate::milgraphics::VectorPath| -> usize {
+                        path.contours.iter().map(|line| line.points.len()).sum()
+                    };
+                    graphic.paths.iter().map(points).sum()
+                })
+                .collect()
+        };
+        let far = segments(&renderer);
+        assert_eq!(far.len(), 2);
+
+        map.set_view(map.view().clone().with_resolution(25.0));
+        renderer
+            .render(&mut map, &state, RenderEvent::RefreshDisplayScale)
+            .unwrap();
+        while renderer.has_pending_display_scale_refresh() {
+            renderer
+                .render_display_scale_refresh_step(&mut map, &state, 1)
+                .unwrap();
+        }
+        let near = segments(&renderer);
+        assert!(near.iter().zip(&far).all(|(near, far)| near > far));
+
+        renderer
+            .render(
+                &mut map,
+                &state,
+                RenderEvent::RemoveFeature {
+                    uid: "code".to_owned(),
+                },
+            )
+            .unwrap();
+        assert_eq!(segments(&renderer).len(), 1);
     }
 }

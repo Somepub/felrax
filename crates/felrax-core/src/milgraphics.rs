@@ -2,9 +2,14 @@
 
 mod catalog;
 mod draw;
+mod entries;
 mod graphics;
+mod reference;
 mod registry;
-mod upstream;
+mod render;
+mod saved_geometry;
+mod saved_scenes;
+mod symbol_code;
 mod vector;
 
 #[cfg(test)]
@@ -12,8 +17,10 @@ mod tests;
 
 pub use crate::bbox::BBox;
 pub use catalog::{GraphicKind, GraphicSidc, PlacementKind, PlacementSpec};
+pub use reference::types::{Echelon, RouteDirection};
 use registry::lookup;
 use std::fmt::Write as _;
+pub use symbol_code::{CodeIdentity, ControlMeasureCode, SymbolStandard};
 pub use vector::diagonal_hatch_segments;
 pub use vector::{
     VectorContour, VectorFillRule, VectorFontStyle, VectorHatch, VectorLabel, VectorLineCap,
@@ -68,6 +75,23 @@ pub struct MilGraphicOptions {
     pub dasharray: String,
     pub label: Option<String>,
     pub font_size: f64,
+    pub identity: Option<CodeIdentity>,
+    pub planned: bool,
+    pub direction: Option<RouteDirection>,
+    pub echelon: Option<Echelon>,
+}
+
+impl MilGraphicOptions {
+    fn for_code(&self, sidc: &str) -> Self {
+        let mut options = self.clone();
+        if let Some(code) = ControlMeasureCode::parse(sidc) {
+            options.identity = options.identity.or(code.identity);
+            options.planned |= code.planned;
+            options.direction = options.direction.or(code.direction);
+            options.echelon = options.echelon.or(code.echelon);
+        }
+        options
+    }
 }
 
 impl Default for MilGraphicOptions {
@@ -80,6 +104,10 @@ impl Default for MilGraphicOptions {
             dasharray: String::new(),
             label: None,
             font_size: 16.0,
+            identity: None,
+            planned: false,
+            direction: None,
+            echelon: None,
         }
     }
 }
@@ -143,7 +171,7 @@ impl MilGraphic {
     ) -> Self {
         let mut g = Self {
             sidc: sidc.to_ascii_uppercase().replace('*', "-").replace(' ', ""),
-            options: opts,
+            options: opts.for_code(sidc),
             points,
             svg: String::new(),
             bbox: BBox::empty(),
@@ -160,17 +188,16 @@ impl MilGraphic {
         points: &[Cp],
         options: &MilGraphicOptions,
         resolution: f64,
-    ) -> Option<VectorMilGraphic> {
-        let index = GraphicSidc::from_code(sidc)?.upstream_index()?;
-        upstream::instantiate_at_resolution(index, points, options, Some(resolution))
-            .map(|(graphic, _)| graphic)
+    ) -> Option<(VectorMilGraphic, BBox)> {
+        let index = GraphicSidc::from_code(sidc)?.entry_index()?;
+        entries::instantiate(index, points, &options.for_code(sidc), Some(resolution))
     }
 
     #[cfg(feature = "milgraphics")]
     pub(crate) fn has_resolution_dependent_geometry(sidc: &str) -> bool {
         GraphicSidc::from_code(sidc)
-            .and_then(GraphicSidc::upstream_index)
-            .is_some_and(upstream::has_screen_offsets)
+            .and_then(GraphicSidc::entry_index)
+            .is_some_and(entries::is_ported)
     }
 
     pub fn sidc(&self) -> &str {
@@ -191,16 +218,9 @@ impl MilGraphic {
 
     fn build(&mut self) {
         if let Some(graphic) = GraphicSidc::from_code(&self.sidc)
-            && let Some(index) = graphic.upstream_index()
-            && let Some((vector, bbox)) = match self.screen_resolution {
-                Some(resolution) => upstream::instantiate_at_resolution(
-                    index,
-                    &self.points,
-                    &self.options,
-                    Some(resolution),
-                ),
-                None => upstream::instantiate(index, &self.points, &self.options),
-            }
+            && let Some(index) = graphic.entry_index()
+            && let Some((vector, bbox)) =
+                entries::instantiate(index, &self.points, &self.options, self.screen_resolution)
         {
             self.svg = vector.to_svg(bbox);
             self.vector = Some(vector);
@@ -240,6 +260,7 @@ impl MilGraphic {
         );
         // usvg applies the viewBox translation. Map layers need the original coordinates.
         if let Some(vector) = &mut self.vector {
+            saved_scenes::adjust_labels(vector);
             for path in &mut vector.paths {
                 for contour in &mut path.contours {
                     for (x, y) in &mut contour.points {

@@ -444,6 +444,33 @@ mod tests {
     }
 
     #[test]
+    fn control_measure_code_survives_compact_sync_round_trip() {
+        let feature = Feature {
+            uid: "boundary".to_owned(),
+            pos: Some(Point {
+                lat: 58.0,
+                lon: 25.0,
+            }),
+            geom: Some(Geom::Milgraphic(crate::felrax_message::MilGraphic {
+                route: None,
+                sidc: "130625100018110100000000000000".to_owned(),
+                control_points: vec![
+                    Point {
+                        lat: 58.0,
+                        lon: 25.0,
+                    },
+                    Point {
+                        lat: 58.2,
+                        lon: 25.6,
+                    },
+                ],
+            })),
+            ..Default::default()
+        };
+        assert_eq!(expand_feature(compact_feature(feature.clone())), feature);
+    }
+
+    #[test]
     fn image_feature_survives_compact_sync_round_trip() {
         let image = ImageFeature {
             title: "field photo".to_owned(),

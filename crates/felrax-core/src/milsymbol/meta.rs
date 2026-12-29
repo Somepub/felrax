@@ -33,6 +33,14 @@ pub struct SymbolMetadata {
 }
 
 impl SymbolMetadata {
+    pub(crate) fn main_icon(&self) -> Option<&'static tables::IconRow> {
+        tables::lookup_icon(
+            self.number_sidc,
+            &self.symbol_set,
+            self.function_id.get(..6)?,
+        )
+    }
+
     pub fn modifier_1(&self) -> Option<&str> {
         self.number_sidc.then(|| self.sidc.get(16..18)).flatten()
     }

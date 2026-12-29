@@ -5,6 +5,12 @@ use resvg::usvg::{self, Node, Paint, Tree};
 use std::fmt::Write as _;
 use tiny_skia::PathSegment;
 
+pub const REFERENCE_LINE_WIDTH_PX: f64 = 2.0;
+pub const REFERENCE_FONT_SIZE_PX: f64 = 16.0;
+const LINE_HEIGHT: f64 = 1.15;
+
+pub type HatchLine = ((f64, f64), (f64, f64));
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VectorRgba {
     pub r: u8,
@@ -61,6 +67,7 @@ pub struct VectorPath {
     pub line_cap: VectorLineCap,
     pub line_join: VectorLineJoin,
     pub stroke_width_ratio: f64,
+    pub fixed_width: bool,
     pub dasharray: Option<Vec<f64>>,
     pub hatch: bool,
     pub hatch_style: Option<VectorHatch>,
@@ -73,6 +80,17 @@ pub struct VectorHatch {
     pub size: f64,
     pub width: f64,
     pub cross: bool,
+}
+
+impl VectorPath {
+    pub fn stroke_width(&self, line_width: f64, pixel: f64) -> f64 {
+        let base = if self.fixed_width {
+            REFERENCE_LINE_WIDTH_PX * pixel
+        } else {
+            line_width
+        };
+        base * self.stroke_width_ratio
+    }
 }
 
 #[cfg(any(feature = "milgraphics", test))]
@@ -120,7 +138,7 @@ impl VectorPath {
                     winding != 0,
                     winding + if areas[index] > 0.0 { 1 } else { -1 } != 0,
                 ),
-                VectorFillRule::EvenOdd => (depth % 2 != 0, depth % 2 == 0),
+                VectorFillRule::EvenOdd => (!depth.is_multiple_of(2), depth.is_multiple_of(2)),
             };
             if outside != inside {
                 boundaries.push((index, inside));
@@ -203,6 +221,21 @@ pub struct VectorLabel {
     pub baseline: VectorTextBaseline,
     pub style: VectorTextStyle,
     pub outline: Option<VectorTextOutline>,
+}
+
+impl VectorLabel {
+    pub fn lines(&self) -> impl Iterator<Item = (&str, f64)> {
+        let below = self.text.split('\n').count() as f64 - 1.0;
+        let first = match self.baseline {
+            VectorTextBaseline::Central | VectorTextBaseline::Middle => -below * 0.5,
+            VectorTextBaseline::Alphabetic | VectorTextBaseline::TextAfterEdge => -below,
+            _ => 0.0,
+        };
+        self.text
+            .split('\n')
+            .enumerate()
+            .map(move |(index, line)| (line, (first + index as f64) * LINE_HEIGHT))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -391,6 +424,7 @@ impl VectorMilGraphic {
     /// Export with stroke and font sizes in the same units as the vector.
     pub fn to_svg_with_style(&self, bbox: BBox, stroke_width: f64, font_size: f64) -> String {
         let span = bbox.width().hypot(bbox.height()).max(1.0);
+        let pixel = font_size / REFERENCE_FONT_SIZE_PX;
         let mut svg = format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"{} {} {} {}\">",
             bbox.x1(),
@@ -409,21 +443,19 @@ impl VectorMilGraphic {
                     },
                     |style| style.color,
                 ));
-                let spacing = style.map_or(span * 0.025, |style| style.size * stroke_width * 0.5);
-                let width =
-                    style.map_or(stroke_width * 0.5, |style| style.width * stroke_width * 0.5);
+                let spacing = style.map_or(span * 0.025, |style| style.size * pixel);
+                let width = style.map_or(stroke_width * 0.5, |style| style.width * pixel);
                 let _ = write!(
                     svg,
                     "<pattern id=\"hatch-{index}\" patternUnits=\"userSpaceOnUse\" \
-                     width=\"{spacing}\" height=\"{spacing}\" patternTransform=\"rotate(45)\">\
-                     <line x1=\"0\" y1=\"0\" x2=\"0\" y2=\"{spacing}\" stroke=\"{color}\" stroke-width=\"{width}\"/>"
+                     width=\"{spacing}\" height=\"{spacing}\">\
+                     <path d=\"M0 {spacing}L{spacing} 0{}\" stroke=\"{color}\" stroke-width=\"{width}\"/>",
+                    if style.is_some_and(|style| style.cross) {
+                        format!("M0 0L{spacing} {spacing}")
+                    } else {
+                        String::new()
+                    }
                 );
-                if style.is_some_and(|style| style.cross) {
-                    let _ = write!(
-                        svg,
-                        "<line x1=\"0\" y1=\"0\" x2=\"{spacing}\" y2=\"0\" stroke=\"{color}\" stroke-width=\"{width}\"/>"
-                    );
-                }
                 svg.push_str("</pattern>");
             }
             svg.push_str("</defs>");
@@ -461,6 +493,7 @@ impl VectorMilGraphic {
                 .stroke
                 .map(css_color)
                 .unwrap_or_else(|| "none".to_owned());
+            let path_width = path.stroke_width(stroke_width, pixel);
             let _ = write!(
                 output,
                 "<path d=\"{data}\" fill=\"{fill}\" fill-rule=\"{}\" stroke=\"{stroke}\" stroke-width=\"{}\"",
@@ -468,12 +501,12 @@ impl VectorMilGraphic {
                     VectorFillRule::NonZero => "nonzero",
                     VectorFillRule::EvenOdd => "evenodd",
                 },
-                stroke_width * path.stroke_width_ratio
+                path_width
             );
             if let Some(dash) = &path.dasharray {
                 let values = dash
                     .iter()
-                    .map(|value| format!("{}", value * stroke_width * path.stroke_width_ratio))
+                    .map(|value| format!("{}", value * path_width))
                     .collect::<Vec<_>>()
                     .join(",");
                 let _ = write!(output, " stroke-dasharray=\"{values}\"");
@@ -496,8 +529,6 @@ impl VectorMilGraphic {
         }
         for (index, label) in self.labels.iter().enumerate() {
             let output = &mut label_svg[index];
-            // Offsets are stored in pixels at the reference 16px font size.
-            let offset_scale = font_size / 16.0;
             let outline = label.outline.map(|outline| {
                 format!(
                     " stroke=\"{}\" stroke-width=\"{}\" paint-order=\"{}\" stroke-linejoin=\"round\"",
@@ -505,21 +536,11 @@ impl VectorMilGraphic {
                     if outline.behind_fill { "stroke" } else { "fill" }
                 )
             }).unwrap_or_default();
-            let x = label.position.0 + f64::from(label.offset.0) * offset_scale;
-            let y = label.position.1 + f64::from(label.offset.1) * offset_scale;
+            let x = label.position.0 + f64::from(label.offset.0) * pixel;
+            let y = label.position.1 + f64::from(label.offset.1) * pixel;
             let size = font_size * label.size_ratio;
-            let lines: Vec<_> = label.text.split('\n').collect();
-            let first_line = match label.baseline {
-                VectorTextBaseline::Central | VectorTextBaseline::Middle => {
-                    -(lines.len() as f64 - 1.0) * 0.5
-                }
-                VectorTextBaseline::Alphabetic | VectorTextBaseline::TextAfterEdge => {
-                    -(lines.len() as f64 - 1.0)
-                }
-                _ => 0.0,
-            };
-            for (line_index, line) in lines.iter().enumerate() {
-                let line_y = y + (first_line + line_index as f64) * size * 1.15;
+            for (line, drop) in label.lines() {
+                let line_y = y + drop * size;
                 let _ = write!(
                     output,
                     "<text x=\"{x}\" y=\"{line_y}\" transform=\"rotate({} {x} {y})\" text-anchor=\"{}\" dominant-baseline=\"{}\" font-family=\"{}\" \
@@ -635,6 +656,7 @@ fn collect_group(
                         _ => VectorLineJoin::Round,
                     },
                     stroke_width_ratio,
+                    fixed_width: false,
                     dasharray,
                     hatch: false,
                     hatch_style: None,
@@ -868,10 +890,27 @@ fn finish_contour(contours: &mut Vec<VectorContour>, points: &mut Vec<(f64, f64)
     }
 }
 
-pub fn diagonal_hatch_segments(
-    rings: &[Vec<(f64, f64)>],
-    spacing: f64,
-) -> Vec<((f64, f64), (f64, f64))> {
+impl VectorHatch {
+    pub fn segments(&self, rings: &[Vec<(f64, f64)>], pixel: f64) -> Vec<HatchLine> {
+        let spacing = self.size * pixel / std::f64::consts::SQRT_2;
+        let mut lines = diagonal_hatch_segments(rings, spacing);
+        if self.cross {
+            let flipped = |&(x, y): &(f64, f64)| (x, -y);
+            let mirrored: Vec<Vec<_>> = rings
+                .iter()
+                .map(|ring| ring.iter().map(flipped).collect())
+                .collect();
+            lines.extend(
+                diagonal_hatch_segments(&mirrored, spacing)
+                    .iter()
+                    .map(|(start, end)| (flipped(start), flipped(end))),
+            );
+        }
+        lines
+    }
+}
+
+pub fn diagonal_hatch_segments(rings: &[Vec<(f64, f64)>], spacing: f64) -> Vec<HatchLine> {
     const MAX_HATCH_LINES: f64 = 2_048.0;
 
     if rings.is_empty() || !spacing.is_finite() || spacing <= f64::EPSILON {

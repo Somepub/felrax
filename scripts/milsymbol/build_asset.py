@@ -170,7 +170,25 @@ def validate(data):
 
     icon_keys = []
     for row in data["icons"]:
-        require_fields(row, {"symbol_set", "code6", "svg"}, "icon row")
+        control_point = row["symbol_set"] == "25"
+        require_fields(
+            row,
+            {"symbol_set", "code6", "svg"} | ({"bbox", "labels"} if control_point else set()),
+            "icon row",
+        )
+        if control_point:
+            require(
+                len(row["bbox"]) == 4 and all(math.isfinite(value) for value in row["bbox"]),
+                "control-point bounds must contain four finite numbers",
+            )
+            for field, slot in row["labels"].items():
+                require(field in amplifier_field_set, "control-point label refers to an unknown amplifier")
+                require(
+                    len(slot) == 4
+                    and slot[2] in {"start", "middle", "end"}
+                    and all(math.isfinite(slot[index]) for index in (0, 1, 3)),
+                    "control-point label slot is invalid",
+                )
         require(row["symbol_set"] in symbol_set_code_set, "icon refers to an unknown symbol set")
         require(re.fullmatch(r"\d{6}", row["code6"]) is not None, "icon code6 values must be six digits")
         require(isinstance(row["svg"], str) and "<svg" not in row["svg"], "icon SVG must contain inner markup only")

@@ -1,9 +1,9 @@
 //! Catalog handling for the military graphics renderer.
 
-use crate::milgraphics::upstream;
+use crate::milgraphics::{ControlMeasureCode, Cp, entries};
 use std::sync::OnceLock;
 
-const UPSTREAM_COUNT: u16 = 326;
+const ENTRY_COUNT: u16 = 326;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GraphicSidc(u16);
@@ -64,18 +64,18 @@ impl GraphicSidc {
     pub const FortifiedArea: Self = Self(140);
     pub const ObstacleZone: Self = Self(142);
 
-    pub const ExtractionZone: Self = Self(UPSTREAM_COUNT);
-    pub const Target: Self = Self(UPSTREAM_COUNT + 1);
-    pub const PointOfInterest: Self = Self(UPSTREAM_COUNT + 2);
-    pub const CbrnPoint: Self = Self(UPSTREAM_COUNT + 3);
-    pub const SurveyPoint: Self = Self(UPSTREAM_COUNT + 4);
-    pub const DeliveryPoint: Self = Self(UPSTREAM_COUNT + 5);
-    pub const InspectionPoint: Self = Self(UPSTREAM_COUNT + 6);
-    pub const EmergencyPoint: Self = Self(UPSTREAM_COUNT + 7);
+    pub const ExtractionZone: Self = Self(ENTRY_COUNT);
+    pub const Target: Self = Self(ENTRY_COUNT + 1);
+    pub const PointOfInterest: Self = Self(ENTRY_COUNT + 2);
+    pub const CbrnPoint: Self = Self(ENTRY_COUNT + 3);
+    pub const SurveyPoint: Self = Self(ENTRY_COUNT + 4);
+    pub const DeliveryPoint: Self = Self(ENTRY_COUNT + 5);
+    pub const InspectionPoint: Self = Self(ENTRY_COUNT + 6);
+    pub const EmergencyPoint: Self = Self(ENTRY_COUNT + 7);
 
     pub fn all() -> &'static [Self] {
         static ALL: OnceLock<Vec<GraphicSidc>> = OnceLock::new();
-        ALL.get_or_init(|| (0..UPSTREAM_COUNT + 4).map(Self).collect())
+        ALL.get_or_init(|| (0..ENTRY_COUNT + 4).map(Self).collect())
     }
 
     /// Graphics available for task destinations, including the native point of interest.
@@ -92,7 +92,7 @@ impl GraphicSidc {
 
     pub fn is_task_point(self) -> bool {
         self == Self::PointOfInterest
-            || self.upstream_index().is_some()
+            || self.entry_index().is_some()
                 && matches!(
                     self.name(),
                     "Control"
@@ -126,6 +126,9 @@ impl GraphicSidc {
             "FELRAX:EMERGENCY" => return Some(Self::EmergencyPoint),
             _ => {}
         }
+        if let Some(code) = ControlMeasureCode::parse(&normalized) {
+            return Some(code.graphic);
+        }
         let legacy = match normalized.as_str() {
             value if value.starts_with("GFGPGLFC") => Some(Self::FinalCoordinationLine),
             value if value.starts_with("GFGPGLF") => Some(Self::ForwardLineOfOwnTroops),
@@ -158,34 +161,34 @@ impl GraphicSidc {
             .strip_prefix("TG:")
             .or_else(|| code.trim().strip_prefix("tg:"))
             .unwrap_or(code.trim());
-        upstream::scene_index(name).map(Self)
+        entries::entry_index(name).map(Self)
     }
 
     pub fn name(self) -> &'static str {
         match self.0 {
-            UPSTREAM_COUNT => "ExtractionZone",
-            value if value == UPSTREAM_COUNT + 1 => "Target",
-            value if value == UPSTREAM_COUNT + 2 => "PointOfInterest",
-            value if value == UPSTREAM_COUNT + 3 => "CbrnPoint",
-            value if value == UPSTREAM_COUNT + 4 => "SurveyPoint",
-            value if value == UPSTREAM_COUNT + 5 => "DeliveryPoint",
-            value if value == UPSTREAM_COUNT + 6 => "InspectionPoint",
-            value if value == UPSTREAM_COUNT + 7 => "EmergencyPoint",
-            index => upstream::scene(index).name.as_str(),
+            ENTRY_COUNT => "ExtractionZone",
+            value if value == ENTRY_COUNT + 1 => "Target",
+            value if value == ENTRY_COUNT + 2 => "PointOfInterest",
+            value if value == ENTRY_COUNT + 3 => "CbrnPoint",
+            value if value == ENTRY_COUNT + 4 => "SurveyPoint",
+            value if value == ENTRY_COUNT + 5 => "DeliveryPoint",
+            value if value == ENTRY_COUNT + 6 => "InspectionPoint",
+            value if value == ENTRY_COUNT + 7 => "EmergencyPoint",
+            index => entries::entry(index).name.as_str(),
         }
     }
 
     pub fn label(self) -> &'static str {
         match self.0 {
-            UPSTREAM_COUNT => "Extraction Zone",
-            value if value == UPSTREAM_COUNT + 1 => "Target",
-            value if value == UPSTREAM_COUNT + 2 => "Point of Interest",
-            value if value == UPSTREAM_COUNT + 3 => "CBRN Point",
-            value if value == UPSTREAM_COUNT + 4 => "Survey point",
-            value if value == UPSTREAM_COUNT + 5 => "Delivery point",
-            value if value == UPSTREAM_COUNT + 6 => "Inspection point",
-            value if value == UPSTREAM_COUNT + 7 => "Emergency point",
-            index => upstream::scene(index).display_name.as_str(),
+            ENTRY_COUNT => "Extraction Zone",
+            value if value == ENTRY_COUNT + 1 => "Target",
+            value if value == ENTRY_COUNT + 2 => "Point of Interest",
+            value if value == ENTRY_COUNT + 3 => "CBRN Point",
+            value if value == ENTRY_COUNT + 4 => "Survey point",
+            value if value == ENTRY_COUNT + 5 => "Delivery point",
+            value if value == ENTRY_COUNT + 6 => "Inspection point",
+            value if value == ENTRY_COUNT + 7 => "Emergency point",
+            index => entries::entry(index).display_name.as_str(),
         }
     }
 
@@ -215,15 +218,15 @@ impl GraphicSidc {
             Self::DeliveryPoint => "FELRAX:DELIVERY",
             Self::InspectionPoint => "FELRAX:INSPECTION",
             Self::EmergencyPoint => "FELRAX:EMERGENCY",
-            _ => upstream::scene(self.0).code.as_str(),
+            _ => entries::entry(self.0).code.as_str(),
         }
     }
 
     pub fn kind(self) -> GraphicKind {
         match self.0 {
-            UPSTREAM_COUNT => GraphicKind::Area,
-            value if value > UPSTREAM_COUNT => GraphicKind::Point,
-            index => upstream::scene(index).kind(),
+            ENTRY_COUNT => GraphicKind::Area,
+            value if value > ENTRY_COUNT => GraphicKind::Point,
+            index => entries::entry(index).kind(),
         }
     }
 
@@ -233,26 +236,50 @@ impl GraphicSidc {
 
     pub fn placement(self) -> PlacementSpec {
         match self.0 {
-            UPSTREAM_COUNT => PlacementSpec {
+            ENTRY_COUNT => PlacementSpec {
                 kind: PlacementKind::Polygon,
                 min_points: 3,
                 max_points: None,
             },
-            value if value > UPSTREAM_COUNT => PlacementSpec {
+            value if value > ENTRY_COUNT => PlacementSpec {
                 kind: PlacementKind::CenterRadius,
                 min_points: 1,
                 max_points: Some(1),
             },
-            index => upstream::scene(index).placement(),
+            index => entries::entry(index).placement(),
         }
+    }
+
+    pub fn sample_points(self) -> Vec<Cp> {
+        let outline: &[(f64, f64)] = match self.kind() {
+            GraphicKind::Point => &[(0.0, 0.0), (100.0, 0.0)],
+            GraphicKind::Line => &[(-100.0, 20.0), (0.0, -20.0), (100.0, 20.0)],
+            GraphicKind::Area => &[
+                (0.0, -100.0),
+                (95.0, -31.0),
+                (59.0, 81.0),
+                (-59.0, 81.0),
+                (-95.0, -31.0),
+            ],
+        };
+        let sample = self
+            .entry_index()
+            .map(|index| entries::entry(index).sample.as_slice())
+            .filter(|sample| !sample.is_empty())
+            .unwrap_or(outline);
+        sample.iter().map(|&(x, y)| Cp::new(x, y)).collect()
     }
 
     pub fn is_area(self) -> bool {
         self.kind() == GraphicKind::Area
     }
 
-    pub(crate) fn upstream_index(self) -> Option<u16> {
-        (self.0 < UPSTREAM_COUNT).then_some(self.0)
+    pub(crate) fn from_entry(index: u16) -> Self {
+        Self(index)
+    }
+
+    pub(crate) fn entry_index(self) -> Option<u16> {
+        (self.0 < ENTRY_COUNT).then_some(self.0)
     }
 }
 

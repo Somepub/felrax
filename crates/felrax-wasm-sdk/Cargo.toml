@@ -9,7 +9,7 @@ license.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["native", "codec-av1", "codec-vp8"]
+default = ["native", "codec-av1", "codec-vp8", "milgraphics"]
 native = ["felrax-core/native", "felrax-egui/native"]
 codec-av1 = ["felrax-core/codec-av1", "felrax-egui/codec-av1"]
 codec-vp8 = ["felrax-core/codec-vp8", "felrax-egui/codec-vp8"]

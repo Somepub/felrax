@@ -68,7 +68,7 @@ impl MapRenderer {
                         }
                         continue;
                     }
-                    ShapeStyle::MilGraphic { corners, .. } => corners,
+                    ShapeStyle::MilGraphic { source, .. } => source.drawn().corners(),
                     _ => continue,
                 };
                 let screen_corners = corners

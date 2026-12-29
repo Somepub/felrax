@@ -716,20 +716,7 @@ fn paint_milgraphic(
                     )
                 };
                 let stroke = Stroke::new(style.width as f32 + if halo { 2.5 } else { 0.0 }, color);
-                let mut segments =
-                    felrax_core::milgraphics::diagonal_hatch_segments(&rings, style.size);
-                if style.cross {
-                    let reflected: Vec<Vec<_>> = rings
-                        .iter()
-                        .map(|ring| ring.iter().map(|&(x, y)| (x, -y)).collect())
-                        .collect();
-                    segments.extend(
-                        felrax_core::milgraphics::diagonal_hatch_segments(&reflected, style.size)
-                            .into_iter()
-                            .map(|(a, b)| ((a.0, -a.1), (b.0, -b.1))),
-                    );
-                }
-                for (a, b) in segments {
+                for (a, b) in style.segments(&rings, 1.0) {
                     ui.painter().add(Shape::line_segment(
                         [pos2(a.0 as f32, a.1 as f32), pos2(b.0 as f32, b.1 as f32)],
                         stroke,

@@ -911,11 +911,11 @@ impl TasksPanel {
         let current = records.get(&task.uid);
         let new = task.uid.is_empty();
         let owner = new || current.is_some_and(|r| r.task.owner_uid == me);
-        let editable = new
+        let editable = owner
             || current.is_some_and(|r| {
                 r.groups
                     .iter()
-                    .all(|id| groups.iter().any(|(key, _)| key == id))
+                    .any(|id| groups.iter().any(|(key, _)| key == id))
             });
         let mut save = false;
         let mut cancel = false;

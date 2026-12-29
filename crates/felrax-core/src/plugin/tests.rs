@@ -669,3 +669,61 @@ fn drone_snapshot_rejects_duplicate_ids_before_dispatch() {
     assert!(matches!(result.result, Some(PluginResult::DroneFeeds { feeds }) if feeds.is_empty()));
     let _ = std::fs::remove_dir_all(directory);
 }
+
+#[test]
+fn drone_updates_before_the_first_refresh_reuse_the_reserved_objects() {
+    use super::{DroneFeed, PluginPoint};
+
+    let (host, _, session_id, directory, _dispatcher, _worker) = test_host(&[
+        capability::MAP_OBJECTS_READ,
+        capability::MAP_OBJECTS_WRITE_OWN,
+    ]);
+    let sync = |lat, feeds: &[&str]| {
+        host.handle(PluginRequestEnvelope {
+            request_id: "sync".into(),
+            session_id: Some(session_id),
+            command: PluginCommand::SyncDroneFeeds {
+                feeds: feeds
+                    .iter()
+                    .map(|id| {
+                        let mut feed = DroneFeed::new(*id, *id, PluginPoint { lat, lon: 2.0 });
+                        feed.trail.push(PluginPoint { lat: 0.0, lon: 2.0 });
+                        feed
+                    })
+                    .collect(),
+            },
+        })
+    };
+    for (lat, feeds) in [(1.0, &["alpha"][..]), (2.0, &["alpha", "bravo"])] {
+        let response = sync(lat, feeds);
+        assert!(response.ok, "{:?}", response.error);
+    }
+    assert_eq!(host.state.lock().owners.len(), 4);
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn plugin_objects_keep_the_route_of_a_waypoint() {
+    use crate::felrax_message::{MarkerRoute, MilGraphic};
+    use crate::plugin::PluginFeature;
+
+    let feature = Feature {
+        uid: "waypoint".into(),
+        geom: Some(feature::Geom::Milgraphic(MilGraphic {
+            sidc: "FELRAX:SURVEY".into(),
+            control_points: vec![Point {
+                lat: 59.4,
+                lon: 24.7,
+            }],
+            route: Some(MarkerRoute {
+                marker_uid: "drone".into(),
+                speed_kmh: 40,
+            }),
+        })),
+        ..Default::default()
+    };
+    let object = PluginFeature::from_feature(&feature).unwrap();
+    let json = serde_json::to_string(&object).unwrap();
+    let object: PluginFeature = serde_json::from_str(&json).unwrap();
+    assert_eq!(object.to_feature().unwrap(), feature);
+}

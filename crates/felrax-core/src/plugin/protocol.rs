@@ -702,6 +702,13 @@ pub struct PluginStyle {
     pub fill_color: Option<PluginColor>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginMarkerRoute {
+    pub marker_uid: String,
+    pub speed_kmh: u32,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginColor {
     pub r: u32,
@@ -751,6 +758,8 @@ pub enum PluginGeometry {
     MilGraphic {
         sidc: String,
         control_points: Vec<PluginPoint>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        route: Option<PluginMarkerRoute>,
     },
     PhosphorIcon {
         name: String,

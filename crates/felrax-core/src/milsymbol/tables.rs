@@ -3,6 +3,7 @@
 use super::{Affiliation, Dimension};
 use flate2::read::GzDecoder;
 use serde::Deserialize;
+use std::collections::BTreeMap;
 use std::{io::Read, sync::OnceLock};
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -139,10 +140,34 @@ struct Geometry {
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
-struct IconRow {
+pub(crate) struct IconRow {
     symbol_set: String,
     code6: String,
-    svg: String,
+    pub svg: String,
+    pub bbox: Option<[f64; 4]>,
+    #[serde(default)]
+    pub labels: BTreeMap<String, LabelSlot>,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub(crate) struct LabelSlot(pub f64, pub f64, pub LabelAnchor, pub f64);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum LabelAnchor {
+    Start,
+    Middle,
+    End,
+}
+
+impl LabelAnchor {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Middle => "middle",
+            Self::End => "end",
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -292,7 +317,7 @@ pub(crate) fn lookup_icon(
     number_sidc: bool,
     symbol_set: &str,
     code6: &str,
-) -> Option<&'static str> {
+) -> Option<&'static IconRow> {
     if !number_sidc || symbol_set.is_empty() || code6.len() < 6 {
         return None;
     }
@@ -305,5 +330,5 @@ pub(crate) fn lookup_icon(
                 .then_with(|| row.code6.as_str().cmp(code6))
         })
         .ok()
-        .map(|index| tables().icons[index].svg.as_str())
+        .map(|index| &icons[index])
 }

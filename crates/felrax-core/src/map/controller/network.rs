@@ -140,8 +140,26 @@ impl GroupApplicationReceiver for MapController {
                 | Cmd::UnshareTask(_)),
             ) => {
                 use crate::tasks;
+                let updated = match &command {
+                    Cmd::UpdateTask(update) => update.task.as_ref().map(|task| task.uid.clone()),
+                    _ => None,
+                };
                 if tasks::receive(&mut self.profile.write(), command, group_id, &sender_uid) {
                     self.profile_store.save();
+                    let relayed =
+                        updated.and_then(|uid| tasks::relay(&self.profile.read(), &uid, group_id));
+                    if let Some((groups, command)) = relayed {
+                        self.broadcast_to(&groups, |identity, group, sequence| {
+                            builder::EnvelopeBuilder::command(
+                                identity,
+                                group,
+                                sequence,
+                                crate::felrax_message::Command {
+                                    cmd: Some(command.clone()),
+                                },
+                            )
+                        });
+                    }
                     Ok(ControllerResult::changed())
                 } else {
                     Ok(ControllerResult::unchanged())
@@ -656,7 +674,8 @@ impl GroupApplicationReceiver for MapController {
 }
 
 impl MapController {
-    fn sync_received_route(&self, uid: &str) {
+    pub(super) fn sync_received_route(&self, uid: &str) {
+        let linked = self.renderer.read().markers_routed_to(uid);
         let objects = self.selection.object_info.read();
         let Some(info) = objects.get(uid) else { return };
         if info.internal {
@@ -697,7 +716,19 @@ impl MapController {
                 .find_map(|target| route(target).filter(|(marker, ..)| marker == uid)),
             _ => None,
         };
+        let stale = linked
+            .into_iter()
+            .filter(|marker| {
+                link.as_ref().is_none_or(|(current, ..)| current != marker)
+                    && objects.get(marker).is_some_and(|source| {
+                        !source.internal && source.sender_uid == info.sender_uid
+                    })
+            })
+            .collect::<Vec<_>>();
         drop(objects);
+        for marker in stale {
+            self.renderer.write().set_marker_destination(&marker, None);
+        }
         if let Some((marker, target, speed, color)) = link {
             self.renderer.write().set_marker_destination_color(
                 &marker,

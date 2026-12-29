@@ -285,7 +285,9 @@ impl MapController {
             short_id(&info.sender_uid),
             groups
         );
+        let uid = info.object_id.clone();
         self.selection.object_info.write().upsert(info);
+        self.sync_received_route(&uid);
         self.local_restore_events.push(restore_event);
         Ok(())
     }
@@ -457,5 +459,92 @@ impl MapController {
 
     pub(super) fn discard_pending_local(&mut self, uid: &str) {
         self.local_restore.retain(|info| info.object_id != uid);
+    }
+}
+
+#[cfg(all(test, feature = "milgraphics"))]
+mod tests {
+    use crate::felrax_message::{
+        Feature, MarkerRoute, MilGraphic, MilSymbol, Point, Rgba, Style, feature::Geom,
+    };
+    use crate::map::{MapController, MapObjectInfo};
+    use crate::network::{bus::NetworkBus, protocol_worker::GroupMessageWorker};
+    use crate::profile::load_profile_store;
+    use galileo::MapBuilder;
+    use std::sync::Arc;
+
+    fn object(uid: &str, geom: Geom) -> MapObjectInfo {
+        let feature = Feature {
+            uid: uid.into(),
+            style: Some(Style {
+                rgba: Some(Rgba {
+                    r: 1,
+                    g: 2,
+                    b: 3,
+                    a: 255,
+                }),
+                ..Default::default()
+            }),
+            pos: Some(Point {
+                lat: 58.0,
+                lon: 25.0,
+            }),
+            geom: Some(geom),
+        };
+        MapObjectInfo::feature(feature, 1, "sender".into(), vec![7], false, 0)
+    }
+
+    fn drone(uid: &str) -> MapObjectInfo {
+        object(
+            uid,
+            Geom::Milsymbol(MilSymbol {
+                sidc: "140301000011030000000000000000".into(),
+                ..Default::default()
+            }),
+        )
+    }
+
+    fn waypoint(marker: Option<&str>) -> MapObjectInfo {
+        object(
+            "waypoint",
+            Geom::Milgraphic(MilGraphic {
+                sidc: "FELRAX:SURVEY".into(),
+                control_points: vec![Point {
+                    lat: 58.0,
+                    lon: 25.0,
+                }],
+                route: marker.map(|marker| MarkerRoute {
+                    marker_uid: marker.into(),
+                    speed_kmh: 40,
+                }),
+            }),
+        )
+    }
+
+    #[test]
+    fn received_routes_are_restored_moved_and_cleared() {
+        let directory =
+            std::env::temp_dir().join(format!("felrax-route-test-{}", uuid::Uuid::new_v4()));
+        let store = load_profile_store(&directory);
+        let worker = GroupMessageWorker::start(store.clone(), Arc::new(NetworkBus::new())).unwrap();
+        let mut controller = MapController::new(store, worker.handle());
+        let mut map = MapBuilder::default().build();
+        controller.initialize(&mut map).unwrap();
+        for info in [drone("a"), waypoint(Some("a")), drone("b")] {
+            controller.restore_local_object(&mut map, info).unwrap();
+        }
+        let linked =
+            |controller: &MapController| controller.renderer.read().markers_routed_to("waypoint");
+        assert_eq!(linked(&controller), ["a"]);
+        for (marker, expected) in [(Some("b"), vec!["b"]), (None, vec![])] {
+            controller
+                .selection
+                .object_info
+                .write()
+                .upsert(waypoint(marker));
+            controller.sync_received_route("waypoint");
+            assert_eq!(linked(&controller), expected);
+        }
+        let _ = std::fs::remove_dir_all(directory);
     }
 }

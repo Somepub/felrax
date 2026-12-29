@@ -8,7 +8,7 @@ repository.workspace = true
 description = "Core runtime for the Felrax SDK"
 
 [features]
-default = ["native", "codec-av1", "codec-vp8"]
+default = ["native", "codec-av1", "codec-vp8", "milgraphics"]
 flathub = ["dep:ashpd", "dep:futures-lite", "dep:hkdf"]
 native = []
 codec-av1 = []

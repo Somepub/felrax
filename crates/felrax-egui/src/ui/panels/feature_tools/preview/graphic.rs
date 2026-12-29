@@ -32,25 +32,10 @@ pub(super) struct ToolGraphicLabel {
 }
 
 pub(super) fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPreview> {
-    use felrax_core::milgraphics::{Cp, GraphicKind, MilGraphic as RenderMilGraphic};
+    use felrax_core::milgraphics::MilGraphic as RenderMilGraphic;
 
     let graphic = GraphicSidc::from_code(sidc)?;
-    let points = match graphic.kind() {
-        GraphicKind::Point => vec![Cp::new(0.0, 0.0), Cp::new(100.0, 0.0)],
-        GraphicKind::Line => vec![
-            Cp::new(-100.0, 20.0),
-            Cp::new(0.0, -20.0),
-            Cp::new(100.0, 20.0),
-        ],
-        GraphicKind::Area => vec![
-            Cp::new(0.0, -100.0),
-            Cp::new(95.0, -31.0),
-            Cp::new(59.0, 81.0),
-            Cp::new(-59.0, 81.0),
-            Cp::new(-95.0, -31.0),
-        ],
-    };
-    let rendered = RenderMilGraphic::new(sidc, points);
+    let rendered = RenderMilGraphic::new(sidc, graphic.sample_points());
     let vector = rendered.as_vector()?;
     let mut min = (f64::INFINITY, f64::INFINITY);
     let mut max = (f64::NEG_INFINITY, f64::NEG_INFINITY);
@@ -73,8 +58,8 @@ pub(super) fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPrevie
             let half_width = size * label.text.chars().count() as f64 * 0.35;
             min.0 = min.0.min(label.position.0 - half_width);
             max.0 = max.0.max(label.position.0 + half_width);
-            min.1 = min.1.min(label.position.1);
-            max.1 = max.1.max(label.position.1 + size);
+            min.1 = min.1.min(label.position.1 - size);
+            max.1 = max.1.max(label.position.1);
         }
     }
     if !min.0.is_finite() || !min.1.is_finite() || !max.0.is_finite() || !max.1.is_finite() {
@@ -93,7 +78,7 @@ pub(super) fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPrevie
     let center_y = (min.1 + max.1) as f32 * 0.5;
     let anchor = graphic
         .is_task_point()
-        .then(|| pos2(0.5 - center_x * scale, 0.5 + center_y * scale));
+        .then(|| pos2(0.5 - center_x * scale, 0.5 - center_y * scale));
     let labels = if graphic.is_task_point() {
         vector
             .labels
@@ -101,7 +86,7 @@ pub(super) fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPrevie
             .map(|label| ToolGraphicLabel {
                 position: pos2(
                     0.5 + (label.position.0 as f32 - center_x) * scale,
-                    0.5 + (center_y - label.position.1 as f32) * scale,
+                    0.5 + (label.position.1 as f32 - center_y) * scale,
                 ),
                 text: label.text.clone(),
                 size: (16. * label.size_ratio) as f32 * scale,
@@ -118,7 +103,7 @@ pub(super) fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPrevie
         let transform = |point: (f64, f64)| {
             pos2(
                 0.5 + (point.0 as f32 - center_x) * scale,
-                0.5 + (center_y - point.1 as f32) * scale,
+                0.5 + (point.1 as f32 - center_y) * scale,
             )
         };
         let mut fill_triangles = if path.fill.is_some() {
@@ -176,7 +161,7 @@ pub(super) fn dashed_segments(
     {
         return Vec::new();
     }
-    if lengths.len() % 2 != 0 {
+    if !lengths.len().is_multiple_of(2) {
         lengths.extend_from_within(..);
     }
     let mut segments = Vec::new();
@@ -257,7 +242,9 @@ fn tessellate_fill(path: &VectorPath, transform: impl Fn((f64, f64)) -> Pos2) ->
     }
     geometry
         .indices
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|indices| {
             [
                 geometry.vertices[indices[0] as usize],
