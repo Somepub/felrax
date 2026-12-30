@@ -24,6 +24,9 @@ use galileo_types::cartesian::CartesianPoint2d as _;
 use galileo_types::cartesian::Point2;
 use std::sync::Arc;
 
+#[cfg(feature = "milgraphics")]
+use crate::ui::map_interaction::graphic_editor::editable_graphic;
+
 const RADIAL_SELECTION_SNAPSHOT_ID: &str = "felrax_radial_selection_snapshot";
 const RADIAL_PROFILE_SNAPSHOT_ID: &str = "felrax_radial_profile_snapshot";
 
@@ -252,6 +255,17 @@ impl FelraxUi {
                         )
                 )
         });
+        #[cfg(feature = "milgraphics")]
+        let can_edit_graphic = object_info
+            .as_ref()
+            .is_some_and(|info| match &info.payload {
+                MapObjectPayload::Feature(feature) if info.sender_uid == self_uid => {
+                    editable_graphic(feature).is_some()
+                }
+                _ => false,
+            });
+        #[cfg(not(feature = "milgraphics"))]
+        let can_edit_graphic = false;
         let can_edit_feature = object_info.as_ref().is_some_and(|info| {
             info.sender_uid == self_uid
                 && matches!(
@@ -316,7 +330,7 @@ impl FelraxUi {
         let items = marker_radial_items(
             target,
             can_send_feature,
-            can_edit_feature,
+            can_edit_feature || can_edit_graphic,
             is_self || can_move_feature,
         );
         let radial_id = Id::unique(("map_radial_menu", uid.as_str()));
@@ -377,6 +391,17 @@ impl FelraxUi {
                     if !pending.iter().any(|queued| queued.uid == feature.uid) {
                         pending.push_back(feature.clone());
                     }
+                }
+                true
+            }
+            #[cfg(feature = "milgraphics")]
+            Some(RadialAction::Edit) if can_edit_graphic => {
+                if let Some(MapObjectInfo {
+                    payload: MapObjectPayload::Feature(feature),
+                    ..
+                }) = object_info.as_deref()
+                {
+                    self.start_graphic_editor(feature, dispatcher);
                 }
                 true
             }

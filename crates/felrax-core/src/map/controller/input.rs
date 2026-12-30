@@ -131,6 +131,9 @@ pub enum InteractionInput {
     SetDraftPreview {
         feature: Option<Feature>,
     },
+    PreviewFeature {
+        feature: Box<Feature>,
+    },
     ClearDraftPoints,
 }
 

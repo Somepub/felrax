@@ -159,18 +159,21 @@ impl PluginFeature {
                 value: value.clone(),
                 size: *size,
             }),
-            PluginGeometry::MilSymbol { sidc, text_fields } => {
-                feature::Geom::Milsymbol(MilSymbol {
-                    outline: None,
-                    sidc: sidc.clone(),
-                    text_fields: text_fields.clone().into_iter().collect(),
-                })
-            }
+            PluginGeometry::MilSymbol {
+                sidc,
+                text_fields,
+                outline,
+            } => feature::Geom::Milsymbol(MilSymbol {
+                outline: *outline,
+                sidc: sidc.clone(),
+                text_fields: text_fields.clone().into_iter().collect(),
+            }),
             PluginGeometry::MilGraphic {
                 sidc,
                 control_points,
                 route,
                 drawing_resolution,
+                width,
             } => {
                 for point in control_points {
                     validate_point(*point)?;
@@ -181,6 +184,7 @@ impl PluginFeature {
                         speed_kmh: route.speed_kmh,
                     }),
                     drawing_resolution: drawing_resolution.unwrap_or_default(),
+                    width: width.unwrap_or_default(),
                     sidc: sidc.clone(),
                     control_points: control_points.iter().copied().map(Point::from).collect(),
                 })
@@ -272,10 +276,12 @@ impl PluginFeature {
             feature::Geom::Milsymbol(value) => PluginGeometry::MilSymbol {
                 sidc: value.sidc.clone(),
                 text_fields: value.text_fields.clone().into_iter().collect(),
+                outline: value.outline,
             },
             feature::Geom::Milgraphic(value) => PluginGeometry::MilGraphic {
                 drawing_resolution: (value.drawing_resolution > 0.0)
                     .then_some(value.drawing_resolution),
+                width: (value.width > 0.0).then_some(value.width),
                 sidc: value.sidc.clone(),
                 control_points: value.control_points.iter().map(PluginPoint::from).collect(),
                 route: value.route.as_ref().map(|route| PluginMarkerRoute {

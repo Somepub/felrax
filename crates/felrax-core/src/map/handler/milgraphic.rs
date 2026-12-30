@@ -317,6 +317,7 @@ pub fn finish_graphic_placement(
                 sidc,
                 control_points,
                 drawing_resolution,
+                width: 0.0,
             })),
             ..Default::default()
         },

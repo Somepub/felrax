@@ -314,6 +314,7 @@ impl FelraxUi {
         let last_map_dpi = 0.0;
         dispatcher.dispatch_maintenance(MaintenanceInput::RefreshDisplayScale);
 
+        runtime.map_state().read().set_object_editing(false);
         let task_ui_registration = runtime.map_state().read().register_task_ui();
         log::info!("UI initialized");
 
@@ -334,6 +335,8 @@ impl FelraxUi {
             pending_feature_move_context: None,
             pending_map_focus: None,
             editing_feature_uid: None,
+            #[cfg(feature = "milgraphics")]
+            graphic_editor: None,
             add_map_context: None,
             add_map_flow: AddMapFlow::Radial,
             #[cfg(not(target_arch = "wasm32"))]

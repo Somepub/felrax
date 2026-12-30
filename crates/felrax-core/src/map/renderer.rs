@@ -977,6 +977,7 @@ mod display_scale_tests {
                 geom: Some(Geom::Milgraphic(MilGraphic {
                     route: None,
                     drawing_resolution: 0.0,
+                    width: 0.0,
                     sidc: sidc.to_owned(),
                     control_points: vec![
                         Point {

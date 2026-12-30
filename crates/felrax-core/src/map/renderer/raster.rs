@@ -82,17 +82,29 @@ pub(crate) fn rasterize_point_graphic(
     side: u32,
     dpi: f32,
 ) -> Option<RasterizedMilSymbol> {
-    let source = rasterize_symbol_rgba_contained(svg, side, side, POINT_SAMPLING)?;
     let pad = point_halo(dpi);
+    let key = MilSymbolRasterKey {
+        sidc: String::new(),
+        svg: svg.to_owned(),
+        width: side,
+        height: side,
+        halo: pad,
+    };
+    if let Some(raster) = cached_milsymbol_raster(&key) {
+        return Some(raster);
+    }
+    let source = rasterize_symbol_rgba_contained(svg, side, side, POINT_SAMPLING)?;
     let rendered = outline_raster(source, (pad as f32 * POINT_SAMPLING) as u32, [255; 4])?;
     let image =
         DecodedImage::from_raw(rendered.rgba, Size::new(rendered.width, rendered.height)).ok()?;
     let side = side + pad * 2;
-    Some(RasterizedMilSymbol {
+    let raster = RasterizedMilSymbol {
         image: Arc::new(image),
         size: Size::new(side, side),
         anchor: Vector2::new(0.5, 0.5),
-    })
+    };
+    cache_milsymbol_raster(key, raster.clone());
+    Some(raster)
 }
 
 pub fn rasterize_milsymbol(
@@ -498,6 +510,23 @@ pub fn rasterize_phosphor_unread_icon(name: &str, size_px: u32) -> Option<Arc<De
 mod tests {
     use super::{grayscale_rgba, phosphor_icon_svg, rasterize_symbol_rgba};
 
+    #[cfg(feature = "milgraphics")]
+    #[test]
+    fn an_outlined_point_is_drawn_once_per_size_and_scale() {
+        use crate::map::renderer::raster::rasterize_point_graphic;
+        let svg = r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="3"/></svg>"#;
+        let first = rasterize_point_graphic(svg, 41, 1.0).unwrap();
+        let again = rasterize_point_graphic(svg, 41, 1.0).unwrap();
+        assert!(std::sync::Arc::ptr_eq(&first.image, &again.image));
+        for (side, dpi) in [(42, 1.0), (41, 2.0)] {
+            let other = rasterize_point_graphic(svg, side, dpi).unwrap();
+            assert!(!std::sync::Arc::ptr_eq(&first.image, &other.image));
+        }
+        let moved = svg.replace("cx=\"5\"", "cx=\"4\"");
+        let moved = rasterize_point_graphic(&moved, 41, 1.0).unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&first.image, &moved.image));
+    }
+
     #[test]
     fn tactical_points_keep_their_anchor_and_contrast() {
         use crate::felrax_message::MilSymbol;
@@ -527,8 +556,8 @@ mod tests {
                         < 0.001
                 );
                 let bytes = raster.image.as_raw().unwrap();
-                assert!(bytes.chunks_exact(4).any(|p| p == [255; 4]));
-                assert!(bytes.chunks_exact(4).any(|p| p == [0, 0, 0, 255]));
+                assert!(bytes.as_chunks::<4>().0.contains(&[255; 4]));
+                assert!(bytes.as_chunks::<4>().0.contains(&[0, 0, 0, 255]));
             }
         }
     }

@@ -45,6 +45,16 @@ const SECTION_STORAGE: u8 = 1 << 4;
 const SECTION_NOTIFICATIONS: u8 = 1 << 5;
 const SECTION_MARKERS: u8 = 1 << 6;
 
+#[derive(Default)]
+struct UnsavedSizes(bool);
+
+impl UnsavedSizes {
+    fn settle(&mut self, changed: bool, pointer_down: bool) -> bool {
+        self.0 |= changed;
+        !pointer_down && std::mem::take(&mut self.0)
+    }
+}
+
 pub struct SettingsPanel {
     menu_state: UiStateHandle,
     profile_store: ProfileStoreHandle,
@@ -60,6 +70,7 @@ pub struct SettingsPanel {
     confirm_delete_all_local_data: bool,
     pending_server_replay_cache_enabled: Option<bool>,
     open_sections: u8,
+    marker_sizes: UnsavedSizes,
     callsign_draft: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
     radio_gnss_port_draft: Option<String>,
@@ -117,6 +128,7 @@ impl SettingsPanel {
             confirm_delete_all_local_data: false,
             pending_server_replay_cache_enabled: None,
             open_sections,
+            marker_sizes: UnsavedSizes::default(),
             callsign_draft: None,
             #[cfg(not(target_arch = "wasm32"))]
             radio_gnss_port_draft: None,
@@ -130,6 +142,9 @@ impl SettingsPanel {
 
     pub fn show(&mut self, ui: &mut Ui) -> Option<TileCacheLimit> {
         if !self.menu_state.read().show_settings {
+            if self.marker_sizes.settle(false, false) {
+                self.save_marker_sizes();
+            }
             return None;
         }
 
@@ -391,9 +406,43 @@ impl SettingsPanel {
         }
     }
 
+    fn save_marker_sizes(&self) {
+        if self.profile_store.is_hosted_view() {
+            let profile = self.profile_store.profile();
+            let command = {
+                let profile = profile.read();
+                PluginCommand::UpdateUiProfile {
+                    callsign: profile.identity.callsign.clone(),
+                    settings: Box::new(profile.settings.clone()),
+                    map_camera: profile.map_camera,
+                }
+            };
+            self.profile_store.forward_hosted_command(command);
+            return;
+        }
+        self.profile_store.save();
+        self.dispatcher.dispatch(DispatcherEvent::ProfileChanged);
+    }
+
     fn apply_location_settings(&self, settings: &Settings) {
         if let Err(error) = apply_profile_settings(&self.location, settings) {
             log::warn!("Unable to apply location settings: {error}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ui::panels::settings::UnsavedSizes;
+
+    #[test]
+    fn marker_sizes_are_saved_once_after_the_slider_is_released() {
+        let mut sizes = UnsavedSizes::default();
+        assert!((0..30).all(|_| !sizes.settle(true, true)));
+        assert!(!sizes.settle(false, true));
+        assert!(sizes.settle(false, false));
+        assert!(!sizes.settle(false, false));
+        assert!(sizes.settle(true, false));
+        assert!(!sizes.settle(false, false));
     }
 }

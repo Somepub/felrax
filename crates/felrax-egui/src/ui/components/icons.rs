@@ -79,6 +79,8 @@ pub enum UiIcon {
     Pause,
     Play,
     Guide,
+    Rotate,
+    Resize,
 }
 
 impl UiIcon {
@@ -153,6 +155,8 @@ impl UiIcon {
             Self::Pause => regular_icon(icons::PAUSE),
             Self::Play => regular_icon(icons::PLAY),
             Self::Guide => regular_icon(icons::BOOK_OPEN_TEXT),
+            Self::Rotate => regular_icon(icons::ARROW_CLOCKWISE),
+            Self::Resize => regular_icon(icons::ARROWS_OUT),
         }
     }
 }

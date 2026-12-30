@@ -157,7 +157,12 @@ impl FelraxUi {
         record_startup_stage!("toolbar", stage_started);
 
         let stage_started = Instant::now();
-        if let Some(uid) = self.pending_feature_move.as_deref() {
+        #[cfg(feature = "milgraphics")]
+        let editing_graphic = self.show_graphic_editor_panel(ui, &dispatcher);
+        #[cfg(not(feature = "milgraphics"))]
+        let editing_graphic = false;
+        if editing_graphic {
+        } else if let Some(uid) = self.pending_feature_move.as_deref() {
             let name = {
                 let state = self.runtime.map_state();
                 state

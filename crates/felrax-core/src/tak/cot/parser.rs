@@ -275,6 +275,7 @@ impl TakCotParser {
                 feature::Geom::Milgraphic(MilGraphic {
                     route: None,
                     drawing_resolution: 0.0,
+                    width: 0.0,
                     sidc: explicit_sidc.clone().unwrap_or_default(),
                     control_points: points,
                 })

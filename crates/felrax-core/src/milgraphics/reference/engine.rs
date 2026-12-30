@@ -29,8 +29,9 @@ use crate::milgraphics::reference::types::{
 use std::f64::consts::PI;
 
 const DEFAULT_SIZE_FRACTION: f64 = 1.0 / 20.0;
+pub const RECTANGLE_LENGTH_SHARE: f64 = 0.25;
 const DEFAULT_OFFSET_PX: f64 = 20.0;
-const RADAR_START_SHARE: f64 = 0.4;
+pub const RADAR_START_SHARE: f64 = 0.4;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Painted {
@@ -39,7 +40,7 @@ pub struct Painted {
     pub label: Option<Feature>,
 }
 
-fn base_length_meters(geometry: &Geom) -> f64 {
+pub fn base_length_meters(geometry: &Geom) -> f64 {
     const METERS_PER_DEGREE: f64 = 111_319.0;
     geometry
         .positions()
@@ -71,7 +72,7 @@ fn with_size_defaults(name: Name, base: &Geom, own: &Props, resolution: Option<f
     }
     if is_rectangular(name) && own.width.is_none() {
         let half = resolution.map_or_else(
-            || base_length_meters(base) * 0.25,
+            || base_length_meters(base) * RECTANGLE_LENGTH_SHARE,
             |resolution| RECTANGLE_HALF_WIDTH_PX * resolution,
         );
         props.width = Some(round(half * 2.0));

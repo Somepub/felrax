@@ -44,6 +44,7 @@ async fn dark_pixels(
         geom: Some(Geom::Milgraphic(MilGraphic {
             route: None,
             drawing_resolution: resolution,
+            width: 0.0,
             sidc: sidc.to_owned(),
             control_points: points,
         })),
@@ -203,7 +204,9 @@ async fn tactical_point_stays_legible_across_zoom_levels() {
         gpu.render(&map).unwrap();
         let pixels = gpu.get_image().await.unwrap();
         let row = pixels
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .skip((SIZE * SIZE / 2) as usize)
             .take(SIZE as usize);
         let ink = row.clone().filter(|p| p[0] < 100).count();
@@ -240,7 +243,9 @@ async fn tactical_point_stays_legible_across_zoom_levels() {
     gpu.render(&map).unwrap();
     let pixels = gpu.get_image().await.unwrap();
     let ink = pixels
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .skip((SIZE * SIZE / 2) as usize)
         .take(SIZE as usize)
         .filter(|p| p[0] < 100)

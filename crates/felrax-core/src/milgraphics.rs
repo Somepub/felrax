@@ -2,6 +2,7 @@
 
 mod catalog;
 mod draw;
+mod editing;
 mod entries;
 mod graphics;
 mod placement;
@@ -19,6 +20,7 @@ mod tests;
 
 pub use crate::bbox::BBox;
 pub use catalog::{GraphicKind, GraphicSidc, PlacementKind, PlacementSpec};
+pub use editing::{EditableGraphic, GraphicGrip};
 pub use reference::types::{Echelon, RouteDirection};
 use registry::lookup;
 use std::fmt::Write as _;
@@ -31,7 +33,7 @@ pub use vector::{
     VectorTextBaseline, VectorTextOutline, VectorTextStyle,
 };
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cp {
     pub x: f64,
     pub y: f64,
@@ -83,6 +85,7 @@ pub struct MilGraphicOptions {
     pub direction: Option<RouteDirection>,
     pub echelon: Option<Echelon>,
     pub drawing_resolution: Option<f64>,
+    pub width: Option<f64>,
 }
 
 impl MilGraphicOptions {
@@ -113,6 +116,7 @@ impl Default for MilGraphicOptions {
             direction: None,
             echelon: None,
             drawing_resolution: None,
+            width: None,
         }
     }
 }

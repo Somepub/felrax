@@ -1,7 +1,7 @@
 //! Map interaction input handling for map controller.
 
 use super::{ControllerResult, InteractionInput, Map, MapController, MapError, RenderEvent};
-use crate::map::renderer::RenderReceiver as _;
+use crate::map::renderer::{FeatureSource, RenderReceiver as _};
 use crate::map::{MapFocusViewport, focus_map_object, focus_map_position, map_focus_screen_center};
 
 impl MapController {
@@ -191,6 +191,30 @@ impl MapController {
 
                 Ok(ControllerResult {
                     map_changed: true,
+                    ui_changed: false,
+                })
+            }
+
+            InteractionInput::PreviewFeature { feature } => {
+                let is_on_map = {
+                    let state = self.map_state.read();
+                    state.object_info.read().get(&feature.uid).is_some()
+                        && !state.hidden_feature_uids.read().contains(&feature.uid)
+                };
+                if !is_on_map {
+                    return Ok(ControllerResult::unchanged());
+                }
+                let render = self.renderer.write().render(
+                    map,
+                    &self.map_state,
+                    RenderEvent::AddFeature {
+                        feature: *feature,
+                        source: FeatureSource::Local,
+                    },
+                )?;
+
+                Ok(ControllerResult {
+                    map_changed: render.map_changed,
                     ui_changed: false,
                 })
             }

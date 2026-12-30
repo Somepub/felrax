@@ -490,6 +490,7 @@ pub(super) fn milgraphic_texture(
         stroke: format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b()),
         fill: format!("#{:02x}{:02x}{:02x}", color.r(), color.g(), color.b()),
         drawing_resolution: Some(graphic.drawing_resolution),
+        width: Some(graphic.width),
         ..Default::default()
     };
     let rendered_graphic = RenderMilGraphic::with_options(&graphic.sidc, control_points, options);

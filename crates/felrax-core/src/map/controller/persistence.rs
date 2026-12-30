@@ -467,6 +467,8 @@ mod tests {
     use crate::felrax_message::{
         Feature, MarkerRoute, MilGraphic, MilSymbol, Point, Rgba, Style, feature::Geom,
     };
+    use crate::map::MapObjectPayload;
+    use crate::map::controller::InteractionInput;
     use crate::map::{MapController, MapObjectInfo};
     use crate::network::{bus::NetworkBus, protocol_worker::GroupMessageWorker};
     use crate::profile::load_profile_store;
@@ -509,6 +511,7 @@ mod tests {
             "waypoint",
             Geom::Milgraphic(MilGraphic {
                 drawing_resolution: 0.0,
+                width: 0.0,
                 sidc: "FELRAX:SURVEY".into(),
                 control_points: vec![Point {
                     lat: 58.0,
@@ -546,6 +549,39 @@ mod tests {
             controller.sync_received_route("waypoint");
             assert_eq!(linked(&controller), expected);
         }
+        let _ = std::fs::remove_dir_all(directory);
+    }
+
+    #[test]
+    fn a_preview_never_brings_back_a_removed_or_hidden_object() {
+        let directory =
+            std::env::temp_dir().join(format!("felrax-preview-test-{}", uuid::Uuid::new_v4()));
+        let store = load_profile_store(&directory);
+        let worker = GroupMessageWorker::start(store.clone(), Arc::new(NetworkBus::new())).unwrap();
+        let mut controller = MapController::new(store, worker.handle());
+        let mut map = MapBuilder::default().build();
+        controller.initialize(&mut map).unwrap();
+        let info = waypoint(None);
+        let MapObjectPayload::Feature(feature) = info.payload.clone() else {
+            panic!();
+        };
+        let mut preview = |controller: &mut MapController| {
+            controller
+                .handle_interaction(
+                    &mut map,
+                    InteractionInput::PreviewFeature {
+                        feature: Box::new(feature.clone()),
+                    },
+                )
+                .unwrap()
+                .map_changed
+        };
+        assert!(!preview(&mut controller));
+        controller.selection.object_info.write().upsert(info);
+        assert!(preview(&mut controller));
+        let hidden = controller.map_state.read().hidden_feature_uids.clone();
+        hidden.write().insert("waypoint".into());
+        assert!(!preview(&mut controller));
         let _ = std::fs::remove_dir_all(directory);
     }
 }

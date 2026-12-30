@@ -432,6 +432,7 @@ impl FelraxUi {
                                 control_points,
                                 MilGraphicOptions {
                                     drawing_resolution: Some(graphic.drawing_resolution),
+                                    width: Some(graphic.width),
                                     ..Default::default()
                                 },
                                 resolution,

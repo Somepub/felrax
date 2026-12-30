@@ -13,13 +13,14 @@ use crate::milgraphics::reference::name::Name;
 use crate::milgraphics::reference::symbology::decorations::lerp;
 use crate::milgraphics::reference::types::{CannotDraw, Drawn, Geom, Line, Options, P};
 
+pub const UNSTATED_HALF_WIDTH_METERS: f64 = 20.0;
 const TWIST_HALF_WIDTHS: f64 = 3.0;
 const BY_FIRE_BAR_HALF: f64 = 2.0;
 const BY_FIRE_HEAD: f64 = 0.3;
 const ROTOR_BARS_AT: [f64; 2] = [0.3, 0.7];
 
 pub fn half_width_of(opts: &Options) -> f64 {
-    truthy_or(opts.radius, 20.0)
+    truthy_or(opts.radius, UNSTATED_HALF_WIDTH_METERS)
 }
 
 pub struct Centerline {

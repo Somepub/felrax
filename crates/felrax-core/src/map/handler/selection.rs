@@ -15,11 +15,16 @@ use galileo::{
     control::{EventPropagation, UserEvent, UserEventHandler},
 };
 use parking_lot::RwLock;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 pub struct SelectionHandler {
     dispatcher: DispatcherHandle,
     map_state: MapStateHandle,
     selection: MapSelectionHandles,
+    object_editing: Arc<AtomicBool>,
     profile: ProfileHandle,
     cached_self_uid: RwLock<String>,
 }
@@ -30,7 +35,10 @@ impl SelectionHandler {
         map_state: MapStateHandle,
         profile: ProfileHandle,
     ) -> Self {
-        let selection = map_state.read().selection_handles();
+        let (selection, object_editing) = {
+            let state = map_state.read();
+            (state.selection_handles(), state.object_editing.clone())
+        };
         let cached_self_uid = profile
             .try_read()
             .map(|profile| profile.identity.uid.clone())
@@ -39,6 +47,7 @@ impl SelectionHandler {
             dispatcher,
             map_state,
             selection,
+            object_editing,
             profile,
             cached_self_uid: RwLock::new(cached_self_uid),
         }
@@ -50,6 +59,9 @@ impl UserEventHandler for SelectionHandler {
         let UserEvent::Click(_button, click) = event else {
             return EventPropagation::Propagate;
         };
+        if self.object_editing.load(Ordering::Relaxed) {
+            return EventPropagation::Stop;
+        }
 
         let coordinates = map
             .view()

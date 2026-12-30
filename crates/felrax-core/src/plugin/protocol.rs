@@ -754,6 +754,8 @@ pub enum PluginGeometry {
         sidc: String,
         #[serde(default)]
         text_fields: BTreeMap<String, String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        outline: Option<bool>,
     },
     MilGraphic {
         sidc: String,
@@ -762,6 +764,8 @@ pub enum PluginGeometry {
         route: Option<PluginMarkerRoute>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         drawing_resolution: Option<f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        width: Option<f64>,
     },
     PhosphorIcon {
         name: String,

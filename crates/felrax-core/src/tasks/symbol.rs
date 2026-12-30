@@ -4,6 +4,50 @@ use crate::milsymbol::{ControlPoint, control_points, is_complete_numeric_sidc};
 use std::sync::OnceLock;
 
 const POINT_OF_INTEREST: &str = "131300";
+const OLDER_MISSION_TASKS: [&str; 32] = [
+    "Ambush",
+    "AreaDefense",
+    "AttackByFire",
+    "Breach",
+    "Bypass",
+    "Canalize",
+    "Clear",
+    "Contain",
+    "Control",
+    "CordonAndSearch",
+    "Cover",
+    "Destroy",
+    "Exploitation",
+    "FollowAndAssume",
+    "FollowAndSupport",
+    "Guard",
+    "Interdict",
+    "Isolate",
+    "MovementToContact",
+    "Neutralize",
+    "Occupy",
+    "Penetration",
+    "Pursuit",
+    "Retain",
+    "Screen",
+    "Secure",
+    "SupportByFire",
+    "Suppress",
+    "TacticalBlock",
+    "TacticalDisrupt",
+    "TacticalFix",
+    "TacticalTurn",
+];
+
+pub(super) fn is_known_to_older_versions(code: &str) -> bool {
+    if is_complete_numeric_sidc(code) {
+        return false;
+    }
+    match TaskSymbol::from_code(code) {
+        Some(TaskSymbol::Graphic(graphic)) => OLDER_MISSION_TASKS.contains(&graphic.name()),
+        _ => true,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskSymbol {

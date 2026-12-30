@@ -80,8 +80,14 @@ message MapTask {
   double planned_speed_mps = 20;
 }
 
-message AddTask { MapTask task = 1; }
-message UpdateTask { MapTask task = 1; }
+message AddTask {
+  MapTask task = 1;
+  optional string symbol = 2;
+}
+message UpdateTask {
+  MapTask task = 1;
+  optional string symbol = 2;
+}
 message RemoveTask {
   string uid = 1;
   uint64 revision = 2;
@@ -139,6 +145,7 @@ message CompactMilGraphic {
   repeated CompactPoint control_points = 2;
   MarkerRoute route = 3;
   double drawing_resolution = 4;
+  double width = 5;
 }
 
 message Rgba {
@@ -260,6 +267,7 @@ message MilGraphic {
   repeated Point control_points = 2;
   MarkerRoute route = 3;
   double drawing_resolution = 4;
+  double width = 5;
 }
 
 message PhosphorIcon {

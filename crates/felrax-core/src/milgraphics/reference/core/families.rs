@@ -208,6 +208,10 @@ pub fn axis_and_width(name: Name, radius: f64) -> Option<(f64, f64)> {
     (radius > 0.0).then_some((radius * 2.0, radius * ratio * 2.0))
 }
 
+pub fn states_width(name: Name) -> bool {
+    is_corridor(name) || axis_width_ratio(name).is_some()
+}
+
 pub fn shaped_by_width(name: Name) -> bool {
     is_corridor(name)
         || is_rectangular(name)

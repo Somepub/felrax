@@ -90,7 +90,7 @@ fn shortest_first_segment_px(name: Name) -> Option<f64> {
     }
 }
 
-fn with_readable_first_segment(name: Name, points: Line, resolution: f64) -> Line {
+pub(super) fn with_readable_first_segment(name: Name, points: Line, resolution: f64) -> Line {
     let Some(px) = shortest_first_segment_px(name) else {
         return points;
     };

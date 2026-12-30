@@ -55,6 +55,9 @@ use crate::ui::panels::CameraFeedPanel;
 use crate::ui::panels::NotificationsPanel;
 
 #[cfg(feature = "milgraphics")]
+use crate::ui::map_interaction::graphic_editor::GraphicEditor;
+
+#[cfg(feature = "milgraphics")]
 const ZOOM_REDRAW_OCTAVES: f64 = 0.125;
 const DISPLAY_SCALE_EPSILON: f32 = 0.01;
 #[cfg(not(target_arch = "wasm32"))]
@@ -78,6 +81,8 @@ pub struct FelraxUi {
     pub(super) pending_feature_move_context: Option<MapClickContext>,
     pub(super) pending_map_focus: Option<(f64, f64)>,
     pub(super) editing_feature_uid: Option<String>,
+    #[cfg(feature = "milgraphics")]
+    pub(super) graphic_editor: Option<GraphicEditor>,
     pub(super) add_map_context: Option<MapClickContext>,
     pub(super) add_map_flow: AddMapFlow,
     pub(super) profile_store: ProfileStoreHandle,
@@ -414,6 +419,8 @@ impl FelraxUi {
                 let text_bounds = self.paint_point_overlays(ui);
                 self.paint_marker_cursor_preview(ui, &marker_meta);
                 self.paint_selection_highlights(ui, &text_bounds, arrow);
+                #[cfg(feature = "milgraphics")]
+                self.paint_graphic_editor(ui);
                 map_overlay_ms = map_overlay_started.elapsed().as_millis();
                 let map_widgets_started = Instant::now();
                 self.show_map_widgets(ui, current_gps, callsign, marker_meta, dispatcher);
@@ -527,6 +534,8 @@ impl FelraxUi {
 
     fn show_map(&mut self, ui: &mut Ui) {
         self.map_rect = ui.available_rect_before_wrap();
+        #[cfg(feature = "milgraphics")]
+        self.handle_graphic_editor_input(ui);
         with_map_input(ui, self.map_rect, &mut self.map_pointer_buttons, |ui| {
             EguiMap::new(&mut self.map_state).show_ui(ui);
         });

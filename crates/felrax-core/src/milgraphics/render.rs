@@ -1,5 +1,7 @@
 use crate::milgraphics::reference::core::axis_width::ends_with_width_point;
-use crate::milgraphics::reference::core::families::{is_movement_graphic, is_rectangular};
+use crate::milgraphics::reference::core::families::{
+    is_movement_graphic, is_rectangular, states_width,
+};
 use crate::milgraphics::reference::core::mercator::{
     ground_length, latitude_from_mercator_y, mercator_to_lon_lat, projected_length,
 };
@@ -18,7 +20,7 @@ use crate::milgraphics::{
 };
 use std::f64::consts::TAU;
 
-const DEFAULT_RADIUS: f64 = 30_600.0;
+pub(super) const DEFAULT_RADIUS: f64 = 30_600.0;
 const RUNAWAY_SPANS: f64 = 3.0;
 const MAX_DRAWN_SPAN_PX: f64 = 32_768.0;
 const NOMINAL_SPAN_PX: f64 = REFERENCE_FONT_SIZE_PX / 0.06;
@@ -44,14 +46,18 @@ pub(crate) fn instantiate(
     placed.props.planned = options.planned;
     placed.props.direction = options.direction;
     placed.props.echelon = options.echelon;
-    let usable = |value: &f64| value.is_finite() && *value > 0.0;
-    let nominal = || nominal_resolution(name, &placed, points);
-    let drawing_resolution = options
-        .drawing_resolution
-        .filter(usable)
-        .and_then(|drawn| within_drawn_span(drawn, points))
-        .or_else(nominal)?;
-    let resolution = resolution.filter(usable).or_else(nominal)?;
+    placed.props.width = options
+        .width
+        .filter(|width| is_usable(width) && states_width(name));
+    let drawing_resolution = settled(
+        name,
+        &placed,
+        points,
+        options.drawing_resolution.unwrap_or_default(),
+    )?;
+    let resolution = resolution
+        .filter(is_usable)
+        .or_else(|| nominal_resolution(name, &placed, points))?;
     let (painted, mut paints) = engine::render_built(
         name,
         &placed.base,
@@ -76,6 +82,29 @@ pub(crate) fn instantiate(
     }
     bounds.pad(bounds.width().hypot(bounds.height()) * 0.01);
     Some((writer.graphic, bounds))
+}
+
+fn is_usable(resolution: &f64) -> bool {
+    resolution.is_finite() && *resolution > 0.0
+}
+
+fn settled(name: Name, placed: &Placed, points: &[Cp], drawn: f64) -> Option<f64> {
+    Some(drawn)
+        .filter(is_usable)
+        .and_then(|drawn| within_drawn_span(drawn, points))
+        .or_else(|| nominal_resolution(name, placed, points))
+}
+
+pub(super) fn drawn_width(name: Name, points: &[Cp]) -> Option<f64> {
+    if !states_width(name) {
+        return None;
+    }
+    let placed = place(name, points)?;
+    [None, Some(1.0)].into_iter().find_map(|resolution| {
+        engine::build(name, &placed.base, &placed.props, resolution)?
+            .props
+            .width
+    })
 }
 
 fn drop_runaway_vertices(points: &[Cp], resolution: f64, paints: &mut [Paint]) {
@@ -175,14 +204,14 @@ fn place(name: Name, points: &[Cp]) -> Option<Placed> {
     Some(Placed { base, props })
 }
 
-fn has_no_arrow(opening: &[P]) -> bool {
+pub(super) fn has_no_arrow(opening: &[P]) -> bool {
     let &[first, second, tail, ..] = opening else {
         return false;
     };
     turf::distance(turf::midpoint(first, second), tail) <= turf::distance(first, second) * 1e-3
 }
 
-fn saved_as_circle(name: Name) -> bool {
+pub(super) fn saved_as_circle(name: Name) -> bool {
     matches!(
         name,
         Name::Ambush | Name::Contain | Name::Cover | Name::Guard | Name::Pursuit | Name::Screen

@@ -101,6 +101,7 @@ impl DroneFeed {
             geometry: PluginGeometry::MilSymbol {
                 sidc: normalized_sidc(Some(&self.sidc)).to_owned(),
                 text_fields,
+                outline: None,
             },
         }
     }
@@ -318,7 +319,10 @@ fn decode_feeds(plugin_id: &str, objects: &[PluginMapObject]) -> Vec<DroneFeed> 
             let PluginMapPayload::Feature { feature } = &object.payload else {
                 return None;
             };
-            let PluginGeometry::MilSymbol { sidc, text_fields } = &feature.geometry else {
+            let PluginGeometry::MilSymbol {
+                sidc, text_fields, ..
+            } = &feature.geometry
+            else {
                 return None;
             };
             let position = feature.position?;

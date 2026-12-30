@@ -498,6 +498,26 @@ fn render_milgraphic(
 }
 
 #[cfg(feature = "milgraphics")]
+fn path_length(path: &VectorPath) -> f64 {
+    let reach = |from: &(f64, f64), to: &(f64, f64)| (to.0 - from.0).hypot(to.1 - from.1);
+    path.contours
+        .iter()
+        .map(|contour| {
+            let line = &contour.points;
+            let closing = match (contour.closed, line.first(), line.last()) {
+                (true, Some(first), Some(last)) => reach(last, first),
+                _ => 0.0,
+            };
+            closing
+                + line
+                    .windows(2)
+                    .map(|pair| reach(&pair[0], &pair[1]))
+                    .sum::<f64>()
+        })
+        .sum()
+}
+
+#[cfg(feature = "milgraphics")]
 fn render_milgraphic_path(
     path: &VectorPath,
     stroke_width: f64,
@@ -578,6 +598,11 @@ fn render_milgraphic_path(
                 .dasharray
                 .as_ref()
                 .map(|values| Cow::Owned(values.clone())),
+        };
+        let resolution = if paint.dasharray.is_some() {
+            resolution.max(path_length(path) / MAX_MILGRAPHIC_SPAN_PX)
+        } else {
+            resolution
         };
         for contour in &path.contours {
             let points = contour
@@ -761,8 +786,9 @@ fn galileo_color(color: VectorRgba) -> Color {
 
 #[cfg(all(test, feature = "milgraphics"))]
 mod milgraphic_tests {
-    use crate::map::renderer::shape::draw_milgraphic;
+    use crate::map::renderer::shape::{draw_milgraphic, render_milgraphic};
     use crate::milgraphics::{Cp, MilGraphicOptions, diagonal_hatch_segments};
+    use galileo::render::render_bundle::RenderBundle;
 
     #[test]
     fn close_zoom_does_not_multiply_the_marks_of_a_long_line() {
@@ -777,6 +803,27 @@ mod milgraphic_tests {
         assert!(marks(10.0) < marks(4.0));
         assert_eq!(marks(0.5), marks(0.05));
         assert!(marks(0.05) < 150_000);
+    }
+
+    #[test]
+    fn close_zoom_does_not_multiply_the_dashes_of_a_long_line() {
+        let vertices = |points: &[Cp], resolution| {
+            let options = MilGraphicOptions::default();
+            let drawn = draw_milgraphic("TG:CoordinatedFireLine", points, &options, resolution);
+            let mut bundle = RenderBundle::default();
+            render_milgraphic(&drawn.unwrap(), 2.0, 1.0, &mut bundle);
+            bundle.world_vertex_count()
+        };
+        let straight = |length| [Cp::new(0.0, 0.0), Cp::new(length, 0.0)];
+        assert!(vertices(&straight(1_000.0), 0.1) > vertices(&straight(1_000.0), 0.5));
+        for length in [400_000.0, 4_000_000.0, 30_000_000.0] {
+            let count = vertices(&straight(length), 0.0746);
+            assert!((1_000..60_000).contains(&count), "{length} m has {count}");
+        }
+        let folded: Vec<_> = (0..200)
+            .map(|index| Cp::new(f64::from(index % 2) * 100_000.0, f64::from(index)))
+            .collect();
+        assert!(vertices(&folded, 0.0746) < 60_000);
     }
 
     #[test]

@@ -37,4 +37,7 @@ pub use scale_bar::ScaleBar;
 pub(crate) use scale_bar::ScaleBarSnapshot;
 
 #[cfg(feature = "milgraphics")]
-pub use milgraphic_placement::{MilGraphicPlacementAction, MilGraphicPlacementIndicator};
+pub use milgraphic_placement::{
+    MilGraphicEditAction, MilGraphicEditPanel, MilGraphicPlacementAction,
+    MilGraphicPlacementIndicator,
+};

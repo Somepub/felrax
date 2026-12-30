@@ -211,6 +211,7 @@ fn build_draft_milgraphic(map: &Map, graphic: &DraftGraphic) -> Option<ShapeFeat
                 sidc: graphic.sidc.clone(),
                 control_points,
                 drawing_resolution: graphic.drawing_resolution,
+                width: 0.0,
             })),
             ..Default::default()
         },

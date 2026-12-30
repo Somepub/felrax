@@ -385,6 +385,7 @@ impl FelraxUi {
                         geom: Some(FeatureGeom::Milgraphic(FeatureMilGraphic {
                             route: None,
                             drawing_resolution: 0.0,
+                            width: 0.0,
                             sidc,
                             control_points: vec![FeaturePoint {
                                 lat: context.latitude,
