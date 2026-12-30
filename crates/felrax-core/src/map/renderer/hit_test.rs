@@ -162,11 +162,15 @@ impl MapRenderer {
                             )
                         }
                         ShapeStyle::WorldImage { .. } => continue,
-                        ShapeStyle::PhosphorIcon { size_points, .. } => {
-                            let radius = MapSymbolSize::render_points_at_points(
-                                MapSymbolSize::phosphor_icon_points(*size_points),
-                            ) as f64
-                                * 0.5
+                        ShapeStyle::PhosphorIcon { size_points, image } => {
+                            let radius = image.as_ref().map_or_else(
+                                || {
+                                    f64::from(MapSymbolSize::render_points_at_points(
+                                        MapSymbolSize::phosphor_icon_points(*size_points),
+                                    ))
+                                },
+                                |image| f64::from(image.width()) / screen_scale,
+                            ) * 0.5
                                 + MapSymbolSize::FeatureIconHitPadding.points() as f64;
                             screen_distance(screen_position, anchor) - radius
                         }

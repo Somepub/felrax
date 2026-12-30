@@ -43,6 +43,7 @@ const SECTION_MAP: u8 = 1 << 2;
 const SECTION_DISPLAY: u8 = 1 << 3;
 const SECTION_STORAGE: u8 = 1 << 4;
 const SECTION_NOTIFICATIONS: u8 = 1 << 5;
+const SECTION_MARKERS: u8 = 1 << 6;
 
 pub struct SettingsPanel {
     menu_state: UiStateHandle,

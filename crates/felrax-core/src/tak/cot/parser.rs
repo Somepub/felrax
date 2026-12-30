@@ -340,6 +340,7 @@ impl TakCotParser {
             }
             _ if explicit_sidc.is_some() || Self::is_milsymbol(&event_type) => {
                 feature::Geom::Milsymbol(MilSymbol {
+                    outline: None,
                     sidc: explicit_sidc
                         .or_else(|| sidc_for_cot_type(&event_type))
                         .unwrap_or(event_type),

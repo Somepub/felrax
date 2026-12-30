@@ -5,6 +5,66 @@ use galileo::Map;
 
 const MAP_SYMBOL_DISPLAY_SCALE: f32 = 1.0;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct MarkerSizes {
+    pub global: i32,
+    pub military: i32,
+    pub tactical: i32,
+    pub tasks: i32,
+    pub dots: i32,
+    pub icons: i32,
+    pub vehicles: i32,
+    pub photos: i32,
+    pub team: i32,
+    pub own: i32,
+}
+
+impl Default for MarkerSizes {
+    fn default() -> Self {
+        Self {
+            global: Self::BASE,
+            military: Self::BASE,
+            tactical: Self::BASE,
+            tasks: Self::BASE,
+            dots: Self::BASE,
+            icons: Self::BASE,
+            vehicles: Self::BASE,
+            photos: Self::BASE,
+            team: Self::BASE,
+            own: Self::BASE,
+        }
+    }
+}
+
+impl MarkerSizes {
+    pub const BASE: i32 = 150;
+    pub const RANGE: std::ops::RangeInclusive<i32> = 100..=250;
+
+    pub fn scale(&self, category: i32) -> f32 {
+        let factor = |percent: i32| {
+            percent.clamp(*Self::RANGE.start(), *Self::RANGE.end()) as f32 / Self::BASE as f32
+        };
+        factor(self.global) * factor(category)
+    }
+
+    pub fn symbol_scale(&self, sidc: &str) -> f32 {
+        self.scale(if sidc.get(4..6) == Some("25") {
+            self.tactical
+        } else {
+            self.military
+        })
+    }
+
+    pub fn icon_scale(&self, name: &str) -> f32 {
+        self.scale(if super::VehicleModelIdentity::is_icon_identifier(name) {
+            self.vehicles
+        } else {
+            self.icons
+        })
+    }
+}
+
 #[cfg(target_os = "android")]
 const MAP_SYMBOL_PLATFORM_SCALE: f32 = 0.8;
 
@@ -52,7 +112,7 @@ pub enum MapSymbolSize {
     FeaturePhosphorIcon,
     FeatureVehicleModel,
     FeatureImageIcon,
-    FeatureVehicleModelOutline,
+    FeatureMarkerOutline,
     FeatureStroke,
     FeatureMilGraphicStroke,
     FeatureTacticalGraphicStroke,
@@ -138,11 +198,11 @@ impl MapSymbolSize {
             Self::PliChatBadgeVisibleScale => 1.0,
             Self::FeatureDot => 12.0,
             Self::FeatureTextAnchor => 22.0,
-            Self::FeatureMilSymbol => 22.0,
+            Self::FeatureMilSymbol => 26.0,
             Self::FeaturePhosphorIcon => 36.0,
             Self::FeatureVehicleModel => 48.0,
             Self::FeatureImageIcon => 36.0,
-            Self::FeatureVehicleModelOutline => 1.5,
+            Self::FeatureMarkerOutline => 1.5,
             Self::FeatureStroke => 2.0,
             Self::FeatureMilGraphicStroke => 4.0,
             Self::FeatureTacticalGraphicStroke => 2.0,
@@ -241,6 +301,23 @@ mod tests {
     use crate::ui_profile::map_render_target_scale;
 
     #[test]
+    fn marker_sizes_preserve_defaults_and_compose_per_type() {
+        use super::MarkerSizes;
+        let mut sizes: MarkerSizes = serde_json::from_str("{}").unwrap();
+        let infantry = "140310000012110000000000000000";
+        let point = "140325000025010000000000000000";
+        assert_eq!(sizes.symbol_scale(infantry), 1.0);
+        assert_eq!(sizes.symbol_scale(point), 1.0);
+        sizes.global = 225;
+        sizes.tactical = 200;
+        assert_eq!(sizes.symbol_scale(infantry), 1.5);
+        assert_eq!(sizes.symbol_scale(point), 2.0);
+        assert_eq!(sizes.icon_scale("map-pin"), 1.5);
+        assert_eq!(sizes.scale(-1), 1.0);
+        assert_eq!(sizes.scale(999), 2.5);
+    }
+
+    #[test]
     fn feature_dot_diameter_matches_pli_dot_diameter() {
         assert_eq!(
             MapSymbolSize::FeatureDot.points(),
@@ -297,7 +374,7 @@ mod tests {
 
         assert!(
             (logical_render_size(MapSymbolSize::FeatureMilSymbol.render_points())
-                - 22.0 * expected_scale)
+                - MapSymbolSize::FeatureMilSymbol.points() * expected_scale)
                 .abs()
                 < 0.001
         );

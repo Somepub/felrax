@@ -62,6 +62,14 @@ impl SettingsPanel {
         open_sections = section_mask;
 
         ui.add_space(S18);
+        changed |= map_display::marker_size_controls(
+            ui,
+            theme,
+            &mut open_sections,
+            &mut profile.settings.marker_sizes,
+        );
+
+        ui.add_space(S18);
         let (notification_changed, section_mask) =
             self.show_notification_section(ui, theme, &mut profile, open_sections);
         changed |= notification_changed;

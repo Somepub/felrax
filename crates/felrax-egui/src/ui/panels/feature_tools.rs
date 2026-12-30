@@ -33,7 +33,6 @@ use felrax_core::{
         DrawMode, DrawingStateHandle, GraphicMetaHandle, GraphicMode, InteractionInput,
         MarkerLabelSize, MarkerMode, MarkerStateHandle, VehicleModelIdentity,
     },
-    milsymbol::{MilSymbolBuilderState, MilSymbolTextState},
 };
 pub(crate) use picker::task_symbol_picker;
 pub(crate) use preview::{add_map_action_color, paint_add_map_action_preview};
@@ -176,21 +175,7 @@ impl FeatureToolsPanel {
                 }
             }
             Geom::Milsymbol(symbol) => {
-                let clean = symbol.sidc.replace('-', "");
-                let bytes = clean.as_bytes();
-                let mut builder = MilSymbolBuilderState::default();
-                if bytes.len() >= 16 && bytes.iter().all(u8::is_ascii_digit) {
-                    builder.context = bytes[2] as char;
-                    builder.sid = bytes[3] as char;
-                    builder.symbol_set = clean[4..6].to_owned();
-                    builder.status = bytes[6] as char;
-                    builder.hq_tf_dummy = bytes[7] as char;
-                    builder.echelon_mobility = clean[8..10].to_owned();
-                    builder.main_icon_code6 = clean[10..16].to_owned();
-                }
-                builder.text = MilSymbolTextState::from_map(&symbol.text_fields);
-                marker.milsymbol_builder = Some(builder);
-                marker.set_sidc(symbol.sidc.clone());
+                marker.select_symbol_preset(&symbol.sidc, &symbol.text_fields, symbol.outline);
             }
             _ => return false,
         }

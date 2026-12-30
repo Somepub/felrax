@@ -41,6 +41,7 @@ impl Feature for SelfMarkerFeature {
 pub type SelfMarkerSelectionGeometry = (Point2, [(f32, f32); 4]);
 
 pub struct SelfMarkerRenderer {
+    pub(super) scale: f32,
     layer: Option<SelfMarkerLayer>,
     feature_id: Option<FeatureId>,
     heading_idx: Arc<AtomicU16>,
@@ -51,6 +52,7 @@ pub struct SelfMarkerRenderer {
 impl SelfMarkerRenderer {
     pub fn new() -> Self {
         Self {
+            scale: 1.0,
             layer: None,
             feature_id: None,
             heading_idx: Arc::new(AtomicU16::new(0)),
@@ -64,7 +66,7 @@ impl SelfMarkerRenderer {
             return false;
         }
 
-        let render_pixels = MapSymbolSize::GpsMarker.render_pixels(map);
+        let render_pixels = MapSymbolSize::GpsMarker.render_pixels(map) * self.scale;
         self.size_px
             .store(render_pixels.to_bits(), Ordering::Relaxed);
         log::debug!(
@@ -90,7 +92,7 @@ impl SelfMarkerRenderer {
         };
 
         self.size_px.store(
-            MapSymbolSize::GpsMarker.render_pixels(map).to_bits(),
+            (MapSymbolSize::GpsMarker.render_pixels(map) * self.scale).to_bits(),
             Ordering::Relaxed,
         );
         layer.write().update_all_features();
@@ -255,7 +257,7 @@ impl SelfMarkerRenderer {
             return false;
         };
 
-        let size = MapSymbolSize::GpsMarker.render_points() as f64;
+        let size = f64::from(MapSymbolSize::GpsMarker.render_points() * self.scale);
         let polygon = screen_arrow(self.heading_idx.load(Ordering::Relaxed)).map(|(x, y)| {
             Point2::new(
                 screen_anchor.x() + f64::from(x) * size,

@@ -19,8 +19,8 @@ use eframe::egui::{
 };
 use felrax_core::map::VehicleModelIdentity;
 use felrax_core::{
-    map::{MarkerLabelSize, MarkerMode, MarkerStateHandle, rasterize_symbol_rgba_contained},
-    milsymbol::{MilSymbol, MilSymbolOptions, MilSymbolTextState},
+    map::{MarkerLabelSize, MarkerStateHandle, rasterize_symbol_rgba_contained},
+    milsymbol::{MilSymbol, MilSymbolOptions},
 };
 use galileo_types::cartesian::Point2;
 use preview::{action_label, paint_sidebar_action_preview, sidebar_thumb};
@@ -121,6 +121,7 @@ impl SmartSidebarItem {
             action: Some(AddMapAction::MilSymbolPreset {
                 sidc: payload.sidc.clone(),
                 label: payload.label.clone(),
+                outline: payload.outline,
                 text_fields: payload.text_fields.clone(),
             }),
         }
@@ -132,6 +133,7 @@ impl SmartSidebarItem {
                 sidc,
                 label,
                 text_fields,
+                ..
             } => (label.clone(), Some(sidc.clone()), text_fields.clone()),
             _ => (action_label(action).to_owned(), None, Default::default()),
         };
@@ -149,6 +151,7 @@ impl SmartSidebarItem {
             self.sidc.clone().map(|sidc| AddMapAction::MilSymbolPreset {
                 sidc,
                 label: self.label.clone(),
+                outline: None,
                 text_fields: self.text_fields.clone(),
             })
         })
@@ -250,15 +253,14 @@ impl FavoritesWidget {
             } else {
                 match action {
                     AddMapAction::MilSymbolPreset {
-                        sidc, text_fields, ..
+                        sidc,
+                        text_fields,
+                        outline,
+                        ..
                     } => {
-                        let mut meta = marker_meta.write();
-                        let mut builder = meta.milsymbol_builder.clone().unwrap_or_default();
-
-                        meta.mode = MarkerMode::MilSymbol;
-                        meta.sidc = Some(sidc);
-                        builder.text = MilSymbolTextState::from_map(&text_fields);
-                        meta.milsymbol_builder = Some(builder);
+                        marker_meta
+                            .write()
+                            .select_symbol_preset(&sidc, &text_fields, outline);
                     }
                     AddMapAction::PhosphorIconPreset {
                         name,
@@ -326,6 +328,7 @@ impl FavoritesWidget {
             AddMapAction::MilSymbolPreset {
                 sidc: payload.sidc.clone(),
                 label: payload.label.clone(),
+                outline: payload.outline,
                 text_fields: payload.text_fields.clone(),
             }
         };

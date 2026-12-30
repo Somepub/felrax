@@ -277,6 +277,8 @@ pub struct MilSymbolBuilderState {
     pub main_icon_search: String,
     pub main_icon_code6: String,
 
+    #[serde(default)]
+    pub outline: Option<bool>,
     pub text: MilSymbolTextState,
 }
 
@@ -295,9 +297,14 @@ impl Default for MilSymbolBuilderState {
                 .map(|row| row.code6.clone())
                 .unwrap_or_default(),
 
+            outline: None,
             text: MilSymbolTextState::default(),
         }
     }
+}
+
+pub fn symbol_outline(symbol_set: &str, outline: Option<bool>) -> bool {
+    outline.unwrap_or(symbol_set == "25")
 }
 
 impl MilSymbolBuilderState {

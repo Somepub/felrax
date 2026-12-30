@@ -501,6 +501,7 @@ mod tests {
                     lon: 24.7,
                 }),
                 geom: Some(feature::Geom::Milsymbol(MilSymbol {
+                    outline: None,
                     sidc: "130325000024060100000000000000".to_owned(),
                     text_fields: [("target_number".to_owned(), number.to_owned())].into(),
                 })),

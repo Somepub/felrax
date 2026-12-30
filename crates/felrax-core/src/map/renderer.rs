@@ -34,12 +34,13 @@ use galileo_types::{cartesian::Point2, geometry::Geom};
 pub use layers::LayerRegistry;
 use parking_lot::RwLock;
 pub use pli::PliRenderer;
+#[cfg(feature = "milgraphics")]
+pub(crate) use raster::rasterize_point_graphic;
 pub use raster::{
     RasterizedMilSymbol, rasterize_milsymbol, rasterize_milsymbol_with_outline,
-    rasterize_milsymbol_with_outline_stale, rasterize_phosphor_icon,
-    rasterize_phosphor_icon_with_outline, rasterize_phosphor_unread_icon, rasterize_symbol_rgba,
-    rasterize_symbol_rgba_contained, rasterize_symbol_rgba_with_outline, rasterize_symbol_svg,
-    rasterize_vehicle_model_with_outline,
+    rasterize_milsymbol_with_outline_stale, rasterize_phosphor_icon_with_outline,
+    rasterize_phosphor_unread_icon, rasterize_symbol_rgba, rasterize_symbol_rgba_contained,
+    rasterize_symbol_rgba_with_outline, rasterize_symbol_svg, rasterize_vehicle_model_with_outline,
 };
 pub use registry::FeatureRegistry;
 pub use self_marker::SelfMarkerRenderer;
@@ -103,6 +104,7 @@ pub struct MapRenderer {
     pub draft_points: DraftPointRenderer,
     // Last painted text bounds in logical points relative to each map anchor.
     text_bounds: RwLock<Option<TextBounds>>,
+    marker_sizes: super::MarkerSizes,
     display_scale: Option<DisplayScale>,
     display_scale_feature_uids: HashSet<String>,
     display_scale_refresh_order: VecDeque<String>,
@@ -343,6 +345,7 @@ impl MapRenderer {
             marker_revision: 0,
             draft_points: DraftPointRenderer::default(),
             text_bounds: RwLock::default(),
+            marker_sizes: Default::default(),
             display_scale: None,
             display_scale_feature_uids: HashSet::new(),
             display_scale_refresh_order: VecDeque::new(),
@@ -447,6 +450,15 @@ impl MapRenderer {
         Ok(result)
     }
 
+    pub(super) fn set_marker_sizes(&mut self, sizes: super::MarkerSizes) {
+        if self.marker_sizes != sizes {
+            self.marker_sizes = sizes;
+            self.pli.scale = sizes.scale(sizes.team);
+            self.self_marker.scale = sizes.scale(sizes.own);
+            self.display_scale = None;
+        }
+    }
+
     fn refresh_display_scale(&mut self, map: &mut Map) -> Result<RenderResult, MapError> {
         let mut changed = self.pli.refresh_display_scale(map);
         changed |= self.self_marker.refresh_display_scale(map);
@@ -474,7 +486,7 @@ impl MapRenderer {
         if !self.milgraphics.pending.is_empty() {
             return true;
         }
-        !self.display_scale_refresh_order.is_empty()
+        self.display_scale.is_none() || !self.display_scale_refresh_order.is_empty()
     }
 
     #[cfg(feature = "milgraphics")]
@@ -527,7 +539,8 @@ impl MapRenderer {
         limit: usize,
     ) -> Result<RenderResult, MapError> {
         let mut processed = 0;
-        let mut changed = false;
+        let mut changed =
+            self.display_scale.is_none() && self.refresh_display_scale(map)?.map_changed;
         #[cfg(feature = "milgraphics")]
         {
             changed |= self.refresh_milgraphics(map, limit * MILGRAPHICS_PER_REFRESH_STEP);
@@ -629,7 +642,7 @@ impl MapRenderer {
             LayerType::BackgroundImage => LayerType::BackgroundImage,
         };
 
-        let mut shape = ShapeFeatureBuilder::from_proto(feature.clone(), map)?;
+        let mut shape = ShapeFeatureBuilder::from_proto(feature.clone(), map, self.marker_sizes)?;
         if kind == LayerType::Marker
             && let ShapeStyle::ScreenImage { route_end, .. } = &mut shape.style
         {
@@ -872,9 +885,12 @@ impl RenderReceiver for MapRenderer {
             }
 
             RenderEvent::SetDraftPreview { feature } => {
-                let changed = self
-                    .draft_points
-                    .set_preview(map, &mut self.layers, feature);
+                let changed = self.draft_points.set_preview(
+                    map,
+                    &mut self.layers,
+                    feature,
+                    self.marker_sizes,
+                );
 
                 Ok(RenderResult {
                     map_changed: changed,

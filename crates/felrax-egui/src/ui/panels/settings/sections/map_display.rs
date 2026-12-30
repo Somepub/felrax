@@ -1,14 +1,125 @@
 use super::super::collapsible_card;
 use super::super::{
-    CoordinateFormat, FS, RichText, S4, S6, S8, S12, SECTION_MAP, SettingsPanel, TileCacheLimit,
-    Ui, UiIcon, UiTheme,
+    CoordinateFormat, FS, R8, RichText, S4, S6, S8, S12, SECTION_MAP, SECTION_MARKERS,
+    SettingsPanel, TileCacheLimit, Ui, UiIcon, UiTheme,
 };
 use super::location::{
     LocationOptionState, coordinate_format_badge, coordinate_format_description,
     coordinate_format_title, location_option_card,
 };
 use super::setting_toggle_card;
+use eframe::egui::{Align, Button, Label, Layout, Slider, Stroke, style::HandleShape, vec2};
+use felrax_core::map::MarkerSizes;
 use felrax_core::profile::LocalProfile;
+
+pub(super) fn marker_size_controls(
+    ui: &mut Ui,
+    theme: UiTheme,
+    open_sections: &mut u8,
+    sizes: &mut MarkerSizes,
+) -> bool {
+    let before = *sizes;
+    collapsible_card(
+        ui,
+        theme,
+        open_sections,
+        SECTION_MARKERS,
+        UiIcon::MapPin,
+        "Marker sizes",
+        |ui| {
+            size_row(ui, theme, "All markers", &mut sizes.global);
+            ui.add_space(S6);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label(
+                    RichText::new("By type")
+                        .size(FS)
+                        .strong()
+                        .color(theme.text_muted),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    let reset = Button::new(RichText::new("Reset all").size(FS).color(theme.text))
+                        .fill(theme.input)
+                        .corner_radius(R8)
+                        .min_size(vec2(76., 28.));
+                    if ui
+                        .add_enabled(*sizes != MarkerSizes::default(), reset)
+                        .clicked()
+                    {
+                        *sizes = MarkerSizes::default();
+                    }
+                });
+            });
+            ui.add_space(S4);
+            for (label, value) in [
+                ("Military symbols", &mut sizes.military),
+                ("Tactical points", &mut sizes.tactical),
+                ("Tasks", &mut sizes.tasks),
+                ("Dots", &mut sizes.dots),
+                ("Icons", &mut sizes.icons),
+                ("Vehicles", &mut sizes.vehicles),
+                ("Photos", &mut sizes.photos),
+                ("Team positions", &mut sizes.team),
+                ("My position", &mut sizes.own),
+            ] {
+                size_row(ui, theme, label, value);
+            }
+        },
+    );
+    before != *sizes
+}
+
+fn size_row(ui: &mut Ui, theme: UiTheme, label: &str, value: &mut i32) {
+    ui.horizontal(|ui| {
+        let changed = *value != MarkerSizes::BASE;
+        let width = ui.available_width();
+        let gap = ui.spacing().item_spacing.x;
+        let label_width = 100.0_f32.min(width * 0.43);
+        ui.spacing_mut().interact_size.y = 28.0;
+        ui.spacing_mut().slider_width = (width - label_width - 42.0 - 2.0 * gap).max(40.0);
+        ui.visuals_mut().selection.bg_fill = if changed {
+            theme.accent_green
+        } else {
+            theme.border_active
+        };
+        ui.spacing_mut().slider_rail_height = 4.0;
+        let widgets = &mut ui.visuals_mut().widgets;
+        widgets.inactive.bg_fill = theme.border;
+        widgets.inactive.fg_stroke = Stroke::new(3., theme.primary);
+        widgets.inactive.expansion = -5.;
+        widgets.hovered.bg_fill = theme.primary;
+        widgets.hovered.expansion = -4.;
+        widgets.active.bg_fill = theme.accent_green;
+        widgets.active.expansion = -4.;
+        let title = ui.allocate_ui_with_layout(
+            vec2(label_width, 32.),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                ui.set_min_width(label_width);
+                ui.add(Label::new(RichText::new(label).size(FS).color(theme.text)).wrap())
+            },
+        );
+        ui.add(
+            Slider::new(value, MarkerSizes::RANGE)
+                .handle_shape(HandleShape::Circle)
+                .step_by(5.)
+                .show_value(false)
+                .trailing_fill(true),
+        )
+        .labelled_by(title.inner.id);
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            ui.label(
+                RichText::new(format!("{value}%"))
+                    .size(FS)
+                    .color(if changed {
+                        theme.accent_green
+                    } else {
+                        theme.text_muted
+                    }),
+            );
+        });
+    });
+}
 
 impl SettingsPanel {
     pub(super) fn show_map_section(

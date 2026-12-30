@@ -128,6 +128,7 @@ impl FelraxUi {
             cached_uid,
             cached_callsign,
             cached_show_map_grid,
+            marker_sizes,
         ) = {
             let profile = profile_store.profile();
             let profile = profile.read();
@@ -137,6 +138,7 @@ impl FelraxUi {
                 profile.identity.uid.clone(),
                 profile.identity.callsign.clone(),
                 profile.settings.show_map_grid,
+                profile.settings.marker_sizes,
             )
         };
         #[cfg(target_os = "android")]
@@ -354,6 +356,7 @@ impl FelraxUi {
             cached_uid,
             cached_callsign,
             cached_show_map_grid,
+            marker_sizes,
             #[cfg(target_os = "android")]
             cached_edge_to_edge_map,
             cached_marker_meta: marker_meta.clone(),

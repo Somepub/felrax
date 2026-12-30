@@ -66,6 +66,7 @@ impl CatalogItem {
             Self::Point(point) => AddMapAction::MilSymbolPreset {
                 sidc: point.sidc(),
                 label: point.label().to_owned(),
+                outline: None,
                 text_fields: Default::default(),
             },
             Self::Graphic(graphic) => AddMapAction::MilGraphicPreset {

@@ -161,6 +161,7 @@ impl PluginFeature {
             }),
             PluginGeometry::MilSymbol { sidc, text_fields } => {
                 feature::Geom::Milsymbol(MilSymbol {
+                    outline: None,
                     sidc: sidc.clone(),
                     text_fields: text_fields.clone().into_iter().collect(),
                 })

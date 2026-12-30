@@ -98,6 +98,7 @@ pub struct FelraxUi {
     pub(super) cached_uid: String,
     pub(super) cached_callsign: String,
     pub(super) cached_show_map_grid: bool,
+    pub(super) marker_sizes: felrax_core::map::MarkerSizes,
     #[cfg(target_os = "android")]
     pub(super) cached_edge_to_edge_map: bool,
     pub(super) cached_marker_meta: MarkerStateHandle,
@@ -302,6 +303,7 @@ impl FelraxUi {
             self.cached_uid.clone_from(&profile.identity.uid);
             self.cached_callsign = profile.identity.callsign.clone();
             self.cached_show_map_grid = profile.settings.show_map_grid;
+            self.marker_sizes = profile.settings.marker_sizes;
             #[cfg(target_os = "android")]
             {
                 self.cached_edge_to_edge_map = profile.settings.edge_to_edge_map;

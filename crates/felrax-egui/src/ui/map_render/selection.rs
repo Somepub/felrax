@@ -88,7 +88,12 @@ impl FelraxUi {
         let (point, offsets) = geometry?;
         let screen = self.map_state.last_rendered_view()?.map_to_screen(point)?;
         let center = self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32);
-        Some(offsets.map(|(x, y)| center + vec2(x, y) * MapSymbolSize::GpsMarker.render_points()))
+        Some(offsets.map(|(x, y)| {
+            center
+                + vec2(x, y)
+                    * MapSymbolSize::GpsMarker.render_points()
+                    * self.marker_sizes.scale(self.marker_sizes.own)
+        }))
     }
 
     pub(crate) fn paint_selection_highlights(
@@ -154,12 +159,14 @@ impl FelraxUi {
                                             previous.info.object_id == *uid
                                                 && previous.revision == revision
                                                 && previous.dpi == dpi
+                                                && previous.marker_sizes == self.marker_sizes
                                         })
                                     })
                                     .cloned()
                                     .unwrap_or_else(|| SelectedRenderObject {
                                         revision,
                                         info: Arc::new(info.clone()),
+                                        marker_sizes: self.marker_sizes,
                                         symbol_bounds: Default::default(),
                                         #[cfg(feature = "milgraphics")]
                                         graphic: Default::default(),
@@ -275,9 +282,10 @@ impl FelraxUi {
                             pli.symbol_icon.clone(),
                         );
                         let style = appearance.style;
+                        let team_scale = self.marker_sizes.scale(self.marker_sizes.team);
                         match style {
                             PliSymbolStyle::Hexagon => {
-                                let size = MapSymbolSize::PliHexagon.display_points();
+                                let size = MapSymbolSize::PliHexagon.display_points() * team_scale;
                                 let points = (0..6)
                                     .map(|index| {
                                         let angle = index as f32 * std::f32::consts::TAU / 6.0;
@@ -287,7 +295,7 @@ impl FelraxUi {
                                 paint_selected_marker_polygon(ui, &points, theme);
                             }
                             PliSymbolStyle::Dot => {
-                                let radius = MapSymbolSize::PliDot.display_points();
+                                let radius = MapSymbolSize::PliDot.display_points() * team_scale;
                                 ui.painter().circle_stroke(
                                     center,
                                     radius,
@@ -305,7 +313,9 @@ impl FelraxUi {
                             PliSymbolStyle::Milsymbol => {
                                 let bounds = selected.symbol_bounds.get_or_init(|| {
                                     let size = f64::from(
-                                        MapSymbolSize::PliMilSymbol.render_points() * dpi,
+                                        MapSymbolSize::PliMilSymbol.render_points()
+                                            * team_scale
+                                            * dpi,
                                     );
                                     let symbol = felrax_core::milsymbol::MilSymbol::with_options(
                                         &appearance.milsymbol_sidc,
@@ -327,9 +337,11 @@ impl FelraxUi {
                             PliSymbolStyle::PhosphorIcon | PliSymbolStyle::VehicleModel => {
                                 let size = match style {
                                     PliSymbolStyle::VehicleModel => {
-                                        MapSymbolSize::PliVehicleModel.display_points()
+                                        MapSymbolSize::PliVehicleModel.display_points() * team_scale
                                     }
-                                    _ => MapSymbolSize::PliPhosphorIcon.display_points(),
+                                    _ => {
+                                        MapSymbolSize::PliPhosphorIcon.display_points() * team_scale
+                                    }
                                 };
                                 paint_selected_frame(
                                     ui,
@@ -444,7 +456,8 @@ impl FelraxUi {
                         if let Some(pos) = &feature.pos
                             && let Some(center) = lat_lon_to_screen(pos.lat, pos.lon)
                         {
-                            let radius = MapSymbolSize::FeatureDot.points() * 0.5;
+                            let radius = MapSymbolSize::PliDot.render_points()
+                                * self.marker_sizes.scale(self.marker_sizes.dots);
                             ui.painter().circle_stroke(
                                 center,
                                 radius,
@@ -463,7 +476,9 @@ impl FelraxUi {
                         {
                             let bounds = selected.symbol_bounds.get_or_init(|| {
                                 let size = f64::from(
-                                    MapSymbolSize::FeatureMilSymbol.render_points() * dpi,
+                                    MapSymbolSize::FeatureMilSymbol.render_points()
+                                        * dpi
+                                        * self.marker_sizes.symbol_scale(&ms.sidc),
                                 );
                                 let symbol = felrax_core::map::feature_milsymbol(ms, size);
                                 symbol_bounds(&symbol, dpi)
@@ -483,7 +498,8 @@ impl FelraxUi {
                         {
                             let size = MapSymbolSize::render_points_at_points(
                                 MapSymbolSize::phosphor_icon_points(icon.size_points),
-                            ) * MapSymbolSize::FeatureIconSelectionScale.points();
+                            ) * self.marker_sizes.icon_scale(&icon.name)
+                                * MapSymbolSize::FeatureIconSelectionScale.points();
                             paint_selected_frame(
                                 ui,
                                 Rect::from_center_size(center, vec2(size, size)),
@@ -509,7 +525,8 @@ impl FelraxUi {
                         } else if let Some((lat, lon)) = info.position()
                             && let Some(center) = lat_lon_to_screen(lat, lon)
                         {
-                            let icon_size = MapSymbolSize::FeatureImageIcon.display_points();
+                            let icon_size = MapSymbolSize::FeatureImageIcon.display_points()
+                                * self.marker_sizes.scale(self.marker_sizes.photos);
                             paint_selected_frame(
                                 ui,
                                 Rect::from_center_size(center, vec2(icon_size, icon_size)),
@@ -568,6 +585,7 @@ struct SelectedRenderObject {
     revision: u64,
     info: Arc<MapObjectInfo>,
     dpi: f32,
+    marker_sizes: felrax_core::map::MarkerSizes,
     symbol_bounds: Arc<std::sync::OnceLock<Rect>>,
     #[cfg(feature = "milgraphics")]
     graphic: Arc<std::sync::OnceLock<Option<MilGraphicRenderSource>>>,

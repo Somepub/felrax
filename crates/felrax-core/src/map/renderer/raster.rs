@@ -40,17 +40,17 @@ struct MilSymbolRasterKey {
     svg: String,
     width: u32,
     height: u32,
-    dpi_scale: u32,
+    halo: u32,
 }
 
 impl MilSymbolRasterKey {
-    fn new(symbol: &MilSymbol, width: u32, height: u32, dpi_scale: f32) -> Self {
+    fn new(symbol: &MilSymbol, width: u32, height: u32, halo: u32) -> Self {
         Self {
             sidc: symbol.sidc().to_owned(),
             svg: symbol.as_svg().to_owned(),
             width,
             height,
-            dpi_scale: dpi_scale.max(1.0).to_bits(),
+            halo,
         }
     }
 }
@@ -69,7 +69,37 @@ thread_local! {
     static MILSYMBOL_RASTERS: RefCell<MilSymbolRasterCache> = RefCell::default();
 }
 
-pub fn rasterize_milsymbol(symbol: &MilSymbol, dpi_scale: f32) -> Option<RasterizedMilSymbol> {
+// Marker dimensions already include display DPI.
+const POINT_SAMPLING: f32 = 2.0;
+
+fn point_halo(dpi: f32) -> u32 {
+    (2.0 * dpi).round().max(1.0) as u32
+}
+
+#[cfg(feature = "milgraphics")]
+pub(crate) fn rasterize_point_graphic(
+    svg: &str,
+    side: u32,
+    dpi: f32,
+) -> Option<RasterizedMilSymbol> {
+    let source = rasterize_symbol_rgba_contained(svg, side, side, POINT_SAMPLING)?;
+    let pad = point_halo(dpi);
+    let rendered = outline_raster(source, (pad as f32 * POINT_SAMPLING) as u32, [255; 4])?;
+    let image =
+        DecodedImage::from_raw(rendered.rgba, Size::new(rendered.width, rendered.height)).ok()?;
+    let side = side + pad * 2;
+    Some(RasterizedMilSymbol {
+        image: Arc::new(image),
+        size: Size::new(side, side),
+        anchor: Vector2::new(0.5, 0.5),
+    })
+}
+
+pub fn rasterize_milsymbol(
+    symbol: &MilSymbol,
+    dpi_scale: f32,
+    outline: Option<bool>,
+) -> Option<RasterizedMilSymbol> {
     let width = symbol.width().ceil();
     let height = symbol.height().ceil();
     if !width.is_finite() || !height.is_finite() || width < 1.0 || height < 1.0 {
@@ -77,20 +107,17 @@ pub fn rasterize_milsymbol(symbol: &MilSymbol, dpi_scale: f32) -> Option<Rasteri
     }
     let width = width as u32;
     let height = height as u32;
-    let (anchor_x, anchor_y) = symbol.anchor();
-    let key = MilSymbolRasterKey::new(symbol, width, height, dpi_scale);
+    let halo = if crate::milsymbol::symbol_outline(&symbol.metadata().symbol_set, outline) {
+        point_halo(dpi_scale)
+    } else {
+        0
+    };
+    let key = MilSymbolRasterKey::new(symbol, width, height, halo);
     if let Some(raster) = cached_milsymbol_raster(&key) {
         return Some(raster);
     }
 
-    let raster = RasterizedMilSymbol {
-        image: rasterize_symbol_svg(&key.svg, width, height, dpi_scale)?,
-        size: Size::new(width, height),
-        anchor: Vector2::new(
-            anchor_x as f32 / width as f32,
-            anchor_y as f32 / height as f32,
-        ),
-    };
+    let raster = rasterize_milsymbol_with_outline(symbol, POINT_SAMPLING, halo as f32, [255; 4])?;
     cache_milsymbol_raster(key, raster.clone());
     Some(raster)
 }
@@ -192,11 +219,13 @@ pub fn rasterize_milsymbol_with_outline_stale(
     if stale {
         grayscale_rgba(&mut rendered.rgba);
     }
-    let rendered = outline_raster(
-        rendered,
-        (outline_width_px * scale).ceil().max(1.0) as u32,
-        outline_color,
-    )?;
+    if outline_width_px > 0.0 {
+        rendered = outline_raster(
+            rendered,
+            (outline_width_px * scale).ceil() as u32,
+            outline_color,
+        )?;
+    }
     let pad_x = rendered.width.saturating_sub(original_width) / 2;
     let pad_y = rendered.height.saturating_sub(original_height) / 2;
     let logical_pad_x = (pad_x as f32 / scale).ceil() as u32;
@@ -442,16 +471,6 @@ pub fn rasterize_symbol_svg(
     Some(Arc::new(image))
 }
 
-pub fn rasterize_phosphor_icon(
-    name: &str,
-    color: galileo::Color,
-    size_px: u32,
-) -> Option<Arc<DecodedImage>> {
-    let size = size_px.max(1);
-    let svg = phosphor_icon_svg(name, color, size)?;
-    rasterize_symbol_svg(&svg, size, size, 1.0)
-}
-
 fn phosphor_icon_svg(name: &str, color: galileo::Color, size: u32) -> Option<String> {
     let glyph = Icon::from_name(name)?.as_str();
     let color = format!(
@@ -480,25 +499,63 @@ mod tests {
     use super::{grayscale_rgba, phosphor_icon_svg, rasterize_symbol_rgba};
 
     #[test]
+    fn tactical_points_keep_their_anchor_and_contrast() {
+        use crate::felrax_message::MilSymbol;
+        use crate::map::{MapSymbolSize, feature_milsymbol};
+        for code in ["240601", "250100", "250200"] {
+            let ms = MilSymbol {
+                sidc: format!("1403250000{code}00000000000000"),
+                ..Default::default()
+            };
+            for dpi in [1.0, 2.0] {
+                let symbol = feature_milsymbol(
+                    &ms,
+                    f64::from(MapSymbolSize::FeatureMilSymbol.display_points() * dpi),
+                );
+                assert!(symbol.as_svg().contains(r#"stroke-width="7""#));
+                let raster = super::rasterize_milsymbol(&symbol, dpi, None).unwrap();
+                let plain = super::rasterize_milsymbol(&symbol, dpi, Some(false)).unwrap();
+                assert_eq!(plain.size.width(), symbol.width().ceil() as u32);
+                assert_eq!(plain.size.height(), symbol.height().ceil() as u32);
+                let (x, y) = symbol.anchor();
+                assert!(
+                    (raster.anchor.dx() * raster.size.width() as f32 - x as f32 - 2.0 * dpi).abs()
+                        < 0.001
+                );
+                assert!(
+                    (raster.anchor.dy() * raster.size.height() as f32 - y as f32 - 2.0 * dpi).abs()
+                        < 0.001
+                );
+                let bytes = raster.image.as_raw().unwrap();
+                assert!(bytes.chunks_exact(4).any(|p| p == [255; 4]));
+                assert!(bytes.chunks_exact(4).any(|p| p == [0, 0, 0, 255]));
+            }
+        }
+    }
+
+    #[test]
     fn raster_cache_separates_sidcs_and_sizes() {
         use super::{MilSymbol, MilSymbolRasterKey};
 
         let base = MilSymbol::new("140301000012030000000000000000");
         let modified = MilSymbol::new("140301000012030099990000000000");
-        let key = MilSymbolRasterKey::new(&base, 40, 40, 1.0);
-        assert!(key != MilSymbolRasterKey::new(&modified, 40, 40, 1.0));
-        assert!(key != MilSymbolRasterKey::new(&base, 80, 80, 1.0));
-        assert!(key != MilSymbolRasterKey::new(&base, 40, 40, 2.0));
+        let key = MilSymbolRasterKey::new(&base, 40, 40, 1);
+        assert!(key != MilSymbolRasterKey::new(&modified, 40, 40, 1));
+        assert!(key != MilSymbolRasterKey::new(&base, 80, 80, 1));
+        assert!(key != MilSymbolRasterKey::new(&base, 40, 40, 2));
     }
 
     #[test]
-    fn civilian_symbol_rasterizes_at_requested_size() {
+    fn infantry_outlines_are_optional_and_cached_separately() {
         use super::{MilSymbol, rasterize_milsymbol};
 
-        let symbol = MilSymbol::new("140301000012030000000000000000");
-        let raster = rasterize_milsymbol(&symbol, 1.0).expect("civilian symbol should rasterize");
-        assert_eq!(raster.size.width(), symbol.width().ceil() as u32);
-        assert_eq!(raster.size.height(), symbol.height().ceil() as u32);
+        let symbol = MilSymbol::new("140310000012110000000000000000");
+        let plain = rasterize_milsymbol(&symbol, 1.0, None).unwrap();
+        assert_eq!(plain.size.width(), symbol.width().ceil() as u32);
+        assert_eq!(plain.size.height(), symbol.height().ceil() as u32);
+        let raster = rasterize_milsymbol(&symbol, 1.0, Some(true)).unwrap();
+        assert_eq!(raster.size.width(), symbol.width().ceil() as u32 + 4);
+        assert_eq!(raster.size.height(), symbol.height().ceil() as u32 + 4);
     }
 
     #[test]

@@ -540,6 +540,15 @@ impl<'a> SymbolBuilder<'a> {
                 .replace("fill=\"black\"", &format!("fill=\"{fc}\""))
                 .replace("font-family=\"Arial\"", "font-family=\"Noto Sans\"")
                 .replace("font-weight=\"bold\"", "font-weight=\"700\"");
+            // Control point paths carry an explicit catalog stroke, bypassing the frame style.
+            let colored = if self.meta.symbol_set == "25" && self.opts.stroke_width > 4.0 {
+                colored.replace(
+                    r#"stroke-width="3""#,
+                    &format!(r#"stroke-width="{}""#, self.opts.stroke_width),
+                )
+            } else {
+                colored
+            };
             self.push(Elem::raw_svg(colored));
         }
         self

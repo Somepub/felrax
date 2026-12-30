@@ -195,14 +195,17 @@ impl MapController {
         discovery: group::discovery::DiscoveryServiceHandle,
     ) -> Self {
         let profile = profile_store.profile();
-        let (own_uid, notification_settings, tak_objects_persistent) = {
+        let (own_uid, notification_settings, tak_objects_persistent, marker_sizes) = {
             let profile = profile.read();
             (
                 profile.identity.uid.clone(),
                 profile.settings.notifications.clone(),
                 profile.settings.tak_objects_persistent,
+                profile.settings.marker_sizes,
             )
         };
+        let renderer = RendererHandle::default();
+        renderer.write().set_marker_sizes(marker_sizes);
         let local_map_store =
             LocalMapStore::open(profile_store.data_dir(), profile_store.is_persistent());
         let chat_history =
@@ -220,7 +223,7 @@ impl MapController {
             map_state,
             selection,
             camera_ui_events,
-            renderer: RendererHandle::default(),
+            renderer,
             profile,
             own_uid,
             notification_settings,
@@ -319,6 +322,7 @@ impl MapController {
                 own_callsign,
                 notification_settings,
                 tak_objects_persistent,
+                marker_sizes,
                 member_callsigns,
             ) = {
                 let profile = self.profile.try_read()?;
@@ -334,9 +338,11 @@ impl MapController {
                     profile.identity.callsign.clone(),
                     profile.settings.notifications.clone(),
                     profile.settings.tak_objects_persistent,
+                    profile.settings.marker_sizes,
                     member_callsigns,
                 )
             };
+            self.renderer.try_write()?.set_marker_sizes(marker_sizes);
             self.own_uid.clone_from(&own_uid);
             self.notification_settings = notification_settings;
             if self.tak_objects_persistent != tak_objects_persistent {

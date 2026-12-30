@@ -102,12 +102,13 @@ impl DraftPointRenderer {
         map: &mut Map,
         layers: &mut LayerRegistry,
         feature: Option<Feature>,
+        sizes: crate::map::MarkerSizes,
     ) -> bool {
         let cleared = self.clear_preview(map, layers);
         let Some(feature) = feature else {
             return cleared;
         };
-        let Ok(preview) = ShapeFeatureBuilder::from_proto(feature, map) else {
+        let Ok(preview) = ShapeFeatureBuilder::from_proto(feature, map, sizes) else {
             return cleared;
         };
 
@@ -214,6 +215,7 @@ fn build_draft_milgraphic(map: &Map, graphic: &DraftGraphic) -> Option<ShapeFeat
             ..Default::default()
         },
         map,
+        Default::default(),
     )
     .ok()
 }

@@ -544,13 +544,17 @@ pub(super) fn paint_feature_preview(
             );
         }
         AddMapAction::MilSymbolPreset {
-            sidc, text_fields, ..
+            sidc,
+            text_fields,
+            outline,
+            ..
         } => {
             if ControlPoint::from_sidc(sidc).is_some() {
                 paint_control_point(ui, rect, sidc, text_fields, color);
                 return;
             }
             let symbol = WireMilSymbol {
+                outline: *outline,
                 sidc: sidc.clone(),
                 text_fields: text_fields.clone(),
             };
@@ -708,15 +712,25 @@ pub(crate) fn paint_task_symbol_on_map(
     spot: Pos2,
     symbol: TaskSymbol,
     color: Color32,
+    scale: f32,
 ) -> Rect {
-    let square = Rect::from_center_size(spot, vec2(32.0, 32.0));
+    let square = Rect::from_center_size(spot, vec2(32.0, 32.0) * scale);
     let TaskSymbol::Point(point) = symbol else {
         paint_milgraphic_map_symbol(ui, square, &symbol.code(), color);
         return square;
     };
-    let reach = Rect::from_center_size(spot, vec2(1.0, 1.0) * (MAP_POINT_SYMBOL_POINTS * 2.0));
-    let Some(drawn) = tinted_point_symbol(ui, reach, point, color, map_point_scale(point), true)
-    else {
+    let reach = Rect::from_center_size(
+        spot,
+        vec2(1.0, 1.0) * (MAP_POINT_SYMBOL_POINTS * 2.0 * scale),
+    );
+    let Some(drawn) = tinted_point_symbol(
+        ui,
+        reach,
+        point,
+        color,
+        map_point_scale(point) * scale,
+        true,
+    ) else {
         return square;
     };
     let rect = Rect::from_min_size(spot - drawn.anchor, drawn.size);

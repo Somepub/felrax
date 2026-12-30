@@ -171,22 +171,29 @@ impl FelraxUi {
                 AddMapAction::QuickMarker { .. } => {
                     ui.painter().circle_filled(
                         center,
-                        MapSymbolSize::FeatureDot.points() * 0.5,
+                        MapSymbolSize::PliDot.render_points()
+                            * self.marker_sizes.scale(self.marker_sizes.dots),
                         color,
                     );
                 }
                 AddMapAction::MilSymbolPreset {
-                    sidc, text_fields, ..
+                    sidc,
+                    text_fields,
+                    outline,
+                    ..
                 } => {
                     let symbol = FeatureMilSymbol {
                         sidc: sidc.clone(),
+                        outline: *outline,
                         text_fields: text_fields.clone(),
                     };
                     let dpi_scale = self
                         .map_state
                         .last_rendered_view()
                         .map_or(1.0, |view| view.dpi_scale_factor());
-                    if let Some(preview) = marker_cursor_texture(ui, dpi_scale, &symbol) {
+                    if let Some(preview) =
+                        marker_cursor_texture(ui, dpi_scale, &symbol, self.marker_sizes)
+                    {
                         let rect = Rect::from_min_size(
                             center
                                 - vec2(
@@ -205,12 +212,17 @@ impl FelraxUi {
                 }
                 _ => {
                     let size = match action {
-                        AddMapAction::PhosphorIconPreset { .. } => {
-                            MapSymbolSize::FeaturePhosphorIcon.points()
+                        AddMapAction::PhosphorIconPreset {
+                            name, size_points, ..
+                        } => {
+                            MapSymbolSize::render_points_at_points(
+                                MapSymbolSize::phosphor_icon_points(*size_points),
+                            ) * self.marker_sizes.icon_scale(name)
                         }
                         _ => {
                             MapSymbolSize::FeatureMilSymbol.points()
                                 * MapSymbolSize::FeatureMilSymbolCursorScale.points()
+                                * self.marker_sizes.scale(self.marker_sizes.military)
                         }
                     };
                     paint_add_map_action_preview(
@@ -284,6 +296,7 @@ impl FelraxUi {
                     context.longitude,
                     FeatureGeom::Milsymbol(FeatureMilSymbol {
                         sidc,
+                        outline: builder.outline,
                         text_fields: builder.text.to_map(),
                     }),
                     None,
@@ -398,12 +411,19 @@ impl FelraxUi {
                 }
             }
             AddMapAction::MilSymbolPreset {
-                sidc, text_fields, ..
+                sidc,
+                text_fields,
+                outline,
+                ..
             } => {
                 let feature = build_feature_at(
                     context.latitude,
                     context.longitude,
-                    FeatureGeom::Milsymbol(FeatureMilSymbol { sidc, text_fields }),
+                    FeatureGeom::Milsymbol(FeatureMilSymbol {
+                        sidc,
+                        text_fields,
+                        outline,
+                    }),
                     None,
                 );
                 dispatcher.dispatch_feature(FeatureInput::Add { feature });
@@ -474,10 +494,14 @@ impl FelraxUi {
                 feature.style = Some(quick_phosphor_icon_style(rgba, size_points));
             }
             AddMapAction::MilSymbolPreset {
-                sidc, text_fields, ..
+                sidc,
+                text_fields,
+                outline,
+                ..
             } => {
                 feature.geom = Some(FeatureGeom::Milsymbol(FeatureMilSymbol {
                     sidc,
+                    outline,
                     text_fields,
                 }));
                 feature.style = None;

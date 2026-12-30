@@ -474,6 +474,23 @@ mod tests {
     }
 
     #[test]
+    fn symbol_outline_survives_compact_sync() {
+        use crate::felrax_message::{CompactFeature, MilSymbol};
+        use prost::Message as _;
+        for outline in [None, Some(true), Some(false)] {
+            let geom = Geom::Milsymbol(MilSymbol {
+                sidc: "140325000025010000000000000000".into(),
+                outline,
+                ..Default::default()
+            });
+            let feature = EnvelopeBuilder::feature_build((59.4, 24.7), geom.clone(), None);
+            let bytes = compact_feature(feature).encode_to_vec();
+            let decoded = CompactFeature::decode(bytes.as_slice()).unwrap();
+            assert_eq!(expand_feature(decoded).geom, Some(geom));
+        }
+    }
+
+    #[test]
     fn image_feature_survives_compact_sync_round_trip() {
         let image = ImageFeature {
             title: "field photo".to_owned(),

@@ -148,3 +148,102 @@ async fn marks_stay_connected_at_close_zoom_far_from_the_equator() {
         }
     }
 }
+
+#[tokio::test]
+async fn tactical_point_stays_legible_across_zoom_levels() {
+    let Some(mut gpu) = WgpuRenderer::new_with_texture_rt(Size::new(SIZE, SIZE)).await else {
+        eprintln!("skipped: no GPU adapter");
+        return;
+    };
+    gpu.set_background(Color::GRAY);
+    let mut map = MapBuilder::default()
+        .with_projected_position(Point2::new(0.0, 0.0))
+        .with_resolution(1.0)
+        .build();
+    map.set_size(Size::new(f64::from(SIZE), f64::from(SIZE)));
+    let state = Arc::new(RwLock::new(MapState::default()));
+    let mut renderer = MapRenderer::new();
+    renderer
+        .render(&mut map, &state, RenderEvent::InitLayers)
+        .unwrap();
+    let feature = Feature {
+        uid: "point".to_owned(),
+        pos: Some(Point { lat: 0.0, lon: 0.0 }),
+        geom: Some(Geom::Milsymbol(crate::felrax_message::MilSymbol {
+            sidc: "140325000024060100000000000000".to_owned(),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    state
+        .read()
+        .object_info
+        .write()
+        .upsert(crate::map::MapObjectInfo::feature(
+            feature.clone(),
+            1,
+            "sender".into(),
+            vec![],
+            false,
+            0,
+        ));
+    renderer
+        .render(
+            &mut map,
+            &state,
+            RenderEvent::AddFeature {
+                feature,
+                source: FeatureSource::Local,
+            },
+        )
+        .unwrap();
+    for resolution in [1.0, 25.0, 500.0] {
+        map.set_view(map.view().with_resolution(resolution));
+        map.load_layers();
+        gpu.render(&map).unwrap();
+        let pixels = gpu.get_image().await.unwrap();
+        let row = pixels
+            .chunks_exact(4)
+            .skip((SIZE * SIZE / 2) as usize)
+            .take(SIZE as usize);
+        let ink = row.clone().filter(|p| p[0] < 100).count();
+        let halo = row.filter(|p| p[0] > 220).count();
+        assert!(
+            (30..=36).contains(&ink),
+            "resolution {resolution}, ink {ink}"
+        );
+        assert!(halo >= 2, "resolution {resolution}, halo {halo}");
+    }
+    let probe = Point2::new(176.0, 150.0);
+    assert!(
+        !renderer
+            .features_at_screen_position(&mut map, probe, "")
+            .iter()
+            .any(|id| id == "point")
+    );
+    renderer.set_marker_sizes(crate::map::MarkerSizes {
+        global: 225,
+        tactical: 200,
+        ..Default::default()
+    });
+    assert!(renderer.has_pending_display_scale_refresh());
+    renderer
+        .render_display_scale_refresh_step(&mut map, &state, 8)
+        .unwrap();
+    assert!(
+        renderer
+            .features_at_screen_position(&mut map, probe, "")
+            .iter()
+            .any(|id| id == "point")
+    );
+    map.load_layers();
+    gpu.render(&map).unwrap();
+    let pixels = gpu.get_image().await.unwrap();
+    let ink = pixels
+        .chunks_exact(4)
+        .skip((SIZE * SIZE / 2) as usize)
+        .take(SIZE as usize)
+        .filter(|p| p[0] < 100)
+        .count();
+    assert!((61..=72).contains(&ink), "resized point ink {ink}");
+}

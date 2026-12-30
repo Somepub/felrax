@@ -33,6 +33,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Default)]
 struct TaskRenderSnapshot {
+    marker_scale: f32,
     tasks: Vec<MapTask>,
     own_uid: String,
     local_fix: Option<((f64, f64), Option<f64>)>,
@@ -203,6 +204,7 @@ impl TasksPanel {
         let updated = (|| {
             let profile_handle = runtime.profile();
             let profile = profile_handle.try_read()?;
+            let sizes = profile.settings.marker_sizes;
             let own_uid = profile.identity.uid.clone();
             let tasks = profile
                 .tasks
@@ -248,6 +250,7 @@ impl TasksPanel {
                     )
                 });
             Some(Arc::new(TaskRenderSnapshot {
+                marker_scale: sizes.scale(sizes.tasks),
                 tasks,
                 own_uid,
                 local_fix,
@@ -258,6 +261,7 @@ impl TasksPanel {
         let Some(snapshot) = resolve_task_snapshot(ui.ctx(), snapshot_id, updated) else {
             return;
         };
+        let scale = snapshot.marker_scale;
         let objects = &snapshot.objects;
         let painter = ui.painter().with_clip_rect(rect);
         let screen_position = |(lat, lon): (f64, f64)| {
@@ -315,9 +319,9 @@ impl TasksPanel {
             if let Some(start) = assignee.and_then(screen_position) {
                 let delta = center - start;
                 let length = delta.length();
-                if length > 40. {
+                if length > 40. * scale {
                     let direction = delta / length;
-                    let end = center - direction * 19.;
+                    let end = center - direction * 19. * scale;
                     if let Some((a, b)) = clip_segment(start, end, rect) {
                         painter.extend(Shape::dashed_line(
                             &[a, b],
@@ -352,9 +356,9 @@ impl TasksPanel {
             if !rect.contains(center) {
                 continue;
             }
-            occupied.push(Rect::from_center_size(center, vec2(36., 36.)));
+            occupied.push(Rect::from_center_size(center, vec2(36., 36.) * scale));
             let symbol = TaskSymbol::for_task(task);
-            occupied.push(paint_task_symbol_on_map(ui, center, symbol, color));
+            occupied.push(paint_task_symbol_on_map(ui, center, symbol, color, scale));
             labels.push((center, task, measurement, color));
         }
         let mut badged_tasks = BTreeSet::new();
@@ -409,7 +413,7 @@ impl TasksPanel {
                     + 8.,
                 label.size().y + badge.as_ref().map_or(0., |b| b.size().y + 2.) + 6.,
             );
-            if let Some(bounds) = place_task_label(center, size, rect, &occupied) {
+            if let Some(bounds) = place_task_label(center, size, rect, &occupied, scale) {
                 occupied.push(bounds.expand(2.));
                 painter.rect_filled(bounds, 3., colors.panel_fill);
                 painter.galley(bounds.min + vec2(4., 3.), label, colors.text_color());
@@ -430,9 +434,9 @@ impl TasksPanel {
                 .filter(|p| rect.contains(*p))
             {
                 let color = task_color(&task.kind);
-                painter.circle_stroke(center, 20., Stroke::new(1.5, color));
+                painter.circle_stroke(center, 20. * scale, Stroke::new(1.5, color));
                 let symbol = TaskSymbol::for_task(task);
-                paint_task_symbol_on_map(ui, center, symbol, color);
+                paint_task_symbol_on_map(ui, center, symbol, color, scale);
             }
         }
     }
@@ -1403,8 +1407,9 @@ fn place_task_label(
     size: eframe::egui::Vec2,
     viewport: Rect,
     occupied: &[Rect],
+    scale: f32,
 ) -> Option<Rect> {
-    let gap = 21.;
+    let gap = 18. * scale + 3.;
     [
         Rect::from_min_size(center + vec2(gap, -size.y / 2.), size),
         Rect::from_min_size(center + vec2(-gap - size.x, -size.y / 2.), size),
@@ -1822,11 +1827,11 @@ mod tests {
             Rect::from_center_size(center, vec2(36., 36.)),
             Rect::from_min_max(pos2(120., 80.), pos2(220., 120.)),
         ];
-        let label = place_task_label(center, vec2(70., 24.), viewport, &occupied).unwrap();
+        let label = place_task_label(center, vec2(70., 24.), viewport, &occupied, 1.0).unwrap();
         assert!(viewport.contains_rect(label));
         assert!(!occupied.iter().any(|other| other.intersects(label)));
         assert!(label.right() < center.x);
-        assert!(place_task_label(center, vec2(500., 24.), viewport, &occupied).is_none());
+        assert!(place_task_label(center, vec2(500., 24.), viewport, &occupied, 1.0).is_none());
     }
 
     #[test]
@@ -1960,7 +1965,7 @@ mod tests {
             for code in ["131300", "130100", "131003"] {
                 let sidc = format!("1303250000{code}00000000000000");
                 let symbol = TaskSymbol::from_code(&sidc).unwrap();
-                let rect = paint_task_symbol_on_map(ui, spot, symbol, Color32::LIGHT_BLUE);
+                let rect = paint_task_symbol_on_map(ui, spot, symbol, Color32::LIGHT_BLUE, 1.0);
                 assert!((rect.center().x - spot.x).abs() < 1.5, "{code} {rect:?}");
                 assert!((rect.bottom() - spot.y).abs() < 4., "{code} {rect:?}");
                 assert!(

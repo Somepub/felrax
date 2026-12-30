@@ -19,10 +19,9 @@ use felrax_core::ui_profile;
 use felrax_core::{
     felrax_message::MilSymbol as FeatureMilSymbol,
     map::{
-        MapSymbolSize, image_world_corners, rasterize_symbol_rgba,
+        MapSymbolSize, feature_milsymbol, image_world_corners, rasterize_milsymbol,
         rasterize_symbol_rgba_with_outline,
     },
-    milsymbol::{MilSymbol, MilSymbolOptions, TextFields},
 };
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2};
 
@@ -90,7 +89,8 @@ impl FelraxUi {
                 );
                 ui.painter().circle_filled(
                     pointer,
-                    MapSymbolSize::FeatureDot.points() * 0.5,
+                    MapSymbolSize::PliDot.render_points()
+                        * self.marker_sizes.scale(self.marker_sizes.dots),
                     preview,
                 );
             }
@@ -127,13 +127,16 @@ impl FelraxUi {
                 let builder = meta.milsymbol_builder.clone().unwrap_or_default();
                 let symbol = FeatureMilSymbol {
                     sidc: meta.sidc.clone().unwrap_or_else(|| builder.to_sidc()),
+                    outline: builder.outline,
                     text_fields: builder.text.to_map(),
                 };
                 let Some(view) = self.map_state.last_rendered_view() else {
                     ui.ctx().request_repaint();
                     return;
                 };
-                if let Some(preview) = marker_cursor_texture(ui, view.dpi_scale_factor(), &symbol) {
+                if let Some(preview) =
+                    marker_cursor_texture(ui, view.dpi_scale_factor(), &symbol, self.marker_sizes)
+                {
                     let rect = Rect::from_min_size(
                         pointer
                             - vec2(
@@ -153,8 +156,14 @@ impl FelraxUi {
             MarkerMode::PhosphorIcon | MarkerMode::VehicleModel => {
                 let color = meta.style.color.gamma_multiply(0.65);
                 let icon_size = MapSymbolSize::render_points_at_points(match meta.mode {
-                    MarkerMode::VehicleModel => MapSymbolSize::FeatureVehicleModel.points(),
-                    _ => MapSymbolSize::FeaturePhosphorIcon.points(),
+                    MarkerMode::VehicleModel => {
+                        MapSymbolSize::FeatureVehicleModel.points()
+                            * self.marker_sizes.scale(self.marker_sizes.vehicles)
+                    }
+                    _ => {
+                        MapSymbolSize::FeaturePhosphorIcon.points()
+                            * self.marker_sizes.scale(self.marker_sizes.icons)
+                    }
                 });
                 let name = meta.phosphor_icon.as_deref().unwrap_or("map-pin");
                 let vehicle_texture =
@@ -285,7 +294,8 @@ impl FelraxUi {
                             UiIcon::Image
                         },
                         theme.map.preview_image,
-                        MapSymbolSize::FeatureImageIcon.points(),
+                        MapSymbolSize::FeatureImageIcon.points()
+                            * self.marker_sizes.scale(self.marker_sizes.photos),
                     );
                 }
             }
@@ -304,26 +314,24 @@ pub(crate) fn marker_cursor_texture(
     ui: &Ui,
     dpi_scale: f32,
     symbol: &FeatureMilSymbol,
+    sizes: felrax_core::map::MarkerSizes,
 ) -> Option<MarkerCursorTexture> {
-    let symbol_size =
-        MapSymbolSize::FeatureMilSymbol.display_points() as f64 * f64::from(dpi_scale);
-    let options = MilSymbolOptions {
-        size: symbol_size,
-        text_fields: TextFields::from_map(&symbol.text_fields),
-        ..Default::default()
-    };
-    let preview_symbol = MilSymbol::with_options(&symbol.sidc, options);
-    let width = preview_symbol.width().ceil().max(1.0) as u32;
-    let height = preview_symbol.height().ceil().max(1.0) as u32;
-    let (anchor_x, anchor_y) = preview_symbol.anchor();
-    let dpi = dpi_scale.max(1.0);
-    let size = vec2(width as f32 / dpi, height as f32 / dpi);
-    let anchor = pos2(
-        anchor_x as f32 / width as f32,
-        anchor_y as f32 / height as f32,
+    let symbol_size = f64::from(
+        MapSymbolSize::FeatureMilSymbol.display_points()
+            * sizes.symbol_scale(&symbol.sidc)
+            * dpi_scale,
     );
-    let svg = preview_symbol.as_svg();
-    let cache_id = Id::unique(("marker_cursor_preview", &svg));
+    let preview_symbol = feature_milsymbol(symbol, symbol_size);
+    let dpi = dpi_scale.max(1.0);
+    let rendered = rasterize_milsymbol(&preview_symbol, dpi, symbol.outline)?;
+    let size = vec2(rendered.size.width() as f32, rendered.size.height() as f32) / dpi;
+    let anchor = pos2(rendered.anchor.dx(), rendered.anchor.dy());
+    let cache_id = Id::unique((
+        "marker_cursor_preview",
+        preview_symbol.as_svg(),
+        dpi.to_bits(),
+        symbol.outline,
+    ));
     if let Some(texture) = ui
         .ctx()
         .data(|data| data.get_temp::<TextureHandle>(cache_id))
@@ -335,9 +343,11 @@ pub(crate) fn marker_cursor_texture(
         });
     }
 
-    let rendered = rasterize_symbol_rgba(svg, width, height, dpi_scale.max(2.0))?;
-    let image =
-        ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba);
+    let image = ComponentMedia::color_image_from_rgba(
+        rendered.image.width(),
+        rendered.image.height(),
+        rendered.image.as_raw()?,
+    );
     let texture = ui
         .ctx()
         .load_texture("marker_cursor_preview", image, TextureOptions::LINEAR);

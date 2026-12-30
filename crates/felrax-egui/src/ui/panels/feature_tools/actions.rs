@@ -160,6 +160,7 @@ impl FeatureToolsPanel {
             AddMapAction::MilSymbolPreset {
                 sidc: marker.sidc.clone().unwrap_or_else(|| builder.to_sidc()),
                 label: label.to_owned(),
+                outline: builder.outline,
                 text_fields: builder.text.to_map(),
             }
         } else {
@@ -474,6 +475,7 @@ impl FeatureToolsPanel {
                         .control_point()
                         .map_or("MilSymbol", |point| point.label())
                         .to_owned(),
+                    outline: builder.outline,
                     text_fields: builder.text.to_map(),
                 })
             }
