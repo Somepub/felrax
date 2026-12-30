@@ -1,5 +1,6 @@
 //! Task records are independent of features and use the protected profile store.
 mod arrival;
+mod symbol;
 
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
@@ -15,6 +16,7 @@ pub(crate) use arrival::{ArrivalTracker, check_arrivals};
 pub use arrival::{DEFAULT_ARRIVAL_DWELL_SECONDS, DEFAULT_ARRIVAL_RADIUS_METERS};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+pub use symbol::TaskSymbol;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TaskStore {
@@ -78,10 +80,11 @@ fn validate(task: &MapTask) -> Result<(), &'static str> {
         return Err("Invalid task ID or task text too long");
     }
     if !task.destination_symbol.is_empty()
-        && !crate::milgraphics::GraphicSidc::from_code(&task.destination_symbol)
-            .is_some_and(|symbol| symbol.kind() == crate::milgraphics::GraphicKind::Point)
+        && TaskSymbol::from_code(&task.destination_symbol).is_none()
+        && crate::milgraphics::GraphicSidc::from_code(&task.destination_symbol)
+            .is_none_or(|symbol| symbol.kind() != crate::milgraphics::GraphicKind::Point)
     {
-        return Err("Choose a valid point symbol");
+        return Err("Choose a valid task symbol");
     }
     if !task.assignee_feature_uid.is_empty()
         && (task.assignee_feature_uid.trim().is_empty() || task.assignee_feature_uid.len() > 512)
@@ -133,8 +136,7 @@ pub fn apply(
     }
     if let Change::Create(task) | Change::Update(task) | Change::UpdateSharing(task, _) = &change
         && !task.destination_symbol.is_empty()
-        && !crate::milgraphics::GraphicSidc::from_code(&task.destination_symbol)
-            .is_some_and(|symbol| symbol.is_task_point())
+        && TaskSymbol::from_code(&task.destination_symbol).is_none()
         && (matches!(change, Change::Create(_))
             || profile
                 .read()
@@ -143,7 +145,7 @@ pub fn apply(
                 .get(&task.uid)
                 .is_none_or(|old| old.task.destination_symbol != task.destination_symbol))
     {
-        return Err("Choose a standard MilGraph point graphic");
+        return Err("Choose a point symbol or a mission task");
     }
     // Existing references may be temporarily unavailable while offline.
     let (check_location, check_assignee) = match &change {
@@ -589,9 +591,15 @@ mod tests {
     }
 
     #[test]
-    fn validates_point_symbols_and_coordinates() {
+    fn validates_symbols_and_coordinates() {
         let mut task = task(1);
         assert!(validate(&task).is_ok());
+        task.destination_symbol = "TG:Breach".into();
+        assert!(validate(&task).is_ok());
+        task.destination_symbol = "130325000013010000000000000000".into();
+        assert!(validate(&task).is_ok());
+        task.destination_symbol = "TG:PhaseLine".into();
+        assert!(validate(&task).is_err());
         task.destination_symbol = "unknown".into();
         assert!(validate(&task).is_err());
         task.destination_symbol.clear();

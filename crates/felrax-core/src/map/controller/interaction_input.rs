@@ -164,7 +164,7 @@ impl MapController {
             InteractionInput::SetDraftPoints {
                 points,
                 connect_draft_points,
-                graphic_sidc,
+                graphic,
             } => {
                 self.renderer.write().render(
                     map,
@@ -172,7 +172,7 @@ impl MapController {
                     RenderEvent::SetDraftPoints {
                         points,
                         connect_draft_points,
-                        draft_graphic_sidc: graphic_sidc,
+                        graphic,
                     },
                 )?;
 

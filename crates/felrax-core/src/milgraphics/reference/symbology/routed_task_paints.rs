@@ -89,7 +89,7 @@ pub fn turn_paint(label: &str, feature: &Feature, context: &Context) -> Vec<Pain
                     screen_sized_arrow_head(
                         ring,
                         &curve,
-                        context.resolution,
+                        context.arrowhead_resolution,
                         HeadMeasure::Traversed,
                     )
                 });

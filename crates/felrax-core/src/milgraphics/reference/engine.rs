@@ -1,3 +1,4 @@
+use crate::milgraphics::placement::RECTANGLE_HALF_WIDTH_PX;
 use crate::milgraphics::reference::core::amplifiers::{
     hatched_when_planned, planned_dash, takes_identity_color,
 };
@@ -29,7 +30,6 @@ use std::f64::consts::PI;
 
 const DEFAULT_SIZE_FRACTION: f64 = 1.0 / 20.0;
 const DEFAULT_OFFSET_PX: f64 = 20.0;
-const RECTANGLE_DEFAULT_HALF_WIDTH_PX: f64 = 55.0;
 const RADAR_START_SHARE: f64 = 0.4;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -72,7 +72,7 @@ fn with_size_defaults(name: Name, base: &Geom, own: &Props, resolution: Option<f
     if is_rectangular(name) && own.width.is_none() {
         let half = resolution.map_or_else(
             || base_length_meters(base) * 0.25,
-            |resolution| RECTANGLE_DEFAULT_HALF_WIDTH_PX * resolution,
+            |resolution| RECTANGLE_HALF_WIDTH_PX * resolution,
         );
         props.width = Some(round(half * 2.0));
         return props;
@@ -527,16 +527,29 @@ pub fn paint(painted: &Painted, context: &Context) -> Vec<Paint> {
 }
 
 pub fn render(name: Name, base: &Geom, own: &Props, resolution: f64) -> Option<Vec<Paint>> {
-    render_built(name, base, own, resolution).map(|(_, paints)| paints)
+    let context = Context {
+        resolution,
+        arrowhead_resolution: resolution,
+    };
+    render_built(name, base, own, resolution, &context).map(|(_, paints)| paints)
 }
 
 pub fn render_built(
     name: Name,
     base: &Geom,
     own: &Props,
-    resolution: f64,
+    drawing_resolution: f64,
+    context: &Context,
 ) -> Option<(Painted, Vec<Paint>)> {
-    if !resolution.is_finite() || resolution <= 0.0 {
+    let usable = |value: f64| value.is_finite() && value > 0.0;
+    if ![
+        drawing_resolution,
+        context.resolution,
+        context.arrowhead_resolution,
+    ]
+    .into_iter()
+    .all(usable)
+    {
         return None;
     }
     let described = build(name, base, own, None)?;
@@ -544,7 +557,7 @@ pub fn render_built(
         width: own.width.or(described.props.width),
         ..own.clone()
     };
-    let painted = build(name, base, &filed, Some(resolution))?;
-    let paints = paint(&painted, &Context { resolution });
+    let painted = build(name, base, &filed, Some(drawing_resolution))?;
+    let paints = paint(&painted, context);
     Some((painted, paints))
 }

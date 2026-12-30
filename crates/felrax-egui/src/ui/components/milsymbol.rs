@@ -31,6 +31,7 @@ use ui::{
 
 const FIELD_LABEL_W: f32 = 156.0;
 const FIELD_H: f32 = 38.0;
+const TEXT_AMPLIFIERS_OPEN: &str = "ms_text_amplifiers_open";
 const PREVIEW_BOX: f32 = 108.0;
 const PREVIEW_SYMBOL_MAX: f32 = 82.0;
 const MAIN_ICON_ROW_H: f32 = 40.0;
@@ -114,6 +115,11 @@ impl MilSymbolBuilder {
         }
     }
 
+    pub fn open_text_amplifiers(ui: &Ui) {
+        ui.ctx()
+            .data_mut(|data| data.insert_temp(Id::unique(TEXT_AMPLIFIERS_OPEN), true));
+    }
+
     pub fn show_symbol_state(ui: &mut Ui, state: &mut MilSymbolBuilderState) -> bool {
         let mut builder = Self { marker_meta: None };
         builder.show_state_contents(ui, state, false)
@@ -142,7 +148,7 @@ impl MilSymbolBuilder {
 
         let sidc = state.to_sidc();
         let label = selected_main_icon_label(state);
-        self.show_preview_card(ui, &sidc, &state.text, &label, colors);
+        self.show_preview_card(ui, &sidc, state, &label, colors);
         changed
     }
 
@@ -352,7 +358,7 @@ impl MilSymbolBuilder {
         state: &mut MilSymbolBuilderState,
         colors: BuilderColors,
     ) -> bool {
-        let open_id = Id::unique("ms_text_amplifiers_open");
+        let open_id = Id::unique(TEXT_AMPLIFIERS_OPEN);
         let mut open = ui
             .ctx()
             .data(|data| data.get_temp(open_id).unwrap_or(false));
@@ -385,7 +391,13 @@ impl MilSymbolBuilder {
 
             if open {
                 ui.add_space(14.0);
-                changed |= show_text_inputs(ui, &mut state.text, &state.symbol_set, colors);
+                changed |= show_text_inputs(
+                    ui,
+                    &mut state.text,
+                    &state.symbol_set,
+                    &state.main_icon_code6,
+                    colors,
+                );
             }
         });
 
@@ -396,7 +408,7 @@ impl MilSymbolBuilder {
         &self,
         ui: &mut Ui,
         sidc: &str,
-        text_state: &MilSymbolTextState,
+        state: &MilSymbolBuilderState,
         label: &str,
         colors: BuilderColors,
     ) {
@@ -420,7 +432,7 @@ impl MilSymbolBuilder {
 
                     ui.painter().rect_filled(box_rect, 8.0, colors.preview_blue);
 
-                    self.paint_preview_symbol(ui, box_rect, sidc, text_state);
+                    self.paint_preview_symbol(ui, box_rect, sidc, &state.text);
 
                     ui.add_space(18.0);
 
@@ -428,7 +440,7 @@ impl MilSymbolBuilder {
                         ui.add_space(15.0);
 
                         ui.label(
-                            RichText::new("Friend · Land unit")
+                            RichText::new(symbol_kind_label(state))
                                 .size(FM)
                                 .strong()
                                 .color(colors.text),
@@ -490,4 +502,17 @@ impl MilSymbolBuilder {
             vec2(PREVIEW_SYMBOL_MAX, PREVIEW_SYMBOL_MAX),
         );
     }
+}
+
+fn symbol_kind_label(state: &MilSymbolBuilderState) -> String {
+    let identity = value_table("standard_identity")
+        .iter()
+        .find(|value| value.value.starts_with(state.sid))
+        .map_or("Unknown", |value| value.text.as_str());
+    let kind = symbol_set(&state.symbol_set).map_or("", |set| set.label.as_str());
+    format!("{identity} · {kind}")
+}
+
+pub(crate) fn thicken_point_symbol_lines(svg: &str) -> String {
+    svg.replace("stroke-width=\"3\"", "stroke-width=\"7\"")
 }

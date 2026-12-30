@@ -11,7 +11,7 @@ use std::f64::consts::FRAC_1_SQRT_2;
 const FLARE_REACH: f64 = FRAC_1_SQRT_2;
 
 pub fn rails_of(coords: &[P], stored: usize, opts: &Options) -> (Line, f64) {
-    let drawn = match parallel_rail_anchors(coords, stored) {
+    let drawn = match parallel_rail_anchors(coords, stored, None) {
         Some(anchors) => parallel_rail_frame(&anchors),
         None => parallel_rail_frame(coords),
     };

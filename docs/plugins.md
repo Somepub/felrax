@@ -76,11 +76,18 @@ a fixed position, or a reference to an existing feature. Removing a task leaves
 the referenced feature intact.
 
 Tasks can reference a located map object through `assigneeFeatureUid`. The
-optional `destinationSymbol` field accepts a task graphic from the Felrax
-MilGraph catalog, such as `TG:Control`. The default is the existing Felrax
-point-of-interest graphic, `GFGPPOI-------X`. Older `FELRAX:SURVEY` and
-`FELRAX:DELIVERY` values can still be read from existing tasks and display as
-the point of interest. Set
+optional `destinationSymbol` field accepts any point symbol of the standard's
+control measures (symbol set 25) as a 30-digit code, such as
+`130325000013010000000000000000` for an Action Point,
+`130325000013100300000000000000` for a Fly-To-Point (Normal) or
+`130325000024060100000000000000` for a Point or Single Target. It also accepts a
+mission task from the Felrax MilGraph catalog, such as `TG:Control` or
+`TG:Breach`. Leave
+it empty to use the symbol of the task type: Point of Interest for `Survey` and
+other types, Logistics Release Point for `Delivery`, Checkpoint for `Inspection`
+and Distress Call for `Emergency`. The older default `GFGPPOI-------X` means the
+same as empty, and older `FELRAX:SURVEY` and `FELRAX:DELIVERY` values can still
+be read from existing tasks and also follow the task type. Set
 `estimatedDurationMinutes` to the estimated task duration in minutes. Zero
 leaves it unset. The map shows straight-line distance from the assignee to the
 destination and estimates travel time when a valid speed is available.

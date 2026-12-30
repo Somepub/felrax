@@ -5,10 +5,13 @@ use crate::ui::{
     components::{ComponentIcons, UiIcon, UiTheme},
 };
 use eframe::egui::{Color32, Id, Stroke, Ui, vec2};
+use felrax_core::felrax_message::feature::Geom;
 use felrax_core::map::{MapObjectPayload, lat_lon_to_web_mercator};
+use felrax_core::milsymbol::ControlPoint;
 use galileo_types::cartesian::CartesianPoint2d as _;
 use std::sync::Arc;
 
+const MARKER_OFFSET: f32 = 11.0;
 const INTERNAL_MARKER_POSITIONS_CACHE: &str = "internal_feature_marker_positions";
 
 impl FelraxUi {
@@ -20,7 +23,7 @@ impl FelraxUi {
         let positions_id = Id::unique(INTERNAL_MARKER_POSITIONS_CACHE);
         let cached_positions = ui
             .ctx()
-            .data(|data| data.get_temp::<Arc<Vec<(f64, f64)>>>(positions_id));
+            .data(|data| data.get_temp::<Arc<Vec<(f64, f64, bool)>>>(positions_id));
         let updated_positions = {
             let state = self.runtime.map_state();
             state
@@ -34,7 +37,10 @@ impl FelraxUi {
                                     && !info.has_delivery_history()
                                     && matches!(info.payload, MapObjectPayload::Feature(_))
                             })
-                            .filter_map(|info| info.focus_position())
+                            .filter_map(|info| {
+                                let (latitude, longitude) = info.focus_position()?;
+                                Some((latitude, longitude, is_control_point(&info.payload)))
+                            })
                             .collect::<Vec<_>>()
                     })
                 })
@@ -57,13 +63,17 @@ impl FelraxUi {
         };
         let theme = UiTheme::tactical_dark();
         let protected = arrow.map(|points| eframe::egui::Rect::from_points(points).expand(10.));
-        for (latitude, longitude) in positions.iter().copied() {
+        for (latitude, longitude, below) in positions.iter().copied() {
             let Some(point) = view.map_to_screen(lat_lon_to_web_mercator(latitude, longitude))
             else {
                 continue;
             };
-            let center =
-                self.map_rect.min + vec2(point.x() as f32, point.y() as f32) + vec2(11.0, -11.0);
+            let offset = if below {
+                vec2(-MARKER_OFFSET, MARKER_OFFSET)
+            } else {
+                vec2(MARKER_OFFSET, -MARKER_OFFSET)
+            };
+            let center = self.map_rect.min + vec2(point.x() as f32, point.y() as f32) + offset;
             if protected.is_some_and(|rect| rect.contains(center)) {
                 continue;
             }
@@ -74,4 +84,11 @@ impl FelraxUi {
             ComponentIcons::paint(ui, center, UiIcon::CloudOff, theme.danger, 10.5);
         }
     }
+}
+
+fn is_control_point(payload: &MapObjectPayload) -> bool {
+    let MapObjectPayload::Feature(feature) = payload else {
+        return false;
+    };
+    matches!(&feature.geom, Some(Geom::Milsymbol(symbol)) if ControlPoint::from_sidc(&symbol.sidc).is_some())
 }

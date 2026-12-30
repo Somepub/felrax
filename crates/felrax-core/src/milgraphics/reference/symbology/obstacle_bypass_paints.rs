@@ -71,11 +71,11 @@ pub fn obstacle_bypass_paint(name: Name, feature: &Feature, context: &Context) -
             stroke,
         ),
     ];
-    let scale = end_mark_scale(upper, context.resolution, ARROWHEAD_PX);
+    let scale = end_mark_scale(upper, context.arrowhead_resolution, ARROWHEAD_PX);
     if scale <= 0.0 {
         return paints;
     }
-    let size = ARROWHEAD_PX * scale * context.resolution;
+    let size = ARROWHEAD_PX * scale * context.arrowhead_resolution;
     paints.extend(
         [upper, lower]
             .into_iter()

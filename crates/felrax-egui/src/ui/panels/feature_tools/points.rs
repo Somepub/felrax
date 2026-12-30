@@ -21,7 +21,7 @@ use helpers::{
 };
 
 #[cfg(feature = "milgraphics")]
-use felrax_core::milgraphics::GraphicSidc;
+use felrax_core::milgraphics::GraphicKind;
 
 impl FeatureToolsPanel {
     pub(super) fn points_body(&mut self, ui: &mut Ui, theme: UiTheme) {
@@ -126,17 +126,7 @@ impl FeatureToolsPanel {
         #[cfg(feature = "milgraphics")]
         {
             ui.add_space(22.0);
-            self.section(ui, theme, "TACTICAL POINTS", |this, ui| {
-                if let Some(graphic) = super::picker::point_symbol_picker(
-                    ui,
-                    theme,
-                    "feature_point_symbol",
-                    this.active_graphic(),
-                ) {
-                    this.start_graphic(graphic);
-                }
-                this.graphic_grid(ui, GraphicSidc::all_points(), this.active_graphic(), theme);
-            });
+            self.graphic_sections(ui, theme, &[("TACTICAL POINTS", GraphicKind::Point)]);
         }
 
         let active_mode = self.marker_meta.read().mode;

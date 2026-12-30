@@ -28,7 +28,7 @@ use crate::{
     platform::location::GpsLocation,
 };
 pub use draft_points::DraftPointRenderer;
-pub use events::{FeatureSource, RenderEvent, RenderResult};
+pub use events::{DraftGraphic, FeatureSource, RenderEvent, RenderResult};
 use galileo::{Color, Map, layer::FeatureId};
 use galileo_types::{cartesian::Point2, geometry::Geom};
 pub use layers::LayerRegistry;
@@ -855,7 +855,7 @@ impl RenderReceiver for MapRenderer {
             RenderEvent::SetDraftPoints {
                 points,
                 connect_draft_points,
-                draft_graphic_sidc,
+                graphic,
                 ..
             } => {
                 let changed = self.draft_points.set_points(
@@ -863,7 +863,7 @@ impl RenderReceiver for MapRenderer {
                     &mut self.layers,
                     points,
                     connect_draft_points,
-                    draft_graphic_sidc.as_deref(),
+                    graphic.as_ref(),
                 );
 
                 Ok(RenderResult {
@@ -960,6 +960,7 @@ mod display_scale_tests {
                 }),
                 geom: Some(Geom::Milgraphic(MilGraphic {
                     route: None,
+                    drawing_resolution: 0.0,
                     sidc: sidc.to_owned(),
                     control_points: vec![
                         Point {

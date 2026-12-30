@@ -488,4 +488,46 @@ mod tests {
         assert!(encoded.contains("<__milsym id='SNGPUCI--------'/>"));
         assert!(encoded.contains("<__milicon id='SNGPUCI--------'/>"));
     }
+
+    #[test]
+    fn target_number_can_be_changed_after_a_trip_through_tak() {
+        use crate::felrax_message::{Feature, MilSymbol, Point};
+
+        let encode = |number: &str| {
+            let feature = Feature {
+                uid: "target-1".to_owned(),
+                pos: Some(Point {
+                    lat: 59.4,
+                    lon: 24.7,
+                }),
+                geom: Some(feature::Geom::Milsymbol(MilSymbol {
+                    sidc: "130325000024060100000000000000".to_owned(),
+                    text_fields: [("target_number".to_owned(), number.to_owned())].into(),
+                })),
+                ..Default::default()
+            };
+            encode_feature(&feature, 1).unwrap()
+        };
+        let TakCotObject::Upsert(info) = TakCotParser::new()
+            .parse_event(&encode("AB1234"), 1)
+            .unwrap()
+        else {
+            panic!("expected a parsed feature");
+        };
+        let MapObjectPayload::Feature(mut feature) = info.payload else {
+            panic!("expected a feature payload");
+        };
+        let Some(feature::Geom::Milsymbol(symbol)) = feature.geom.as_mut() else {
+            panic!("expected a military symbol");
+        };
+        assert_eq!(symbol.text_fields.len(), 1);
+        assert_eq!(symbol.text_fields["target_number"], "AB1234");
+
+        symbol
+            .text_fields
+            .insert("target_number".to_owned(), "AB1300".to_owned());
+        let changed = encode_feature(&feature, 1).unwrap();
+        assert!(changed.contains("<contact callsign='AB1300'/>"));
+        assert!(!changed.contains("AB1234"));
+    }
 }

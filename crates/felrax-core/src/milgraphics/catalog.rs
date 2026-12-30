@@ -8,7 +8,7 @@ const ENTRY_COUNT: u16 = 326;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct GraphicSidc(u16);
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum GraphicKind {
     Point,
     Line,
@@ -75,34 +75,74 @@ impl GraphicSidc {
 
     pub fn all() -> &'static [Self] {
         static ALL: OnceLock<Vec<GraphicSidc>> = OnceLock::new();
-        ALL.get_or_init(|| (0..ENTRY_COUNT + 4).map(Self).collect())
-    }
-
-    /// Graphics available for task destinations, including the native point of interest.
-    pub fn task_points() -> &'static [Self] {
-        static POINTS: OnceLock<Vec<GraphicSidc>> = OnceLock::new();
-        POINTS.get_or_init(|| {
-            Self::all_points()
-                .iter()
-                .copied()
-                .filter(|point| point.is_task_point())
+        ALL.get_or_init(|| {
+            (0..ENTRY_COUNT + 4)
+                .map(Self)
+                .filter(|graphic| *graphic != Self::ExtractionZone)
                 .collect()
         })
     }
 
-    pub fn is_task_point(self) -> bool {
-        self == Self::PointOfInterest
-            || self.entry_index().is_some()
-                && matches!(
-                    self.name(),
-                    "Control"
-                        | "CordonAndSearch"
-                        | "Isolate"
-                        | "Retain"
-                        | "Secure"
+    /// Graphics available for task destinations beside the standard's point symbols.
+    pub fn task_symbols() -> &'static [Self] {
+        static SYMBOLS: OnceLock<Vec<GraphicSidc>> = OnceLock::new();
+        SYMBOLS.get_or_init(|| {
+            let airfield = Self::all().iter().filter(|graphic| graphic.is_airfield());
+            airfield.chain(Self::mission_tasks()).copied().collect()
+        })
+    }
+
+    pub fn is_task_symbol(self) -> bool {
+        self == Self::PointOfInterest || self.is_airfield() || self.is_mission_task()
+    }
+
+    fn is_airfield(self) -> bool {
+        self.name() == "Airfield"
+    }
+
+    pub fn is_mission_task(self) -> bool {
+        self.entry_index().is_some_and(|index| {
+            let entry = entries::entry(index);
+            entry
+                .entity
+                .as_deref()
+                .is_some_and(|entity| entity.starts_with("34"))
+                || matches!(
+                    entry.name.as_str(),
+                    "Ambush"
+                        | "AreaDefense"
+                        | "AttackByFire"
                         | "Contain"
-                        | "Occupy"
+                        | "FrontalAttack"
+                        | "MobileDefense"
+                        | "MovementToContact"
+                        | "Retain"
+                        | "SupportByFire"
+                        | "TurningMovement"
                 )
+        })
+    }
+
+    pub fn mission_tasks() -> &'static [Self] {
+        static TASKS: OnceLock<Vec<GraphicSidc>> = OnceLock::new();
+        TASKS.get_or_init(|| {
+            let mut tasks: Vec<_> = Self::all()
+                .iter()
+                .copied()
+                .filter(|graphic| graphic.is_mission_task())
+                .collect();
+            tasks.sort_by_key(|graphic| graphic.label());
+            tasks
+        })
+    }
+
+    pub fn matches_search(self, query: &str) -> bool {
+        let label = self.label().to_lowercase();
+        let name = self.name().to_lowercase();
+        query
+            .to_lowercase()
+            .split_whitespace()
+            .all(|word| label.contains(word) || name.contains(word))
     }
 
     pub fn all_points() -> &'static [Self] {
@@ -247,6 +287,24 @@ impl GraphicSidc {
                 max_points: Some(1),
             },
             index => entries::entry(index).placement(),
+        }
+    }
+
+    pub fn placement_step(self, placed: usize) -> &'static str {
+        let named = self
+            .entry_index()
+            .map_or(&[][..], |index| entries::entry(index).placement_steps());
+        if let Some(step) = named.get(placed).or(named.last()) {
+            return step;
+        }
+        match (self.placement().kind, placed) {
+            (PlacementKind::Polygon | PlacementKind::Rectangle, 0) => "first corner",
+            (PlacementKind::Polygon | PlacementKind::Rectangle, _) => "another corner",
+            (PlacementKind::CenterRadius, 0) if self.min_points() < 2 => "position",
+            (PlacementKind::CenterRadius, 0) => "centre",
+            (PlacementKind::CenterRadius, _) => "outer edge",
+            (PlacementKind::Path, 0) => "start of the line",
+            (PlacementKind::Path, _) => "point along the line",
         }
     }
 

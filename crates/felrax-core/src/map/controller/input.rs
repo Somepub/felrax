@@ -18,7 +18,7 @@ use crate::{
         MapClickContext, MapError, MapObjectInfo, TakDeliveryDestination,
         chat::ChatMessage,
         controller::{CameraInput, ChatInput, ControllerResult, MapController},
-        renderer::{RenderEvent, RenderReceiver as _},
+        renderer::{DraftGraphic, RenderEvent, RenderReceiver as _},
     },
     network::bus::PublishObserver,
     plugin::PluginCommand,
@@ -126,7 +126,7 @@ pub enum InteractionInput {
     SetDraftPoints {
         points: Vec<Point2>,
         connect_draft_points: bool,
-        graphic_sidc: Option<String>,
+        graphic: Option<DraftGraphic>,
     },
     SetDraftPreview {
         feature: Option<Feature>,

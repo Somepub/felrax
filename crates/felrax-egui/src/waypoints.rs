@@ -179,6 +179,7 @@ pub fn feature_input(
         )),
         geom: Some(Geom::Milgraphic(MilGraphic {
             route: None,
+            drawing_resolution: 0.0,
             sidc: waypoint.symbol.sidc().to_owned(),
             control_points: vec![point],
         })),

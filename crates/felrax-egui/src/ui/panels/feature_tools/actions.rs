@@ -1,17 +1,11 @@
 //! Feature tool actions for feature tool application panels.
 
-#[cfg(feature = "milgraphics")]
-use super::TOOL_CHIP_H;
 use super::preview::FeaturePreviewChip;
-#[cfg(feature = "milgraphics")]
-use super::preview::graphic_icon;
 use super::{
     AddMapAction, AddMapDrawing, Align, ComponentLayout, DrawMode, FeatureToolsPanel, FeatureType,
     GraphicMode, InteractionInput, MarkerMode, Rect, S10, Ui, UiIcon, UiTheme,
     feature_preview_chip, vec2,
 };
-#[cfg(feature = "milgraphics")]
-use eframe::egui::Sense;
 use felrax_core::map::{MapSymbolSize, VehicleModelIdentity};
 use felrax_core::text::has_map_text;
 use felrax_core::ui_profile;
@@ -43,7 +37,7 @@ impl FeatureToolsPanel {
             FeatureType::Symbols => match self.marker_meta.read().mode {
                 MarkerMode::Dot => "Points · Dot".to_owned(),
                 MarkerMode::Text => "Points · Text".to_owned(),
-                MarkerMode::MilSymbol => "Points · MilSymbol".to_owned(),
+                MarkerMode::MilSymbol => format!("Points · {}", self.mil_symbol_label()),
                 MarkerMode::PhosphorIcon => "Points · Icon".to_owned(),
                 MarkerMode::VehicleModel => "Points · Vehicles".to_owned(),
                 MarkerMode::Image => "Points · Image".to_owned(),
@@ -61,25 +55,14 @@ impl FeatureToolsPanel {
             if graphic.mode == GraphicMode::None {
                 None
             } else {
-                Some((
-                    graphic.state.graphic.label().to_owned(),
-                    graphic.pending.len(),
-                    graphic.state.graphic.min_points(),
-                ))
+                Some((graphic.state.graphic.label().to_owned(), graphic.prompt()))
             }
         };
         #[cfg(not(feature = "milgraphics"))]
-        let graphic_status: Option<(String, usize, usize)> = None;
+        let graphic_status: Option<(String, String)> = None;
 
-        if let Some((label, pending, min_points)) = graphic_status {
-            return Some(if min_points <= 1 {
-                format!("ADDING {} — MAP PLACEMENT ACTIVE", label.to_uppercase())
-            } else {
-                format!(
-                    "ADDING {} — {pending}/{min_points} POINTS",
-                    label.to_uppercase()
-                )
-            });
+        if let Some((label, prompt)) = graphic_status {
+            return Some(format!("ADDING {} — {prompt}", label.to_uppercase()));
         }
 
         let drawing = self.drawing.read();
@@ -116,7 +99,7 @@ impl FeatureToolsPanel {
             let label = match marker_mode {
                 MarkerMode::Dot => "Dot",
                 MarkerMode::Text => "Text",
-                MarkerMode::MilSymbol => "MilSymbol",
+                MarkerMode::MilSymbol => self.mil_symbol_label(),
                 MarkerMode::PhosphorIcon => "Icon",
                 MarkerMode::VehicleModel => "Vehicles",
                 MarkerMode::Image => "Image",
@@ -132,6 +115,13 @@ impl FeatureToolsPanel {
         None
     }
 
+    fn mil_symbol_label(&self) -> &'static str {
+        self.marker_meta
+            .read()
+            .control_point()
+            .map_or("MilSymbol", |point| point.label())
+    }
+
     #[cfg(feature = "milgraphics")]
     pub(super) fn active_graphic(&self) -> Option<GraphicSidc> {
         let graphic = self.graphic_meta.read();
@@ -140,53 +130,6 @@ impl FeatureToolsPanel {
             None
         } else {
             Some(graphic.state.graphic)
-        }
-    }
-
-    #[cfg(feature = "milgraphics")]
-    pub(super) fn graphic_grid(
-        &mut self,
-        ui: &mut Ui,
-        graphics: &[GraphicSidc],
-        active_graphic: Option<GraphicSidc>,
-        theme: UiTheme,
-    ) {
-        let columns = self.tool_columns();
-        let chip_width = self.tool_chip_width(ui);
-        let mut index = 0;
-
-        while index < graphics.len() {
-            ui.horizontal(|ui| {
-                for column in 0..columns {
-                    if let Some(graphic) = graphics.get(index + column).copied() {
-                        if self.choice_chip(
-                            ui,
-                            FeatureChoiceChip {
-                                width: chip_width,
-                                label: graphic.label(),
-                                icon: graphic_icon(graphic),
-                                active: active_graphic == Some(graphic),
-                                theme,
-                                drag_action: AddMapAction::MilGraphicPreset {
-                                    sidc: graphic.sidc().to_owned(),
-                                    label: graphic.label().to_owned(),
-                                    min_points: graphic.min_points(),
-                                },
-                            },
-                        ) {
-                            self.start_graphic(graphic);
-                        }
-                    } else {
-                        ui.allocate_exact_size(vec2(chip_width, TOOL_CHIP_H), Sense::hover());
-                    }
-                }
-            });
-
-            index += columns;
-
-            if index < graphics.len() {
-                ui.add_space(S10);
-            }
         }
     }
 
@@ -527,7 +470,10 @@ impl FeatureToolsPanel {
                 let builder = marker.milsymbol_builder.clone().unwrap_or_default();
                 Some(AddMapAction::MilSymbolPreset {
                     sidc: marker.sidc.clone().unwrap_or_else(|| builder.to_sidc()),
-                    label: "MilSymbol".to_owned(),
+                    label: marker
+                        .control_point()
+                        .map_or("MilSymbol", |point| point.label())
+                        .to_owned(),
                     text_fields: builder.text.to_map(),
                 })
             }

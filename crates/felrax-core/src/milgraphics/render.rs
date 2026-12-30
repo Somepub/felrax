@@ -1,11 +1,13 @@
+use crate::milgraphics::reference::core::axis_width::ends_with_width_point;
 use crate::milgraphics::reference::core::families::{is_movement_graphic, is_rectangular};
 use crate::milgraphics::reference::core::mercator::{
     ground_length, latitude_from_mercator_y, mercator_to_lon_lat, projected_length,
 };
+use crate::milgraphics::reference::core::turf;
 use crate::milgraphics::reference::engine;
 use crate::milgraphics::reference::name::{BaseKind, Name};
 use crate::milgraphics::reference::types::{
-    Align, Baseline, Cap, Circle, Color, Fill, Geom, Line, P, Paint, Props, Stroke, Text,
+    Align, Baseline, Cap, Circle, Color, Context, Fill, Geom, Line, P, Paint, Props, Stroke, Text,
 };
 use crate::milgraphics::vector::{REFERENCE_FONT_SIZE_PX, REFERENCE_LINE_WIDTH_PX};
 use crate::milgraphics::{
@@ -18,6 +20,7 @@ use std::f64::consts::TAU;
 
 const DEFAULT_RADIUS: f64 = 30_600.0;
 const RUNAWAY_SPANS: f64 = 3.0;
+const MAX_DRAWN_SPAN_PX: f64 = 32_768.0;
 const NOMINAL_SPAN_PX: f64 = REFERENCE_FONT_SIZE_PX / 0.06;
 const MIN_HATCH_PX: f64 = 3.0;
 const CIRCLE_SEGMENTS: usize = 48;
@@ -41,12 +44,24 @@ pub(crate) fn instantiate(
     placed.props.planned = options.planned;
     placed.props.direction = options.direction;
     placed.props.echelon = options.echelon;
-    let resolution = match resolution.filter(|value| value.is_finite() && *value > 0.0) {
-        Some(resolution) => resolution,
-        None => nominal_resolution(name, &placed, points)?,
-    };
-    let (painted, mut paints) =
-        engine::render_built(name, &placed.base, &placed.props, resolution)?;
+    let usable = |value: &f64| value.is_finite() && *value > 0.0;
+    let nominal = || nominal_resolution(name, &placed, points);
+    let drawing_resolution = options
+        .drawing_resolution
+        .filter(usable)
+        .and_then(|drawn| within_drawn_span(drawn, points))
+        .or_else(nominal)?;
+    let resolution = resolution.filter(usable).or_else(nominal)?;
+    let (painted, mut paints) = engine::render_built(
+        name,
+        &placed.base,
+        &placed.props,
+        drawing_resolution,
+        &Context {
+            resolution,
+            arrowhead_resolution: drawing_resolution,
+        },
+    )?;
     if is_movement_graphic(name) {
         drop_runaway_vertices(points, resolution, &mut paints);
     }
@@ -116,8 +131,18 @@ fn place(name: Name, points: &[Cp]) -> Option<Placed> {
     let base = match name.base_kind() {
         BaseKind::Point => {
             let center = *projected.first()?;
-            if projected.len() > 2 {
-                return None;
+            let ranges = match projected[1..] {
+                [near, far] if name == Name::RadarSearchDoctrine => {
+                    let reach =
+                        |to| turf::distance(mercator_to_lon_lat(center), mercator_to_lon_lat(to));
+                    Some((reach(near), reach(far)))
+                }
+                [_, _, ..] => return None,
+                _ => None,
+            };
+            if let Some((near, far)) = ranges {
+                props.start_range = Some(near.min(far));
+                props.stop_range = Some(near.max(far));
             }
             props.radius = Some(DEFAULT_RADIUS);
             if let Some(edge) = projected.get(1) {
@@ -136,13 +161,25 @@ fn place(name: Name, points: &[Cp]) -> Option<Placed> {
             if projected.len() < 2 || (projected.len() == 2 && saved_as_circle(name)) {
                 return None;
             }
-            if name == Name::FrontalAttack && projected.len() != 3 {
+            let mut line = geographic(&projected);
+            if name == Name::FrontalAttack && line.len() != 3 && !ends_with_width_point(name, &line)
+            {
                 return None;
             }
-            Geom::LineString(geographic(&projected))
+            if name == Name::Contain && has_no_arrow(&line) {
+                line.truncate(2);
+            }
+            Geom::LineString(line)
         }
     };
     Some(Placed { base, props })
+}
+
+fn has_no_arrow(opening: &[P]) -> bool {
+    let &[first, second, tail, ..] = opening else {
+        return false;
+    };
+    turf::distance(turf::midpoint(first, second), tail) <= turf::distance(first, second) * 1e-3
 }
 
 fn saved_as_circle(name: Name) -> bool {
@@ -152,12 +189,21 @@ fn saved_as_circle(name: Name) -> bool {
     )
 }
 
-fn nominal_resolution(name: Name, placed: &Placed, points: &[Cp]) -> Option<f64> {
+fn control_span(points: &[Cp]) -> f64 {
     let mut controls = BBox::empty();
     points
         .iter()
         .for_each(|point| controls.expand(point.x, point.y));
-    let mut span = controls.width().hypot(controls.height());
+    controls.width().hypot(controls.height())
+}
+
+fn within_drawn_span(resolution: f64, points: &[Cp]) -> Option<f64> {
+    let span = control_span(points);
+    (span.is_finite() && span > 0.0).then(|| resolution.clamp(span / MAX_DRAWN_SPAN_PX, span))
+}
+
+fn nominal_resolution(name: Name, placed: &Placed, points: &[Cp]) -> Option<f64> {
+    let mut span = control_span(points);
     if let (Some(radius), Some(center)) = (placed.props.radius, placed.base.as_point()) {
         span = span.max(projected_length(radius, center[1]) * 2.0 * std::f64::consts::SQRT_2);
     }

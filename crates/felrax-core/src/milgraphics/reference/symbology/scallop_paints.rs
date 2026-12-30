@@ -120,7 +120,7 @@ pub fn arrowheaded_line_paint(
             let head = screen_sized_arrow_head(
                 rings.first()?,
                 path,
-                context.resolution,
+                context.arrowhead_resolution,
                 HeadMeasure::Reach,
             )?;
             match head.as_slice() {

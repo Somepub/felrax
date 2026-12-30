@@ -346,6 +346,7 @@ pub fn compact_feature(feature: Feature) -> CompactFeature {
         Geom::Milsymbol(value) => compact_feature::Geom::Milsymbol(value),
         Geom::Milgraphic(value) => compact_feature::Geom::Milgraphic(CompactMilGraphic {
             route: value.route,
+            drawing_resolution: value.drawing_resolution,
             sidc: value.sidc,
             control_points: value
                 .control_points
@@ -380,6 +381,7 @@ pub fn expand_feature(feature: CompactFeature) -> Feature {
         compact_feature::Geom::Milsymbol(value) => Geom::Milsymbol(value),
         compact_feature::Geom::Milgraphic(value) => Geom::Milgraphic(MilGraphic {
             route: value.route,
+            drawing_resolution: value.drawing_resolution,
             sidc: value.sidc,
             control_points: value.control_points.into_iter().map(expand_point).collect(),
         }),
@@ -453,6 +455,7 @@ mod tests {
             }),
             geom: Some(Geom::Milgraphic(crate::felrax_message::MilGraphic {
                 route: None,
+                drawing_resolution: 12.5,
                 sidc: "130625100018110100000000000000".to_owned(),
                 control_points: vec![
                     Point {

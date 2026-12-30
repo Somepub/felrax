@@ -1,6 +1,6 @@
 use eframe::egui::{Pos2, pos2};
 use felrax_core::milgraphics::{
-    GraphicSidc, VectorFillRule, VectorHatch, VectorPath, VectorTextAnchor,
+    GraphicKind, GraphicSidc, VectorFillRule, VectorHatch, VectorPath, VectorTextAnchor,
 };
 
 #[derive(Clone)]
@@ -52,7 +52,7 @@ pub(super) fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPrevie
             max.1 = max.1.max(point.1);
         }
     }
-    if graphic.is_task_point() {
+    if graphic.is_task_symbol() {
         for label in &vector.labels {
             let size = 16. * label.size_ratio;
             let half_width = size * label.text.chars().count() as f64 * 0.35;
@@ -76,10 +76,9 @@ pub(super) fn build_tool_graphic_preview(sidc: &str) -> Option<ToolGraphicPrevie
     let scale = (1.0 - PREVIEW_INSET * 2.0) / largest_span as f32;
     let center_x = (min.0 + max.0) as f32 * 0.5;
     let center_y = (min.1 + max.1) as f32 * 0.5;
-    let anchor = graphic
-        .is_task_point()
-        .then(|| pos2(0.5 - center_x * scale, 0.5 - center_y * scale));
-    let labels = if graphic.is_task_point() {
+    let marks_its_spot = graphic.is_task_symbol() && graphic.kind() == GraphicKind::Point;
+    let anchor = marks_its_spot.then(|| pos2(0.5 - center_x * scale, 0.5 - center_y * scale));
+    let labels = if graphic.is_task_symbol() {
         vector
             .labels
             .iter()

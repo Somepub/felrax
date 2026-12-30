@@ -536,6 +536,7 @@ impl Feature {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Context {
     pub resolution: f64,
+    pub arrowhead_resolution: f64,
 }
 
 pub type Painter<'a> = &'a dyn Fn(&Feature, &Context) -> Vec<Paint>;

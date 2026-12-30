@@ -50,12 +50,12 @@ pub fn swept_arc_task_paint(letter: &str, feature: &Feature, context: &Context) 
         [vec![parts[0].clone()], runs].concat()
     };
     let mut paints = vec![Paint::stroke(Geom::MultiLineString(drawn), stroke.clone())];
-    let head_scale = end_mark_scale(arc, resolution, ARROWHEAD_PX);
+    let head_scale = end_mark_scale(arc, context.arrowhead_resolution, ARROWHEAD_PX);
     if head_scale > 0.0
         && let Some(barbs) = barbs(
             arc[arc.len() - 2],
             arc[arc.len() - 1],
-            ARROWHEAD_PX * head_scale * resolution,
+            ARROWHEAD_PX * head_scale * context.arrowhead_resolution,
             ARROWHEAD_HALF_ANGLE_DEG,
         )
     {

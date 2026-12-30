@@ -430,7 +430,11 @@ fn far_point_beside_two(coords: &[P]) -> P {
     }
 }
 
-pub fn parallel_rail_anchors(clicks: &[P], stored: usize) -> Option<Line> {
+pub fn parallel_rail_anchors(
+    clicks: &[P],
+    stored: usize,
+    preview_gap: Option<f64>,
+) -> Option<Line> {
     let &[one, two, ..] = clicks else {
         return None;
     };
@@ -442,7 +446,7 @@ pub fn parallel_rail_anchors(clicks: &[P], stored: usize) -> Option<Line> {
     let offset = if clicks.len() >= 3 {
         across(two, far_point_beside_two(clicks), along)
     } else {
-        -(bar / 3.0)
+        -preview_gap.unwrap_or(bar / 3.0)
     };
     if offset == 0.0 {
         return None;

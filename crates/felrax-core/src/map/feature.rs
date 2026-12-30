@@ -444,6 +444,7 @@ impl ShapeFeatureBuilder {
                         .unwrap_or(0.2),
                     stroke_width: decoration_world_size,
                     font_size: decoration_world_size * 4.0,
+                    drawing_resolution: Some(graphic.drawing_resolution),
                     ..Default::default()
                 };
                 if map_cps.len() == 1

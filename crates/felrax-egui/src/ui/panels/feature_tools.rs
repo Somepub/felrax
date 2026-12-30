@@ -1,6 +1,8 @@
 //! Feature drawing and placement tools.
 
 mod actions;
+#[cfg(feature = "milgraphics")]
+mod catalog;
 mod lines;
 mod picker;
 mod points;
@@ -22,6 +24,8 @@ use eframe::egui::{
     self, Align, Align2, Color32, FontId, Frame, Id, Layout, Margin, Rect, ScrollArea, Sense,
     Stroke, Ui, UiBuilder, pos2, vec2,
 };
+#[cfg(feature = "milgraphics")]
+use felrax_core::milgraphics::{GraphicKind, GraphicTopic};
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::{Feature, ImageFeature, feature::Geom},
@@ -31,11 +35,10 @@ use felrax_core::{
     },
     milsymbol::{MilSymbolBuilderState, MilSymbolTextState},
 };
-pub(crate) use picker::task_point_picker;
-pub(crate) use preview::paint_milgraphic_map_symbol;
-pub(crate) use preview::paint_milgraphic_tool_preview;
+pub(crate) use picker::task_symbol_picker;
 pub(crate) use preview::{add_map_action_color, paint_add_map_action_preview};
 use preview::{feature_preview_chip, style_row};
+pub(crate) use preview::{paint_task_symbol, paint_task_symbol_on_map};
 
 #[cfg(target_os = "android")]
 use crate::{
@@ -63,6 +66,11 @@ pub struct FeatureToolsPanel {
     picker_result: Option<FeatureToolsPickerResult>,
     phosphor_search: String,
     vehicle_search: String,
+    #[cfg(feature = "milgraphics")]
+    graphic_search: String,
+    #[cfg(feature = "milgraphics")]
+    open_topics: std::collections::HashSet<(GraphicKind, GraphicTopic)>,
+    requested_tab: Option<FeatureType>,
     image_picker_pending: bool,
     image_picker_from_camera: bool,
     image_picker_result: Option<crossbeam_channel::Receiver<Result<Option<ImageFeature>, String>>>,
@@ -102,6 +110,11 @@ impl FeatureToolsPanel {
             picker_result: None,
             phosphor_search: String::new(),
             vehicle_search: String::new(),
+            #[cfg(feature = "milgraphics")]
+            graphic_search: String::new(),
+            #[cfg(feature = "milgraphics")]
+            open_topics: Default::default(),
+            requested_tab: None,
             image_picker_pending: false,
             image_picker_from_camera: false,
             image_picker_result: None,
@@ -423,6 +436,10 @@ impl FeatureToolsPanel {
             self.show_active_status(ui, status_rect, theme, &status);
         }
         self.show_body(ui, body_rect, theme, tab, keyboard_compact);
+        if let Some(requested) = self.requested_tab.take() {
+            *tab = requested;
+            self.set_tab_flags(requested);
+        }
         if add_map_picker {
             self.show_picker_footer(ui, footer_rect, theme);
         }

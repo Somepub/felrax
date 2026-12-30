@@ -268,11 +268,11 @@ pub fn raft_site_paint(feature: &Feature, context: &Context) -> Vec<Paint> {
     };
     let stroke = line_stroke(line_color_of(feature));
     let mut paints = vec![Paint::stroke(feature.geometry.clone(), stroke.clone())];
-    let scale = end_mark_scale(path, context.resolution, RAFT_BARB_PX);
+    let scale = end_mark_scale(path, context.arrowhead_resolution, RAFT_BARB_PX);
     if scale <= 0.0 {
         return paints;
     }
-    let size = RAFT_BARB_PX * scale * context.resolution;
+    let size = RAFT_BARB_PX * scale * context.arrowhead_resolution;
     let spread = ((RAFT_HALF_ANGLE_DEG * PI) / 180.0).tan();
     let barbs: Vec<Line> = [true, false]
         .into_iter()

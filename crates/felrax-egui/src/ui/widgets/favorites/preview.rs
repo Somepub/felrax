@@ -5,7 +5,9 @@ use super::{
     MilSymbolOptions, Rect, Stroke, StrokeKind, TextureHandle, TextureOptions, Ui, UiIcon, UiTheme,
     paint_named_phosphor_icon, rasterize_symbol_rgba_contained,
 };
+use crate::ui::components::thicken_point_symbol_lines;
 use felrax_core::map::VehicleModelIdentity;
+use felrax_core::milsymbol::ControlPoint;
 
 pub(super) fn action_label(action: &AddMapAction) -> &str {
     match action {
@@ -13,7 +15,8 @@ pub(super) fn action_label(action: &AddMapAction) -> &str {
         AddMapAction::QuickMarker { .. } => "Dot",
         AddMapAction::QuickText { .. } => "Text",
         AddMapAction::ImagePreset => "Image",
-        AddMapAction::QuickMilSymbol | AddMapAction::MilSymbolPreset { .. } => "MilSymbol",
+        AddMapAction::QuickMilSymbol => "MilSymbol",
+        AddMapAction::MilSymbolPreset { label, .. } => label,
         AddMapAction::PhosphorIconPreset { name, .. }
             if VehicleModelIdentity::is_icon_identifier(name) =>
         {
@@ -157,19 +160,21 @@ pub(super) fn sidebar_thumb(ui: &mut Ui, sidc: &str) -> Option<TextureHandle> {
         ..Default::default()
     };
 
-    let symbol = MilSymbol::with_options(sidc, options);
-    let svg = symbol.as_svg();
+    let mut svg = MilSymbol::with_options(sidc, options).into_svg();
+    if ControlPoint::from_sidc(sidc).is_some() {
+        svg = thicken_point_symbol_lines(&svg);
+    }
 
-    let image =
-        rasterize_symbol_rgba_contained(svg, render_size, render_size, ui.ctx().pixels_per_point())
-            .map(|rendered| {
-                ComponentMedia::color_image_from_rgba(
-                    rendered.width,
-                    rendered.height,
-                    &rendered.rgba,
-                )
-            })
-            .unwrap_or_else(|| ComponentMedia::transparent_color_image(render_size, render_size));
+    let image = rasterize_symbol_rgba_contained(
+        &svg,
+        render_size,
+        render_size,
+        ui.ctx().pixels_per_point(),
+    )
+    .map(|rendered| {
+        ComponentMedia::color_image_from_rgba(rendered.width, rendered.height, &rendered.rgba)
+    })
+    .unwrap_or_else(|| ComponentMedia::transparent_color_image(render_size, render_size));
 
     let texture = ui.ctx().load_texture(
         format!("smart_sidebar_thumb:{sidc}"),

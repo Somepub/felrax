@@ -142,8 +142,8 @@ fn anchors_from_clicks(name: Name, clicks: &[P]) -> Option<Line> {
         | ObstacleBypassImpossible => side_anchors(clicks),
         AttackByFire => fire_position_anchors(clicks),
         SupportByFire => support_by_fire_anchors(clicks),
-        Bridge | Gap | AssaultCrossing => parallel_rail_anchors(clicks, 4),
-        FordEasy | FordDifficult => parallel_rail_anchors(clicks, 3),
+        Bridge | Gap | AssaultCrossing => parallel_rail_anchors(clicks, 4, None),
+        FordEasy | FordDifficult => parallel_rail_anchors(clicks, 3, None),
         _ => None,
     }
 }

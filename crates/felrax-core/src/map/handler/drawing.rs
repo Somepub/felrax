@@ -10,6 +10,7 @@ use crate::{
     map::{
         MapSymbolSize,
         controller::{FeatureInput, InteractionInput},
+        handler::double_click::DoubleClickTracker,
         web_mercator_to_lat_lon,
     },
     ui_profile::compact_ui,
@@ -114,6 +115,7 @@ pub type DrawingStateHandle = Arc<RwLock<DrawingState>>;
 pub struct DrawingHandler {
     dispatcher: DispatcherHandle,
     drawing: DrawingStateHandle,
+    double_click: DoubleClickTracker,
 }
 
 impl DrawingHandler {
@@ -121,6 +123,7 @@ impl DrawingHandler {
         Self {
             dispatcher,
             drawing,
+            double_click: DoubleClickTracker::default(),
         }
     }
 }
@@ -136,6 +139,7 @@ impl UserEventHandler for DrawingHandler {
     }
 
     fn handle(&self, event: &UserEvent, map: &mut Map) -> EventPropagation {
+        let finishes_placement = self.double_click.finishes_placement(event);
         let mode = self.drawing.read().mode;
         if mode == DrawMode::None {
             return EventPropagation::Propagate;
@@ -144,7 +148,12 @@ impl UserEventHandler for DrawingHandler {
         if let UserEvent::DoubleClick(_, _) = event
             && mode == DrawMode::Shape
         {
-            finish_drawing_placement(&self.dispatcher, &self.drawing);
+            if finishes_placement {
+                let dropped = self.drop_second_tap();
+                if !finish_drawing_placement(&self.dispatcher, &self.drawing) && dropped {
+                    self.dispatch_shape_draft();
+                }
+            }
             return EventPropagation::Stop;
         }
 
@@ -170,17 +179,19 @@ impl UserEventHandler for DrawingHandler {
         };
 
         if mode == DrawMode::Shape {
-            let (points, style) = {
+            {
                 let mut drawing = self.drawing.write();
                 if drawing.mode != DrawMode::Shape {
                     return EventPropagation::Propagate;
                 }
+                let placed = drawing.points.len();
                 push_distinct_point(&mut drawing.points, map_point);
+                if drawing.points.len() > placed {
+                    self.double_click.point_added();
+                }
                 drawing.first_point = drawing.points.first().copied();
-                (drawing.points.clone(), drawing.style)
-            };
-            self.dispatch_draft_points(points.clone(), false);
-            self.dispatch_draft_preview(shape_preview_feature(&points, style));
+            }
+            self.dispatch_shape_draft();
             return EventPropagation::Stop;
         }
 
@@ -220,6 +231,26 @@ impl UserEventHandler for DrawingHandler {
 }
 
 impl DrawingHandler {
+    fn drop_second_tap(&self) -> bool {
+        let mut drawing = self.drawing.write();
+        let repeated = self.double_click.by_touch()
+            && self.double_click.added_point()
+            && drawing.points.len() >= 2;
+        if repeated {
+            drawing.points.pop();
+        }
+        repeated
+    }
+
+    fn dispatch_shape_draft(&self) {
+        let (points, style) = {
+            let drawing = self.drawing.read();
+            (drawing.points.clone(), drawing.style)
+        };
+        self.dispatch_draft_points(points.clone(), false);
+        self.dispatch_draft_preview(shape_preview_feature(&points, style));
+    }
+
     fn handle_cursor_preview(&self, screen_position: Point2, map: &mut Map, mode: DrawMode) {
         let (first_point, points, style) = {
             let state = self.drawing.read();
@@ -375,7 +406,7 @@ impl DrawingHandler {
             .dispatch_interaction(InteractionInput::SetDraftPoints {
                 points,
                 connect_draft_points,
-                graphic_sidc: None,
+                graphic: None,
             });
     }
 
@@ -395,11 +426,11 @@ fn freehand_button(button: MouseButton) -> bool {
     matches!(button, MouseButton::Left | MouseButton::Other)
 }
 
-fn accept_drawing_button(button: MouseButton) -> bool {
+pub(crate) fn accept_drawing_button(button: MouseButton) -> bool {
     compact_ui() || button == MouseButton::Left
 }
 
-fn push_distinct_point(points: &mut Vec<Point2>, point: Point2) {
+pub(crate) fn push_distinct_point(points: &mut Vec<Point2>, point: Point2) {
     let should_add = points
         .last()
         .is_none_or(|last| (point.x() - last.x()).hypot(point.y() - last.y()) >= 2.0);
@@ -649,5 +680,67 @@ mod tests {
         assert_ne!(map.view().projected_position(), center);
         assert!(!processor.is_dragging());
         assert!(added.next().is_none());
+    }
+
+    #[test]
+    fn double_tap_finishes_a_shape_without_a_stray_corner() {
+        let (mut processor, mut map, drawing, events) = setup();
+        drawing.write().start(DrawMode::Shape);
+        let mut tap = |x, y| {
+            for event in [
+                RawUserEvent::TouchStart(touch(x, y)),
+                RawUserEvent::TouchEnd(touch(x, y)),
+            ] {
+                processor.handle(event, &mut map);
+            }
+        };
+
+        tap(50.0, 50.0);
+        tap(300.0, 60.0);
+        tap(330.0, 60.0);
+        assert!(drawing.read().is_active());
+        assert_eq!(drawing.read().points.len(), 2);
+
+        tap(320.0, 400.0);
+        assert!(drawing.read().is_active());
+        tap(320.0, 430.0);
+        assert!(!drawing.read().is_active());
+        let corners: Vec<_> = events
+            .try_iter()
+            .filter_map(|event| match event {
+                DispatcherEvent::Input(InputEvent::Feature(FeatureInput::Add { feature })) => {
+                    match feature.geom {
+                        Some(Geom::Drawing(shape)) => Some(shape.points.len()),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(corners, [3]);
+    }
+
+    #[test]
+    fn only_a_double_click_in_one_place_finishes_a_shape() {
+        let (mut processor, mut map, drawing, _events) = setup();
+        drawing.write().start(DrawMode::Shape);
+        let mut quick_click = |x, y| {
+            for event in [
+                RawUserEvent::PointerMoved(Point2::new(x, y)),
+                RawUserEvent::ButtonPressed(MouseButton::Left),
+                RawUserEvent::ButtonReleased(MouseButton::Left),
+            ] {
+                processor.handle(event, &mut map);
+            }
+        };
+
+        for (x, y) in [(50.0, 50.0), (300.0, 60.0), (320.0, 400.0), (60.0, 420.0)] {
+            quick_click(x, y);
+        }
+        assert!(drawing.read().is_active());
+        assert_eq!(drawing.read().points.len(), 4);
+
+        quick_click(60.0, 420.0);
+        assert!(!drawing.read().is_active());
     }
 }

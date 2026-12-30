@@ -37,6 +37,8 @@ struct CatalogPlacement {
     min_points: usize,
     #[serde(default)]
     max_points: Option<usize>,
+    #[serde(default)]
+    steps: Vec<String>,
 }
 
 impl CatalogEntry {
@@ -55,6 +57,10 @@ impl CatalogEntry {
             min_points: self.placement.min_points,
             max_points: self.placement.max_points,
         }
+    }
+
+    pub fn placement_steps(&self) -> &[String] {
+        &self.placement.steps
     }
 }
 
@@ -81,6 +87,10 @@ fn catalog() -> &'static [CatalogEntry] {
 
 pub(crate) fn entry(index: u16) -> &'static CatalogEntry {
     &catalog()[index as usize]
+}
+
+pub(crate) fn reference_name(index: u16) -> Option<Name> {
+    entry(index).reference
 }
 
 #[cfg(feature = "milgraphics")]

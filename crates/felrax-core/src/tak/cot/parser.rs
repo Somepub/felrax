@@ -274,6 +274,7 @@ impl TakCotParser {
             Some(TakShape::Drawing(points)) if explicit_sidc.is_some() => {
                 feature::Geom::Milgraphic(MilGraphic {
                     route: None,
+                    drawing_resolution: 0.0,
                     sidc: explicit_sidc.clone().unwrap_or_default(),
                     control_points: points,
                 })
@@ -476,6 +477,7 @@ impl TakCotParser {
         if let Some(callsign) = Self::start_tag(xml, "contact")
             .and_then(|tag| Self::attribute(tag, "callsign"))
             .filter(|value| !value.trim().is_empty())
+            .filter(|value| fields.get("target_number") != Some(value))
         {
             fields
                 .entry("unique_designation".to_owned())

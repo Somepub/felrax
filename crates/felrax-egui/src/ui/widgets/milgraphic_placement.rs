@@ -23,8 +23,8 @@ impl MilGraphicPlacementIndicator {
     pub fn show(
         ui: &mut Ui,
         name: &str,
-        point_count: usize,
-        min_points: usize,
+        prompt: &str,
+        can_undo: bool,
         can_finish: bool,
         toolbar_rect: Rect,
     ) -> MilGraphicPlacementAction {
@@ -48,69 +48,60 @@ impl MilGraphicPlacementIndicator {
                         .corner_radius(CornerRadius::same(10))
                         .inner_margin(Margin::symmetric(10, 7))
                         .show(ui, |ui| {
+                            ui.label(
+                                RichText::new(format!("PLACING {}", name.to_uppercase()))
+                                    .size(10.0)
+                                    .strong()
+                                    .color(theme.text_muted),
+                            );
+                            ui.label(RichText::new(prompt).size(12.0).color(theme.text));
+                            ui.add_space(2.0);
                             ui.horizontal(|ui| {
-                                ui.vertical(|ui| {
-                                    ui.label(
-                                        RichText::new(format!("PLACING {}", name.to_uppercase()))
-                                            .size(10.0)
-                                            .strong()
-                                            .color(theme.text),
-                                    );
-                                    let status = if point_count < min_points {
-                                        format!(
-                                            "Tap map · {point_count}/{min_points} points required"
-                                        )
-                                    } else {
-                                        format!("Tap to add points · {point_count} placed")
+                                for (label, id, icon, enabled, pressed) in [
+                                    (
+                                        "Finish",
+                                        "milgraphic_finish",
+                                        Some(UiIcon::Check),
+                                        can_finish,
+                                        MilGraphicPlacementAction::Finish,
+                                    ),
+                                    (
+                                        "Undo",
+                                        "milgraphic_undo",
+                                        None,
+                                        can_undo,
+                                        MilGraphicPlacementAction::Undo,
+                                    ),
+                                    (
+                                        "Cancel",
+                                        "milgraphic_cancel",
+                                        None,
+                                        true,
+                                        MilGraphicPlacementAction::Cancel,
+                                    ),
+                                ] {
+                                    let (variant, content) = match icon {
+                                        Some(icon) => (
+                                            ButtonVariant::Primary,
+                                            ButtonContent::IconLeading(icon),
+                                        ),
+                                        None => (ButtonVariant::Secondary, ButtonContent::Text),
                                     };
-                                    ui.label(
-                                        RichText::new(status).size(9.0).color(theme.text_muted),
-                                    );
-                                });
-                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     if ComponentButtons::action_button(
                                         ui,
                                         ActionButtonSpec {
                                             theme,
-                                            label: "Cancel",
-                                            id: Id::unique("milgraphic_cancel"),
-                                            variant: ButtonVariant::Secondary,
-                                            content: ButtonContent::Text,
+                                            label,
+                                            id: Id::unique(id),
+                                            variant,
+                                            content,
                                             size: ButtonSize::Compact,
-                                            enabled: true,
+                                            enabled,
                                         },
                                     ) {
-                                        action = MilGraphicPlacementAction::Cancel;
+                                        action = pressed;
                                     }
-                                    if ComponentButtons::action_button(
-                                        ui,
-                                        ActionButtonSpec {
-                                            theme,
-                                            label: "Finish",
-                                            id: Id::unique("milgraphic_finish"),
-                                            variant: ButtonVariant::Primary,
-                                            content: ButtonContent::IconLeading(UiIcon::Check),
-                                            size: ButtonSize::Compact,
-                                            enabled: can_finish,
-                                        },
-                                    ) {
-                                        action = MilGraphicPlacementAction::Finish;
-                                    }
-                                    if ComponentButtons::action_button(
-                                        ui,
-                                        ActionButtonSpec {
-                                            theme,
-                                            label: "Undo",
-                                            id: Id::unique("milgraphic_undo"),
-                                            variant: ButtonVariant::Secondary,
-                                            content: ButtonContent::Text,
-                                            size: ButtonSize::Compact,
-                                            enabled: point_count > 0,
-                                        },
-                                    ) {
-                                        action = MilGraphicPlacementAction::Undo;
-                                    }
-                                });
+                                }
                             });
                         });
                 });

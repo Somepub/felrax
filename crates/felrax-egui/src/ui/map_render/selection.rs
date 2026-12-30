@@ -418,7 +418,10 @@ impl FelraxUi {
                             MilGraphicRenderSource::new(
                                 graphic.sidc.clone(),
                                 control_points,
-                                MilGraphicOptions::default(),
+                                MilGraphicOptions {
+                                    drawing_resolution: Some(graphic.drawing_resolution),
+                                    ..Default::default()
+                                },
                                 resolution,
                             )
                         });

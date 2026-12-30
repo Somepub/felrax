@@ -508,6 +508,7 @@ mod tests {
         object(
             "waypoint",
             Geom::Milgraphic(MilGraphic {
+                drawing_resolution: 0.0,
                 sidc: "FELRAX:SURVEY".into(),
                 control_points: vec![Point {
                     lat: 58.0,

@@ -1,7 +1,7 @@
-use crate::milgraphics::reference::engine::render;
+use crate::milgraphics::reference::engine::{render, render_built};
 use crate::milgraphics::reference::name::{BaseKind, Name};
 use crate::milgraphics::reference::types::{
-    Color, Echelon, Fill, Geom, Line, P, Paint, Props, RouteDirection, Stroke,
+    Color, Context, Echelon, Fill, Geom, Line, P, Paint, Props, RouteDirection, Stroke,
 };
 use flate2::read::GzDecoder;
 use serde_json::Value;
@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::f64::consts::TAU;
 
 const CASES: &[u8] = include_bytes!("../../../assets/milgraphics/reference_cases.json.gz");
+const ZOOM_CASES: &[u8] = include_bytes!("../../../assets/milgraphics/zoom_cases.json.gz");
 const POSITION_TOLERANCE_PX: f64 = 0.005;
 const VALUE_TOLERANCE: f64 = 1e-4;
 
@@ -348,7 +349,15 @@ fn check_case(name: Name, case: &Value) -> Result<(), String> {
         }),
         ..Props::default()
     };
-    let paints = render(name, &geometry(&case["geometry"]), &props, resolution).unwrap_or_default();
+    let drawn = case["drawingResolution"].as_f64().unwrap_or(resolution);
+    let base = geometry(&case["geometry"]);
+    let context = Context {
+        resolution,
+        arrowhead_resolution: resolution,
+    };
+    let paints = render_built(name, &base, &props, drawn, &context)
+        .map(|(_, paints)| paints)
+        .unwrap_or_default();
     let expected: Vec<&Value> = case["paints"]
         .as_array()
         .into_iter()
@@ -377,6 +386,21 @@ fn every_graphic_matches_the_reference_paints() {
     }
     assert_eq!(covered.len(), Name::ALL.len());
     assert!(covered.values().all(|&count| count >= 6), "{covered:?}");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+#[test]
+fn every_graphic_matches_the_reference_after_zooming() {
+    let cases: Vec<Value> = serde_json::from_reader(GzDecoder::new(ZOOM_CASES)).unwrap();
+    let failures: Vec<_> = cases
+        .iter()
+        .filter_map(|case| {
+            let id = case["name"].as_str().unwrap();
+            let why = check_case(Name::from_name(id).unwrap(), case).err()?;
+            Some(format!("{id} [{}] {why}", case["tag"]))
+        })
+        .collect();
+    assert_eq!(cases.len(), Name::ALL.len() * 2);
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 

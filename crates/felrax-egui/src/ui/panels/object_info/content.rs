@@ -318,6 +318,13 @@ pub(super) fn show_feature_card(
                 {
                     value_row(ui, theme, "Callsign", callsign, false);
                 }
+                if let Some(number) = symbol
+                    .text_fields
+                    .get("target_number")
+                    .filter(|number| !number.trim().is_empty())
+                {
+                    value_row(ui, theme, "Target number", number, false);
+                }
                 if let Some(remarks) = symbol
                     .text_fields
                     .get("additional_information")

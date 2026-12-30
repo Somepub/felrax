@@ -1,5 +1,6 @@
 //! Map object drawing and selection handlers.
 
+mod double_click;
 mod drawing;
 mod marker;
 mod milgraphic;

@@ -96,6 +96,7 @@ impl<'a> ModifierCtx<'a> {
             ("W", &fields.dtg),
             ("W1", &fields.dtg_period),
             ("X", &fields.altitude_depth),
+            ("AP", &fields.target_number),
             ("Y", &fields.location),
         ] {
             if let (Some(LabelSlot(x, y, anchor, size)), Some(value)) = (slots.get(field), value) {

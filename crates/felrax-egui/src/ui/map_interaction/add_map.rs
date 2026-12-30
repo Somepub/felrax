@@ -354,10 +354,7 @@ impl FelraxUi {
                 });
                 drop(state);
                 dispatcher.dispatch_interaction(InteractionInput::ClearDraftPoints);
-                let mut menu = self.menu_state.write();
-                menu.open_panel(Panel::Marker);
-                menu.show_marker_selection = false;
-                menu.show_draw_selection = true;
+                self.keep_drawing_tools_open();
             }
             #[cfg(feature = "milgraphics")]
             AddMapAction::MilGraphicPreset {
@@ -374,6 +371,7 @@ impl FelraxUi {
                         }),
                         geom: Some(FeatureGeom::Milgraphic(FeatureMilGraphic {
                             route: None,
+                            drawing_resolution: 0.0,
                             sidc,
                             control_points: vec![FeaturePoint {
                                 lat: context.latitude,
@@ -386,20 +384,17 @@ impl FelraxUi {
                 } else if let Some(graphic) = graphic_sidc_from_code(&sidc) {
                     let graphic_handle = self.runtime.map_state().read().graphic_meta.clone();
                     let first_point = lat_lon_to_web_mercator(context.latitude, context.longitude);
-                    let g_sidc = {
+                    let draft = {
                         let mut meta = graphic_handle.write();
                         meta.reset();
                         meta.state.graphic = graphic;
                         meta.state.label = label;
                         meta.pending.push(first_point);
                         meta.mode = GraphicMode::Placing;
-                        meta.state.graphic.sidc().to_owned()
+                        meta.draft_input()
                     };
-                    dispatcher.dispatch_interaction(InteractionInput::SetDraftPoints {
-                        points: vec![first_point],
-                        connect_draft_points: false,
-                        graphic_sidc: Some(g_sidc),
-                    });
+                    dispatcher.dispatch_interaction(draft);
+                    self.keep_drawing_tools_open();
                 }
             }
             AddMapAction::MilSymbolPreset {
@@ -414,6 +409,13 @@ impl FelraxUi {
                 dispatcher.dispatch_feature(FeatureInput::Add { feature });
             }
         }
+    }
+
+    fn keep_drawing_tools_open(&self) {
+        let mut menu = self.menu_state.write();
+        menu.open_panel(Panel::Marker);
+        menu.show_marker_selection = false;
+        menu.show_draw_selection = true;
     }
 
     fn apply_icon_edit(&self, uid: &str, action: AddMapAction, dispatcher: &DispatcherHandle) {

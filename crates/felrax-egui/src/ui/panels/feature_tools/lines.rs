@@ -7,7 +7,7 @@ use eframe::egui::{Slider, Ui, color_picker};
 use felrax_core::map::DrawMode;
 
 #[cfg(feature = "milgraphics")]
-use felrax_core::milgraphics::GraphicSidc;
+use felrax_core::milgraphics::GraphicKind;
 
 struct DrawingChoiceChip<'a> {
     width: f32,
@@ -99,14 +99,14 @@ impl FeatureToolsPanel {
         #[cfg(feature = "milgraphics")]
         {
             ui.add_space(22.0);
-            self.section(ui, theme, "TACTICAL LINES", |this, ui| {
-                this.graphic_grid(ui, GraphicSidc::all_lines(), this.active_graphic(), theme);
-            });
-
-            ui.add_space(22.0);
-            self.section(ui, theme, "TACTICAL AREAS", |this, ui| {
-                this.graphic_grid(ui, GraphicSidc::all_areas(), this.active_graphic(), theme);
-            });
+            self.graphic_sections(
+                ui,
+                theme,
+                &[
+                    ("TACTICAL LINES", GraphicKind::Line),
+                    ("TACTICAL AREAS", GraphicKind::Area),
+                ],
+            );
         }
 
         if self.drawing.read().mode != DrawMode::None {

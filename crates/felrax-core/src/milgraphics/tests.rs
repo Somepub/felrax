@@ -231,6 +231,55 @@ fn task_point_symbols_round_trip_and_render() {
         assert!(graphic.as_vector().is_some_and(|v| !v.paths.is_empty()));
     }
 }
+
+#[test]
+fn mission_tasks_can_be_found_and_used_as_task_destinations() {
+    let tasks = GraphicSidc::mission_tasks();
+    assert_eq!(tasks.len(), 59);
+    for name in [
+        "Breach",
+        "Contain",
+        "Seize",
+        "TacticalBlock",
+        "SupportByFire",
+    ] {
+        assert!(tasks.iter().any(|task| task.name() == name), "{name}");
+    }
+
+    let symbols = GraphicSidc::task_symbols();
+    assert_eq!(symbols[0].name(), "Airfield");
+    assert!(GraphicSidc::PointOfInterest.is_task_symbol());
+    assert_eq!(&symbols[1..], tasks);
+    for symbol in symbols {
+        assert!(symbol.is_task_symbol());
+        assert_eq!(GraphicSidc::from_code(symbol.sidc()), Some(*symbol));
+        let graphic = MilGraphic::new(symbol.sidc(), symbol.sample_points());
+        assert!(graphic.as_vector().is_some_and(|v| !v.paths.is_empty()));
+    }
+}
+
+#[test]
+fn search_finds_graphics_by_any_words_in_their_name() {
+    let found = |query: &str| -> Vec<_> {
+        GraphicSidc::all()
+            .iter()
+            .filter(|graphic| graphic.matches_search(query))
+            .map(|graphic| graphic.name())
+            .collect()
+    };
+    assert!(found("Fire support by").contains(&"SupportByFire"));
+    assert!(found("TacticalBlock").contains(&"TacticalBlock"));
+    assert!(found("block").contains(&"TacticalBlock"));
+    assert!(found("no such graphic").is_empty());
+    assert_eq!(found("").len(), GraphicSidc::all().len());
+
+    let labels: std::collections::HashSet<_> = GraphicSidc::all()
+        .iter()
+        .map(|graphic| graphic.label())
+        .collect();
+    assert_eq!(labels.len(), GraphicSidc::all().len());
+}
+
 fn two_pts() -> Vec<Cp> {
     vec![Cp::new(0.0, 0.0), Cp::new(100.0, 0.0)]
 }
@@ -352,10 +401,10 @@ fn catalog_placement_rules_are_not_forced_to_two_or_three_points() {
     );
 
     let fields_of_fire = GraphicSidc::from_code("TG:FieldsOfFire").expect("fields of fire");
-    assert_eq!(fields_of_fire.placement().max_points, None);
+    assert_eq!(fields_of_fire.placement().max_points, Some(3));
 
     let bridge = GraphicSidc::from_code("TG:Bridge").expect("bridge");
-    assert_eq!(bridge.placement().max_points, None);
+    assert_eq!(bridge.placement().max_points, Some(3));
 
     let assembly = GraphicSidc::from_code("TG:AssemblyArea").expect("assembly area");
     assert_eq!(assembly.placement().kind, PlacementKind::Polygon);
@@ -939,4 +988,220 @@ fn stacked_label_lines_follow_the_baseline() {
     label.baseline = VectorTextBaseline::Hanging;
     let drops: Vec<_> = label.lines().map(|(_, drop)| drop).collect();
     assert_eq!(drops, [0.0, 1.15]);
+}
+
+#[test]
+fn topics_match_the_chapters_of_the_standard() {
+    use crate::milgraphics::GraphicTopic;
+    use crate::milsymbol::{control_measures, control_points};
+
+    for row in control_measures() {
+        let chapter = row.label.split(" / ").next().unwrap();
+        let Some(topic) = GraphicTopic::from_entity(&row.code6) else {
+            assert_eq!(chapter, "Deception", "{}", row.code6);
+            continue;
+        };
+        let first_word = topic.label().split(' ').next().unwrap();
+        let expected = if chapter.starts_with("Fire") {
+            "Fires"
+        } else {
+            chapter.split(' ').next().unwrap()
+        };
+        assert_eq!(first_word, expected, "{} {chapter}", row.code6);
+    }
+    for topic in GraphicTopic::ALL {
+        let graphics = GraphicSidc::all()
+            .iter()
+            .any(|graphic| graphic.topic() == topic);
+        let points = control_points().iter().any(|point| point.topic() == topic);
+        assert!(graphics || points, "{} is empty", topic.label());
+    }
+}
+
+#[test]
+fn graphics_without_a_code_still_get_a_topic_that_fits() {
+    use crate::milgraphics::GraphicTopic;
+
+    let topic = |name: &str| {
+        GraphicSidc::all()
+            .iter()
+            .find(|graphic| graphic.name() == name)
+            .unwrap()
+            .topic()
+    };
+    assert_eq!(topic("UnmannedAircraftCorridor"), GraphicTopic::Airspace);
+    assert_eq!(topic("CommonSensorBoundary"), GraphicTopic::Fires);
+    assert_eq!(topic("Target"), GraphicTopic::Fires);
+    assert_eq!(topic("Gap"), GraphicTopic::Protection);
+    assert_eq!(topic("ObstacleGroup"), GraphicTopic::Protection);
+    assert_eq!(topic("DelayLine"), GraphicTopic::Maneuver);
+    assert_eq!(topic("MovementToContact"), GraphicTopic::MissionTasks);
+}
+
+#[test]
+fn mission_tasks_cover_the_whole_chapter_of_the_standard() {
+    use crate::milsymbol::control_measures;
+
+    let tasks = GraphicSidc::mission_tasks();
+    let standard: Vec<_> = control_measures()
+        .iter()
+        .filter(|row| row.code6.starts_with("34") && !row.geometry.is_empty())
+        .collect();
+    assert_eq!(standard.len(), 49);
+    for row in standard {
+        let graphic = GraphicSidc::from_code(&format!("1403250000{}00000000000000", row.code6))
+            .unwrap_or_else(|| panic!("{} is missing", row.label));
+        assert!(tasks.contains(&graphic), "{}", row.label);
+    }
+    assert_eq!(tasks.len(), 59);
+}
+
+#[test]
+fn extraction_zone_is_listed_once_and_old_maps_still_open() {
+    let listed: Vec<_> = GraphicSidc::all()
+        .iter()
+        .filter(|graphic| graphic.name() == "ExtractionZone")
+        .collect();
+    assert_eq!(listed.len(), 1);
+    assert!(!listed.contains(&&GraphicSidc::ExtractionZone));
+
+    let saved = GraphicSidc::from_code("GFGPGAX-------X").unwrap();
+    assert_eq!(saved, GraphicSidc::ExtractionZone);
+    let graphic = MilGraphic::new(saved.sidc(), area_points());
+    assert!(graphic.as_vector().is_some_and(|v| !v.paths.is_empty()));
+}
+
+fn drawn_at(
+    name: &str,
+    points: &[Cp],
+    drawing_resolution: Option<f64>,
+    resolution: f64,
+) -> VectorMilGraphic {
+    let options = MilGraphicOptions {
+        drawing_resolution,
+        ..Default::default()
+    };
+    MilGraphic::vector_at_resolution(&format!("TG:{name}"), points, &options, resolution)
+        .unwrap_or_else(|| panic!("{name} is not drawn"))
+        .0
+}
+
+fn outline(graphic: &VectorMilGraphic) -> Vec<(f64, f64)> {
+    graphic
+        .paths
+        .iter()
+        .flat_map(|path| &path.contours)
+        .flat_map(|contour| contour.points.iter().copied())
+        .collect()
+}
+
+#[test]
+fn arrows_keep_their_size_on_the_ground_when_zooming() {
+    let line = [Cp::new(0.0, 0.0), Cp::new(9_000.0, -2_000.0)];
+    for name in [
+        "DirectionOfMainAttack",
+        "DirectionOfSupportingAttack",
+        "DirectionOfMainAttackFeint",
+        "FollowAndAssume",
+        "Bridge",
+    ] {
+        for drawing_resolution in [Some(20.0), None] {
+            let shown = outline(&drawn_at(name, &line, drawing_resolution, 20.0));
+            for resolution in [0.5, 5.0, 19.0, 80.0, 600.0] {
+                let zoomed = outline(&drawn_at(name, &line, drawing_resolution, resolution));
+                assert_eq!(shown.len(), zoomed.len(), "{name} at {resolution}");
+                assert!(
+                    shown
+                        .iter()
+                        .zip(&zoomed)
+                        .all(|(a, b)| (a.0 - b.0).hypot(a.1 - b.1) < 1e-6),
+                    "{name} changed size at {resolution}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn arrows_drawn_further_out_have_larger_heads() {
+    let line = [Cp::new(0.0, 0.0), Cp::new(9_000.0, 0.0)];
+    let height = |drawn| {
+        outline(&drawn_at("DirectionOfMainAttack", &line, Some(drawn), 20.0))
+            .iter()
+            .map(|point| point.1.abs())
+            .fold(0.0, f64::max)
+    };
+    let ratio = height(40.0) / height(20.0);
+    assert!((ratio - 2.0).abs() < 0.05, "{ratio}");
+}
+
+#[test]
+fn absurd_drawing_resolutions_stay_harmless() {
+    let line = [Cp::new(0.0, 0.0), Cp::new(9_000.0, -2_000.0)];
+    for graphic in GraphicSidc::all() {
+        for drawing_resolution in [1e-300, 1e-6, 1e12, 1e300, f64::NAN, f64::INFINITY, -4.0] {
+            let options = MilGraphicOptions {
+                drawing_resolution: Some(drawing_resolution),
+                ..Default::default()
+            };
+            let Some((drawn, _)) =
+                MilGraphic::vector_at_resolution(graphic.sidc(), &line, &options, 20.0)
+            else {
+                continue;
+            };
+            let points = outline(&drawn);
+            assert!(
+                points.len() < 200_000,
+                "{} {}",
+                graphic.name(),
+                points.len()
+            );
+            assert!(
+                points.iter().all(|(x, y)| x.is_finite() && y.is_finite()),
+                "{}",
+                graphic.name()
+            );
+        }
+    }
+}
+
+#[test]
+fn every_arrowhead_keeps_its_size_on_the_ground_when_zooming() {
+    let line = [
+        Cp::new(0.0, 0.0),
+        Cp::new(9_000.0, -2_000.0),
+        Cp::new(5_000.0, -6_000.0),
+    ];
+    let short = |graphic: &VectorMilGraphic| -> Vec<Vec<(f64, f64)>> {
+        graphic
+            .paths
+            .iter()
+            .filter(|path| !path.hatch)
+            .flat_map(|path| &path.contours)
+            .filter(|contour| contour.points.len() <= 4)
+            .map(|contour| contour.points.clone())
+            .collect()
+    };
+    for (name, points, heads) in [
+        ("ObstacleBypassEasy", 3, 2),
+        ("ObstacleBypassDifficult", 3, 2),
+        ("ObstacleBypassImpossible", 3, 2),
+        ("FerryCrossing", 2, 2),
+        ("SearchArea", 3, 2),
+        ("Turn", 2, 1),
+        ("TacticalTurn", 2, 1),
+        ("Fix", 2, 1),
+        ("TacticalFix", 2, 1),
+        ("RaftSite", 2, 4),
+        ("Demonstration", 3, 2),
+    ] {
+        let drawn = short(&drawn_at(name, &line[..points], Some(20.0), 20.0));
+        for resolution in [2.0, 10.0, 19.0, 40.0, 100.0] {
+            let zoomed = short(&drawn_at(name, &line[..points], Some(20.0), resolution));
+            let kept = drawn.iter().filter(|part| zoomed.contains(part)).count();
+            assert!(kept >= heads, "{name} at {resolution}: {kept} kept");
+        }
+        let further = short(&drawn_at(name, &line[..points], Some(40.0), 20.0));
+        assert_ne!(drawn, further, "{name}");
+    }
 }

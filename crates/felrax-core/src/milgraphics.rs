@@ -4,12 +4,14 @@ mod catalog;
 mod draw;
 mod entries;
 mod graphics;
+mod placement;
 mod reference;
 mod registry;
 mod render;
 mod saved_geometry;
 mod saved_scenes;
 mod symbol_code;
+mod topic;
 mod vector;
 
 #[cfg(test)]
@@ -21,6 +23,7 @@ pub use reference::types::{Echelon, RouteDirection};
 use registry::lookup;
 use std::fmt::Write as _;
 pub use symbol_code::{CodeIdentity, ControlMeasureCode, SymbolStandard};
+pub use topic::GraphicTopic;
 pub use vector::diagonal_hatch_segments;
 pub use vector::{
     VectorContour, VectorFillRule, VectorFontStyle, VectorHatch, VectorLabel, VectorLineCap,
@@ -79,6 +82,7 @@ pub struct MilGraphicOptions {
     pub planned: bool,
     pub direction: Option<RouteDirection>,
     pub echelon: Option<Echelon>,
+    pub drawing_resolution: Option<f64>,
 }
 
 impl MilGraphicOptions {
@@ -108,6 +112,7 @@ impl Default for MilGraphicOptions {
             planned: false,
             direction: None,
             echelon: None,
+            drawing_resolution: None,
         }
     }
 }

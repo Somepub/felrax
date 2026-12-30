@@ -760,6 +760,8 @@ pub enum PluginGeometry {
         control_points: Vec<PluginPoint>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         route: Option<PluginMarkerRoute>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        drawing_resolution: Option<f64>,
     },
     PhosphorIcon {
         name: String,

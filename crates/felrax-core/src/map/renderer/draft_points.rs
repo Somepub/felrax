@@ -3,7 +3,8 @@
 use crate::map::{
     MapSymbolSize,
     renderer::{
-        layers::{DrawLayer, LayerRegistry},
+        DraftGraphic,
+        layers::LayerRegistry,
         shape::{ShapeFeature, ShapeStyle},
     },
 };
@@ -23,7 +24,6 @@ pub struct DraftPointRenderer {
     path_ids: Vec<FeatureId>,
     preview_ids: Vec<FeatureId>,
     graphic_ids: Vec<FeatureId>,
-    draw_layer: Option<DrawLayer>,
 }
 
 impl DraftPointRenderer {
@@ -33,7 +33,7 @@ impl DraftPointRenderer {
         layers: &mut LayerRegistry,
         points: Vec<Point2>,
         connect_draft_points: bool,
-        _draft_sidc: Option<&str>,
+        _graphic: Option<&DraftGraphic>,
     ) -> bool {
         self.clear(map, layers);
 
@@ -46,13 +46,16 @@ impl DraftPointRenderer {
         let outline_px = MapSymbolSize::DraftPointOutline.render_pixels(map);
 
         #[cfg(feature = "milgraphics")]
-        let graphic_entry = _draft_sidc.and_then(|sidc| build_draft_milgraphic(map, &points, sidc));
+        let graphic_entry = _graphic.and_then(|graphic| build_draft_milgraphic(map, graphic));
         #[cfg(not(feature = "milgraphics"))]
         let graphic_entry: Option<ShapeFeature> = None;
 
         {
             let mut layer_write = preview_layer.write();
-            if connect_draft_points && points.len() >= 2 {
+            if connect_draft_points
+                && points.len() >= 2
+                && !graphic_entry.as_ref().is_some_and(has_visible_outline)
+            {
                 let id = layer_write.features_mut().add(ShapeFeature {
                     geom: Geom::Contour(Contour::new(points.clone(), false)),
                     style: ShapeStyle::Line {
@@ -62,6 +65,10 @@ impl DraftPointRenderer {
                     },
                 });
                 self.path_ids.push(id);
+            }
+            if let Some(graphic) = graphic_entry {
+                self.graphic_ids
+                    .push(layer_write.features_mut().add(graphic));
             }
             for point in &points {
                 let id = layer_write.features_mut().add(ShapeFeature {
@@ -78,20 +85,12 @@ impl DraftPointRenderer {
         }
         {
             let layer_read = preview_layer.read();
-            for id in &self.path_ids {
+            for id in self.path_ids.iter().chain(&self.graphic_ids) {
                 layer_read.update_feature(*id);
             }
             for id in &self.point_ids {
                 layer_read.update_feature(*id);
             }
-        }
-
-        if let Some(graphic) = graphic_entry {
-            let draw_layer = layers.ensure_draw_layer(map);
-            let id = draw_layer.write().features_mut().add(graphic);
-            draw_layer.read().update_feature(id);
-            self.graphic_ids.push(id);
-            self.draw_layer = Some(draw_layer);
         }
 
         map.redraw();
@@ -128,56 +127,40 @@ impl DraftPointRenderer {
         if !has_points && !has_path && !has_preview && !has_graphic {
             return false;
         }
-        if has_points || has_path || has_preview {
-            let layer = layers.ensure_preview_layer(map);
-            let mut layer_write = layer.write();
-            for id in self.point_ids.drain(..) {
-                layer_write.features_mut().remove(id);
-            }
-            for id in self.path_ids.drain(..) {
-                layer_write.features_mut().remove(id);
-            }
-            for id in self.preview_ids.drain(..) {
-                layer_write.features_mut().remove(id);
-            }
-            layer_write.update_all_features();
+        let layer = layers.ensure_preview_layer(map);
+        let mut layer_write = layer.write();
+        let ids = self
+            .point_ids
+            .drain(..)
+            .chain(self.path_ids.drain(..))
+            .chain(self.preview_ids.drain(..))
+            .chain(self.graphic_ids.drain(..));
+        for id in ids {
+            layer_write.features_mut().remove(id);
         }
-        if has_graphic {
-            if let Some(ref draw_layer) = self.draw_layer {
-                let mut layer_write = draw_layer.write();
-                for id in self.graphic_ids.drain(..) {
-                    layer_write.features_mut().remove(id);
-                }
-                layer_write.update_all_features();
-            }
-            self.draw_layer = None;
-        }
+        layer_write.update_all_features();
         map.redraw();
         true
     }
 
     #[cfg(feature = "milgraphics")]
     pub fn refresh_resolution(&self, resolution: f64, layers: &LayerRegistry) -> bool {
-        let refresh = |layer: Option<DrawLayer>, ids: &[FeatureId]| {
-            let Some(layer) = layer else {
-                return false;
-            };
-            let layer = layer.read();
-            let mut changed = false;
-            for &id in ids {
-                if let Some(feature) = layer.features().get(id)
-                    && let ShapeStyle::MilGraphic { source, .. } = &feature.style
-                    && source.follows_resolution()
-                    && source.set_resolution(resolution)
-                {
-                    layer.update_feature(id);
-                    changed = true;
-                }
-            }
-            changed
+        let Some(layer) = layers.get_preview_layer() else {
+            return false;
         };
-        let graphics = refresh(self.draw_layer.clone(), &self.graphic_ids);
-        refresh(layers.get_preview_layer(), &self.preview_ids) || graphics
+        let layer = layer.read();
+        let mut changed = false;
+        for &id in self.graphic_ids.iter().chain(&self.preview_ids) {
+            if let Some(feature) = layer.features().get(id)
+                && let ShapeStyle::MilGraphic { source, .. } = &feature.style
+                && source.follows_resolution()
+                && source.set_resolution(resolution)
+            {
+                layer.update_feature(id);
+                changed = true;
+            }
+        }
+        changed
     }
 
     fn clear_preview(&mut self, map: &mut Map, layers: &mut LayerRegistry) -> bool {
@@ -195,9 +178,23 @@ impl DraftPointRenderer {
     }
 }
 
+fn has_visible_outline(feature: &ShapeFeature) -> bool {
+    match &feature.style {
+        #[cfg(feature = "milgraphics")]
+        ShapeStyle::MilGraphic { source, .. } => source
+            .drawn()
+            .graphic
+            .paths
+            .iter()
+            .any(|path| path.stroke.is_some() || path.fill.is_some()),
+        _ => true,
+    }
+}
+
 #[cfg(feature = "milgraphics")]
-fn build_draft_milgraphic(map: &Map, points: &[Point2], sidc: &str) -> Option<ShapeFeature> {
-    let control_points = points
+fn build_draft_milgraphic(map: &Map, graphic: &DraftGraphic) -> Option<ShapeFeature> {
+    let control_points = graphic
+        .control_points
         .iter()
         .map(|point| {
             let (lat, lon) = web_mercator_to_lat_lon(*point);
@@ -210,8 +207,9 @@ fn build_draft_milgraphic(map: &Map, points: &[Point2], sidc: &str) -> Option<Sh
             pos: Some(first_point),
             geom: Some(FeatureGeom::Milgraphic(MilGraphic {
                 route: None,
-                sidc: sidc.to_owned(),
+                sidc: graphic.sidc.clone(),
                 control_points,
+                drawing_resolution: graphic.drawing_resolution,
             })),
             ..Default::default()
         },
@@ -222,8 +220,14 @@ fn build_draft_milgraphic(map: &Map, points: &[Point2], sidc: &str) -> Option<Sh
 
 #[cfg(all(test, feature = "milgraphics"))]
 mod tests {
-    use super::build_draft_milgraphic;
-    use crate::map::renderer::ShapeStyle;
+    use crate::map::{
+        lat_lon_to_web_mercator,
+        renderer::{
+            DraftGraphic, DraftPointRenderer, ShapeStyle, draft_points::build_draft_milgraphic,
+            layers::LayerRegistry,
+        },
+    };
+    use crate::milgraphics::GraphicSidc;
     use galileo::MapBuilder;
     use galileo_types::cartesian::Point2;
 
@@ -233,12 +237,15 @@ mod tests {
         let map_y = 5_000_000.0;
         let feature = build_draft_milgraphic(
             &map,
-            &[
-                Point2::new(1_000_000.0, map_y),
-                Point2::new(1_002_000.0, map_y + 500.0),
-                Point2::new(1_004_000.0, map_y),
-            ],
-            "TG:FrontalAttack",
+            &DraftGraphic {
+                sidc: "TG:FrontalAttack".to_owned(),
+                control_points: vec![
+                    Point2::new(1_000_000.0, map_y),
+                    Point2::new(1_002_000.0, map_y + 500.0),
+                    Point2::new(1_004_000.0, map_y),
+                ],
+                drawing_resolution: 0.0,
+            },
         )
         .expect("frontal attack draft geometry");
 
@@ -259,5 +266,66 @@ mod tests {
             (rendered_y - map_y).abs() < 10_000.0,
             "draft rendered at y={rendered_y}, away from controls at y={map_y}"
         );
+    }
+
+    #[test]
+    fn every_graphic_shows_a_line_once_the_cursor_adds_a_second_point() {
+        let mut map = MapBuilder::default()
+            .with_latlon(59.4, 24.7)
+            .with_resolution(20.0)
+            .build();
+        let mut layers = LayerRegistry::new();
+        let mut draft = DraftPointRenderer::default();
+        let points = vec![
+            lat_lon_to_web_mercator(59.4, 24.7),
+            lat_lon_to_web_mercator(59.42, 24.8),
+        ];
+        let mut guided = Vec::new();
+
+        for graphic in GraphicSidc::all() {
+            draft.set_points(
+                &mut map,
+                &mut layers,
+                points.clone(),
+                true,
+                Some(&DraftGraphic {
+                    sidc: graphic.sidc().to_owned(),
+                    control_points: points.clone(),
+                    drawing_resolution: 20.0,
+                }),
+            );
+            if !draft.path_ids.is_empty() {
+                guided.push(graphic.name());
+                continue;
+            }
+            let layer = layers.get_preview_layer().expect("preview layer");
+            let layer = layer.read();
+            let feature = layer
+                .features()
+                .get(draft.graphic_ids[0])
+                .expect("draft graphic");
+            let ShapeStyle::MilGraphic { source, .. } = &feature.style else {
+                panic!("{} is not drawn as a graphic", graphic.name());
+            };
+            let visible = source.drawn().graphic.paths.iter().any(|path| {
+                (path.stroke.is_some() || path.fill.is_some())
+                    && path
+                        .contours
+                        .iter()
+                        .flat_map(|contour| contour.points.windows(2))
+                        .any(|pair| (pair[0].0 - pair[1].0).hypot(pair[0].1 - pair[1].1) > 1.0)
+            });
+            assert!(visible, "{} shows no line", graphic.name());
+        }
+
+        for name in ["AssemblyArea", "FighterEngagementZone", "Block", "Disrupt"] {
+            assert!(guided.contains(&name), "{name} needs a guide line");
+        }
+        assert!(!guided.contains(&"PhaseLine"));
+
+        draft.clear(&mut map, &mut layers);
+        let layer = layers.get_preview_layer().expect("preview layer");
+        assert_eq!(layer.read().features().iter().count(), 0);
+        assert!(layers.state().read().draw.is_none());
     }
 }

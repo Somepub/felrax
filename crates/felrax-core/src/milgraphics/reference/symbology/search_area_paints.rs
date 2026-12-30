@@ -15,7 +15,7 @@ pub fn search_area_paint(feature: &Feature, context: &Context) -> Vec<Paint> {
     let mut paints = vec![Paint::stroke(feature.geometry.clone(), line_stroke(color))];
     paints.extend(
         arms.iter()
-            .filter_map(|path| arm_head(path, context.resolution))
+            .filter_map(|path| arm_head(path, context.arrowhead_resolution))
             .map(|head| Paint::fill(Geom::Polygon(vec![head]), Fill::new(color))),
     );
     paints

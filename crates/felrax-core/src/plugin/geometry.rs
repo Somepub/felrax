@@ -169,6 +169,7 @@ impl PluginFeature {
                 sidc,
                 control_points,
                 route,
+                drawing_resolution,
             } => {
                 for point in control_points {
                     validate_point(*point)?;
@@ -178,6 +179,7 @@ impl PluginFeature {
                         marker_uid: route.marker_uid.clone(),
                         speed_kmh: route.speed_kmh,
                     }),
+                    drawing_resolution: drawing_resolution.unwrap_or_default(),
                     sidc: sidc.clone(),
                     control_points: control_points.iter().copied().map(Point::from).collect(),
                 })
@@ -271,6 +273,8 @@ impl PluginFeature {
                 text_fields: value.text_fields.clone().into_iter().collect(),
             },
             feature::Geom::Milgraphic(value) => PluginGeometry::MilGraphic {
+                drawing_resolution: (value.drawing_resolution > 0.0)
+                    .then_some(value.drawing_resolution),
                 sidc: value.sidc.clone(),
                 control_points: value.control_points.iter().map(PluginPoint::from).collect(),
                 route: value.route.as_ref().map(|route| PluginMarkerRoute {

@@ -5,6 +5,7 @@
 // https://github.com/luofang34/milsymbol
 // https://codeberg.org/bcow/milsymbol-rs
 mod colors;
+mod control_points;
 mod geo;
 mod legacy;
 mod meta;
@@ -18,6 +19,7 @@ mod text_fields;
 mod tests;
 
 pub use colors::ColorMode;
+pub use control_points::{ControlPoint, control_points};
 use geo::{base_geom, position_marker_geom};
 pub(crate) use legacy::{letter_sidc_to_number, number_sidc_to_letter};
 use meta::parse_sidc;
@@ -28,10 +30,10 @@ pub use tables::{
     Amplifier, AmplifierRule, ControlMeasureRow, MainIconRow, ModifierRow, ModifierTable,
     SymbolSetRow, TextInputRow, ValueText, amplifier_allowed_in_symbolset, amplifiers,
     control_measures, first_selectable_main_icon, main_icon_is_selectable, main_icons, modifiers,
-    selectable_main_icon, symbol_set, symbol_sets, text_inputs, value_table,
+    selectable_main_icon, symbol_set, symbol_sets, text_field_is_shown, text_inputs, value_table,
 };
 use tables::{fill_palette, frame_palette};
-pub use text_fields::{MilSymbolTextState, TextFields};
+pub use text_fields::{MilSymbolTextState, TextFields, symbol_name};
 
 pub(crate) const LEGACY_TAK_MILSYMBOL_FIELD: &str = "__felrax_legacy_tak_milsymbol";
 
@@ -427,7 +429,9 @@ impl MilSymbol {
             }
         } else if control_measure && aff == Affiliation::Hostile {
             "rgb(255,0,0)"
-        } else if control_measure || !self.options.icon {
+        } else if control_measure {
+            self.options.outside_frame_color.unwrap_or("black")
+        } else if !self.options.icon {
             "black"
         } else {
             ""

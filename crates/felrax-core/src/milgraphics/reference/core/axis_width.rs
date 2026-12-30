@@ -95,11 +95,28 @@ fn width_point_for_built_axis(built: &[P], half_width: f64, overhang: f64) -> Op
 }
 
 pub fn square_width_point(name: Name, coords: &[P]) -> Line {
-    let Some(half_width) = half_width_from_base(name, coords).filter(|&half| half > 0.0) else {
-        return coords.to_vec();
+    match half_width_from_base(name, coords).filter(|&half| half > 0.0) {
+        Some(half_width) => with_width_point(name, axis_of(name, coords), half_width),
+        None => coords.to_vec(),
+    }
+}
+
+pub fn ends_with_width_point(name: Name, coords: &[P]) -> bool {
+    let squared = square_width_point(name, coords);
+    let (Some(&tip), Some(&last), Some(&settled)) = (coords.first(), coords.last(), squared.last())
+    else {
+        return false;
     };
-    let axis = axis_of(name, coords);
+    carries_width_point_in_base(name)
+        && coords.len() >= 3
+        && turf::distance(last, settled) <= (turf::distance(tip, last) * 1e-6).max(0.01)
+}
+
+pub fn with_width_point(name: Name, axis: &[P], half_width: f64) -> Line {
     let mut out = axis.to_vec();
+    if !carries_width_point_in_base(name) {
+        return out;
+    }
     out.extend(width_point_for_built_axis(
         &generator_order(name, axis),
         half_width,

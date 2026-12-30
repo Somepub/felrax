@@ -719,6 +719,7 @@ fn plugin_objects_keep_the_route_of_a_waypoint() {
                 marker_uid: "drone".into(),
                 speed_kmh: 40,
             }),
+            drawing_resolution: 12.5,
         })),
         ..Default::default()
     };

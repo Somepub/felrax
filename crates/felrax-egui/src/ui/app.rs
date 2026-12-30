@@ -216,7 +216,7 @@ impl MapTileTasks {
                 ))
             {
                 let (lat, lon) = web_mercator_to_lat_lon(point);
-                self.tasks.set_location(lat, lon);
+                self.tasks.set_location(lat, lon, runtime);
                 self.menu.write().open_panel(Panel::Tasks);
             }
             self.tasks.paint(ui, runtime, view, rect);
@@ -356,7 +356,8 @@ impl FelraxUi {
 
         if self.tasks.picking_location() {
             if let Some(context) = add_menu_request.or(empty_map_click) {
-                self.tasks.set_location(context.latitude, context.longitude);
+                self.tasks
+                    .set_location(context.latitude, context.longitude, &self.runtime);
                 self.menu_state.write().open_panel(Panel::Tasks);
             }
         } else if self.manual_location_placement {

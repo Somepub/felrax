@@ -4,7 +4,7 @@ use crate::dispatcher::DispatcherHandle;
 use crate::envelope::EnvelopeBuilder;
 use crate::map::renderer::{VehicleModelCategory, VehicleModelIdentity};
 use crate::map::web_mercator_to_lat_lon;
-use crate::milsymbol::MilSymbolBuilderState;
+use crate::milsymbol::{ControlPoint, MilSymbolBuilderState};
 use crate::{
     felrax_message::{
         Dot, ImageFeature, MilSymbol, PhosphorIcon, Rgba, Style, Text, feature::Geom,
@@ -186,6 +186,18 @@ impl MarkerMeta {
             let state = self.milsymbol_builder.clone().unwrap_or_default();
             self.sidc = Some(state.to_sidc());
         }
+    }
+
+    pub fn select_control_point(&mut self, point: &ControlPoint) {
+        let builder = point.builder_state();
+        self.set_sidc(builder.to_sidc());
+        self.milsymbol_builder = Some(builder);
+    }
+
+    pub fn control_point(&self) -> Option<&'static ControlPoint> {
+        (self.mode == MarkerMode::MilSymbol)
+            .then(|| ControlPoint::from_sidc(self.sidc.as_deref()?))
+            .flatten()
     }
 
     pub fn set_sidc(&mut self, sidc: String) {

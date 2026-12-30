@@ -198,11 +198,7 @@ pub fn encode_feature(feature: &Feature, updated_at: u64) -> Option<String> {
             "u-d-p".to_owned()
         }
         feature::Geom::Milsymbol(symbol) => {
-            let callsign = symbol
-                .text_fields
-                .get("unique_designation")
-                .map(String::as_str)
-                .filter(|value| !value.trim().is_empty())
+            let callsign = crate::milsymbol::symbol_name(&symbol.sidc, &symbol.text_fields)
                 .map(str::to_owned)
                 .unwrap_or_else(|| atak_marker_callsign(&feature.uid));
             let sidc = tak_sidc(&symbol.sidc);

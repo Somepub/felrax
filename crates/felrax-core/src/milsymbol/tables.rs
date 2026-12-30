@@ -270,6 +270,13 @@ pub fn amplifier_allowed_in_symbolset(symbol_set: &str, field: &str) -> bool {
         .is_some_and(|row| row.fields.iter().any(|item| item == field))
 }
 
+pub fn text_field_is_shown(symbol_set: &str, code6: &str, field: &str) -> bool {
+    match lookup_icon(symbol_set == "25", symbol_set, code6) {
+        Some(icon) if !icon.labels.is_empty() => icon.labels.contains_key(field),
+        _ => amplifier_allowed_in_symbolset(symbol_set, field),
+    }
+}
+
 pub fn value_table(name: &str) -> &'static [ValueText] {
     let values = &tables().value_tables;
     match name {

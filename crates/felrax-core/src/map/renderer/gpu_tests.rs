@@ -43,6 +43,7 @@ async fn dark_pixels(
         pos: points.first().copied(),
         geom: Some(Geom::Milgraphic(MilGraphic {
             route: None,
+            drawing_resolution: resolution,
             sidc: sidc.to_owned(),
             control_points: points,
         })),

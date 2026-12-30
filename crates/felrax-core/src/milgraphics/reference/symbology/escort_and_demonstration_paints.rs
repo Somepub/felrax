@@ -129,12 +129,12 @@ pub fn demonstration_paint(label: &str, feature: &Feature, context: &Context) ->
         return paints;
     }
     let resolution = context.resolution;
-    let head_scale = end_mark_scale(leg, resolution, DEMONSTRATION_ARROW_PX);
+    let head_scale = end_mark_scale(leg, context.arrowhead_resolution, DEMONSTRATION_ARROW_PX);
     if head_scale > 0.0
         && let Some(barbs) = barbs(
             leg[1],
             leg[0],
-            DEMONSTRATION_ARROW_PX * head_scale * resolution,
+            DEMONSTRATION_ARROW_PX * head_scale * context.arrowhead_resolution,
             DEMONSTRATION_ARROW_HALF_ANGLE_DEG,
         )
     {
