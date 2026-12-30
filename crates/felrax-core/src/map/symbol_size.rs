@@ -198,7 +198,10 @@ impl MapSymbolSize {
             Self::PliChatBadgeVisibleScale => 1.0,
             Self::FeatureDot => 12.0,
             Self::FeatureTextAnchor => 22.0,
+            #[cfg(target_os = "android")]
             Self::FeatureMilSymbol => 26.0,
+            #[cfg(not(target_os = "android"))]
+            Self::FeatureMilSymbol => 24.0,
             Self::FeaturePhosphorIcon => 36.0,
             Self::FeatureVehicleModel => 48.0,
             Self::FeatureImageIcon => 36.0,

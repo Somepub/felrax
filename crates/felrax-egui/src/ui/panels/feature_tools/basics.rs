@@ -25,8 +25,8 @@ impl BasicTool {
         Self::Drawing(DrawMode::Circle),
         Self::Drawing(DrawMode::Ellipse),
         Self::Drawing(DrawMode::Shape),
-        Self::Drawing(DrawMode::Freehand),
         Self::Drawing(DrawMode::Line),
+        Self::Drawing(DrawMode::Freehand),
     ];
 
     fn of(tab: FeatureType) -> Vec<Self> {
@@ -110,7 +110,7 @@ impl FeatureToolsPanel {
     pub(super) fn basic_section(&mut self, ui: &mut Ui, theme: UiTheme, tab: FeatureType) {
         let tools = BasicTool::of(tab);
         let label = match tab {
-            FeatureType::Symbols => "Basic points",
+            FeatureType::Symbols => "Basic markers",
             FeatureType::Drawing => "Basic drawings",
         };
         let open = !self.closed_basics.contains(&tab);

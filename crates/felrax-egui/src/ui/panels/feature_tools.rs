@@ -491,7 +491,7 @@ impl FeatureToolsPanel {
         let title = if add_map_picker {
             "Choose Item"
         } else {
-            "Feature Tools"
+            "Map Tools"
         };
         let subtitle = if compact {
             String::new()
@@ -632,7 +632,7 @@ fn feature_tabs(ui: &mut Ui, theme: UiTheme, selected: &mut FeatureType) -> bool
                     ButtonSpec {
                         rect: points_rect,
                         theme,
-                        label: "Points",
+                        label: "Markers",
                         id: Id::unique("feature_tools_tab_points"),
                         variant: if *selected == FeatureType::Symbols {
                             ButtonVariant::Accent

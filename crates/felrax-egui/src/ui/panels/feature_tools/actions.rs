@@ -51,12 +51,12 @@ impl FeatureToolsPanel {
     pub(super) fn subtitle(&self, tab: FeatureType) -> String {
         match tab {
             FeatureType::Symbols => match self.marker_meta.read().mode {
-                MarkerMode::Dot => "Points · Dot".to_owned(),
-                MarkerMode::Text => "Points · Text".to_owned(),
-                MarkerMode::MilSymbol => format!("Points · {}", self.mil_symbol_label()),
-                MarkerMode::PhosphorIcon => "Points · Icon".to_owned(),
-                MarkerMode::VehicleModel => "Points · Vehicles".to_owned(),
-                MarkerMode::Image => "Points · Image".to_owned(),
+                MarkerMode::Dot => "Markers · Dot".to_owned(),
+                MarkerMode::Text => "Markers · Text".to_owned(),
+                MarkerMode::MilSymbol => format!("Markers · {}", self.mil_symbol_label()),
+                MarkerMode::PhosphorIcon => "Markers · Icon".to_owned(),
+                MarkerMode::VehicleModel => "Markers · Vehicles".to_owned(),
+                MarkerMode::Image => "Markers · Image".to_owned(),
                 MarkerMode::None => "Choose a symbol".to_owned(),
             },
             FeatureType::Drawing => "Choose a drawing".to_owned(),

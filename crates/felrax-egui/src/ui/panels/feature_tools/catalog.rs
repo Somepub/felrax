@@ -108,7 +108,7 @@ impl FeatureToolsPanel {
             theme,
             TextInputSpec::text(
                 "feature_tools.graphic_search",
-                "Search all points and drawings…",
+                "Search all markers and drawings…",
             ),
             &mut self.graphic_search,
         );
@@ -145,7 +145,7 @@ impl FeatureToolsPanel {
         if basics.is_empty() && points.is_empty() && graphics.is_empty() {
             ui.add_space(S10);
             ui.label(
-                RichText::new("No matching points or drawings")
+                RichText::new("No matching markers or drawings")
                     .size(13.0)
                     .color(theme.text_muted),
             );
@@ -157,7 +157,7 @@ impl FeatureToolsPanel {
                 this.basic_grid(ui, theme, &basics);
             });
         }
-        let mut results = [("POINT SYMBOLS", points), ("GRAPHICS", graphics)];
+        let mut results = [("MARKERS", points), ("GRAPHICS", graphics)];
         if tab == FeatureType::Drawing {
             results.reverse();
         }
