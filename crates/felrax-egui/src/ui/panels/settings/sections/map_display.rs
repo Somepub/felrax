@@ -25,7 +25,7 @@ pub(super) fn marker_size_controls(
         open_sections,
         SECTION_MARKERS,
         UiIcon::MapPin,
-        "Marker sizes",
+        "MARKER SIZES",
         |ui| {
             size_row(ui, theme, "All markers", &mut sizes.global);
             ui.add_space(S6);
