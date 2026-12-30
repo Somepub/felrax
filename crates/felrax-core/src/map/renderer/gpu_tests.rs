@@ -16,13 +16,24 @@ async fn dark_pixels(
     gpu: &mut WgpuRenderer,
     sidc: &str,
     corners: [(f64, f64); 2],
+    view: (Point2, f64),
+) -> Vec<(i32, i32)> {
+    dark_pixels_at_scale(gpu, sidc, corners, view, 1.0).await
+}
+
+async fn dark_pixels_at_scale(
+    gpu: &mut WgpuRenderer,
+    sidc: &str,
+    corners: [(f64, f64); 2],
     (center, resolution): (Point2, f64),
+    dpi: f32,
 ) -> Vec<(i32, i32)> {
     let mut map = MapBuilder::default()
         .with_projected_position(center)
         .with_resolution(resolution)
         .build();
-    map.set_size(Size::new(f64::from(SIZE), f64::from(SIZE)));
+    let side = f64::from(SIZE) / f64::from(dpi);
+    map.set_size(Size::new(side, side));
     let state: MapStateHandle = Arc::new(RwLock::new(MapState::default()));
     let mut renderer = MapRenderer::new();
     renderer
@@ -50,6 +61,18 @@ async fn dark_pixels(
         })),
         ..Default::default()
     };
+    state
+        .read()
+        .object_info
+        .write()
+        .upsert(crate::map::MapObjectInfo::feature(
+            feature.clone(),
+            1,
+            "sender".into(),
+            vec![],
+            false,
+            0,
+        ));
     renderer
         .render(
             &mut map,
@@ -60,6 +83,15 @@ async fn dark_pixels(
             },
         )
         .unwrap();
+    map.set_view(map.view().clone().with_dpi_scale_factor(dpi));
+    renderer
+        .render(&mut map, &state, RenderEvent::RefreshDisplayScale)
+        .unwrap();
+    while renderer.has_pending_display_scale_refresh() {
+        renderer
+            .render_display_scale_refresh_step(&mut map, &state, 8)
+            .unwrap();
+    }
     map.load_layers();
     gpu.render(&map).unwrap();
     let pixels = gpu.get_image().await.unwrap();
@@ -123,6 +155,56 @@ async fn labels_and_hatching_are_painted_where_they_belong() {
     assert!(stripes.len() > 500);
     assert!(stays_dark(-1) * 10 > stripes.len() * 9);
     assert!(stays_dark(1) * 4 < stripes.len());
+}
+
+#[tokio::test]
+async fn lines_and_labels_keep_their_size_on_high_resolution_screens() {
+    crate::text::init_fonts();
+    let Some(mut gpu) = WgpuRenderer::new_with_texture_rt(Size::new(SIZE, SIZE)).await else {
+        eprintln!("skipped: no GPU adapter");
+        return;
+    };
+    gpu.set_background(Color::WHITE);
+    let view = (Point2::new(0.0, 0.0), 100.0);
+
+    for dpi in [1.0, 1.5, 2.0, 3.0] {
+        let line = dark_pixels_at_scale(
+            &mut gpu,
+            "TG:CoordinatedFireLine",
+            [(-200.0, 0.0), (200.0, 0.0)],
+            view,
+            dpi,
+        )
+        .await;
+        let stroke: HashSet<_> = line.iter().filter(|(_, y)| y.abs() < 9).collect();
+        let columns: BTreeSet<_> = stroke.iter().map(|(x, _)| *x).collect();
+        let thickness = stroke.len() as f32 / columns.len() as f32 / dpi;
+        assert!((1.3..=2.5).contains(&thickness), "{dpi}: line {thickness}");
+        let runs = columns
+            .iter()
+            .filter(|x| !columns.contains(&(*x - 1)))
+            .count();
+        let dash = columns.len() as f32 / runs as f32 / dpi;
+        assert!((9.0..=16.0).contains(&dash), "{dpi}: dash {dash}");
+
+        let level = if dpi > 1.0 { 12.0 } else { 1.0 };
+        for (name, end, least) in [
+            ("level", (24.0, 0.0), level),
+            ("slanted", (17.0, 17.0), 30.0),
+        ] {
+            let corners = [(-end.0, -end.1), end];
+            let ink = dark_pixels_at_scale(&mut gpu, "TG:PhaseLine", corners, view, dpi).await;
+            let letters: Vec<_> = ink
+                .iter()
+                .map(|(x, y)| (*x as f32 / dpi, *y as f32 / dpi))
+                .filter(|(x, y)| x.hypot(*y) > 26.0)
+                .collect();
+            let reach = letters.iter().map(|(x, y)| x.hypot(*y)).fold(0.0, f32::max);
+            let area = letters.len() as f32 / dpi / dpi;
+            assert!((31.0..=38.0).contains(&reach), "{dpi} {name}: {reach}");
+            assert!((least..=42.0).contains(&area), "{dpi} {name}: {area}");
+        }
+    }
 }
 
 #[tokio::test]

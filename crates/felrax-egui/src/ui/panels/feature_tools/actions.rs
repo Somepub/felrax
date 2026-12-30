@@ -6,6 +6,9 @@ use super::{
     GraphicMode, InteractionInput, MarkerMode, Rect, S10, Ui, UiIcon, UiTheme,
     feature_preview_chip, vec2,
 };
+use crate::ui::components::ComponentIcons;
+use crate::ui::components::tokens::{R8, SW};
+use eframe::egui::{self, Align2, FontId, Sense, Stroke, StrokeKind, pos2};
 use felrax_core::map::{MapSymbolSize, VehicleModelIdentity};
 use felrax_core::text::has_map_text;
 use felrax_core::ui_profile;
@@ -22,6 +25,8 @@ use crate::ui::platform::images::choose_image;
 #[cfg(target_os = "android")]
 use felrax_core::platform::invite_io::capture_image_file;
 
+const EXPANDABLE_HEADER_H: f32 = 38.0;
+
 pub(super) struct FeatureChoiceChip<'a> {
     pub(super) width: f32,
     pub(super) label: &'a str,
@@ -29,6 +34,17 @@ pub(super) struct FeatureChoiceChip<'a> {
     pub(super) active: bool,
     pub(super) theme: UiTheme,
     pub(super) drag_action: AddMapAction,
+}
+
+pub(super) fn add_map_drawing(mode: DrawMode) -> AddMapDrawing {
+    match mode {
+        DrawMode::Rectangle => AddMapDrawing::Rectangle,
+        DrawMode::Circle => AddMapDrawing::Circle,
+        DrawMode::Ellipse => AddMapDrawing::Ellipse,
+        DrawMode::Shape => AddMapDrawing::Shape,
+        DrawMode::Freehand => AddMapDrawing::Freehand,
+        DrawMode::None | DrawMode::Line => AddMapDrawing::Line,
+    }
 }
 
 impl FeatureToolsPanel {
@@ -143,6 +159,76 @@ impl FeatureToolsPanel {
         ComponentLayout::section_title(ui, theme, title);
         ui.add_space(S10);
         add_contents(self, ui);
+    }
+
+    pub(super) fn expandable_header(
+        ui: &mut Ui,
+        theme: UiTheme,
+        id: impl egui::AsIdSalt,
+        label: &str,
+        count: usize,
+        open: bool,
+    ) -> bool {
+        let (_, rect) = ui.allocate_space(vec2(ui.available_width(), EXPANDABLE_HEADER_H));
+        let response = ui.interact(
+            rect,
+            ui.scope_id().with(("expandable_header", id)),
+            Sense::click(),
+        );
+        let fill = if response.hovered() {
+            theme.secondary_hover
+        } else {
+            theme.secondary
+        };
+        let painter = ui.painter();
+        painter.rect_filled(rect, R8, fill);
+        painter.rect_stroke(rect, R8, Stroke::new(SW, theme.border), StrokeKind::Inside);
+        painter.text(
+            pos2(rect.left() + 14.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            label,
+            FontId::proportional(13.0),
+            theme.text,
+        );
+        painter.text(
+            pos2(rect.right() - 34.0, rect.center().y),
+            Align2::RIGHT_CENTER,
+            count,
+            FontId::proportional(12.0),
+            theme.text_muted,
+        );
+        let caret = if open {
+            UiIcon::CaretDown
+        } else {
+            UiIcon::CaretRight
+        };
+        ComponentIcons::paint(
+            ui,
+            pos2(rect.right() - 16.0, rect.center().y),
+            caret,
+            theme.text_muted,
+            13.0,
+        );
+        response.clicked()
+    }
+
+    pub(super) fn tool_grid<T: Copy>(
+        &mut self,
+        ui: &mut Ui,
+        tools: &[T],
+        mut show: impl FnMut(&mut Self, &mut Ui, T, f32),
+    ) {
+        let width = self.tool_chip_width(ui);
+        for (index, row) in tools.chunks(self.tool_columns()).enumerate() {
+            if index > 0 {
+                ui.add_space(S10);
+            }
+            ui.horizontal(|ui| {
+                for &tool in row {
+                    show(self, ui, tool, width);
+                }
+            });
+        }
     }
 
     pub(super) fn choice_chip(&self, ui: &mut Ui, chip: FeatureChoiceChip<'_>) -> bool {
@@ -438,17 +524,8 @@ impl FeatureToolsPanel {
 
         let drawing = self.drawing.read();
         if drawing.mode != DrawMode::None {
-            let drawing_kind = match drawing.mode {
-                DrawMode::Rectangle => AddMapDrawing::Rectangle,
-                DrawMode::Circle => AddMapDrawing::Circle,
-                DrawMode::Ellipse => AddMapDrawing::Ellipse,
-                DrawMode::Shape => AddMapDrawing::Shape,
-                DrawMode::Freehand => AddMapDrawing::Freehand,
-                DrawMode::Line => AddMapDrawing::Line,
-                DrawMode::None => return None,
-            };
             return Some(AddMapAction::DrawingPreset {
-                drawing: drawing_kind,
+                drawing: add_map_drawing(drawing.mode),
                 rgba: drawing.style.color.to_array(),
                 fill: drawing.style.fill,
                 stroke_width: drawing.style.stroke_width,

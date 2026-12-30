@@ -1,23 +1,21 @@
 //! Point placement tools for feature tool application panels.
 
-mod helpers;
+pub(super) mod helpers;
 
-use super::{FeatureToolsPanel, actions::FeatureChoiceChip, style_row};
+use super::{FeatureToolsPanel, FeatureType, style_row};
 use crate::ui::components::ActionButtonSpec;
 use crate::ui::components::{
     ButtonContent, ButtonSize, ButtonVariant, ComponentButtons, ComponentInputs, ComponentSelect,
     MilSymbolBuilder, TextInputSpec, UiIcon, UiTheme, paint_named_phosphor_icon,
 };
 use crate::ui::platform::images::{FeatureImagePreview, feature_image_preview};
-use crate::ui::widgets::AddMapAction;
 use eframe::egui::{ScrollArea, Sense, Slider, Stroke, Ui, color_picker, vec2};
 use felrax_core::map::MapSymbolSize;
 use felrax_core::map::{MarkerMode, VehicleModelCategory, VehicleModelIdentity};
 use felrax_core::text::FEATURE_TEXT_MAX_CHARS;
 use helpers::{
     image_display_size_combo, image_z_order_combo, marker_label_size_combo,
-    matching_phosphor_icons, paint_vehicle_model_preview, phosphor_icon_action, phosphor_label,
-    vehicle_action,
+    matching_phosphor_icons, paint_vehicle_model_preview, phosphor_label,
 };
 
 #[cfg(feature = "milgraphics")]
@@ -25,109 +23,15 @@ use felrax_core::milgraphics::GraphicKind;
 
 impl FeatureToolsPanel {
     pub(super) fn points_body(&mut self, ui: &mut Ui, theme: UiTheme) {
-        let marker_mode = self.marker_meta.read().mode;
-
-        self.section(ui, theme, "POINT TYPE", |this, ui| {
-            let chip_width = this.tool_chip_width(ui);
-
-            ui.horizontal_wrapped(|ui| {
-                if this.choice_chip(
-                    ui,
-                    FeatureChoiceChip {
-                        width: chip_width,
-                        label: "Dot",
-                        icon: UiIcon::Circle,
-                        active: marker_mode == MarkerMode::Dot,
-                        theme,
-                        drag_action: AddMapAction::QuickMarker {
-                            rgba: this.marker_meta.read().style.color.to_array(),
-                        },
-                    },
-                ) {
-                    this.select_dot();
-                }
-
-                if this.choice_chip(
-                    ui,
-                    FeatureChoiceChip {
-                        width: chip_width,
-                        label: "Text",
-                        icon: UiIcon::Text,
-                        active: marker_mode == MarkerMode::Text,
-                        theme,
-                        drag_action: AddMapAction::QuickText {
-                            rgba: this.marker_meta.read().style.color.to_array(),
-                            value: this.marker_meta.read().text_value.clone(),
-                            size: this.marker_meta.read().text_size.wire_value(),
-                        },
-                    },
-                ) {
-                    this.select_text();
-                }
-                if this.choice_chip(
-                    ui,
-                    FeatureChoiceChip {
-                        width: chip_width,
-                        label: "Image",
-                        icon: UiIcon::Image,
-                        active: marker_mode == MarkerMode::Image,
-                        theme,
-                        drag_action: AddMapAction::ImagePreset,
-                    },
-                ) {
-                    this.select_image_mode();
-                }
-            });
-
-            ui.add_space(10.0);
-            ui.horizontal_wrapped(|ui| {
-                if this.choice_chip(
-                    ui,
-                    FeatureChoiceChip {
-                        width: chip_width,
-                        label: "MilSymbol",
-                        icon: UiIcon::MilSymbolInfantry,
-                        active: marker_mode == MarkerMode::MilSymbol,
-                        theme,
-                        drag_action: AddMapAction::QuickMilSymbol,
-                    },
-                ) {
-                    this.select_mil_symbol();
-                }
-                if this.choice_chip(
-                    ui,
-                    FeatureChoiceChip {
-                        width: chip_width,
-                        label: "Icons",
-                        icon: UiIcon::Star,
-                        active: marker_mode == MarkerMode::PhosphorIcon,
-                        theme,
-                        drag_action: phosphor_icon_action(this),
-                    },
-                ) {
-                    this.select_phosphor_icon();
-                }
-                if this.choice_chip(
-                    ui,
-                    FeatureChoiceChip {
-                        width: chip_width,
-                        label: "Vehicles",
-                        icon: UiIcon::Cube,
-                        active: marker_mode == MarkerMode::VehicleModel,
-                        theme,
-                        drag_action: vehicle_action(this),
-                    },
-                ) {
-                    this.select_vehicle_model();
-                }
-            });
-        });
-
         #[cfg(feature = "milgraphics")]
-        {
-            ui.add_space(22.0);
-            self.graphic_sections(ui, theme, &[("TACTICAL POINTS", GraphicKind::Point)]);
-        }
+        self.tool_catalog(
+            ui,
+            theme,
+            FeatureType::Symbols,
+            &[("TACTICAL POINTS", GraphicKind::Point)],
+        );
+        #[cfg(not(feature = "milgraphics"))]
+        self.basic_section(ui, theme, FeatureType::Symbols);
 
         let active_mode = self.marker_meta.read().mode;
         if active_mode != MarkerMode::None {

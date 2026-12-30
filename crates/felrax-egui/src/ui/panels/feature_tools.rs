@@ -1,6 +1,7 @@
 //! Feature drawing and placement tools.
 
 mod actions;
+mod basics;
 #[cfg(feature = "milgraphics")]
 mod catalog;
 mod lines;
@@ -60,6 +61,7 @@ pub struct FeatureToolsPanel {
     marker_meta: MarkerStateHandle,
     dispatcher: DispatcherHandle,
     options_scroll_requested: bool,
+    closed_basics: std::collections::HashSet<FeatureType>,
     favorites_enabled: bool,
     mode: FeatureToolsMode,
     picker_result: Option<FeatureToolsPickerResult>,
@@ -104,6 +106,7 @@ impl FeatureToolsPanel {
             marker_meta,
             dispatcher,
             options_scroll_requested: false,
+            closed_basics: Default::default(),
             favorites_enabled: true,
             mode: FeatureToolsMode::Placement,
             picker_result: None,
@@ -125,6 +128,12 @@ impl FeatureToolsPanel {
         self.cancel_active_placement();
         self.mode = FeatureToolsMode::AddMapPicker;
         self.picker_result = None;
+        self.clear_tool_search();
+    }
+
+    fn clear_tool_search(&mut self) {
+        #[cfg(feature = "milgraphics")]
+        self.graphic_search.clear();
     }
 
     pub fn start_icon_editor(&mut self, feature: &Feature) -> bool {
@@ -201,6 +210,7 @@ impl FeatureToolsPanel {
     pub fn show(&mut self, ui: &mut Ui) {
         self.poll_image_picker(ui);
         if !self.wants_show() {
+            self.clear_tool_search();
             let drawing_active = self.drawing.read().mode != DrawMode::None;
             let marker_active = self.marker_meta.read().mode != MarkerMode::None;
             #[cfg(feature = "milgraphics")]

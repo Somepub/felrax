@@ -503,6 +503,7 @@ impl ShapeFeatureBuilder {
                         source: Arc::new(source),
                         stroke_width_points: (has_explicit_style && style_msg.stroke > 0.0)
                             .then_some(f64::from(style_msg.stroke)),
+                        dpi: map.view().dpi_scale_factor(),
                     },
                 })
             }

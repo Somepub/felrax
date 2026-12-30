@@ -152,11 +152,13 @@ impl DisplayScale {
 
 fn feature_uses_display_scale(feature: &FeatureProto) -> bool {
     match feature.geom.as_ref() {
-        Some(FeatureGeom::Dot(_) | FeatureGeom::Milsymbol(_) | FeatureGeom::PhosphorIcon(_)) => {
-            true
-        }
+        Some(
+            FeatureGeom::Dot(_)
+            | FeatureGeom::Milsymbol(_)
+            | FeatureGeom::PhosphorIcon(_)
+            | FeatureGeom::Milgraphic(_),
+        ) => true,
         Some(FeatureGeom::Image(image)) => !image.show_on_map,
-        Some(FeatureGeom::Milgraphic(graphic)) => graphic.control_points.len() == 1,
         _ => false,
     }
 }

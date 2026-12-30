@@ -9,7 +9,9 @@ use felrax_core::map::{
 };
 use std::sync::OnceLock;
 
-pub(super) fn vehicle_action(panel: &FeatureToolsPanel) -> AddMapAction {
+pub(in crate::ui::panels::feature_tools) fn vehicle_action(
+    panel: &FeatureToolsPanel,
+) -> AddMapAction {
     let marker = panel.marker_meta.read();
     let model = marker
         .phosphor_icon
@@ -28,7 +30,9 @@ pub(super) fn vehicle_action(panel: &FeatureToolsPanel) -> AddMapAction {
     }
 }
 
-pub(super) fn phosphor_icon_action(panel: &FeatureToolsPanel) -> AddMapAction {
+pub(in crate::ui::panels::feature_tools) fn phosphor_icon_action(
+    panel: &FeatureToolsPanel,
+) -> AddMapAction {
     let marker = panel.marker_meta.read();
     AddMapAction::PhosphorIconPreset {
         name: marker

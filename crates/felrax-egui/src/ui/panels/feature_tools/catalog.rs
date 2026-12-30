@@ -1,17 +1,15 @@
-use crate::ui::components::tokens::{R8, S10, SW};
-use crate::ui::components::{
-    ComponentIcons, ComponentInputs, MilSymbolBuilder, TextInputSpec, UiIcon, UiTheme,
-};
+use crate::ui::components::tokens::S10;
+use crate::ui::components::{ComponentInputs, MilSymbolBuilder, TextInputSpec, UiIcon, UiTheme};
+use crate::ui::panels::feature_tools::basics::BasicTool;
 use crate::ui::panels::feature_tools::preview::{
     FeaturePreviewChip, feature_preview_chip, graphic_icon,
 };
 use crate::ui::panels::feature_tools::{FeatureToolsPanel, FeatureType};
 use crate::ui::widgets::AddMapAction;
-use eframe::egui::{Align2, FontId, Id, RichText, Sense, Stroke, StrokeKind, Ui, pos2, vec2};
+use eframe::egui::{Id, RichText, Ui};
 use felrax_core::milgraphics::{GraphicKind, GraphicSidc, GraphicTopic};
 use felrax_core::milsymbol::{ControlPoint, control_points};
 
-const TOPIC_HEADER_H: f32 = 38.0;
 const SECTION_GAP: f32 = 22.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -98,10 +96,11 @@ fn topics_of(kind: GraphicKind) -> impl Iterator<Item = (GraphicTopic, Vec<Catal
 }
 
 impl FeatureToolsPanel {
-    pub(super) fn graphic_sections(
+    pub(super) fn tool_catalog(
         &mut self,
         ui: &mut Ui,
         theme: UiTheme,
+        tab: FeatureType,
         sections: &[(&str, GraphicKind)],
     ) {
         ComponentInputs::text_input(
@@ -109,15 +108,18 @@ impl FeatureToolsPanel {
             theme,
             TextInputSpec::text(
                 "feature_tools.graphic_search",
-                "Search all graphics and points…",
+                "Search all points and drawings…",
             ),
             &mut self.graphic_search,
         );
 
         if !self.graphic_search.trim().is_empty() {
-            self.search_results(ui, theme, sections);
+            self.search_results(ui, theme, tab);
             return;
         }
+
+        ui.add_space(S10);
+        self.basic_section(ui, theme, tab);
 
         for &(title, kind) in sections {
             ui.add_space(SECTION_GAP);
@@ -135,21 +137,28 @@ impl FeatureToolsPanel {
         }
     }
 
-    fn search_results(&mut self, ui: &mut Ui, theme: UiTheme, sections: &[(&str, GraphicKind)]) {
+    fn search_results(&mut self, ui: &mut Ui, theme: UiTheme, tab: FeatureType) {
+        let basics = BasicTool::matching(&self.graphic_search);
         let (points, graphics): (Vec<_>, Vec<_>) = CatalogItem::all()
             .filter(|item| item.matches_search(&self.graphic_search))
             .partition(|item| matches!(item, CatalogItem::Point(_)));
-        if points.is_empty() && graphics.is_empty() {
+        if basics.is_empty() && points.is_empty() && graphics.is_empty() {
             ui.add_space(S10);
             ui.label(
-                RichText::new("No matching graphics")
+                RichText::new("No matching points or drawings")
                     .size(13.0)
                     .color(theme.text_muted),
             );
             return;
         }
+        if !basics.is_empty() {
+            ui.add_space(SECTION_GAP);
+            self.section(ui, theme, "BASIC", |this, ui| {
+                this.basic_grid(ui, theme, &basics);
+            });
+        }
         let mut results = [("POINT SYMBOLS", points), ("GRAPHICS", graphics)];
-        if sections.iter().all(|(_, kind)| *kind != GraphicKind::Point) {
+        if tab == FeatureType::Drawing {
             results.reverse();
         }
         for (title, items) in results {
@@ -169,90 +178,44 @@ impl FeatureToolsPanel {
         key: (GraphicKind, GraphicTopic),
         count: usize,
     ) -> bool {
-        let (_, rect) = ui.allocate_space(vec2(ui.available_width(), TOPIC_HEADER_H));
-        let response = ui.interact(
-            rect,
-            ui.scope_id().with(("graphic_topic", key)),
-            Sense::click(),
-        );
-        if response.clicked() && !self.open_topics.remove(&key) {
-            self.open_topics.insert(key);
-        }
         let open = self.open_topics.contains(&key);
-        let fill = if response.hovered() {
-            theme.secondary_hover
-        } else {
-            theme.secondary
-        };
-        let painter = ui.painter();
-        painter.rect_filled(rect, R8, fill);
-        painter.rect_stroke(rect, R8, Stroke::new(SW, theme.border), StrokeKind::Inside);
-        painter.text(
-            pos2(rect.left() + 14.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            key.1.label(),
-            FontId::proportional(13.0),
-            theme.text,
-        );
-        painter.text(
-            pos2(rect.right() - 34.0, rect.center().y),
-            Align2::RIGHT_CENTER,
-            count,
-            FontId::proportional(12.0),
-            theme.text_muted,
-        );
-        let caret = if open {
-            UiIcon::CaretDown
-        } else {
-            UiIcon::CaretRight
-        };
-        ComponentIcons::paint(
-            ui,
-            pos2(rect.right() - 16.0, rect.center().y),
-            caret,
-            theme.text_muted,
-            13.0,
-        );
-        open
+        if Self::expandable_header(ui, theme, key, key.1.label(), count, open) {
+            if open {
+                self.open_topics.remove(&key);
+            } else {
+                self.open_topics.insert(key);
+            }
+        }
+        self.open_topics.contains(&key)
     }
 
     fn catalog_grid(&mut self, ui: &mut Ui, theme: UiTheme, items: &[CatalogItem]) {
-        let width = self.tool_chip_width(ui);
         let active_point = self.marker_meta.read().control_point();
         let active = active_point
             .map(CatalogItem::Point)
             .or(self.active_graphic().map(CatalogItem::Graphic));
-        for (index, row) in items.chunks(self.tool_columns()).enumerate() {
-            if index > 0 {
-                ui.add_space(S10);
-            }
-            ui.horizontal(|ui| {
-                for &item in row {
-                    let is_active = active == Some(item);
-                    let clicked = feature_preview_chip(
-                        ui,
-                        FeaturePreviewChip {
-                            theme,
-                            chip_id: item.chip_id(),
-                            label: item.label(),
-                            fallback_icon: item.icon(),
-                            active: is_active,
-                            width,
-                            action: &item.action(),
-                            favorites_enabled: self.favorites_enabled,
-                        },
-                    );
-                    if clicked {
-                        match item {
-                            CatalogItem::Point(point) => {
-                                self.select_control_point(ui, point, is_active);
-                            }
-                            CatalogItem::Graphic(graphic) => self.start_graphic(graphic),
-                        }
-                    }
+        self.tool_grid(ui, items, |this, ui, item, width| {
+            let is_active = active == Some(item);
+            let clicked = feature_preview_chip(
+                ui,
+                FeaturePreviewChip {
+                    theme,
+                    chip_id: item.chip_id(),
+                    label: item.label(),
+                    fallback_icon: item.icon(),
+                    active: is_active,
+                    width,
+                    action: &item.action(),
+                    favorites_enabled: this.favorites_enabled,
+                },
+            );
+            if clicked {
+                match item {
+                    CatalogItem::Point(point) => this.select_control_point(ui, point, is_active),
+                    CatalogItem::Graphic(graphic) => this.start_graphic(graphic),
                 }
-            });
-        }
+            }
+        });
     }
 
     fn select_control_point(&mut self, ui: &Ui, point: &ControlPoint, is_active: bool) {
