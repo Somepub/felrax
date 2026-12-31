@@ -1,5 +1,6 @@
 //! Task records are independent of features and use the protected profile store.
 mod arrival;
+mod symbol;
 
 use crate::{
     dispatcher::{DispatcherEvent, DispatcherHandle},
@@ -15,6 +16,8 @@ pub(crate) use arrival::{ArrivalTracker, check_arrivals};
 pub use arrival::{DEFAULT_ARRIVAL_DWELL_SECONDS, DEFAULT_ARRIVAL_RADIUS_METERS};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
+pub use symbol::TaskSymbol;
+use symbol::is_known_to_older_versions;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TaskStore {
@@ -78,10 +81,11 @@ fn validate(task: &MapTask) -> Result<(), &'static str> {
         return Err("Invalid task ID or task text too long");
     }
     if !task.destination_symbol.is_empty()
-        && !crate::milgraphics::GraphicSidc::from_code(&task.destination_symbol)
-            .is_some_and(|symbol| symbol.kind() == crate::milgraphics::GraphicKind::Point)
+        && TaskSymbol::from_code(&task.destination_symbol).is_none()
+        && crate::milgraphics::GraphicSidc::from_code(&task.destination_symbol)
+            .is_none_or(|symbol| symbol.kind() != crate::milgraphics::GraphicKind::Point)
     {
-        return Err("Choose a valid point symbol");
+        return Err("Choose a valid task symbol");
     }
     if !task.assignee_feature_uid.is_empty()
         && (task.assignee_feature_uid.trim().is_empty() || task.assignee_feature_uid.len() > 512)
@@ -104,6 +108,27 @@ fn validate(task: &MapTask) -> Result<(), &'static str> {
             Err("Invalid object reference")
         }
         _ => Ok(()),
+    }
+}
+
+fn for_sending(mut task: MapTask) -> (MapTask, Option<String>) {
+    let symbol = task.destination_symbol.clone();
+    if !is_known_to_older_versions(&symbol) {
+        task.destination_symbol.clear();
+    }
+    (task, Some(symbol))
+}
+
+fn restore_symbol(task: &mut MapTask, sent: Option<String>, known: Option<&str>) {
+    if !task.destination_symbol.is_empty() {
+        return;
+    }
+    let symbol = match &sent {
+        Some(symbol) => Some(symbol.as_str()),
+        None => known.filter(|symbol| !is_known_to_older_versions(symbol)),
+    };
+    if let Some(symbol) = symbol.filter(|symbol| TaskSymbol::from_code(symbol).is_some()) {
+        task.destination_symbol = symbol.to_owned();
     }
 }
 
@@ -133,8 +158,7 @@ pub fn apply(
     }
     if let Change::Create(task) | Change::Update(task) | Change::UpdateSharing(task, _) = &change
         && !task.destination_symbol.is_empty()
-        && !crate::milgraphics::GraphicSidc::from_code(&task.destination_symbol)
-            .is_some_and(|symbol| symbol.is_task_point())
+        && TaskSymbol::from_code(&task.destination_symbol).is_none()
         && (matches!(change, Change::Create(_))
             || profile
                 .read()
@@ -143,7 +167,7 @@ pub fn apply(
                 .get(&task.uid)
                 .is_none_or(|old| old.task.destination_symbol != task.destination_symbol))
     {
-        return Err("Choose a standard MilGraph point graphic");
+        return Err("Choose a point symbol or a mission task");
     }
     // Existing references may be temporarily unavailable while offline.
     let (check_location, check_assignee) = match &change {
@@ -253,25 +277,41 @@ pub fn apply(
         record.groups = desired;
     }
     record.groups.extend(additional.iter().cloned());
+    if record.task.owner_uid == me {
+        record.groups.retain(|name| {
+            !old_groups.contains(name)
+                || profile
+                    .groups
+                    .entries
+                    .values()
+                    .any(|group| display_group_id(group.id) == *name)
+        });
+    }
     let removed_groups = old_groups
         .difference(&record.groups)
         .cloned()
         .collect::<Vec<_>>();
+    let sendable = |name: &str| {
+        let id = GroupId::from_str_radix(name, 16).map_err(|_| "Invalid group ID")?;
+        if display_group_id(id) != name {
+            return Err("Invalid group ID");
+        }
+        Ok(profile.groups.send_group(id).map(|_| id))
+    };
     let mut unshare_ids = Vec::new();
     for name in &removed_groups {
-        let id = GroupId::from_str_radix(name, 16).map_err(|_| "Invalid group ID")?;
-        if display_group_id(id) != *name || profile.groups.send_group(id).is_none() {
-            return Err("Task group unavailable for sending");
-        }
-        unshare_ids.push(id);
+        unshare_ids.extend(sendable(name)?);
     }
     let mut groups = Vec::new();
     for name in &record.groups {
-        let id = GroupId::from_str_radix(name, 16).map_err(|_| "Invalid group ID")?;
-        if display_group_id(id) != *name || profile.groups.send_group(id).is_none() {
-            return Err("Task group unavailable for sending");
+        match sendable(name)? {
+            Some(id) => groups.push(id),
+            None if old_groups.contains(name) => {}
+            None => return Err("Task group unavailable for sending"),
         }
-        groups.push(id);
+    }
+    if record.task.owner_uid != me && groups.is_empty() {
+        return Err("Task group unavailable for sending");
     }
     let task = &mut record.task;
     task.editor_uid = me;
@@ -287,12 +327,16 @@ pub fn apply(
             revision: task.revision,
         })
     } else if create || publish || !additional.is_empty() || old_groups != record.groups {
+        let (task, symbol) = for_sending(task.clone());
         Cmd::AddTask(AddTask {
-            task: Some(task.clone()),
+            task: Some(task),
+            symbol,
         })
     } else {
+        let (task, symbol) = for_sending(task.clone());
         Cmd::UpdateTask(UpdateTask {
-            task: Some(task.clone()),
+            task: Some(task),
+            symbol,
         })
     };
     // The controller reads the same profile lock before saving and sending.
@@ -347,7 +391,7 @@ pub fn apply(
 pub(crate) fn receive(profile: &mut LocalProfile, cmd: Cmd, group: GroupId, sender: &str) -> bool {
     let group = display_group_id(group);
     let store = &mut profile.tasks;
-    let task = match cmd {
+    let (mut task, symbol) = match cmd {
         Cmd::UnshareTask(unshare) => {
             if unshare.uid.is_empty() || unshare.uid.len() > 256 || unshare.revision == 0 {
                 return false;
@@ -413,10 +457,21 @@ pub(crate) fn receive(profile: &mut LocalProfile, cmd: Cmd, group: GroupId, send
             }
             return false;
         }
-        Cmd::AddTask(AddTask { task: Some(task) }) if task.owner_uid == sender => task,
-        Cmd::UpdateTask(UpdateTask { task: Some(task) }) => task,
+        Cmd::AddTask(AddTask {
+            task: Some(task),
+            symbol,
+        }) if task.owner_uid == sender => (task, symbol),
+        Cmd::UpdateTask(UpdateTask {
+            task: Some(task),
+            symbol,
+        }) => (task, symbol),
         _ => return false,
     };
+    let known = store
+        .records
+        .get(&task.uid)
+        .map(|record| record.task.destination_symbol.as_str());
+    restore_symbol(&mut task, symbol, known);
     if task.editor_uid != sender
         || task.revision == 0
         || validate(&task).is_err()
@@ -475,6 +530,39 @@ pub(crate) fn receive(profile: &mut LocalProfile, cmd: Cmd, group: GroupId, send
         .insert(group_key, revision);
     store.generation = store.generation.wrapping_add(1);
     true
+}
+
+pub(crate) fn relay(
+    profile: &LocalProfile,
+    uid: &str,
+    source: GroupId,
+) -> Option<(Vec<GroupId>, Cmd)> {
+    let own_uid = &profile.identity.uid;
+    let record = profile.tasks.records.get(uid)?;
+    if record.task.owner_uid != *own_uid || record.task.editor_uid == *own_uid {
+        return None;
+    }
+    let groups = profile
+        .groups
+        .active_send_groups()
+        .into_iter()
+        .filter(|id| *id != source && record.groups.contains(&display_group_id(*id)))
+        .collect::<Vec<_>>();
+    if groups.is_empty() {
+        return None;
+    }
+    let task = MapTask {
+        editor_uid: own_uid.clone(),
+        ..record.task.clone()
+    };
+    let (task, symbol) = for_sending(task);
+    Some((
+        groups,
+        Cmd::UpdateTask(UpdateTask {
+            task: Some(task),
+            symbol,
+        }),
+    ))
 }
 
 #[cfg(test)]
@@ -547,9 +635,15 @@ mod tests {
     }
 
     #[test]
-    fn validates_point_symbols_and_coordinates() {
+    fn validates_symbols_and_coordinates() {
         let mut task = task(1);
         assert!(validate(&task).is_ok());
+        task.destination_symbol = "TG:Breach".into();
+        assert!(validate(&task).is_ok());
+        task.destination_symbol = "130325000013010000000000000000".into();
+        assert!(validate(&task).is_ok());
+        task.destination_symbol = "TG:PhaseLine".into();
+        assert!(validate(&task).is_err());
         task.destination_symbol = "unknown".into();
         assert!(validate(&task).is_err());
         task.destination_symbol.clear();
@@ -568,6 +662,7 @@ mod tests {
         let add = |revision| {
             Cmd::AddTask(AddTask {
                 task: Some(task(revision)),
+                symbol: None,
             })
         };
         let unshare = |revision| {
@@ -599,7 +694,8 @@ mod tests {
         assert!(!receive(
             &mut profile,
             Cmd::AddTask(AddTask {
-                task: Some(task(1))
+                task: Some(task(1)),
+                symbol: None,
             }),
             1,
             "remote"
@@ -607,7 +703,8 @@ mod tests {
         assert!(receive(
             &mut profile,
             Cmd::AddTask(AddTask {
-                task: Some(task(4))
+                task: Some(task(4)),
+                symbol: None,
             }),
             1,
             "remote"
@@ -621,5 +718,183 @@ mod tests {
         let decoded: Change = serde_json::from_str(&json).unwrap();
         assert!(matches!(decoded, Change::UpdateSharing(t, groups)
             if t.uid == "task-1" && groups.contains("1")));
+    }
+
+    #[test]
+    fn owner_can_still_change_a_task_after_leaving_one_of_its_groups() {
+        use crate::group::Group;
+        use parking_lot::RwLock;
+        use std::sync::Arc;
+
+        let profile = Arc::new(RwLock::new(LocalProfile::default()));
+        let map: MapStateHandle = Default::default();
+        let (dispatcher, events) = DispatcherHandle::recording();
+        let ids = ["Alpha", "Bravo", "Charlie"].map(|name| {
+            let mut profile = profile.write();
+            let group = Group::new(name, &profile.identity);
+            let id = group.id;
+            profile.groups.entries.insert(name.into(), group);
+            id
+        });
+        let names = ids.map(display_group_id);
+        let change = |change, groups: &BTreeSet<String>| {
+            apply(&profile, &map, &dispatcher, change, groups, None)
+        };
+        let created = change(
+            Change::Create(MapTask {
+                title: "Survey".into(),
+                ..Default::default()
+            }),
+            &names.iter().cloned().collect(),
+        )
+        .unwrap();
+        {
+            let mut profile = profile.write();
+            profile.groups.remove("Bravo");
+            profile.groups.entries.get_mut("Charlie").unwrap().enabled = false;
+        }
+        let mut task = created.task.clone();
+        task.status = "done".into();
+        let updated = change(Change::Update(task), &BTreeSet::new()).unwrap();
+        assert_eq!(
+            updated.groups,
+            BTreeSet::from([names[0].clone(), names[2].clone()])
+        );
+        assert!(
+            change(
+                Change::Publish(updated.task.uid.clone(), updated.task.revision),
+                &BTreeSet::from([names[1].clone()]),
+            )
+            .is_err()
+        );
+        change(
+            Change::Remove(updated.task.uid, updated.task.revision),
+            &BTreeSet::new(),
+        )
+        .unwrap();
+        let sent = events
+            .try_iter()
+            .map(|event| match event {
+                DispatcherEvent::Input(InputEvent::Task(publication)) => publication.groups.len(),
+                _ => panic!("expected a task publication"),
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(sent, [3, 1, 1]);
+    }
+
+    #[test]
+    fn owner_passes_member_edits_to_the_other_groups() {
+        use crate::group::Group;
+
+        let mut owner = LocalProfile::default();
+        let ids = ["Alpha", "Bravo"].map(|name| {
+            let group = Group::new(name, &owner.identity);
+            let id = group.id;
+            owner.groups.entries.insert(name.into(), group);
+            id
+        });
+        let own_uid = owner.identity.uid.clone();
+        let shared = MapTask {
+            owner_uid: own_uid.clone(),
+            editor_uid: own_uid.clone(),
+            ..task(1)
+        };
+        owner.tasks.records.insert(
+            shared.uid.clone(),
+            TaskRecord {
+                task: shared.clone(),
+                groups: ids.map(display_group_id).into(),
+                owner_plugin_id: None,
+            },
+        );
+        assert!(relay(&owner, "task-1", ids[0]).is_none());
+        let done = MapTask {
+            editor_uid: "member".into(),
+            revision: 2,
+            status: "done".into(),
+            ..shared.clone()
+        };
+        let update = Cmd::UpdateTask(UpdateTask {
+            task: Some(done),
+            symbol: None,
+        });
+        assert!(receive(&mut owner, update.clone(), ids[0], "member"));
+        assert!(!receive(&mut owner, update, ids[0], "member"));
+        let (groups, command) = relay(&owner, "task-1", ids[0]).unwrap();
+        assert_eq!(groups, [ids[1]]);
+
+        let mut member = LocalProfile::default();
+        let add = Cmd::AddTask(AddTask {
+            task: Some(shared),
+            symbol: None,
+        });
+        assert!(receive(&mut member, add, ids[1], &own_uid));
+        assert!(receive(&mut member, command, ids[1], &own_uid));
+        assert_eq!(member.tasks.records["task-1"].task.status, "done");
+        assert!(relay(&member, "task-1", ids[1]).is_none());
+    }
+
+    const ACTION_POINT: &str = "130325000013010000000000000000";
+
+    fn own_store_with(symbol: &str) -> (LocalProfile, MapTask) {
+        let mut member = LocalProfile::default();
+        let (task, symbol) = for_sending(MapTask {
+            destination_symbol: symbol.into(),
+            ..task(1)
+        });
+        let sent = task.clone();
+        let add = Cmd::AddTask(AddTask {
+            task: Some(task),
+            symbol,
+        });
+        assert!(receive(&mut member, add, 1, "remote"));
+        (member, sent)
+    }
+
+    fn stored_symbol(profile: &LocalProfile) -> &str {
+        &profile.tasks.records["task-1"].task.destination_symbol
+    }
+
+    #[test]
+    fn new_symbols_reach_teammates_without_blocking_older_versions() {
+        for symbol in TaskSymbol::all() {
+            let code = symbol.code();
+            let (member, sent) = own_store_with(&code);
+            assert_eq!(stored_symbol(&member), code);
+            let old_field = &sent.destination_symbol;
+            assert!(old_field.is_empty() || is_known_to_older_versions(old_field));
+        }
+        assert_eq!(own_store_with(ACTION_POINT).1.destination_symbol, "");
+        assert_eq!(own_store_with("TG:Capture").1.destination_symbol, "");
+        for code in ["", "TG:Breach", "TG:Control", "FELRAX:SURVEY"] {
+            assert_eq!(own_store_with(code).1.destination_symbol, code);
+        }
+    }
+
+    #[test]
+    fn an_update_from_an_older_version_keeps_the_new_symbol() {
+        let update = |symbol: &str, sent: Option<&str>| {
+            Cmd::UpdateTask(UpdateTask {
+                task: Some(MapTask {
+                    destination_symbol: symbol.into(),
+                    editor_uid: "older".into(),
+                    status: "done".into(),
+                    ..task(2)
+                }),
+                symbol: sent.map(str::to_owned),
+            })
+        };
+        for (first, field, sent, expected) in [
+            (ACTION_POINT, "", None, ACTION_POINT),
+            (ACTION_POINT, "TG:Breach", None, "TG:Breach"),
+            (ACTION_POINT, "", Some(""), ""),
+            (ACTION_POINT, "", Some("a future symbol"), ""),
+            ("TG:Breach", "", None, ""),
+        ] {
+            let (mut member, _) = own_store_with(first);
+            assert!(receive(&mut member, update(field, sent), 1, "older"));
+            assert_eq!(member.tasks.records["task-1"].task.status, "done");
+            assert_eq!(stored_symbol(&member), expected, "{first} {field} {sent:?}");
+        }
     }
 }

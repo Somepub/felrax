@@ -58,6 +58,8 @@ pub enum AddMapAction {
     MilSymbolPreset {
         sidc: String,
         label: String,
+        #[serde(default)]
+        outline: Option<bool>,
         text_fields: std::collections::HashMap<String, String>,
     },
 }

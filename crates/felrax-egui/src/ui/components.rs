@@ -29,6 +29,7 @@ pub use icons::{ComponentIcons, UiIcon, paint_named_phosphor_icon, phosphor_icon
 pub use inputs::{ComponentInputs, InputKind, InputWidth, TextInputSpec};
 pub use layout::{ComponentLayout, SectionHeader};
 pub use media::{ComponentMedia, TextureFit};
+pub(crate) use milsymbol::thicken_point_symbol_lines;
 pub use milsymbol::{MilSymbolBuilder, MilSymbolDragPayload};
 pub use panel_controls::{
     ComponentPanelControls, PANEL_CONTROL_GAP, PANEL_CONTROL_SIZE, PanelControlItem,

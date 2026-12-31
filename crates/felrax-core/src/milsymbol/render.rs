@@ -339,7 +339,10 @@ impl<'a> SymbolBuilder<'a> {
     }
 
     pub fn context_letter(&mut self) -> &mut Self {
-        if self.meta.context == Context::Reality || self.frame_col.is_empty() {
+        if self.meta.context == Context::Reality
+            || self.frame_col.is_empty()
+            || self.meta.symbol_set == "25"
+        {
             return self;
         }
         let spacing: f64 = if self.meta.affiliation == Affiliation::Unknown
@@ -519,19 +522,33 @@ impl<'a> SymbolBuilder<'a> {
     }
 
     pub fn icon(&mut self) -> &mut Self {
-        if !self.opts.icon || self.meta.function_id.len() < 6 {
+        if !self.opts.icon {
             return self;
         }
-        let Some(code6) = self.meta.function_id.get(..6) else {
-            return self;
-        };
-        if let Some(svg) = super::lookup_icon(self.meta.number_sidc, &self.meta.symbol_set, code6) {
+        if let Some(icon) = self.meta.main_icon() {
             let fc = self.frame_col;
-            let colored = svg
+            let affiliation = self.meta.affiliation;
+            let identity = if affiliation == Affiliation::Hostile {
+                fc
+            } else {
+                super::fill_palette(self.opts.color_mode).get_civilian(affiliation, false)
+            };
+            let colored = icon
+                .svg
+                .replace("\"identity\"", &format!("\"{identity}\""))
                 .replace("stroke=\"black\"", &format!("stroke=\"{fc}\""))
                 .replace("fill=\"black\"", &format!("fill=\"{fc}\""))
                 .replace("font-family=\"Arial\"", "font-family=\"Noto Sans\"")
                 .replace("font-weight=\"bold\"", "font-weight=\"700\"");
+            // Control point paths carry an explicit catalog stroke, bypassing the frame style.
+            let colored = if self.meta.symbol_set == "25" && self.opts.stroke_width > 4.0 {
+                colored.replace(
+                    r#"stroke-width="3""#,
+                    &format!(r#"stroke-width="{}""#, self.opts.stroke_width),
+                )
+            } else {
+                colored
+            };
             self.push(Elem::raw_svg(colored));
         }
         self
@@ -546,8 +563,16 @@ impl<'a> SymbolBuilder<'a> {
         };
         let sw = self.stroke_width;
 
+        let slots = self
+            .meta
+            .main_icon()
+            .map(|icon| &icon.labels)
+            .filter(|labels| !labels.is_empty());
         let mut ctx = ModifierCtx::new(&mut self.elems, &mut self.bbox, &fc, sw);
-        ctx.build_text_fields(self.opts, &geom_bbox);
+        match slots {
+            Some(slots) => ctx.build_control_point_labels(self.opts, slots),
+            None => ctx.build_text_fields(self.opts, &geom_bbox),
+        }
 
         self
     }

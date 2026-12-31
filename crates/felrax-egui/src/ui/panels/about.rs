@@ -95,6 +95,12 @@ impl AboutPanel {
                     license_notice(ui, theme, "Apache License 2.0", "Apache-2.0",
                         "License for the source mapping data referenced in the crosswalk notice.",
                         include_str!("../../../../../third_party_licenses/Joint_Military_Symbology_XML_Apache-2.0.txt"));
+                    license_notice(ui, theme, "Tactical Graphics 4.12.0", "MIT",
+                        "Reference-derived graphic templates and label styles.",
+                        include_str!("../../../../../third_party_licenses/TacticalGraphics-MIT.txt"));
+                    license_notice(ui, theme, "Tactical Graphics upstream notice", "Notice",
+                        "Third-party attribution accompanying the reference data.",
+                        include_str!("../../../../../third_party_licenses/TacticalGraphics-NOTICE.txt"));
                 });
                 ui.add_space(16.0);
                 ComponentLayout::section_title(ui, theme, "Author and contact");

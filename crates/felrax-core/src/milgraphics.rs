@@ -2,9 +2,17 @@
 
 mod catalog;
 mod draw;
+mod editing;
+mod entries;
 mod graphics;
+mod placement;
+mod reference;
 mod registry;
-mod upstream;
+mod render;
+mod saved_geometry;
+mod saved_scenes;
+mod symbol_code;
+mod topic;
 mod vector;
 
 #[cfg(test)]
@@ -12,11 +20,20 @@ mod tests;
 
 pub use crate::bbox::BBox;
 pub use catalog::{GraphicKind, GraphicSidc, PlacementKind, PlacementSpec};
+pub use editing::{EditableGraphic, GraphicGrip};
+pub use reference::types::{Echelon, RouteDirection};
 use registry::lookup;
 use std::fmt::Write as _;
-pub use vector::{VectorContour, VectorLabel, VectorMilGraphic, VectorPath, VectorRgba};
+pub use symbol_code::{CodeIdentity, ControlMeasureCode, SymbolStandard};
+pub use topic::GraphicTopic;
+pub use vector::diagonal_hatch_segments;
+pub use vector::{
+    VectorContour, VectorFillRule, VectorFontStyle, VectorHatch, VectorLabel, VectorLineCap,
+    VectorLineJoin, VectorMilGraphic, VectorPaint, VectorPath, VectorRgba, VectorTextAnchor,
+    VectorTextBaseline, VectorTextOutline, VectorTextStyle,
+};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cp {
     pub x: f64,
     pub y: f64,
@@ -63,6 +80,25 @@ pub struct MilGraphicOptions {
     pub dasharray: String,
     pub label: Option<String>,
     pub font_size: f64,
+    pub identity: Option<CodeIdentity>,
+    pub planned: bool,
+    pub direction: Option<RouteDirection>,
+    pub echelon: Option<Echelon>,
+    pub drawing_resolution: Option<f64>,
+    pub width: Option<f64>,
+}
+
+impl MilGraphicOptions {
+    fn for_code(&self, sidc: &str) -> Self {
+        let mut options = self.clone();
+        if let Some(code) = ControlMeasureCode::parse(sidc) {
+            options.identity = options.identity.or(code.identity);
+            options.planned |= code.planned;
+            options.direction = options.direction.or(code.direction);
+            options.echelon = options.echelon.or(code.echelon);
+        }
+        options
+    }
 }
 
 impl Default for MilGraphicOptions {
@@ -75,6 +111,12 @@ impl Default for MilGraphicOptions {
             dasharray: String::new(),
             label: None,
             font_size: 16.0,
+            identity: None,
+            planned: false,
+            direction: None,
+            echelon: None,
+            drawing_resolution: None,
+            width: None,
         }
     }
 }
@@ -108,6 +150,7 @@ pub struct MilGraphic {
     svg: String,
     bbox: BBox,
     vector: Option<VectorMilGraphic>,
+    screen_resolution: Option<f64>,
 }
 
 impl MilGraphic {
@@ -116,16 +159,54 @@ impl MilGraphic {
     }
 
     pub fn with_options(sidc: &str, points: Vec<Cp>, opts: MilGraphicOptions) -> Self {
+        Self::with_resolution(sidc, points, opts, None)
+    }
+
+    /// Render using projected units per screen pixel for resolution-dependent marks.
+    pub fn with_options_at_resolution(
+        sidc: &str,
+        points: Vec<Cp>,
+        opts: MilGraphicOptions,
+        resolution: f64,
+    ) -> Self {
+        Self::with_resolution(sidc, points, opts, Some(resolution))
+    }
+
+    fn with_resolution(
+        sidc: &str,
+        points: Vec<Cp>,
+        opts: MilGraphicOptions,
+        screen_resolution: Option<f64>,
+    ) -> Self {
         let mut g = Self {
             sidc: sidc.to_ascii_uppercase().replace('*', "-").replace(' ', ""),
-            options: opts,
+            options: opts.for_code(sidc),
             points,
             svg: String::new(),
             bbox: BBox::empty(),
             vector: None,
+            screen_resolution,
         };
         g.build();
         g
+    }
+
+    #[cfg(feature = "milgraphics")]
+    pub(crate) fn vector_at_resolution(
+        sidc: &str,
+        points: &[Cp],
+        options: &MilGraphicOptions,
+        resolution: f64,
+    ) -> Option<(VectorMilGraphic, BBox)> {
+        let index = GraphicSidc::from_code(sidc)?.entry_index()?;
+        entries::instantiate(index, points, &options.for_code(sidc), Some(resolution))
+    }
+
+    #[cfg(feature = "milgraphics")]
+    pub(crate) fn has_resolution_dependent_geometry(sidc: &str) -> bool {
+        GraphicSidc::from_code(sidc)
+            .and_then(GraphicSidc::entry_index)
+            .is_some_and(entries::is_ported)
     }
 
     pub fn sidc(&self) -> &str {
@@ -146,8 +227,9 @@ impl MilGraphic {
 
     fn build(&mut self) {
         if let Some(graphic) = GraphicSidc::from_code(&self.sidc)
-            && let Some(index) = graphic.upstream_index()
-            && let Some((vector, bbox)) = upstream::instantiate(index, &self.points, &self.options)
+            && let Some(index) = graphic.entry_index()
+            && let Some((vector, bbox)) =
+                entries::instantiate(index, &self.points, &self.options, self.screen_resolution)
         {
             self.svg = vector.to_svg(bbox);
             self.vector = Some(vector);
@@ -187,6 +269,7 @@ impl MilGraphic {
         );
         // usvg applies the viewBox translation. Map layers need the original coordinates.
         if let Some(vector) = &mut self.vector {
+            saved_scenes::adjust_labels(vector);
             for path in &mut vector.paths {
                 for contour in &mut path.contours {
                     for (x, y) in &mut contour.points {

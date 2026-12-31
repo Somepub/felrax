@@ -38,8 +38,8 @@ pub use protocol::{
     PLUGIN_API_VERSION, PluginChatConversation, PluginColor, PluginCommand, PluginError,
     PluginEvent, PluginEventContext, PluginEventEnvelope, PluginFeature, PluginGeometry,
     PluginGroup, PluginGroupSnapshot, PluginLineStyle, PluginManagedPlugin, PluginManagedState,
-    PluginManifest, PluginMapObject, PluginMapPayload, PluginObjectPersistence, PluginPoint,
-    PluginRequestEnvelope, PluginResponseEnvelope, PluginResult, PluginSessionHealth,
+    PluginManifest, PluginMapObject, PluginMapPayload, PluginMarkerRoute, PluginObjectPersistence,
+    PluginPoint, PluginRequestEnvelope, PluginResponseEnvelope, PluginResult, PluginSessionHealth,
     PluginSessionStatus, PluginStyle, PluginTaskUiMode, PluginUiProfile, PluginUiSnapshot,
     capability,
 };

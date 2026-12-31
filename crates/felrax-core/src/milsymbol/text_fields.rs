@@ -1,3 +1,4 @@
+use crate::milsymbol::text_field_is_shown;
 use std::collections::{BTreeMap, HashMap};
 
 #[derive(Debug, Clone, Default)]
@@ -33,6 +34,7 @@ pub struct TextFields {
     pub installation_composition: Option<String>,
     pub guarded_unit: Option<String>,
     pub special_designator: Option<String>,
+    pub target_number: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, Default)]
@@ -68,6 +70,8 @@ pub struct MilSymbolTextState {
     pub installation_composition: String,
     pub guarded_unit: String,
     pub special_designator: String,
+    #[serde(default)]
+    pub target_number: String,
     #[serde(default)]
     pub extra_fields: BTreeMap<String, String>,
 }
@@ -114,6 +118,7 @@ impl From<&MilSymbolTextState> for TextFields {
             installation_composition: non_empty(&text_state.installation_composition),
             guarded_unit: non_empty(&text_state.guarded_unit),
             special_designator: non_empty(&text_state.special_designator),
+            target_number: non_empty(&text_state.target_number),
         }
     }
 }
@@ -166,6 +171,7 @@ impl MilSymbolTextState {
             installation_composition,
             guarded_unit,
             special_designator,
+            target_number,
         );
 
         fields
@@ -214,6 +220,7 @@ impl MilSymbolTextState {
             installation_composition,
             guarded_unit,
             special_designator,
+            target_number,
         );
 
         state.extra_fields = fields
@@ -258,6 +265,7 @@ impl MilSymbolTextState {
             "installation_composition" => Some(&mut self.installation_composition),
             "guarded_unit" => Some(&mut self.guarded_unit),
             "special_designator" => Some(&mut self.special_designator),
+            "target_number" => Some(&mut self.target_number),
             _ => None,
         }
     }
@@ -299,6 +307,25 @@ impl TextFields {
             installation_composition: get("installation_composition"),
             guarded_unit: get("guarded_unit"),
             special_designator: get("special_designator"),
+            target_number: get("target_number"),
         }
     }
+}
+
+fn draws_target_number(sidc: &str) -> bool {
+    let (Some(symbol_set), Some(code6)) = (sidc.get(4..6), sidc.get(10..16)) else {
+        return false;
+    };
+    text_field_is_shown(symbol_set, code6, "AP")
+}
+
+pub fn symbol_name<'a>(sidc: &str, fields: &'a HashMap<String, String>) -> Option<&'a str> {
+    let mut keys = ["unique_designation", "target_number"];
+    if draws_target_number(sidc) {
+        keys.reverse();
+    }
+    keys.into_iter()
+        .filter_map(|key| fields.get(key))
+        .map(String::as_str)
+        .find(|value| !value.trim().is_empty())
 }

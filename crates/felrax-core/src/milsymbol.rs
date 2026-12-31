@@ -5,6 +5,7 @@
 // https://github.com/luofang34/milsymbol
 // https://codeberg.org/bcow/milsymbol-rs
 mod colors;
+mod control_points;
 mod geo;
 mod legacy;
 mod meta;
@@ -18,6 +19,7 @@ mod text_fields;
 mod tests;
 
 pub use colors::ColorMode;
+pub use control_points::{ControlPoint, control_points};
 use geo::{base_geom, position_marker_geom};
 pub(crate) use legacy::{letter_sidc_to_number, number_sidc_to_letter};
 use meta::parse_sidc;
@@ -28,10 +30,10 @@ pub use tables::{
     Amplifier, AmplifierRule, ControlMeasureRow, MainIconRow, ModifierRow, ModifierTable,
     SymbolSetRow, TextInputRow, ValueText, amplifier_allowed_in_symbolset, amplifiers,
     control_measures, first_selectable_main_icon, main_icon_is_selectable, main_icons, modifiers,
-    selectable_main_icon, symbol_set, symbol_sets, text_inputs, value_table,
+    selectable_main_icon, symbol_set, symbol_sets, text_field_is_shown, text_inputs, value_table,
 };
 use tables::{fill_palette, frame_palette};
-pub use text_fields::{MilSymbolTextState, TextFields};
+pub use text_fields::{MilSymbolTextState, TextFields, symbol_name};
 
 pub(crate) const LEGACY_TAK_MILSYMBOL_FIELD: &str = "__felrax_legacy_tak_milsymbol";
 
@@ -132,7 +134,7 @@ pub(crate) fn lookup_icon(
     number_sidc: bool,
     symbol_set: &str,
     code6: &str,
-) -> Option<&'static str> {
+) -> Option<&'static tables::IconRow> {
     tables::lookup_icon(number_sidc, symbol_set, code6)
 }
 
@@ -275,6 +277,8 @@ pub struct MilSymbolBuilderState {
     pub main_icon_search: String,
     pub main_icon_code6: String,
 
+    #[serde(default)]
+    pub outline: Option<bool>,
     pub text: MilSymbolTextState,
 }
 
@@ -293,9 +297,14 @@ impl Default for MilSymbolBuilderState {
                 .map(|row| row.code6.clone())
                 .unwrap_or_default(),
 
+            outline: None,
             text: MilSymbolTextState::default(),
         }
     }
+}
+
+pub fn symbol_outline(symbol_set: &str, outline: Option<bool>) -> bool {
+    outline.unwrap_or(symbol_set == "25")
 }
 
 impl MilSymbolBuilderState {
@@ -398,11 +407,17 @@ impl MilSymbol {
     }
 
     fn build(&mut self) {
-        let geom = if !self.options.frame && !self.options.icon {
+        let mut geom = if !self.options.frame && !self.options.icon {
             position_marker_geom()
         } else {
             base_geom(self.metadata.dimension, self.metadata.affiliation)
         };
+        let control_measure = self.options.icon && self.metadata.symbol_set == "25";
+        if control_measure
+            && let Some([x1, y1, x2, y2]) = self.metadata.main_icon().and_then(|icon| icon.bbox)
+        {
+            geom.bbox = crate::bbox::BBox::new(x1, y1, x2, y2);
+        }
 
         let aff = self.metadata.affiliation;
         let civ = self.options.civilian_color && self.metadata.civilian;
@@ -419,6 +434,10 @@ impl MilSymbol {
             } else {
                 frame_palette().get_civilian(aff, civ)
             }
+        } else if control_measure && aff == Affiliation::Hostile {
+            "rgb(255,0,0)"
+        } else if control_measure {
+            self.options.outside_frame_color.unwrap_or("black")
         } else if !self.options.icon {
             "black"
         } else {

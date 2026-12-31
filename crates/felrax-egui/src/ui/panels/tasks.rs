@@ -8,6 +8,7 @@ use crate::{
             ComponentRows, ComponentSelect, EmptyStateContent, PanelShell, PillState,
             SectionHeader, TextInputSpec, UiIcon, UiTheme, default_footer_h, fit_label,
         },
+        panels::feature_tools::{paint_task_symbol, paint_task_symbol_on_map, task_symbol_picker},
         state::{Panel, UiStateHandle},
     },
     ui_runtime::UiRuntime,
@@ -17,10 +18,13 @@ use eframe::egui::{
     TextEdit, Ui, pos2, vec2,
 };
 use felrax_core::{
-    felrax_message::{MapTask, Point, map_task::Location},
+    felrax_message::{MapTask, MilGraphic, MilSymbol, Point, feature::Geom, map_task::Location},
     group::display_group_id,
-    map::{MapObjectInfo, MapObjectPayload, MapTaskUiRequest, lat_lon_to_web_mercator},
-    tasks::{self, Change},
+    map::{
+        MapObjectInfo, MapObjectInfoStore, MapObjectPayload, MapTaskUiRequest,
+        lat_lon_to_web_mercator,
+    },
+    tasks::{self, Change, TaskSymbol},
 };
 use galileo::MapView;
 use galileo_types::cartesian::CartesianPoint2d as _;
@@ -29,6 +33,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Default)]
 struct TaskRenderSnapshot {
+    marker_scale: f32,
     tasks: Vec<MapTask>,
     own_uid: String,
     local_fix: Option<((f64, f64), Option<f64>)>,
@@ -103,9 +108,6 @@ impl TasksPanel {
                 .and_then(|source| source.object_uid.clone())
                 .unwrap_or_default(),
             kind: "Survey".into(),
-            destination_symbol: felrax_core::milgraphics::GraphicSidc::PointOfInterest
-                .sidc()
-                .into(),
             external_reference: self.scope.clone().unwrap_or_default(),
             planned_speed_mps: self
                 .source
@@ -185,10 +187,12 @@ impl TasksPanel {
         self.picking
     }
 
-    pub(crate) fn set_location(&mut self, lat: f64, lon: f64) {
+    pub(crate) fn set_location(&mut self, lat: f64, lon: f64, runtime: &UiRuntime) {
         self.picking = false;
         if let Some(task) = &mut self.draft {
-            task.location = Some(Location::Position(Point { lat, lon }));
+            let location = Some(Location::Position(Point { lat, lon }));
+            let map_state = runtime.map_state();
+            move_task(task, location, &map_state.read().object_info.read());
         }
     }
 
@@ -200,6 +204,7 @@ impl TasksPanel {
         let updated = (|| {
             let profile_handle = runtime.profile();
             let profile = profile_handle.try_read()?;
+            let sizes = profile.settings.marker_sizes;
             let own_uid = profile.identity.uid.clone();
             let tasks = profile
                 .tasks
@@ -245,6 +250,7 @@ impl TasksPanel {
                     )
                 });
             Some(Arc::new(TaskRenderSnapshot {
+                marker_scale: sizes.scale(sizes.tasks),
                 tasks,
                 own_uid,
                 local_fix,
@@ -255,6 +261,7 @@ impl TasksPanel {
         let Some(snapshot) = resolve_task_snapshot(ui.ctx(), snapshot_id, updated) else {
             return;
         };
+        let scale = snapshot.marker_scale;
         let objects = &snapshot.objects;
         let painter = ui.painter().with_clip_rect(rect);
         let screen_position = |(lat, lon): (f64, f64)| {
@@ -312,9 +319,9 @@ impl TasksPanel {
             if let Some(start) = assignee.and_then(screen_position) {
                 let delta = center - start;
                 let length = delta.length();
-                if length > 40. {
+                if length > 40. * scale {
                     let direction = delta / length;
-                    let end = center - direction * 19.;
+                    let end = center - direction * 19. * scale;
                     if let Some((a, b)) = clip_segment(start, end, rect) {
                         painter.extend(Shape::dashed_line(
                             &[a, b],
@@ -349,9 +356,9 @@ impl TasksPanel {
             if !rect.contains(center) {
                 continue;
             }
-            occupied.push(Rect::from_center_size(center, vec2(36., 36.)));
-            let symbol_rect = Rect::from_center_size(center, vec2(32., 32.));
-            paint_task_graphic(ui, symbol_rect, &task.destination_symbol, color, true);
+            occupied.push(Rect::from_center_size(center, vec2(36., 36.) * scale));
+            let symbol = TaskSymbol::for_task(task);
+            occupied.push(paint_task_symbol_on_map(ui, center, symbol, color, scale));
             labels.push((center, task, measurement, color));
         }
         let mut badged_tasks = BTreeSet::new();
@@ -406,7 +413,7 @@ impl TasksPanel {
                     + 8.,
                 label.size().y + badge.as_ref().map_or(0., |b| b.size().y + 2.) + 6.,
             );
-            if let Some(bounds) = place_task_label(center, size, rect, &occupied) {
+            if let Some(bounds) = place_task_label(center, size, rect, &occupied, scale) {
                 occupied.push(bounds.expand(2.));
                 painter.rect_filled(bounds, 3., colors.panel_fill);
                 painter.galley(bounds.min + vec2(4., 3.), label, colors.text_color());
@@ -427,14 +434,9 @@ impl TasksPanel {
                 .filter(|p| rect.contains(*p))
             {
                 let color = task_color(&task.kind);
-                painter.circle_stroke(center, 20., Stroke::new(1.5, color));
-                paint_task_graphic(
-                    ui,
-                    Rect::from_center_size(center, vec2(32., 32.)),
-                    &task.destination_symbol,
-                    color,
-                    true,
-                );
+                painter.circle_stroke(center, 20. * scale, Stroke::new(1.5, color));
+                let symbol = TaskSymbol::for_task(task);
+                paint_task_symbol_on_map(ui, center, symbol, color, scale);
             }
         }
     }
@@ -687,13 +689,8 @@ impl TasksPanel {
                 }
                 if edit || pick_destination {
                     let mut draft = task.clone();
-                    if felrax_core::milgraphics::GraphicSidc::from_code(&draft.destination_symbol)
-                        .is_none_or(|symbol| !symbol.is_task_point())
-                    {
-                        draft.destination_symbol =
-                            felrax_core::milgraphics::GraphicSidc::PointOfInterest
-                                .sidc()
-                                .into();
+                    if TaskSymbol::chosen_in(&draft).is_none() {
+                        draft.destination_symbol.clear();
                     }
                     self.draft = Some(draft);
                     self.added.clear();
@@ -858,13 +855,8 @@ impl TasksPanel {
                                     .subtitle(&subtitle)
                                     .icon(UiIcon::MapPin),
                                 |ui, rect| {
-                                    paint_task_graphic(
-                                        ui,
-                                        rect,
-                                        &task.destination_symbol,
-                                        task_color(&task.kind),
-                                        false,
-                                    );
+                                    let symbol = TaskSymbol::for_task(task);
+                                    paint_task_symbol(ui, rect, symbol, task_color(&task.kind));
                                 },
                                 |ui| {
                                     if narrow {
@@ -911,11 +903,11 @@ impl TasksPanel {
         let current = records.get(&task.uid);
         let new = task.uid.is_empty();
         let owner = new || current.is_some_and(|r| r.task.owner_uid == me);
-        let editable = new
+        let editable = owner
             || current.is_some_and(|r| {
                 r.groups
                     .iter()
-                    .all(|id| groups.iter().any(|(key, _)| key == id))
+                    .any(|id| groups.iter().any(|(key, _)| key == id))
             });
         let mut save = false;
         let mut cancel = false;
@@ -1170,7 +1162,6 @@ fn section(ui: &mut Ui, theme: UiTheme, icon: UiIcon, title: &'static str) {
 }
 
 fn object_name(info: &MapObjectInfo) -> String {
-    use felrax_core::felrax_message::feature::Geom;
     let name = match &info.payload {
         MapObjectPayload::Pli(p) | MapObjectPayload::SelfMarker(p) => Some(p.callsign.as_str()),
         MapObjectPayload::Feature(f) => match f.geom.as_ref() {
@@ -1416,8 +1407,9 @@ fn place_task_label(
     size: eframe::egui::Vec2,
     viewport: Rect,
     occupied: &[Rect],
+    scale: f32,
 ) -> Option<Rect> {
-    let gap = 21.;
+    let gap = 18. * scale + 3.;
     [
         Rect::from_min_size(center + vec2(gap, -size.y / 2.), size),
         Rect::from_min_size(center + vec2(-gap - size.x, -size.y / 2.), size),
@@ -1429,35 +1421,6 @@ fn place_task_label(
         viewport.contains_rect(*candidate)
             && !occupied.iter().any(|other| other.intersects(*candidate))
     })
-}
-
-fn paint_task_graphic(
-    ui: &mut Ui,
-    rect: Rect,
-    sidc: &str,
-    color: eframe::egui::Color32,
-    map: bool,
-) {
-    let sidc = task_destination_graphic(sidc).sidc();
-    if map {
-        crate::ui::panels::feature_tools::paint_milgraphic_map_symbol(ui, rect, sidc, color);
-    } else {
-        crate::ui::panels::feature_tools::paint_milgraphic_tool_preview(
-            ui,
-            rect,
-            sidc,
-            "Task destination",
-            1,
-            color,
-        );
-    }
-}
-
-fn task_destination_graphic(sidc: &str) -> felrax_core::milgraphics::GraphicSidc {
-    use felrax_core::milgraphics::GraphicSidc;
-    GraphicSidc::from_code(sidc)
-        .filter(|graphic| graphic.is_task_point())
-        .unwrap_or(GraphicSidc::PointOfInterest)
 }
 
 fn task_color(kind: &str) -> eframe::egui::Color32 {
@@ -1584,19 +1547,14 @@ fn task_fields(
 }
 
 fn symbol_fields(ui: &mut Ui, theme: UiTheme, task: &mut MapTask) {
-    use felrax_core::milgraphics::GraphicSidc;
     section(ui, theme, UiIcon::MapPin, "Destination symbol");
-    let symbol = Some(task_destination_graphic(&task.destination_symbol));
-    if let Some(symbol) = symbol {
-        let (preview, _) = ui.allocate_exact_size(vec2(32., 32.), Sense::hover());
-        paint_task_graphic(ui, preview, symbol.sidc(), task_color(&task.kind), false);
+    let symbol = TaskSymbol::for_task(task);
+    let (preview, _) = ui.allocate_exact_size(vec2(40., 40.), Sense::hover());
+    paint_task_symbol(ui, preview, symbol, task_color(&task.kind));
+    if let Some(selected) = task_symbol_picker(ui, theme, "task_symbol", symbol) {
+        choose_task_symbol(task, selected);
     }
-    if let Some(selected) =
-        crate::ui::panels::feature_tools::task_point_picker(ui, theme, "task_symbol", symbol)
-    {
-        task.destination_symbol = selected.sidc().into();
-    }
-    if symbol != Some(GraphicSidc::PointOfInterest)
+    if TaskSymbol::chosen_in(task).is_some()
         && action(
             ui,
             theme,
@@ -1605,8 +1563,42 @@ fn symbol_fields(ui: &mut Ui, theme: UiTheme, task: &mut MapTask) {
             UiIcon::ArrowLeft,
         )
     {
-        task.destination_symbol = GraphicSidc::PointOfInterest.sidc().into();
+        task.destination_symbol.clear();
     }
+}
+
+fn choose_task_symbol(task: &mut MapTask, symbol: TaskSymbol) {
+    task.destination_symbol = if symbol == TaskSymbol::for_kind(&task.kind) {
+        String::new()
+    } else {
+        symbol.code()
+    };
+}
+
+fn object_symbol(object: &MapObjectInfo) -> Option<TaskSymbol> {
+    let MapObjectPayload::Feature(feature) = &object.payload else {
+        return None;
+    };
+    match feature.geom.as_ref()? {
+        Geom::Milgraphic(MilGraphic { sidc, .. }) | Geom::Milsymbol(MilSymbol { sidc, .. }) => {
+            TaskSymbol::from_code(sidc)
+        }
+        _ => None,
+    }
+}
+
+fn move_task(task: &mut MapTask, location: Option<Location>, objects: &MapObjectInfoStore) {
+    let symbol_at = |location: Option<&Location>| match location? {
+        Location::FeatureUid(uid) => object_symbol(objects.get(uid)?),
+        Location::Position(_) => None,
+    };
+    let chosen = TaskSymbol::chosen_in(task);
+    if chosen.is_none() || chosen == symbol_at(task.location.as_ref()) {
+        task.destination_symbol = symbol_at(location.as_ref())
+            .map(TaskSymbol::code)
+            .unwrap_or_default();
+    }
+    task.location = location;
 }
 
 fn location_fields(
@@ -1665,7 +1657,8 @@ fn location_fields(
                     .inner
                 && let Some((lat, lon)) = my_position
             {
-                task.location = Some(Location::Position(Point { lat, lon }));
+                let location = Some(Location::Position(Point { lat, lon }));
+                move_task(task, location, &map_state.read().object_info.read());
             }
             if action(
                 ui,
@@ -1680,7 +1673,7 @@ fn location_fields(
             if task.location.is_some()
                 && action(ui, theme, "Clear", ButtonVariant::Ghost, UiIcon::Trash)
             {
-                task.location = None;
+                move_task(task, None, &map_state.read().object_info.read());
             }
         });
         if !compact && my_position.is_none() {
@@ -1709,17 +1702,8 @@ fn location_fields(
                     selected,
                     UiIcon::MapPin,
                 ) {
-                    task.location = Some(Location::FeatureUid(info.object_id.clone()));
-                    if task.destination_symbol.is_empty()
-                        && let MapObjectPayload::Feature(feature) = &info.payload
-                        && let Some(felrax_core::felrax_message::feature::Geom::Milgraphic(graphic)) =
-                            &feature.geom
-                        && let Some(symbol) =
-                            felrax_core::milgraphics::GraphicSidc::from_code(&graphic.sidc)
-                        && symbol.is_task_point()
-                    {
-                        task.destination_symbol = symbol.sidc().into();
-                    }
+                    let location = Some(Location::FeatureUid(info.object_id.clone()));
+                    move_task(task, location, &objects);
                 }
             }
         });
@@ -1843,11 +1827,11 @@ mod tests {
             Rect::from_center_size(center, vec2(36., 36.)),
             Rect::from_min_max(pos2(120., 80.), pos2(220., 120.)),
         ];
-        let label = place_task_label(center, vec2(70., 24.), viewport, &occupied).unwrap();
+        let label = place_task_label(center, vec2(70., 24.), viewport, &occupied, 1.0).unwrap();
         assert!(viewport.contains_rect(label));
         assert!(!occupied.iter().any(|other| other.intersects(label)));
         assert!(label.right() < center.x);
-        assert!(place_task_label(center, vec2(500., 24.), viewport, &occupied).is_none());
+        assert!(place_task_label(center, vec2(500., 24.), viewport, &occupied, 1.0).is_none());
     }
 
     #[test]
@@ -1880,25 +1864,85 @@ mod tests {
     }
 
     #[test]
-    fn task_graphics_use_the_tactical_graphics_catalog() {
-        use felrax_core::milgraphics::GraphicSidc;
-        assert!(
-            GraphicSidc::from_code("TG:Control")
-                .unwrap()
-                .is_task_point()
-        );
-        assert!(
-            !GraphicSidc::from_code("FELRAX:INSPECTION")
-                .unwrap()
-                .is_task_point()
-        );
-        assert!(GraphicSidc::PointOfInterest.is_task_point());
-        assert_eq!(task_destination_graphic(""), GraphicSidc::PointOfInterest);
-        assert_eq!(
-            task_destination_graphic("FELRAX:INSPECTION"),
-            GraphicSidc::PointOfInterest
-        );
-        assert_eq!(task_destination_graphic("TG:Control"), GraphicSidc::Control);
+    fn symbol_follows_the_task_type_until_one_is_chosen() {
+        let mut task = MapTask {
+            kind: "Survey".into(),
+            ..Default::default()
+        };
+        choose_task_symbol(&mut task, TaskSymbol::for_kind("Survey"));
+        task.kind = "Emergency".into();
+        assert_eq!(TaskSymbol::for_task(&task).label(), "Distress Call");
+
+        let chosen = TaskSymbol::from_code("130325000013010000000000000000").unwrap();
+        choose_task_symbol(&mut task, chosen);
+        task.kind = "Delivery".into();
+        assert_eq!(TaskSymbol::for_task(&task), chosen);
+    }
+
+    #[test]
+    fn symbol_follows_the_object_the_task_is_moved_to() {
+        use felrax_core::felrax_message::{Dot, Feature};
+
+        const CHECKPOINT: &str = "130325000013030000000000000000";
+        const ACTION_POINT: &str = "130325000013010000000000000000";
+        const RELEASE_POINT: &str = "130325000032090000000000000000";
+        let symbol = |sidc: &str| {
+            Geom::Milsymbol(MilSymbol {
+                sidc: sidc.into(),
+                ..Default::default()
+            })
+        };
+        let mut objects = MapObjectInfoStore::default();
+        for (uid, geom) in [
+            ("checkpoint", symbol(CHECKPOINT)),
+            ("action", symbol(ACTION_POINT)),
+            ("dot", Geom::Dot(Dot {})),
+        ] {
+            let feature = Feature {
+                uid: uid.into(),
+                pos: Some(Point { lat: 59., lon: 24. }),
+                geom: Some(geom),
+                ..Default::default()
+            };
+            objects.upsert(MapObjectInfo::feature(
+                feature,
+                1,
+                String::new(),
+                Vec::new(),
+                false,
+                0,
+            ));
+        }
+        let at = |uid: &str| Some(Location::FeatureUid(uid.into()));
+        let on_map = Some(Location::Position(Point { lat: 59., lon: 24. }));
+
+        let mut task = MapTask {
+            kind: "Survey".into(),
+            ..Default::default()
+        };
+        for (location, expected) in [
+            (at("checkpoint"), CHECKPOINT),
+            (at("action"), ACTION_POINT),
+            (at("dot"), ""),
+            (at("checkpoint"), CHECKPOINT),
+            (on_map.clone(), ""),
+            (at("action"), ACTION_POINT),
+            (None, ""),
+        ] {
+            move_task(&mut task, location.clone(), &objects);
+            assert_eq!(task.location, location);
+            let expected = TaskSymbol::from_code(expected);
+            assert_eq!(TaskSymbol::chosen_in(&task), expected);
+        }
+
+        choose_task_symbol(&mut task, TaskSymbol::from_code(RELEASE_POINT).unwrap());
+        for location in [at("checkpoint"), at("action"), on_map, None] {
+            move_task(&mut task, location, &objects);
+            assert_eq!(
+                TaskSymbol::chosen_in(&task),
+                TaskSymbol::from_code(RELEASE_POINT)
+            );
+        }
     }
 
     #[test]
@@ -1912,18 +1956,25 @@ mod tests {
     }
 
     #[test]
-    fn legacy_task_paints_a_visible_destination_graphic() {
+    fn point_symbols_stand_on_their_destination() {
         use eframe::egui::{Color32, Context, RawInput};
 
         let context = Context::default();
         let mut output = context.run_ui(RawInput::default(), |ui| {
-            let rect = Rect::from_center_size(ui.max_rect().center(), vec2(32., 32.));
-            paint_task_graphic(ui, rect, "FELRAX:INSPECTION", Color32::LIGHT_BLUE, true);
+            let spot = ui.max_rect().center();
+            for code in ["131300", "130100", "131003"] {
+                let sidc = format!("1303250000{code}00000000000000");
+                let symbol = TaskSymbol::from_code(&sidc).unwrap();
+                let rect = paint_task_symbol_on_map(ui, spot, symbol, Color32::LIGHT_BLUE, 1.0);
+                assert!((rect.center().x - spot.x).abs() < 1.5, "{code} {rect:?}");
+                assert!((rect.bottom() - spot.y).abs() < 4., "{code} {rect:?}");
+                assert!(
+                    rect.height() > 25. && rect.height() < 60.,
+                    "{code} {rect:?}"
+                );
+            }
         });
+        assert_eq!(output.textures_delta.set.len(), 4);
         output.textures_delta.clear();
-        assert!(output.shapes.iter().any(|shape| matches!(
-            &shape.shape,
-            Shape::Path(path) if path.points.len() >= 4
-        )));
     }
 }

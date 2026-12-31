@@ -669,3 +669,131 @@ fn drone_snapshot_rejects_duplicate_ids_before_dispatch() {
     assert!(matches!(result.result, Some(PluginResult::DroneFeeds { feeds }) if feeds.is_empty()));
     let _ = std::fs::remove_dir_all(directory);
 }
+
+#[test]
+fn drone_updates_before_the_first_refresh_reuse_the_reserved_objects() {
+    use super::{DroneFeed, PluginPoint};
+
+    let (host, _, session_id, directory, _dispatcher, _worker) = test_host(&[
+        capability::MAP_OBJECTS_READ,
+        capability::MAP_OBJECTS_WRITE_OWN,
+    ]);
+    let sync = |lat, feeds: &[&str]| {
+        host.handle(PluginRequestEnvelope {
+            request_id: "sync".into(),
+            session_id: Some(session_id),
+            command: PluginCommand::SyncDroneFeeds {
+                feeds: feeds
+                    .iter()
+                    .map(|id| {
+                        let mut feed = DroneFeed::new(*id, *id, PluginPoint { lat, lon: 2.0 });
+                        feed.trail.push(PluginPoint { lat: 0.0, lon: 2.0 });
+                        feed
+                    })
+                    .collect(),
+            },
+        })
+    };
+    for (lat, feeds) in [(1.0, &["alpha"][..]), (2.0, &["alpha", "bravo"])] {
+        let response = sync(lat, feeds);
+        assert!(response.ok, "{:?}", response.error);
+    }
+    assert_eq!(host.state.lock().owners.len(), 4);
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn plugin_objects_keep_the_route_of_a_waypoint() {
+    use crate::felrax_message::{MarkerRoute, MilGraphic};
+    use crate::plugin::PluginFeature;
+
+    let feature = Feature {
+        uid: "waypoint".into(),
+        geom: Some(feature::Geom::Milgraphic(MilGraphic {
+            sidc: "FELRAX:SURVEY".into(),
+            control_points: vec![Point {
+                lat: 59.4,
+                lon: 24.7,
+            }],
+            route: Some(MarkerRoute {
+                marker_uid: "drone".into(),
+                speed_kmh: 40,
+            }),
+            drawing_resolution: 12.5,
+            width: 800.0,
+        })),
+        ..Default::default()
+    };
+    let object = PluginFeature::from_feature(&feature).unwrap();
+    let json = serde_json::to_string(&object).unwrap();
+    let object: PluginFeature = serde_json::from_str(&json).unwrap();
+    assert_eq!(object.to_feature().unwrap(), feature);
+}
+
+#[test]
+fn a_plugin_update_keeps_the_outline_unless_it_names_one() {
+    use crate::felrax_message::MilSymbol;
+    use crate::map::MapObjectInfo;
+    use crate::plugin::{PluginFeature, PluginGeometry};
+
+    let (host, map_state, session_id, directory, _dispatcher, _worker) = test_host(&[
+        capability::MAP_OBJECTS_READ,
+        capability::MAP_OBJECTS_WRITE_ANY,
+    ]);
+    let feature = Feature {
+        uid: "unit".into(),
+        pos: Some(Point {
+            lat: 59.4,
+            lon: 24.7,
+        }),
+        geom: Some(feature::Geom::Milsymbol(MilSymbol {
+            sidc: "130310000012110000000000000000".into(),
+            outline: Some(true),
+            ..Default::default()
+        })),
+        ..Default::default()
+    };
+    let object = PluginFeature::from_feature(&feature).unwrap();
+    assert_eq!(object.to_feature().unwrap(), feature);
+    map_state
+        .read()
+        .object_info
+        .write()
+        .upsert(MapObjectInfo::feature(
+            feature,
+            1,
+            "me".into(),
+            Vec::new(),
+            true,
+            0,
+        ));
+    host.refresh_map_objects();
+    for (sent, expected) in [(None, Some(true)), (Some(false), Some(false))] {
+        let mut json = serde_json::to_value(&object).unwrap();
+        let geometry = json["geometry"].as_object_mut().unwrap();
+        geometry.remove("outline");
+        if let Some(sent) = sent {
+            geometry.insert("outline".into(), sent.into());
+        }
+        let response = host.handle(PluginRequestEnvelope {
+            request_id: "update".into(),
+            session_id: Some(session_id),
+            command: PluginCommand::UpdateMapObject {
+                object: serde_json::from_value(json).unwrap(),
+                expected_revision: None,
+            },
+        });
+        assert!(response.ok, "{:?}", response.error);
+        let Some(PluginResult::MapObject { object: updated }) = response.result else {
+            panic!();
+        };
+        let super::PluginMapPayload::Feature { feature } = &updated.payload else {
+            panic!();
+        };
+        let PluginGeometry::MilSymbol { outline, .. } = &feature.geometry else {
+            panic!();
+        };
+        assert_eq!(*outline, expected);
+    }
+    let _ = std::fs::remove_dir_all(directory);
+}

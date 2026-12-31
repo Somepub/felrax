@@ -3,7 +3,8 @@
 use super::UiTheme;
 use super::tokens::{FM, S8, SW};
 use eframe::egui::{
-    Align, Button, ComboBox, Id, Label, Layout, Popup, Rect, RichText, Sense, Stroke, Ui, vec2,
+    Align, Button, ComboBox, Id, Label, Layout, Popup, PopupCloseBehavior, Rect, RichText, Sense,
+    Stroke, Ui, vec2,
 };
 use felrax_core::ui_profile;
 use std::hash::Hash;
@@ -11,6 +12,14 @@ use std::hash::Hash;
 const FIELD_H: f32 = 38.0;
 
 pub struct ComponentSelect;
+
+struct ComboSpec<'a> {
+    id: Id,
+    selected_text: &'a str,
+    field_width: f32,
+    popup_height: f32,
+    close_behavior: PopupCloseBehavior,
+}
 
 impl ComponentSelect {
     pub fn field_row(
@@ -77,6 +86,24 @@ impl ComponentSelect {
         );
     }
 
+    pub fn searchable_combo(
+        ui: &mut Ui,
+        theme: UiTheme,
+        id: impl Hash + std::fmt::Debug,
+        selected_text: &str,
+        popup_height: f32,
+        add_contents: impl FnOnce(&mut Ui),
+    ) {
+        let spec = ComboSpec {
+            id: Id::unique(id),
+            selected_text,
+            field_width: ui.available_width(),
+            popup_height,
+            close_behavior: PopupCloseBehavior::CloseOnClickOutside,
+        };
+        Self::show_combo(ui, theme, spec, add_contents);
+    }
+
     pub fn combo_with_width(
         ui: &mut Ui,
         theme: UiTheme,
@@ -86,7 +113,29 @@ impl ComponentSelect {
         popup_height: f32,
         add_contents: impl FnOnce(&mut Ui),
     ) {
-        let id = Id::unique(id);
+        let spec = ComboSpec {
+            id: Id::unique(id),
+            selected_text,
+            field_width,
+            popup_height,
+            close_behavior: PopupCloseBehavior::CloseOnClick,
+        };
+        Self::show_combo(ui, theme, spec, add_contents);
+    }
+
+    fn show_combo(
+        ui: &mut Ui,
+        theme: UiTheme,
+        spec: ComboSpec<'_>,
+        add_contents: impl FnOnce(&mut Ui),
+    ) {
+        let ComboSpec {
+            id,
+            selected_text,
+            field_width,
+            popup_height,
+            close_behavior,
+        } = spec;
         let button_id = ui.make_persistent_id(id);
 
         ui.scope(|ui| {
@@ -107,9 +156,11 @@ impl ComponentSelect {
                 .selected_text(RichText::new(selected_text).color(theme.text).size(FM))
                 .width(field_width)
                 .height(popup_height)
+                .close_behavior(close_behavior)
                 .show_ui(ui, add_contents);
 
-            if ui_profile::compact_ui()
+            if close_behavior == PopupCloseBehavior::CloseOnClick
+                && ui_profile::compact_ui()
                 && ComboBox::is_open(ui.ctx(), button_id)
                 && ui.input(|input| {
                     input.pointer.is_decidedly_dragging()

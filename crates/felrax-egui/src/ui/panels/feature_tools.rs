@@ -1,6 +1,9 @@
 //! Feature drawing and placement tools.
 
 mod actions;
+mod basics;
+#[cfg(feature = "milgraphics")]
+mod catalog;
 mod lines;
 mod picker;
 mod points;
@@ -10,18 +13,20 @@ use crate::{
     UiStateHandle,
     ui::{
         components::{
-            ButtonContent, ButtonSpec, ButtonVariant, ComponentButtons, ComponentIcons,
-            ComponentLayout, ComponentMedia, PanelHeaderSpec, ResponsivePanel, UiIcon, UiTheme,
-            default_header_h, paint_named_phosphor_icon, paint_portrait_handle, show_panel_header,
+            ButtonContent, ButtonSpec, ButtonVariant, ComponentButtons, ComponentLayout,
+            PanelHeaderSpec, ResponsivePanel, UiIcon, UiTheme, default_header_h,
+            paint_portrait_handle, show_panel_header,
             tokens::{F9, R8, S4, S10, SW},
         },
         widgets::{AddMapAction, AddMapDrawing},
     },
 };
 use eframe::egui::{
-    self, Align, Align2, Color32, FontId, Frame, Id, Layout, Margin, Rect, RichText, ScrollArea,
-    Sense, Stroke, Ui, UiBuilder, pos2, vec2,
+    self, Align, Align2, Color32, FontId, Frame, Id, Layout, Margin, Rect, ScrollArea, Sense,
+    Stroke, Ui, UiBuilder, pos2, vec2,
 };
+#[cfg(feature = "milgraphics")]
+use felrax_core::milgraphics::{GraphicKind, GraphicTopic};
 use felrax_core::{
     dispatcher::DispatcherHandle,
     felrax_message::{Feature, ImageFeature, feature::Geom},
@@ -29,13 +34,11 @@ use felrax_core::{
         DrawMode, DrawingStateHandle, GraphicMetaHandle, GraphicMode, InteractionInput,
         MarkerLabelSize, MarkerMode, MarkerStateHandle, VehicleModelIdentity,
     },
-    milsymbol::{Affiliation, MilSymbol, MilSymbolBuilderState, MilSymbolTextState},
 };
-pub(crate) use picker::task_point_picker;
-pub(crate) use preview::paint_milgraphic_map_symbol;
-pub(crate) use preview::paint_milgraphic_tool_preview;
+pub(crate) use picker::task_symbol_picker;
 pub(crate) use preview::{add_map_action_color, paint_add_map_action_preview};
 use preview::{feature_preview_chip, style_row};
+pub(crate) use preview::{paint_task_symbol, paint_task_symbol_on_map};
 
 #[cfg(target_os = "android")]
 use crate::{
@@ -58,11 +61,17 @@ pub struct FeatureToolsPanel {
     marker_meta: MarkerStateHandle,
     dispatcher: DispatcherHandle,
     options_scroll_requested: bool,
+    closed_basics: std::collections::HashSet<FeatureType>,
     favorites_enabled: bool,
     mode: FeatureToolsMode,
     picker_result: Option<FeatureToolsPickerResult>,
     phosphor_search: String,
     vehicle_search: String,
+    #[cfg(feature = "milgraphics")]
+    graphic_search: String,
+    #[cfg(feature = "milgraphics")]
+    open_topics: std::collections::HashSet<(GraphicKind, GraphicTopic)>,
+    requested_tab: Option<FeatureType>,
     image_picker_pending: bool,
     image_picker_from_camera: bool,
     image_picker_result: Option<crossbeam_channel::Receiver<Result<Option<ImageFeature>, String>>>,
@@ -97,11 +106,17 @@ impl FeatureToolsPanel {
             marker_meta,
             dispatcher,
             options_scroll_requested: false,
+            closed_basics: Default::default(),
             favorites_enabled: true,
             mode: FeatureToolsMode::Placement,
             picker_result: None,
             phosphor_search: String::new(),
             vehicle_search: String::new(),
+            #[cfg(feature = "milgraphics")]
+            graphic_search: String::new(),
+            #[cfg(feature = "milgraphics")]
+            open_topics: Default::default(),
+            requested_tab: None,
             image_picker_pending: false,
             image_picker_from_camera: false,
             image_picker_result: None,
@@ -113,6 +128,12 @@ impl FeatureToolsPanel {
         self.cancel_active_placement();
         self.mode = FeatureToolsMode::AddMapPicker;
         self.picker_result = None;
+        self.clear_tool_search();
+    }
+
+    fn clear_tool_search(&mut self) {
+        #[cfg(feature = "milgraphics")]
+        self.graphic_search.clear();
     }
 
     pub fn start_icon_editor(&mut self, feature: &Feature) -> bool {
@@ -163,21 +184,7 @@ impl FeatureToolsPanel {
                 }
             }
             Geom::Milsymbol(symbol) => {
-                let clean = symbol.sidc.replace('-', "");
-                let bytes = clean.as_bytes();
-                let mut builder = MilSymbolBuilderState::default();
-                if bytes.len() >= 16 && bytes.iter().all(u8::is_ascii_digit) {
-                    builder.context = bytes[2] as char;
-                    builder.sid = bytes[3] as char;
-                    builder.symbol_set = clean[4..6].to_owned();
-                    builder.status = bytes[6] as char;
-                    builder.hq_tf_dummy = bytes[7] as char;
-                    builder.echelon_mobility = clean[8..10].to_owned();
-                    builder.main_icon_code6 = clean[10..16].to_owned();
-                }
-                builder.text = MilSymbolTextState::from_map(&symbol.text_fields);
-                marker.milsymbol_builder = Some(builder);
-                marker.set_sidc(symbol.sidc.clone());
+                marker.select_symbol_preset(&symbol.sidc, &symbol.text_fields, symbol.outline);
             }
             _ => return false,
         }
@@ -203,6 +210,7 @@ impl FeatureToolsPanel {
     pub fn show(&mut self, ui: &mut Ui) {
         self.poll_image_picker(ui);
         if !self.wants_show() {
+            self.clear_tool_search();
             let drawing_active = self.drawing.read().mode != DrawMode::None;
             let marker_active = self.marker_meta.read().mode != MarkerMode::None;
             #[cfg(feature = "milgraphics")]
@@ -423,6 +431,10 @@ impl FeatureToolsPanel {
             self.show_active_status(ui, status_rect, theme, &status);
         }
         self.show_body(ui, body_rect, theme, tab, keyboard_compact);
+        if let Some(requested) = self.requested_tab.take() {
+            *tab = requested;
+            self.set_tab_flags(requested);
+        }
         if add_map_picker {
             self.show_picker_footer(ui, footer_rect, theme);
         }
@@ -479,7 +491,7 @@ impl FeatureToolsPanel {
         let title = if add_map_picker {
             "Choose Item"
         } else {
-            "Feature Tools"
+            "Map Tools"
         };
         let subtitle = if compact {
             String::new()
@@ -620,7 +632,7 @@ fn feature_tabs(ui: &mut Ui, theme: UiTheme, selected: &mut FeatureType) -> bool
                     ButtonSpec {
                         rect: points_rect,
                         theme,
-                        label: "Points",
+                        label: "Markers",
                         id: Id::unique("feature_tools_tab_points"),
                         variant: if *selected == FeatureType::Symbols {
                             ButtonVariant::Accent

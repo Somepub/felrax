@@ -171,22 +171,29 @@ impl FelraxUi {
                 AddMapAction::QuickMarker { .. } => {
                     ui.painter().circle_filled(
                         center,
-                        MapSymbolSize::FeatureDot.points() * 0.5,
+                        MapSymbolSize::PliDot.render_points()
+                            * self.marker_sizes.scale(self.marker_sizes.dots),
                         color,
                     );
                 }
                 AddMapAction::MilSymbolPreset {
-                    sidc, text_fields, ..
+                    sidc,
+                    text_fields,
+                    outline,
+                    ..
                 } => {
                     let symbol = FeatureMilSymbol {
                         sidc: sidc.clone(),
+                        outline: *outline,
                         text_fields: text_fields.clone(),
                     };
                     let dpi_scale = self
                         .map_state
                         .last_rendered_view()
                         .map_or(1.0, |view| view.dpi_scale_factor());
-                    if let Some(preview) = marker_cursor_texture(ui, dpi_scale, &symbol) {
+                    if let Some(preview) =
+                        marker_cursor_texture(ui, dpi_scale, &symbol, self.marker_sizes)
+                    {
                         let rect = Rect::from_min_size(
                             center
                                 - vec2(
@@ -205,12 +212,17 @@ impl FelraxUi {
                 }
                 _ => {
                     let size = match action {
-                        AddMapAction::PhosphorIconPreset { .. } => {
-                            MapSymbolSize::FeaturePhosphorIcon.points()
+                        AddMapAction::PhosphorIconPreset {
+                            name, size_points, ..
+                        } => {
+                            MapSymbolSize::render_points_at_points(
+                                MapSymbolSize::phosphor_icon_points(*size_points),
+                            ) * self.marker_sizes.icon_scale(name)
                         }
                         _ => {
                             MapSymbolSize::FeatureMilSymbol.points()
                                 * MapSymbolSize::FeatureMilSymbolCursorScale.points()
+                                * self.marker_sizes.scale(self.marker_sizes.military)
                         }
                     };
                     paint_add_map_action_preview(
@@ -284,6 +296,7 @@ impl FelraxUi {
                     context.longitude,
                     FeatureGeom::Milsymbol(FeatureMilSymbol {
                         sidc,
+                        outline: builder.outline,
                         text_fields: builder.text.to_map(),
                     }),
                     None,
@@ -354,10 +367,7 @@ impl FelraxUi {
                 });
                 drop(state);
                 dispatcher.dispatch_interaction(InteractionInput::ClearDraftPoints);
-                let mut menu = self.menu_state.write();
-                menu.open_panel(Panel::Marker);
-                menu.show_marker_selection = false;
-                menu.show_draw_selection = true;
+                self.keep_drawing_tools_open();
             }
             #[cfg(feature = "milgraphics")]
             AddMapAction::MilGraphicPreset {
@@ -374,6 +384,8 @@ impl FelraxUi {
                         }),
                         geom: Some(FeatureGeom::Milgraphic(FeatureMilGraphic {
                             route: None,
+                            drawing_resolution: 0.0,
+                            width: 0.0,
                             sidc,
                             control_points: vec![FeaturePoint {
                                 lat: context.latitude,
@@ -386,34 +398,45 @@ impl FelraxUi {
                 } else if let Some(graphic) = graphic_sidc_from_code(&sidc) {
                     let graphic_handle = self.runtime.map_state().read().graphic_meta.clone();
                     let first_point = lat_lon_to_web_mercator(context.latitude, context.longitude);
-                    let g_sidc = {
+                    let draft = {
                         let mut meta = graphic_handle.write();
                         meta.reset();
                         meta.state.graphic = graphic;
                         meta.state.label = label;
                         meta.pending.push(first_point);
                         meta.mode = GraphicMode::Placing;
-                        meta.state.graphic.sidc().to_owned()
+                        meta.draft_input()
                     };
-                    dispatcher.dispatch_interaction(InteractionInput::SetDraftPoints {
-                        points: vec![first_point],
-                        connect_draft_points: false,
-                        graphic_sidc: Some(g_sidc),
-                    });
+                    dispatcher.dispatch_interaction(draft);
+                    self.keep_drawing_tools_open();
                 }
             }
             AddMapAction::MilSymbolPreset {
-                sidc, text_fields, ..
+                sidc,
+                text_fields,
+                outline,
+                ..
             } => {
                 let feature = build_feature_at(
                     context.latitude,
                     context.longitude,
-                    FeatureGeom::Milsymbol(FeatureMilSymbol { sidc, text_fields }),
+                    FeatureGeom::Milsymbol(FeatureMilSymbol {
+                        sidc,
+                        text_fields,
+                        outline,
+                    }),
                     None,
                 );
                 dispatcher.dispatch_feature(FeatureInput::Add { feature });
             }
         }
+    }
+
+    fn keep_drawing_tools_open(&self) {
+        let mut menu = self.menu_state.write();
+        menu.open_panel(Panel::Marker);
+        menu.show_marker_selection = false;
+        menu.show_draw_selection = true;
     }
 
     fn apply_icon_edit(&self, uid: &str, action: AddMapAction, dispatcher: &DispatcherHandle) {
@@ -472,10 +495,14 @@ impl FelraxUi {
                 feature.style = Some(quick_phosphor_icon_style(rgba, size_points));
             }
             AddMapAction::MilSymbolPreset {
-                sidc, text_fields, ..
+                sidc,
+                text_fields,
+                outline,
+                ..
             } => {
                 feature.geom = Some(FeatureGeom::Milsymbol(FeatureMilSymbol {
                     sidc,
+                    outline,
                     text_fields,
                 }));
                 feature.style = None;

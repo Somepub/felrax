@@ -54,6 +54,11 @@ use crate::ui::panels::CameraFeedPanel;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::panels::NotificationsPanel;
 
+#[cfg(feature = "milgraphics")]
+use crate::ui::map_interaction::graphic_editor::GraphicEditor;
+
+#[cfg(feature = "milgraphics")]
+const ZOOM_REDRAW_OCTAVES: f64 = 0.125;
 const DISPLAY_SCALE_EPSILON: f32 = 0.01;
 #[cfg(not(target_arch = "wasm32"))]
 static STARTUP_PROFILING: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -76,6 +81,8 @@ pub struct FelraxUi {
     pub(super) pending_feature_move_context: Option<MapClickContext>,
     pub(super) pending_map_focus: Option<(f64, f64)>,
     pub(super) editing_feature_uid: Option<String>,
+    #[cfg(feature = "milgraphics")]
+    pub(super) graphic_editor: Option<GraphicEditor>,
     pub(super) add_map_context: Option<MapClickContext>,
     pub(super) add_map_flow: AddMapFlow,
     pub(super) profile_store: ProfileStoreHandle,
@@ -86,6 +93,8 @@ pub struct FelraxUi {
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) camera_save_tx: std::sync::mpsc::Sender<MapCamera>,
     pub(super) last_map_dpi: f32,
+    #[cfg(feature = "milgraphics")]
+    pub(super) map_zoom: MapZoomWatch,
     pub(super) startup_started_at: Instant,
     pub(super) last_ui_perf_log_at: Instant,
     pub(super) last_memory_log_at: Instant,
@@ -94,6 +103,7 @@ pub struct FelraxUi {
     pub(super) cached_uid: String,
     pub(super) cached_callsign: String,
     pub(super) cached_show_map_grid: bool,
+    pub(super) marker_sizes: felrax_core::map::MarkerSizes,
     #[cfg(target_os = "android")]
     pub(super) cached_edge_to_edge_map: bool,
     pub(super) cached_marker_meta: MarkerStateHandle,
@@ -144,6 +154,8 @@ pub struct MapTileTasks {
     buttons: [Option<PointerOwner>; NUM_POINTER_BUTTONS],
     focus: Option<(f64, f64)>,
     focus_object: Option<String>,
+    #[cfg(feature = "milgraphics")]
+    map_zoom: MapZoomWatch,
 }
 
 impl MapTileTasks {
@@ -194,6 +206,8 @@ impl MapTileTasks {
         let rect = ui.available_rect_before_wrap();
         with_map_input(ui, rect, &mut self.buttons, |ui| map.render(ui));
         if let Some(view) = map.last_rendered_view() {
+            #[cfg(feature = "milgraphics")]
+            self.map_zoom.refresh(ui, runtime, view.resolution());
             if self.tasks.picking_location()
                 && ui.input(|input| input.pointer.primary_clicked())
                 && let Some(pos) = ui.input(|input| input.pointer.interact_pos())
@@ -208,7 +222,7 @@ impl MapTileTasks {
                 ))
             {
                 let (lat, lon) = web_mercator_to_lat_lon(point);
-                self.tasks.set_location(lat, lon);
+                self.tasks.set_location(lat, lon, runtime);
                 self.menu.write().open_panel(Panel::Tasks);
             }
             self.tasks.paint(ui, runtime, view, rect);
@@ -294,6 +308,7 @@ impl FelraxUi {
             self.cached_uid.clone_from(&profile.identity.uid);
             self.cached_callsign = profile.identity.callsign.clone();
             self.cached_show_map_grid = profile.settings.show_map_grid;
+            self.marker_sizes = profile.settings.marker_sizes;
             #[cfg(target_os = "android")]
             {
                 self.cached_edge_to_edge_map = profile.settings.edge_to_edge_map;
@@ -348,7 +363,8 @@ impl FelraxUi {
 
         if self.tasks.picking_location() {
             if let Some(context) = add_menu_request.or(empty_map_click) {
-                self.tasks.set_location(context.latitude, context.longitude);
+                self.tasks
+                    .set_location(context.latitude, context.longitude, &self.runtime);
                 self.menu_state.write().open_panel(Panel::Tasks);
             }
         } else if self.manual_location_placement {
@@ -403,6 +419,8 @@ impl FelraxUi {
                 let text_bounds = self.paint_point_overlays(ui);
                 self.paint_marker_cursor_preview(ui, &marker_meta);
                 self.paint_selection_highlights(ui, &text_bounds, arrow);
+                #[cfg(feature = "milgraphics")]
+                self.paint_graphic_editor(ui);
                 map_overlay_ms = map_overlay_started.elapsed().as_millis();
                 let map_widgets_started = Instant::now();
                 self.show_map_widgets(ui, current_gps, callsign, marker_meta, dispatcher);
@@ -516,6 +534,8 @@ impl FelraxUi {
 
     fn show_map(&mut self, ui: &mut Ui) {
         self.map_rect = ui.available_rect_before_wrap();
+        #[cfg(feature = "milgraphics")]
+        self.handle_graphic_editor_input(ui);
         with_map_input(ui, self.map_rect, &mut self.map_pointer_buttons, |ui| {
             EguiMap::new(&mut self.map_state).show_ui(ui);
         });
@@ -530,6 +550,8 @@ impl FelraxUi {
                 .dispatcher()
                 .dispatch_maintenance(MaintenanceInput::RefreshDisplayScale);
         }
+        #[cfg(feature = "milgraphics")]
+        self.map_zoom.refresh(ui, &self.runtime, view.resolution());
     }
 
     fn set_manual_location(&mut self, context: MapClickContext, dispatcher: &DispatcherHandle) {
@@ -657,6 +679,45 @@ fn with_map_input(
     ctx.input_mut(|input| input.events = events);
 }
 
+#[cfg(feature = "milgraphics")]
+#[derive(Default)]
+pub(super) struct MapZoomWatch {
+    seen: f64,
+    drawn: f64,
+}
+
+#[cfg(feature = "milgraphics")]
+impl MapZoomWatch {
+    fn refresh(&mut self, ui: &Ui, runtime: &UiRuntime, resolution: f64) {
+        if self.observe(resolution) {
+            runtime
+                .dispatcher()
+                .dispatch_maintenance(MaintenanceInput::RefreshDisplayScale);
+        }
+        if !self.is_settled() {
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn observe(&mut self, resolution: f64) -> bool {
+        if !resolution.is_finite() || resolution <= 0.0 {
+            return false;
+        }
+        let stopped = self.seen == resolution;
+        self.seen = resolution;
+        let redraw = !self.is_settled()
+            && (stopped || (resolution / self.drawn).log2().abs() >= ZOOM_REDRAW_OCTAVES);
+        if redraw {
+            self.drawn = resolution;
+        }
+        redraw
+    }
+
+    fn is_settled(&self) -> bool {
+        self.seen == self.drawn
+    }
+}
+
 fn display_scale_changed(previous: f32, current: f32) -> bool {
     (previous - current).abs() > DISPLAY_SCALE_EPSILON
 }
@@ -670,6 +731,22 @@ mod tests {
         CentralPanel, Context, Event, Modifiers, MouseWheelSource, MouseWheelUnit, RawInput, Rect,
         ScrollArea, TouchPhase, pos2, vec2,
     };
+
+    #[cfg(feature = "milgraphics")]
+    #[test]
+    fn zoom_redraws_graphics_in_steps_and_once_more_when_it_stops() {
+        let mut zoom = super::MapZoomWatch::default();
+        assert!(zoom.observe(100.0));
+        assert!(!zoom.observe(100.0));
+        assert!(!zoom.observe(99.0));
+        assert!(!zoom.is_settled());
+        assert!(zoom.observe(99.0));
+        assert!(zoom.is_settled());
+        assert!(!zoom.observe(99.0));
+        assert!(zoom.observe(80.0));
+        assert!(!zoom.observe(f64::NAN));
+        assert!(zoom.is_settled());
+    }
 
     #[test]
     fn wheel_over_a_panel_scrolls_only_the_panel() {

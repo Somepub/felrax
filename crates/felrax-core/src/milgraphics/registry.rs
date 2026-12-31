@@ -1,7 +1,6 @@
 //! Registry handling for the military graphics renderer.
 
-use super::{BBox, Cp, MilGraphicOptions};
-use crate::milgraphics::graphics;
+use crate::milgraphics::{BBox, Cp, MilGraphicOptions, graphics};
 
 pub type DrawFn = fn(&[Cp], &MilGraphicOptions, &mut String, &mut BBox);
 

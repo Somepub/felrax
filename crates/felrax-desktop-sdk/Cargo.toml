@@ -11,12 +11,13 @@ description = "Desktop SDK for Felrax applications"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["native", "codec-av1", "codec-vp8"]
+default = ["native", "codec-av1", "codec-vp8", "milgraphics"]
 native = ["felrax-core/native", "felrax-egui/native"]
 codec-av1 = ["felrax-core/codec-av1", "felrax-egui/codec-av1"]
 codec-vp8 = ["felrax-core/codec-vp8", "felrax-egui/codec-vp8"]
 codec-h264 = ["felrax-core/codec-h264", "felrax-egui/codec-h264"]
 transport-only = ["felrax-core/transport-only", "felrax-egui/transport-only"]
+milgraphics = ["felrax-core/milgraphics", "felrax-egui/milgraphics"]
 
 [dependencies]
 felrax-native-ui-abi = { workspace = true }

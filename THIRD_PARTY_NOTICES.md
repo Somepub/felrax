@@ -16,6 +16,7 @@ license terms.
 | milsymbol 3.0.5 | SVG symbol artwork packed into `crates/felrax-core/assets/milsymbol/milsymbol.json.gz` from `scripts/milsymbol/tables.json` | [`third_party_licenses/milsymbol-3.0.5-MIT.txt`](third_party_licenses/milsymbol-3.0.5-MIT.txt) |
 | milstandard-e 0.2.14 | APP-06(E)(1) symbol and modifier tables in `scripts/milsymbol/tables.json` | [`third_party_licenses/milstandard-e-MIT.txt`](third_party_licenses/milstandard-e-MIT.txt) |
 | Esri joint-military-symbology-xml crosswalk | 2525C-to-2525D SIDC mapping data in `crates/felrax-core/assets/milsymbol/2525c_to_2525d.json.gz`, generated from `scripts/milsymbol/2525c_to_2525d.json` | Apache-2.0; see the [derived-data notice](third_party_licenses/Joint_Military_Symbology_XML.NOTICE.txt) and [license text](third_party_licenses/Joint_Military_Symbology_XML_Apache-2.0.txt) |
+| @zaes/tactical-graphics 4.12.0 | Reference-derived graphic templates and label styles in `crates/felrax-core/src/milgraphics/` | [MIT](third_party_licenses/TacticalGraphics-MIT.txt) and [upstream notice](third_party_licenses/TacticalGraphics-NOTICE.txt) |
 
 Felrax distributes the Galileo fork under the MIT option of Galileo's upstream
 dual license. Galileo was originally developed by [The GeoRust Project

@@ -1,6 +1,6 @@
 //! Draw handling for the military graphics renderer.
 
-use super::{BBox, Cp, MilGraphicOptions};
+use crate::milgraphics::{BBox, Cp, MilGraphicOptions};
 use std::fmt::Write as _;
 
 fn esc(s: &str) -> String {

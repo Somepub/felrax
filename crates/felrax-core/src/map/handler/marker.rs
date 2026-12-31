@@ -4,7 +4,7 @@ use crate::dispatcher::DispatcherHandle;
 use crate::envelope::EnvelopeBuilder;
 use crate::map::renderer::{VehicleModelCategory, VehicleModelIdentity};
 use crate::map::web_mercator_to_lat_lon;
-use crate::milsymbol::MilSymbolBuilderState;
+use crate::milsymbol::{ControlPoint, MilSymbolBuilderState, MilSymbolTextState};
 use crate::{
     felrax_message::{
         Dot, ImageFeature, MilSymbol, PhosphorIcon, Rgba, Style, Text, feature::Geom,
@@ -188,6 +188,42 @@ impl MarkerMeta {
         }
     }
 
+    pub fn select_symbol_preset(
+        &mut self,
+        sidc: &str,
+        text_fields: &std::collections::HashMap<String, String>,
+        outline: Option<bool>,
+    ) {
+        let clean = sidc.replace('-', "");
+        let bytes = clean.as_bytes();
+        let mut builder = MilSymbolBuilderState::default();
+        if bytes.len() >= 16 && bytes.iter().all(u8::is_ascii_digit) {
+            builder.context = bytes[2] as char;
+            builder.sid = bytes[3] as char;
+            builder.symbol_set = clean[4..6].to_owned();
+            builder.status = bytes[6] as char;
+            builder.hq_tf_dummy = bytes[7] as char;
+            builder.echelon_mobility = clean[8..10].to_owned();
+            builder.main_icon_code6 = clean[10..16].to_owned();
+        }
+        builder.outline = outline;
+        builder.text = MilSymbolTextState::from_map(text_fields);
+        self.milsymbol_builder = Some(builder);
+        self.set_sidc(sidc.to_owned());
+    }
+
+    pub fn select_control_point(&mut self, point: &ControlPoint) {
+        let builder = point.builder_state();
+        self.set_sidc(builder.to_sidc());
+        self.milsymbol_builder = Some(builder);
+    }
+
+    pub fn control_point(&self) -> Option<&'static ControlPoint> {
+        (self.mode == MarkerMode::MilSymbol)
+            .then(|| ControlPoint::from_sidc(self.sidc.as_deref()?))
+            .flatten()
+    }
+
     pub fn set_sidc(&mut self, sidc: String) {
         self.mode = MarkerMode::MilSymbol;
         self.sidc = Some(sidc);
@@ -302,6 +338,7 @@ impl UserEventHandler for MarkerHandler {
                     (lat, lon),
                     Geom::Milsymbol(MilSymbol {
                         sidc: sidc.unwrap_or_default(),
+                        outline: builder.outline,
                         text_fields: builder.text.to_map(),
                     }),
                     None,

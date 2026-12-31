@@ -9,7 +9,7 @@ use crate::map::renderer::{
     symbols::{arrow_point::ArrowPointSymbol, pli_point::PliArrowSymbol},
 };
 use galileo::{
-    Map,
+    Map, Messenger,
     layer::{FeatureLayer, Layer, feature_layer::FeatureLayerOptions},
 };
 use galileo_types::{cartesian::Point2, geo::Crs, geometry_type::CartesianSpace2d};
@@ -40,6 +40,28 @@ pub struct Layers {
     pub self_marker: Option<SelfMarkerLayer>,
     pub pli: Option<PliLayer>,
     pub preview_layer: Option<PreviewLayer>,
+    messenger: Option<Arc<dyn Messenger>>,
+}
+
+const DRAWINGS_BUFFER_SIZE_LIMIT: usize = 64_000;
+
+impl Layers {
+    fn assign_messenger(&self, messenger: &Arc<dyn Messenger>) {
+        fn assign<L: Layer + 'static>(
+            layer: &Option<Arc<RwLock<L>>>,
+            messenger: &Arc<dyn Messenger>,
+        ) {
+            if let Some(layer) = layer {
+                layer.write().set_messenger(Arc::clone(messenger));
+            }
+        }
+        assign(&self.draw, messenger);
+        assign(&self.marker, messenger);
+        assign(&self.background_images, messenger);
+        assign(&self.self_marker, messenger);
+        assign(&self.pli, messenger);
+        assign(&self.preview_layer, messenger);
+    }
 }
 
 pub type LayersState = Arc<RwLock<Layers>>;
@@ -58,6 +80,19 @@ impl LayerRegistry {
         self.layers.clone()
     }
 
+    pub fn set_messenger(&self, messenger: Arc<dyn Messenger>) {
+        let mut layers = self.layers.write();
+        layers.assign_messenger(&messenger);
+        layers.messenger = Some(messenger);
+    }
+
+    fn add_to_map<L: Layer + 'static>(&self, map: &mut Map, layer: &Arc<RwLock<L>>) {
+        if let Some(messenger) = self.layers.read().messenger.clone() {
+            layer.write().set_messenger(messenger);
+        }
+        map.add_layer(Arc::clone(layer));
+    }
+
     pub fn ensure_draw_layer(&self, map: &mut Map) -> DrawLayer {
         if let Some(layer) = self.layers.read().draw.clone() {
             return layer;
@@ -65,7 +100,7 @@ impl LayerRegistry {
 
         let opts = FeatureLayerOptions {
             sort_by_depth: false,
-            buffer_size_limit: 25_000_000,
+            buffer_size_limit: DRAWINGS_BUFFER_SIZE_LIMIT,
             use_antialiasing: true,
         };
 
@@ -74,7 +109,7 @@ impl LayerRegistry {
                 .with_options(opts),
         ));
 
-        map.add_layer(layer.clone());
+        self.add_to_map(map, &layer);
         self.layers.write().draw = Some(layer.clone());
         self.normalize_z_order(map);
 
@@ -92,7 +127,7 @@ impl LayerRegistry {
             Crs::EPSG3857,
         )));
 
-        map.add_layer(layer.clone());
+        self.add_to_map(map, &layer);
 
         self.layers.write().preview_layer = Some(layer.clone());
         self.normalize_z_order(map);
@@ -116,7 +151,7 @@ impl LayerRegistry {
                 .with_options(opts),
         ));
 
-        map.add_layer(layer.clone());
+        self.add_to_map(map, &layer);
         self.layers.write().marker = Some(layer.clone());
         self.normalize_z_order(map);
 
@@ -137,7 +172,7 @@ impl LayerRegistry {
             FeatureLayer::new(Vec::<ShapeFeature>::new(), ShapeSymbol, Crs::EPSG3857)
                 .with_options(opts),
         ));
-        map.add_layer(layer.clone());
+        self.add_to_map(map, &layer);
         self.layers.write().background_images = Some(layer.clone());
         self.normalize_z_order(map);
         layer
@@ -158,7 +193,7 @@ impl LayerRegistry {
             Crs::EPSG3857,
         )));
 
-        map.add_layer(layer.clone());
+        self.add_to_map(map, &layer);
         self.layers.write().self_marker = Some(layer.clone());
         self.normalize_z_order(map);
 
@@ -181,7 +216,7 @@ impl LayerRegistry {
                 .with_options(opts);
         let layer = Arc::new(RwLock::new(feature_layer));
 
-        map.add_layer(layer.clone());
+        self.add_to_map(map, &layer);
         self.layers.write().pli = Some(layer.clone());
         self.normalize_z_order(map);
 
@@ -285,6 +320,20 @@ fn layer_z_rank(layer: &dyn Layer, known_layers: &Layers) -> Option<u8> {
     }
 }
 
+#[cfg(all(test, not(target_arch = "wasm32")))]
+pub(crate) async fn test_gpu(
+    side: u32,
+) -> Option<(
+    tokio::sync::MutexGuard<'static, ()>,
+    galileo::render::WgpuRenderer,
+)> {
+    static TURN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let turn = TURN.lock().await;
+    let size = galileo_types::cartesian::Size::new(side, side);
+    let gpu = galileo::render::WgpuRenderer::new_with_texture_rt(size).await?;
+    Some((turn, gpu))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -313,12 +362,63 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[tokio::test]
+    async fn drawings_are_built_over_several_frames_whenever_the_layer_was_created() {
+        use crate::map::renderer::{LayerType, ShapeStyle};
+        use galileo_types::{cartesian::Size, geometry::Geom};
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct Redraw(Arc<AtomicBool>);
+        impl Messenger for Redraw {
+            fn request_redraw(&self) {
+                self.0.store(true, Ordering::Relaxed);
+            }
+        }
+
+        let Some((_turn, gpu)) = test_gpu(64).await else {
+            eprintln!("skipped: no GPU adapter");
+            return;
+        };
+        for layer_comes_first in [true, false] {
+            let view = galileo::MapView::new_projected(&Point2::new(0., 0.), 1.)
+                .with_size(Size::new(64., 64.));
+            let mut map = Map::new(view, Vec::new(), None);
+            let mut renderer = MapRenderer::new();
+            let asked = Arc::new(AtomicBool::new(false));
+            if layer_comes_first {
+                renderer.layers.ensure_draw_layer(&mut map);
+            }
+            renderer.set_messenger(Arc::new(Redraw(asked.clone())));
+            for index in 0..1_000 {
+                let feature = ShapeFeature {
+                    geom: Geom::Point(Point2::new(f64::from(index), 0.)),
+                    style: ShapeStyle::Point {
+                        color: galileo::Color::RED,
+                        diameter_points: 4.,
+                    },
+                };
+                renderer.add_shape(&mut map, LayerType::Draw, feature);
+            }
+
+            gpu.render(&map).unwrap();
+            assert!(asked.swap(false, Ordering::Relaxed));
+            for _ in 0..1_000 {
+                gpu.render(&map).unwrap();
+                if !asked.swap(false, Ordering::Relaxed) {
+                    break;
+                }
+            }
+            gpu.render(&map).unwrap();
+            assert!(!asked.load(Ordering::Relaxed));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[tokio::test]
     async fn self_arrow_pixels_cover_an_overlapping_marker() {
         use crate::map::renderer::{LayerType, ShapeStyle};
-        use galileo::render::WgpuRenderer;
         use galileo_types::{cartesian::Size, geometry::Geom};
 
-        let Some(gpu) = WgpuRenderer::new_with_texture_rt(Size::new(128, 128)).await else {
+        let Some((_turn, gpu)) = test_gpu(128).await else {
             eprintln!("No WGPU adapter available for pixel readback");
             return;
         };

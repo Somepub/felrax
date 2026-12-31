@@ -93,6 +93,9 @@ pub struct Settings {
     pub show_map_grid: bool,
 
     #[serde(default)]
+    pub marker_sizes: crate::map::MarkerSizes,
+
+    #[serde(default)]
     pub hide_overlapping_map_objects: bool,
 
     #[serde(default = "default_true")]
@@ -171,6 +174,7 @@ impl Default for Settings {
             show_info_overlay: true,
             show_scale_bar: true,
             show_map_grid: false,
+            marker_sizes: Default::default(),
             hide_overlapping_map_objects: false,
             show_favorites: true,
             show_fps_widget: false,

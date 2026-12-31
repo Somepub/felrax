@@ -83,9 +83,13 @@ impl FelraxUi {
                 };
                 let position = self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32);
                 let radius = if *is_self {
-                    MapSymbolSize::GpsMarker.render_points() * 1.5
+                    MapSymbolSize::GpsMarker.render_points()
+                        * self.marker_sizes.scale(self.marker_sizes.own)
+                        * 1.5
                 } else {
-                    MapSymbolSize::PliHexagon.points() * 1.5
+                    MapSymbolSize::PliHexagon.points()
+                        * self.marker_sizes.scale(self.marker_sizes.team)
+                        * 1.5
                 };
                 if *is_self {
                     self_marker = Some((position, radius));
@@ -104,7 +108,9 @@ impl FelraxUi {
         {
             self_marker = Some((
                 self.map_rect.min + vec2(screen.x() as f32, screen.y() as f32),
-                MapSymbolSize::GpsMarker.render_points() * 1.5,
+                MapSymbolSize::GpsMarker.render_points()
+                    * self.marker_sizes.scale(self.marker_sizes.own)
+                    * 1.5,
             ));
         }
         let index_us = index_started_at.elapsed().as_micros();
@@ -245,7 +251,8 @@ impl FelraxUi {
                                 size: MarkerLabelSize::from_wire_value(icon.label_size),
                                 offset_y: -MapSymbolSize::render_points_at_points(
                                     MapSymbolSize::phosphor_icon_points(icon.size_points),
-                                ) * MapSymbolSize::FeatureLabelOffsetScale.points(),
+                                ) * self.marker_sizes.icon_scale(&icon.name)
+                                    * MapSymbolSize::FeatureLabelOffsetScale.points(),
                                 color: icon
                                     .label_rgba
                                     .as_ref()

@@ -77,10 +77,8 @@ pub(super) fn map_feature_description(feature: &Feature) -> (String, Option<Stri
         ),
         Some(Geom::Milsymbol(symbol)) => (
             "MIL symbol".to_owned(),
-            symbol
-                .text_fields
-                .get("unique_designation")
-                .and_then(|value| nonempty_notification_detail(value)),
+            crate::milsymbol::symbol_name(&symbol.sidc, &symbol.text_fields)
+                .and_then(nonempty_notification_detail),
         ),
         Some(Geom::Milgraphic(_)) => ("MIL graphic".to_owned(), None),
         Some(Geom::PhosphorIcon(icon)) => (

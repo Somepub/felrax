@@ -12,14 +12,14 @@ use crate::{
         MapError, MapSymbolSize, image_world_corners, lat_lon_to_web_mercator,
         renderer::{
             ShapeFeature, ShapeStyle, VehicleModelIdentity, rasterize_milsymbol,
-            rasterize_phosphor_icon, rasterize_vehicle_model_with_outline,
+            rasterize_phosphor_icon_with_outline, rasterize_vehicle_model_with_outline,
         },
     },
     milsymbol::{LEGACY_TAK_MILSYMBOL_FIELD, MilSymbol, MilSymbolOptions, TextFields},
 };
 use galileo::{Color, Map as GalileoMap, decoded_image::DecodedImage};
 use galileo_types::{
-    cartesian::{CartesianPoint2d as _, Point2, Size, Vector2},
+    cartesian::{CartesianPoint2d as _, Point2, Size},
     geometry::Geom,
     impls::{ClosedContour, Contour, Polygon},
 };
@@ -34,8 +34,10 @@ use thiserror::Error;
 use crate::{
     bbox::BBox,
     felrax_message::Rgba,
-    map::rasterize_symbol_rgba_contained,
-    milgraphics::{Cp, GraphicKind, GraphicSidc, MilGraphic, MilGraphicOptions},
+    map::renderer::{MilGraphicRenderSource, milgraphic_resolution, rasterize_point_graphic},
+    milgraphics::{
+        ControlMeasureCode, Cp, GraphicKind, GraphicSidc, MilGraphic, MilGraphicOptions,
+    },
 };
 
 #[cfg(target_arch = "wasm32")]
@@ -100,8 +102,21 @@ pub fn cache_image_feature_rgba(image: &ImageFeature, rgba: &[u8]) -> Result<(),
     Ok(())
 }
 
+fn marker_outline(color: Color) -> [u8; 4] {
+    let luma = 299 * u32::from(color.r()) + 587 * u32::from(color.g()) + 114 * u32::from(color.b());
+    if luma > 150_000 {
+        [20, 24, 28, 255]
+    } else {
+        [255; 4]
+    }
+}
+
 impl ShapeFeatureBuilder {
-    pub fn from_proto(feature: FeatureProto, map: &GalileoMap) -> Result<ShapeFeature, MapError> {
+    pub fn from_proto(
+        feature: FeatureProto,
+        map: &GalileoMap,
+        sizes: super::MarkerSizes,
+    ) -> Result<ShapeFeature, MapError> {
         let geom = feature.geom.ok_or(EnvelopeError::MissingGeometry)?;
 
         #[cfg(feature = "milgraphics")]
@@ -114,6 +129,14 @@ impl ShapeFeatureBuilder {
             .rgba
             .unwrap_or_else(EnvelopeBuilder::default_outline_rgba);
 
+        let color = Color::rgba(
+            rgba_msg.r as u8,
+            rgba_msg.g as u8,
+            rgba_msg.b as u8,
+            rgba_msg.a as u8,
+        );
+        let outline = marker_outline(color);
+        let outline_px = MapSymbolSize::FeatureMarkerOutline.render_pixels(map);
         match geom {
             proto_feature::Geom::Dot(_) => {
                 let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
@@ -122,14 +145,13 @@ impl ShapeFeatureBuilder {
                 Ok(ShapeFeature {
                     geom: Geom::Point(point),
                     style: ShapeStyle::ScreenCircle {
-                        fill_rgba: [
-                            rgba_msg.r as u8,
-                            rgba_msg.g as u8,
-                            rgba_msg.b as u8,
-                            rgba_msg.a as u8,
-                        ],
-                        radius_px: MapSymbolSize::PliDot.render_pixels(map),
-                        outline: None,
+                        fill_rgba: color.to_u8_array(),
+                        radius_px: MapSymbolSize::PliDot.render_pixels(map)
+                            * sizes.scale(sizes.dots),
+                        outline: Some((
+                            outline_px,
+                            [outline[0], outline[1], outline[2], color.a()],
+                        )),
                         hide_on_overlay: false,
                     },
                 })
@@ -138,28 +160,23 @@ impl ShapeFeatureBuilder {
             proto_feature::Geom::PhosphorIcon(icon) => {
                 let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
                 let point = lat_lon_to_web_mercator(pos.lat, pos.lon);
-                let color = Color::rgba(
-                    rgba_msg.r as u8,
-                    rgba_msg.g as u8,
-                    rgba_msg.b as u8,
-                    rgba_msg.a as u8,
-                );
                 let icon_size_points = MapSymbolSize::phosphor_icon_points(icon.size_points);
-                let size_px =
-                    MapSymbolSize::render_pixels_at_points(icon_size_points, map).ceil() as u32;
+                let size_px = (MapSymbolSize::render_pixels_at_points(icon_size_points, map)
+                    * sizes.icon_scale(&icon.name))
+                .ceil() as u32;
                 let image = VehicleModelIdentity::from_icon_identifier(&icon.name)
                     .and_then(|model| {
                         rasterize_vehicle_model_with_outline(
-                            &model,
-                            color,
-                            size_px,
-                            MapSymbolSize::FeatureVehicleModelOutline.points(),
-                            [255, 255, 255, 230],
-                            false,
+                            &model, color, size_px, outline_px, outline, false,
                         )
                         .map(|image| image.image)
                     })
-                    .or_else(|| rasterize_phosphor_icon(&icon.name, color, size_px));
+                    .or_else(|| {
+                        rasterize_phosphor_icon_with_outline(
+                            &icon.name, color, size_px, outline_px, outline,
+                        )
+                        .map(|icon| icon.image)
+                    });
                 Ok(ShapeFeature {
                     geom: Geom::Point(point),
                     style: ShapeStyle::PhosphorIcon {
@@ -183,16 +200,10 @@ impl ShapeFeatureBuilder {
                     return Err(FeatureError::InvalidImage.into());
                 }
                 let point = lat_lon_to_web_mercator(pos.lat, pos.lon);
-                let color = Color::rgba(
-                    rgba_msg.r as u8,
-                    rgba_msg.g as u8,
-                    rgba_msg.b as u8,
-                    rgba_msg.a as u8,
-                );
-                let size_px = MapSymbolSize::FeatureImageIcon
-                    .render_pixels(map)
-                    .ceil()
-                    .max(1.0) as u32;
+                let size_px = (MapSymbolSize::FeatureImageIcon.render_pixels(map)
+                    * sizes.scale(sizes.photos))
+                .ceil()
+                .max(1.0) as u32;
                 if image.show_on_map {
                     let decoded = decode_image_feature(&image)?;
                     let corners = image_world_corners(
@@ -215,18 +226,20 @@ impl ShapeFeatureBuilder {
                     } else {
                         "image"
                     };
-                    let icon = rasterize_phosphor_icon(icon_name, color, size_px);
+                    let icon = rasterize_phosphor_icon_with_outline(
+                        icon_name, color, size_px, outline_px, outline,
+                    );
                     let style = icon.map_or_else(
                         || ShapeStyle::Point {
                             color,
                             diameter_points: MapSymbolSize::FeatureImageIcon.points() as f64,
                         },
-                        |image| ShapeStyle::ScreenImage {
+                        |icon| ShapeStyle::ScreenImage {
                             route_end: None,
                             destination_group: None,
-                            image,
-                            anchor: Vector2::new(0.5, 0.5),
-                            size_px: Size::new(size_px, size_px),
+                            image: icon.image,
+                            anchor: icon.anchor,
+                            size_px: icon.size,
                         },
                     );
                     Ok(ShapeFeature {
@@ -350,7 +363,10 @@ impl ShapeFeatureBuilder {
                 let pos = feature.pos.ok_or(EnvelopeError::MissingPosition)?;
                 let point = lat_lon_to_web_mercator(pos.lat, pos.lon);
 
-                let size_px = MapSymbolSize::FeatureMilSymbol.render_pixels(map) as f64;
+                let size_px = f64::from(
+                    MapSymbolSize::FeatureMilSymbol.render_pixels(map)
+                        * sizes.symbol_scale(&ms.sidc),
+                );
 
                 let symbol = feature_milsymbol(&ms, size_px);
 
@@ -359,7 +375,7 @@ impl ShapeFeatureBuilder {
                 }
 
                 let rendered =
-                    rasterize_milsymbol(&symbol, MapSymbolSize::FeatureMilSymbol.raster_scale(map))
+                    rasterize_milsymbol(&symbol, map.view().dpi_scale_factor(), ms.outline)
                         .ok_or(FeatureError::InvalidSymbol)?;
 
                 log::debug!(
@@ -406,16 +422,20 @@ impl ShapeFeatureBuilder {
                 });
                 let control_span = control_bb.width().hypot(control_bb.height()).max(1.0);
                 let decoration_world_size = (control_span * 0.0125).clamp(4.0, 25_000.0);
-                let doctrinal_rgba = milgraphic_identity_rgba(&graphic.sidc);
-                let graphic_rgba = if has_explicit_style {
-                    &rgba_msg
-                } else {
-                    &doctrinal_rgba
+                let color = |rgba: &Rgba| {
+                    format!(
+                        "#{:02X}{:02X}{:02X}",
+                        rgba.r as u8, rgba.g as u8, rgba.b as u8
+                    )
                 };
-                let stroke = format!(
-                    "#{:02X}{:02X}{:02X}",
-                    graphic_rgba.r as u8, graphic_rgba.g as u8, graphic_rgba.b as u8,
-                );
+                let stroke = if has_explicit_style {
+                    color(&rgba_msg)
+                } else {
+                    milgraphic_identity_rgba(&graphic.sidc)
+                        .as_ref()
+                        .map(color)
+                        .unwrap_or_default()
+                };
                 let fill_msg = style_msg.fill_rgba.as_ref();
                 let fill = if style_msg.fill {
                     fill_msg
@@ -427,7 +447,7 @@ impl ShapeFeatureBuilder {
                         })
                         .unwrap_or_else(|| stroke.clone())
                 } else {
-                    String::new()
+                    "none".to_owned()
                 };
                 let options = MilGraphicOptions {
                     stroke,
@@ -437,6 +457,8 @@ impl ShapeFeatureBuilder {
                         .unwrap_or(0.2),
                     stroke_width: decoration_world_size,
                     font_size: decoration_world_size * 4.0,
+                    drawing_resolution: Some(graphic.drawing_resolution),
+                    width: Some(graphic.width),
                     ..Default::default()
                 };
                 if map_cps.len() == 1
@@ -446,62 +468,42 @@ impl ShapeFeatureBuilder {
                     // Render in local coordinates so zoom only changes the anchor position.
                     let symbol =
                         MilGraphic::with_options(&graphic.sidc, vec![Cp::new(0.0, 0.0)], options);
-                    let side = MapSymbolSize::render_pixels_at_points(44.0, map).round() as u32;
-                    let raster = rasterize_symbol_rgba_contained(
+                    let side = (MapSymbolSize::render_pixels_at_points(50.0, map)
+                        * sizes.scale(sizes.tactical))
+                    .round() as u32;
+                    let raster = rasterize_point_graphic(
                         symbol.as_svg(),
                         side,
-                        side,
-                        MapSymbolSize::FeatureMilSymbol.raster_scale(map),
+                        map.view().dpi_scale_factor(),
                     )
                     .ok_or(FeatureError::InvalidSymbol)?;
-                    let image =
-                        DecodedImage::from_raw(raster.rgba, Size::new(raster.width, raster.height))
-                            .map_err(|_| FeatureError::InvalidSymbol)?;
                     return Ok(ShapeFeature {
                         geom: Geom::Point(Point2::new(map_cps[0].x, -map_cps[0].y)),
                         style: ShapeStyle::ScreenImage {
                             route_end: None,
                             destination_group: None,
-                            image: Arc::new(image),
-                            anchor: Vector2::new(0.5, 0.5),
-                            size_px: Size::new(side, side),
+                            image: raster.image,
+                            anchor: raster.anchor,
+                            size_px: raster.size,
                         },
                     });
                 }
-                let rendered = MilGraphic::with_options(&graphic.sidc, map_cps.clone(), options);
-                let bb = rendered.bbox();
-
-                if !bb.x1().is_finite()
-                    || !bb.y1().is_finite()
-                    || !bb.x2().is_finite()
-                    || !bb.y2().is_finite()
-                    || bb.width() <= 0.0
-                    || bb.height() <= 0.0
-                {
-                    return Err(FeatureError::InvalidSymbol.into());
-                }
-
-                let vector = rendered
-                    .as_vector()
-                    .filter(|vector| !vector.paths.is_empty())
-                    .ok_or(FeatureError::InvalidSymbol)?;
-
-                let map_bl = Point2::new(bb.x1(), -bb.y2());
-                let map_tl = Point2::new(bb.x1(), -bb.y1());
-                let map_tr = Point2::new(bb.x2(), -bb.y1());
-                let map_br = Point2::new(bb.x2(), -bb.y2());
+                let anchor = Point2::new(map_cps[0].x, -map_cps[0].y);
+                let source = MilGraphicRenderSource::new(
+                    graphic.sidc,
+                    map_cps,
+                    options,
+                    milgraphic_resolution(map.view()),
+                )
+                .ok_or(FeatureError::InvalidSymbol)?;
 
                 Ok(ShapeFeature {
-                    geom: Geom::Point(Point2::new(map_cps[0].x, -map_cps[0].y)),
+                    geom: Geom::Point(anchor),
                     style: ShapeStyle::MilGraphic {
-                        graphic: Arc::new(vector),
-                        stroke_width_points: if has_explicit_style && style_msg.stroke > 0.0 {
-                            style_msg.stroke as f64
-                        } else {
-                            MapSymbolSize::FeatureMilGraphicStroke.points() as f64
-                        },
-                        label_size_px: MapSymbolSize::FeatureMilGraphicLabel.points(),
-                        corners: [map_bl, map_tl, map_tr, map_br],
+                        source: Arc::new(source),
+                        stroke_width_points: (has_explicit_style && style_msg.stroke > 0.0)
+                            .then_some(f64::from(style_msg.stroke)),
+                        dpi: map.view().dpi_scale_factor(),
                     },
                 })
             }
@@ -634,14 +636,12 @@ fn valid_image_feature(image: &ImageFeature) -> bool {
 }
 
 #[cfg(feature = "milgraphics")]
-fn milgraphic_identity_rgba(sidc: &str) -> Rgba {
-    if sidc.starts_with("TG:") || sidc.starts_with("tg:") {
-        return Rgba {
-            r: 0,
-            g: 0,
-            b: 0,
-            a: 255,
-        };
+fn milgraphic_identity_rgba(sidc: &str) -> Option<Rgba> {
+    if sidc.starts_with("TG:")
+        || sidc.starts_with("tg:")
+        || ControlMeasureCode::parse(sidc).is_some()
+    {
+        return None;
     }
     let affiliation = sidc.chars().nth(1).unwrap_or('U').to_ascii_uppercase();
     let (r, g, b) = match affiliation {
@@ -650,7 +650,7 @@ fn milgraphic_identity_rgba(sidc: &str) -> Rgba {
         'N' | 'L' => (0, 200, 105),
         _ => (255, 205, 0),
     };
-    Rgba { r, g, b, a: 255 }
+    Some(Rgba { r, g, b, a: 255 })
 }
 
 pub fn feature_milsymbol(ms: &crate::felrax_message::MilSymbol, size_px: f64) -> MilSymbol {
@@ -664,6 +664,11 @@ pub fn feature_milsymbol(ms: &crate::felrax_message::MilSymbol, size_px: f64) ->
         text_fields,
         ..Default::default()
     };
+
+    if ms.sidc.get(4..6) == Some("25") {
+        opts.size *= 1.25;
+        opts.stroke_width = 7.0;
+    }
 
     if opts.text_fields.unique_designation.is_some() && crate::plugin::is_uav_sidc(&ms.sidc) {
         opts.text_font_size = 56.;

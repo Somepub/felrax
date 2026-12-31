@@ -4,6 +4,8 @@ use super::modifiers::ModifierCtx;
 use super::render::Elem;
 use super::{MilSymbolOptions, TextFields};
 use crate::bbox::BBox;
+use crate::milsymbol::tables::LabelSlot;
+use std::collections::BTreeMap;
 
 fn approx_text_width(text: &str, font_size: f64) -> f64 {
     if text.is_empty() {
@@ -75,6 +77,40 @@ impl<'a> ModifierCtx<'a> {
                     width: ow,
                 },
             );
+        }
+    }
+
+    pub fn build_control_point_labels(
+        &mut self,
+        opts: &MilSymbolOptions,
+        slots: &BTreeMap<String, LabelSlot>,
+    ) {
+        let fields = &opts.text_fields;
+        for (field, value) in [
+            ("C", &fields.quantity),
+            ("H", &fields.additional_information),
+            ("H1", &fields.unlisted_point_information),
+            ("T", &fields.unique_designation),
+            ("T1", &fields.boundary_unique_identifier),
+            ("V", &fields.type_),
+            ("W", &fields.dtg),
+            ("W1", &fields.dtg_period),
+            ("X", &fields.altitude_depth),
+            ("AP", &fields.target_number),
+            ("Y", &fields.location),
+        ] {
+            if let (Some(LabelSlot(x, y, anchor, size)), Some(value)) = (slots.get(field), value) {
+                self.push_text(
+                    (*x, *y),
+                    anchor.as_str(),
+                    *size,
+                    value,
+                    TextOutline {
+                        color: &opts.text_outline_color,
+                        width: opts.text_outline_width,
+                    },
+                );
+            }
         }
     }
 

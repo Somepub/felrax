@@ -1,9 +1,9 @@
 //! Map object commands handling for the plugin system.
 
 use super::{
-    OwnedObject, PluginError, PluginFeature, PluginHost, PluginMapObject, PluginMapPayload,
-    PluginObjectPersistence, PluginResult, PublicationOperation, capability, context,
-    namespaced_id, namespaced_or_absolute_id, parse_group_id, plugin_error, require,
+    OwnedObject, PluginError, PluginFeature, PluginGeometry, PluginHost, PluginMapObject,
+    PluginMapPayload, PluginObjectPersistence, PluginResult, PublicationOperation, capability,
+    context, namespaced_id, namespaced_or_absolute_id, parse_group_id, plugin_error, require,
 };
 use crate::{
     group::display_group_id, map::FeatureInput, network::bus::PublishObserver,
@@ -101,9 +101,20 @@ impl PluginHost {
         object.id = self.resolve_object_id(plugin_id, &object.id);
         self.authorize_object_write(plugin_id, capabilities, &object.id, expected_revision)?;
         self.require_publish_for_shared_object(capabilities, &object.id)?;
+        let previous = self.state.lock().objects.get(&object.id).cloned();
+        if !capabilities.contains(capability::WEB_UI)
+            && let PluginGeometry::MilSymbol { outline, .. } = &mut object.geometry
+            && outline.is_none()
+            && let Some(PluginMapPayload::Feature { feature: stored }) =
+                previous.as_ref().map(|previous| &previous.payload)
+            && let PluginGeometry::MilSymbol {
+                outline: stored, ..
+            } = &stored.geometry
+        {
+            *outline = *stored;
+        }
         let mut feature = object.to_feature()?;
         normalize_feature_text(&mut feature);
-        let previous = self.state.lock().objects.get(&object.id).cloned();
         let snapshot = previous
             .map(|mut previous| {
                 previous.revision = previous.revision.saturating_add(1);

@@ -45,6 +45,7 @@ impl Feature for PliRenderFeature {
 }
 
 pub struct PliRenderer {
+    pub(super) scale: f32,
     layer: Option<PliLayer>,
     features: HashMap<String, FeatureId>,
     playback_positions: HashMap<String, Geom<Point2>>,
@@ -53,6 +54,7 @@ pub struct PliRenderer {
 impl PliRenderer {
     pub fn new() -> Self {
         Self {
+            scale: 1.0,
             layer: None,
             features: HashMap::new(),
             playback_positions: HashMap::new(),
@@ -64,7 +66,7 @@ impl PliRenderer {
             return false;
         }
 
-        let symbol = Self::symbol_for_map(map);
+        let symbol = self.symbol_for_map(map);
         let layer = layers.ensure_pli_layer(map, symbol);
 
         self.layer = Some(layer);
@@ -77,17 +79,17 @@ impl PliRenderer {
             return false;
         };
 
-        layer.write().set_symbol(Self::symbol_for_map(map));
+        layer.write().set_symbol(self.symbol_for_map(map));
         true
     }
 
-    fn symbol_for_map(map: &GalileoMap) -> PliArrowSymbol {
-        let size_px = MapSymbolSize::PliHexagon.render_pixels(map);
-        let dot_size_px = MapSymbolSize::PliDot.render_pixels(map);
-        let milsymbol_size_px = MapSymbolSize::PliMilSymbol.render_pixels(map);
+    fn symbol_for_map(&self, map: &GalileoMap) -> PliArrowSymbol {
+        let size_px = MapSymbolSize::PliHexagon.render_pixels(map) * self.scale;
+        let dot_size_px = MapSymbolSize::PliDot.render_pixels(map) * self.scale;
+        let milsymbol_size_px = MapSymbolSize::PliMilSymbol.render_pixels(map) * self.scale;
         let milsymbol_raster_scale = MapSymbolSize::PliMilSymbol.raster_scale(map);
-        let icon_size_px = MapSymbolSize::PliPhosphorIcon.render_pixels(map);
-        let vehicle_model_size_px = MapSymbolSize::PliVehicleModel.render_pixels(map);
+        let icon_size_px = MapSymbolSize::PliPhosphorIcon.render_pixels(map) * self.scale;
+        let vehicle_model_size_px = MapSymbolSize::PliVehicleModel.render_pixels(map) * self.scale;
         let chat_size_px = MapSymbolSize::PliChatBadge.render_pixels(map);
         let label_size_px = MapSymbolSize::PliLabel.render_pixels(map);
         let label_outline_px = MapSymbolSize::PliLabelOutline.render_pixels(map);
@@ -359,13 +361,13 @@ impl PliRenderer {
             let center_distance = (dx * dx + dy * dy).sqrt();
             let symbol = feature.symbol.as_ref();
             let style = symbol.map_or(PliSymbolStyle::Hexagon, |symbol| symbol.style);
-            let marker_size = match style {
+            let marker_size = (match style {
                 PliSymbolStyle::Hexagon => MapSymbolSize::PliHexagon.display_points(),
                 PliSymbolStyle::Dot => MapSymbolSize::PliDot.display_points(),
                 PliSymbolStyle::Milsymbol => MapSymbolSize::PliMilSymbol.display_points(),
                 PliSymbolStyle::PhosphorIcon => MapSymbolSize::PliPhosphorIcon.display_points(),
                 PliSymbolStyle::VehicleModel => MapSymbolSize::PliVehicleModel.display_points(),
-            } as f64;
+            } * self.scale) as f64;
 
             if closest
                 .as_ref()

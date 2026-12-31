@@ -214,6 +214,7 @@ pub struct MapState {
     pub add_menu_request: Arc<RwLock<Option<MapClickContext>>>,
     pub empty_map_click: Arc<RwLock<Option<MapClickContext>>>,
     pub manual_location_mode: Arc<AtomicBool>,
+    pub object_editing: Arc<AtomicBool>,
     pub object_info: Arc<RwLock<MapObjectInfoStore>>,
     pub hidden_feature_uids: Arc<RwLock<HashSet<String>>>,
     pub pending_feature_shares: Arc<RwLock<VecDeque<Feature>>>,
@@ -295,6 +296,7 @@ impl MapState {
             add_menu_request: Arc::new(RwLock::new(None)),
             empty_map_click: Arc::new(RwLock::new(None)),
             manual_location_mode: Arc::new(AtomicBool::new(false)),
+            object_editing: Arc::new(AtomicBool::new(false)),
             object_info: Arc::new(RwLock::new(MapObjectInfoStore::default())),
             hidden_feature_uids: Arc::new(RwLock::new(HashSet::default())),
             pending_feature_shares: Arc::new(RwLock::new(VecDeque::new())),
@@ -373,6 +375,10 @@ impl MapState {
 
     pub fn is_manual_location_mode(&self) -> bool {
         self.manual_location_mode.load(Ordering::Relaxed)
+    }
+
+    pub fn set_object_editing(&self, active: bool) {
+        self.object_editing.store(active, Ordering::Relaxed);
     }
 
     pub fn set_current_gps_cached(&self, cached: bool) {

@@ -62,6 +62,16 @@ impl SettingsPanel {
         open_sections = section_mask;
 
         ui.add_space(S18);
+        let sizes_changed = map_display::marker_size_controls(
+            ui,
+            theme,
+            &mut open_sections,
+            &mut profile.settings.marker_sizes,
+        );
+        let pointer_down = ui.input(|input| input.pointer.any_down());
+        changed |= self.marker_sizes.settle(sizes_changed, pointer_down);
+
+        ui.add_space(S18);
         let (notification_changed, section_mask) =
             self.show_notification_section(ui, theme, &mut profile, open_sections);
         changed |= notification_changed;
@@ -137,6 +147,10 @@ impl SettingsPanel {
             self.dispatcher.dispatch(DispatcherEvent::ProfileChanged);
             return (location_settings.tile_cache_limit != previous_tile_cache_limit)
                 .then_some(location_settings.tile_cache_limit);
+        }
+        drop(profile);
+        if sizes_changed && !self.profile_store.is_hosted_view() {
+            self.dispatcher.dispatch(DispatcherEvent::ProfileChanged);
         }
         self.open_sections = open_sections;
         None

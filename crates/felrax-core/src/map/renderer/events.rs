@@ -11,6 +11,13 @@ pub enum FeatureSource {
     Remote,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct DraftGraphic {
+    pub sidc: String,
+    pub control_points: Vec<Point2>,
+    pub drawing_resolution: f64,
+}
+
 #[derive(Debug, Clone)]
 pub enum RenderEvent {
     InitLayers,
@@ -35,7 +42,7 @@ pub enum RenderEvent {
     SetDraftPoints {
         points: Vec<Point2>,
         connect_draft_points: bool,
-        draft_graphic_sidc: Option<String>,
+        graphic: Option<DraftGraphic>,
     },
     SetDraftPreview {
         feature: Option<Feature>,

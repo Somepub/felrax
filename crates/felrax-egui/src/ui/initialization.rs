@@ -128,6 +128,7 @@ impl FelraxUi {
             cached_uid,
             cached_callsign,
             cached_show_map_grid,
+            marker_sizes,
         ) = {
             let profile = profile_store.profile();
             let profile = profile.read();
@@ -137,6 +138,7 @@ impl FelraxUi {
                 profile.identity.uid.clone(),
                 profile.identity.callsign.clone(),
                 profile.settings.show_map_grid,
+                profile.settings.marker_sizes,
             )
         };
         #[cfg(target_os = "android")]
@@ -212,6 +214,11 @@ impl FelraxUi {
                 context.plugins.set_plugin_enabled(&plugin_id, false);
             }
         }
+
+        runtime
+            .renderer()
+            .read()
+            .set_messenger(Arc::new(map_state.messenger()));
 
         let dispatcher = runtime.dispatcher();
         let map_state_handle = runtime.map_state();
@@ -312,6 +319,7 @@ impl FelraxUi {
         let last_map_dpi = 0.0;
         dispatcher.dispatch_maintenance(MaintenanceInput::RefreshDisplayScale);
 
+        runtime.map_state().read().set_object_editing(false);
         let task_ui_registration = runtime.map_state().read().register_task_ui();
         log::info!("UI initialized");
 
@@ -332,6 +340,8 @@ impl FelraxUi {
             pending_feature_move_context: None,
             pending_map_focus: None,
             editing_feature_uid: None,
+            #[cfg(feature = "milgraphics")]
+            graphic_editor: None,
             add_map_context: None,
             add_map_flow: AddMapFlow::Radial,
             #[cfg(not(target_arch = "wasm32"))]
@@ -344,6 +354,8 @@ impl FelraxUi {
             pending_startup_camera: None,
             last_camera_save_at: Instant::now(),
             last_map_dpi,
+            #[cfg(feature = "milgraphics")]
+            map_zoom: Default::default(),
             startup_started_at: Instant::now(),
             last_ui_perf_log_at: Instant::now(),
             last_memory_log_at: Instant::now(),
@@ -352,6 +364,7 @@ impl FelraxUi {
             cached_uid,
             cached_callsign,
             cached_show_map_grid,
+            marker_sizes,
             #[cfg(target_os = "android")]
             cached_edge_to_edge_map,
             cached_marker_meta: marker_meta.clone(),

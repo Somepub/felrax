@@ -1,5 +1,5 @@
-use super::GraphicKind;
-use super::{Cp, POINT_TEMPLATE_RADIUS, TemplateScene, VectorRgba};
+use crate::milgraphics::saved_scenes::{POINT_TEMPLATE_RADIUS, TemplateScene};
+use crate::milgraphics::{Cp, GraphicKind};
 
 pub(super) fn clean_points(points: &[Cp]) -> Vec<(f64, f64)> {
     let mut result = Vec::with_capacity(points.len());
@@ -121,6 +121,10 @@ pub(super) fn midpoint(a: (f64, f64), b: (f64, f64)) -> (f64, f64) {
 }
 
 pub(super) enum Mapper {
+    Affine {
+        source: [(f64, f64); 3],
+        target: [(f64, f64); 3],
+    },
     Line {
         template: Vec<(f64, f64)>,
         target: Vec<(f64, f64)>,
@@ -167,6 +171,37 @@ impl Mapper {
                 angle,
             });
         }
+        // A translated, rotated or uniformly scaled copy can be mapped exactly.
+        // Avoid projecting its marks onto edges, especially near corners.
+        if let Some(contour) = base.contours.first() {
+            let mut source: Vec<(f64, f64)> = contour.points.iter().map(|p| (*p).into()).collect();
+            let mut destination = target.clone();
+            if source.len() > 1 && source.first() == source.last() {
+                source.pop();
+            }
+            if destination.len() > 1 && destination.first() == destination.last() {
+                destination.pop();
+            }
+            if let Some((origin, destination_origin, scale, angle)) =
+                similarity_transform(&source, &destination)
+            {
+                return Some(Self::Point {
+                    source: origin,
+                    target: destination_origin,
+                    scale,
+                    angle,
+                });
+            }
+            if base.geometry_type == "LineString"
+                && let (Ok(source), Ok(target)) = (
+                    <[(f64, f64); 3]>::try_from(source.as_slice()),
+                    <[(f64, f64); 3]>::try_from(destination.as_slice()),
+                )
+                && let Some(mapper) = affine_mapper(source, target)
+            {
+                return Some(mapper);
+            }
+        }
         match base.geometry_type.as_str() {
             "Point" => {
                 let source = base.point.unwrap_or([0.0, 0.0]);
@@ -186,13 +221,20 @@ impl Mapper {
                 })
             }
             "Polygon" => {
-                let template = base
+                let mut template = base
                     .contours
                     .first()?
                     .points
                     .iter()
                     .map(|point| (*point).into())
                     .collect::<Vec<_>>();
+                let mut target = target;
+                if template.len() > 1 && template.first() == template.last() {
+                    template.pop();
+                }
+                if target.len() > 1 && target.first() == target.last() {
+                    target.pop();
+                }
                 if template.len() < 3 || target.len() < 3 {
                     return None;
                 }
@@ -232,18 +274,50 @@ impl Mapper {
 
     pub(super) fn map(&self, point: [f64; 2]) -> (f64, f64) {
         match self {
+            Self::Affine { source, target } => {
+                let a = (source[1].0 - source[0].0, source[1].1 - source[0].1);
+                let b = (source[2].0 - source[0].0, source[2].1 - source[0].1);
+                let p = (point[0] - source[0].0, point[1] - source[0].1);
+                let determinant = a.0 * b.1 - a.1 * b.0;
+                let u = (p.0 * b.1 - p.1 * b.0) / determinant;
+                let v = (a.0 * p.1 - a.1 * p.0) / determinant;
+                (
+                    target[0].0 + u * (target[1].0 - target[0].0) + v * (target[2].0 - target[0].0),
+                    target[0].1 + u * (target[1].1 - target[0].1) + v * (target[2].1 - target[0].1),
+                )
+            }
             Self::Line {
                 template,
                 target,
                 scale,
             } => {
-                let (station, lateral) = project_to_polyline(template, point.into());
+                if let Some((
+                    source,
+                    destination,
+                    source_direction,
+                    target_direction,
+                    local_scale,
+                )) = corresponding_segment(template, target, point.into())
+                {
+                    let offset = (point[0] - source.0, point[1] - source.1);
+                    let along = offset.0 * source_direction.0 + offset.1 * source_direction.1;
+                    let lateral = source_direction.0 * offset.1 - source_direction.1 * offset.0;
+                    return (
+                        destination.0
+                            + (target_direction.0 * along - target_direction.1 * lateral)
+                                * local_scale,
+                        destination.1
+                            + (target_direction.1 * along + target_direction.0 * lateral)
+                                * local_scale,
+                    );
+                }
+                let (station, along, lateral) = project_to_polyline(template, point.into());
                 let fraction = station / polyline_length(template).max(f64::EPSILON);
                 let (position, direction) =
                     sample_polyline(target, fraction * polyline_length(target));
                 (
-                    position.0 - direction.1 * lateral * scale,
-                    position.1 + direction.0 * lateral * scale,
+                    position.0 + (direction.0 * along - direction.1 * lateral) * scale,
+                    position.1 + (direction.1 * along + direction.0 * lateral) * scale,
                 )
             }
             Self::Point {
@@ -280,24 +354,93 @@ impl Mapper {
     }
 }
 
-pub(super) fn parse_color(value: &str) -> Option<VectorRgba> {
-    let value = value.trim().strip_prefix('#')?;
-    let (r, g, b, a) = match value.len() {
-        6 => (
-            u8::from_str_radix(&value[0..2], 16).ok()?,
-            u8::from_str_radix(&value[2..4], 16).ok()?,
-            u8::from_str_radix(&value[4..6], 16).ok()?,
-            255,
-        ),
-        8 => (
-            u8::from_str_radix(&value[0..2], 16).ok()?,
-            u8::from_str_radix(&value[2..4], 16).ok()?,
-            u8::from_str_radix(&value[4..6], 16).ok()?,
-            u8::from_str_radix(&value[6..8], 16).ok()?,
-        ),
-        _ => return None,
-    };
-    Some(VectorRgba { r, g, b, a })
+fn affine_mapper(source: [(f64, f64); 3], target: [(f64, f64); 3]) -> Option<Mapper> {
+    let a = (source[1].0 - source[0].0, source[1].1 - source[0].1);
+    let b = (source[2].0 - source[0].0, source[2].1 - source[0].1);
+    let determinant = a.0 * b.1 - a.1 * b.0;
+    let source_length = a.0.hypot(a.1);
+    if source_length <= f64::EPSILON || determinant.abs() < source_length.powi(2) * 1e-4 {
+        return None;
+    }
+    let target_length = (target[1].0 - target[0].0).hypot(target[1].1 - target[0].1);
+    (target_length.is_finite() && target_length > f64::EPSILON)
+        .then_some(Mapper::Affine { source, target })
+}
+
+type SegmentMapping = ((f64, f64), (f64, f64), (f64, f64), (f64, f64), f64);
+
+/// Match corresponding segments so moving an interior control point preserves
+/// its position even when adjacent segment lengths change.
+fn corresponding_segment(
+    source: &[(f64, f64)],
+    target: &[(f64, f64)],
+    point: (f64, f64),
+) -> Option<SegmentMapping> {
+    if source.len() != target.len() || source.len() < 3 {
+        return None;
+    }
+    let mut best = None;
+    let mut best_distance = f64::INFINITY;
+    for (a, b) in source.windows(2).zip(target.windows(2)) {
+        let source_delta = (a[1].0 - a[0].0, a[1].1 - a[0].1);
+        let target_delta = (b[1].0 - b[0].0, b[1].1 - b[0].1);
+        let source_length = source_delta.0.hypot(source_delta.1);
+        let target_length = target_delta.0.hypot(target_delta.1);
+        if source_length <= f64::EPSILON || target_length <= f64::EPSILON {
+            continue;
+        }
+        let t = (((point.0 - a[0].0) * source_delta.0 + (point.1 - a[0].1) * source_delta.1)
+            / source_length.powi(2))
+        .clamp(0.0, 1.0);
+        let source_point = (a[0].0 + t * source_delta.0, a[0].1 + t * source_delta.1);
+        let distance = distance(point, source_point);
+        if distance < best_distance {
+            best_distance = distance;
+            best = Some((
+                source_point,
+                (b[0].0 + t * target_delta.0, b[0].1 + t * target_delta.1),
+                (
+                    source_delta.0 / source_length,
+                    source_delta.1 / source_length,
+                ),
+                (
+                    target_delta.0 / target_length,
+                    target_delta.1 / target_length,
+                ),
+                target_length / source_length,
+            ));
+        }
+    }
+    best
+}
+
+type Similarity = ((f64, f64), (f64, f64), f64, f64);
+
+fn similarity_transform(source: &[(f64, f64)], target: &[(f64, f64)]) -> Option<Similarity> {
+    if source.len() < 2 || source.len() != target.len() {
+        return None;
+    }
+    let a = source[0];
+    let b = target[0];
+    let index = (1..source.len()).find(|&index| distance(a, source[index]) > f64::EPSILON)?;
+    let source_vector = (source[index].0 - a.0, source[index].1 - a.1);
+    let target_vector = (target[index].0 - b.0, target[index].1 - b.1);
+    let scale = target_vector.0.hypot(target_vector.1) / source_vector.0.hypot(source_vector.1);
+    if !scale.is_finite() || scale <= f64::EPSILON {
+        return None;
+    }
+    let rotation = target_vector.1.atan2(target_vector.0) - source_vector.1.atan2(source_vector.0);
+    let (sin, cos) = rotation.sin_cos();
+    let tolerance = (distance(b, target[index]) * 1e-8).max(1e-7);
+    for (&from, &to) in source.iter().zip(target) {
+        let x = (from.0 - a.0) * scale;
+        let y = (from.1 - a.1) * scale;
+        let mapped = (b.0 + x * cos - y * sin, b.1 + x * sin + y * cos);
+        if distance(mapped, to) > tolerance {
+            return None;
+        }
+    }
+    Some((a, b, scale, rotation))
 }
 
 pub(super) fn centroid(points: &[Cp]) -> (f64, f64) {
@@ -328,8 +471,8 @@ pub(super) fn polyline_length(points: &[(f64, f64)]) -> f64 {
         .sum()
 }
 
-pub(super) fn project_to_polyline(points: &[(f64, f64)], point: (f64, f64)) -> (f64, f64) {
-    let mut best = (0.0, 0.0, f64::INFINITY);
+pub(super) fn project_to_polyline(points: &[(f64, f64)], point: (f64, f64)) -> (f64, f64, f64) {
+    let mut best = (0.0, 0.0, 0.0, f64::INFINITY);
     let mut accumulated = 0.0;
     for pair in points.windows(2) {
         let dx = pair[1].0 - pair[0].0;
@@ -343,13 +486,16 @@ pub(super) fn project_to_polyline(points: &[(f64, f64)], point: (f64, f64)) -> (
         let projected = (pair[0].0 + dx * t, pair[0].1 + dy * t);
         let offset = (point.0 - projected.0, point.1 - projected.1);
         let distance = offset.0.hypot(offset.1);
-        if distance < best.2 {
-            let signed = (dx * offset.1 - dy * offset.0).signum() * distance;
-            best = (accumulated + length * t, signed, distance);
+        if distance < best.3 {
+            // At a vertex the nearest point can have a tangential residual.
+            // Retaining both components preserves decorations beyond endpoints.
+            let along = (dx * offset.0 + dy * offset.1) / length;
+            let lateral = (dx * offset.1 - dy * offset.0) / length;
+            best = (accumulated + length * t, along, lateral, distance);
         }
         accumulated += length;
     }
-    (best.0, best.1)
+    (best.0, best.1, best.2)
 }
 
 pub(super) fn sample_polyline(points: &[(f64, f64)], distance: f64) -> ((f64, f64), (f64, f64)) {
@@ -397,4 +543,27 @@ pub(super) fn ray_radius(points: &[(f64, f64)], center: (f64, f64), ray_angle: f
         }
     }
     best
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::milgraphics::saved_geometry::{project_to_polyline, similarity_transform};
+
+    #[test]
+    fn projection_keeps_both_residual_components_at_endpoints() {
+        let (station, along, lateral) = project_to_polyline(&[(0., 0.), (10., 0.)], (13., 4.));
+        assert_eq!((station, along, lateral), (10., 3., 4.));
+        let (station, along, lateral) = project_to_polyline(&[(0., 0.), (10., 0.)], (-3., -4.));
+        assert_eq!((station, along, lateral), (0., -3., -4.));
+    }
+
+    #[test]
+    fn similarity_accepts_rotation_and_scale_but_rejects_deformation() {
+        let source = [(0., 0.), (10., 0.), (10., 5.)];
+        let target = [(3., 4.), (3., 24.), (-7., 24.)];
+        let (_, _, scale, angle) = similarity_transform(&source, &target).unwrap();
+        assert!((scale - 2.).abs() < 1e-8);
+        assert!((angle - std::f64::consts::FRAC_PI_2).abs() < 1e-8);
+        assert!(similarity_transform(&source, &[(3., 4.), (3., 24.), (-6., 24.)]).is_none());
+    }
 }

@@ -406,7 +406,10 @@ mod tests {
         };
         assert!(receive(
             &mut profile.write(),
-            Cmd::AddTask(AddTask { task: Some(task) }),
+            Cmd::AddTask(AddTask {
+                task: Some(task),
+                symbol: None,
+            }),
             group_id,
             "remote-owner",
         ));

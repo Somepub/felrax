@@ -9,9 +9,9 @@ use eframe::egui::{
 use felrax_core::map::rasterize_symbol_rgba_contained;
 use felrax_core::milsymbol::{
     MainIconRow, MainIconThumbKey, MilSymbol, MilSymbolBuilderState, MilSymbolOptions,
-    MilSymbolTextState, TextFields, ValueText, amplifier_allowed_in_symbolset, amplifiers,
-    first_selectable_main_icon, main_icon_is_selectable, main_icons, selectable_main_icon,
-    symbol_set, symbol_sets, text_inputs, value_table,
+    MilSymbolTextState, TextFields, ValueText, amplifiers, first_selectable_main_icon,
+    main_icon_is_selectable, main_icons, selectable_main_icon, symbol_set, symbol_sets,
+    text_field_is_shown, text_inputs, value_table,
 };
 use felrax_core::ui_profile;
 
@@ -223,12 +223,13 @@ pub(super) fn show_text_inputs(
     ui: &mut Ui,
     text_state: &mut MilSymbolTextState,
     symbol_set: &str,
+    main_icon_code6: &str,
     colors: BuilderColors,
 ) -> bool {
     let mut changed = false;
     let visible = text_inputs()
         .iter()
-        .filter(|row| amplifier_allowed_in_symbolset(symbol_set, &row.field))
+        .filter(|row| text_field_is_shown(symbol_set, main_icon_code6, &row.field))
         .collect::<Vec<_>>();
 
     if ui_profile::compact_ui() {

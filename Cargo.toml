@@ -89,6 +89,24 @@ opt-level = 2
 [profile.dev.package.galileo-mvt]
 opt-level = 2
 
+[profile.dev.package.lyon_algorithms]
+opt-level = 3
+
+[profile.dev.package.lyon_geom]
+opt-level = 3
+
+[profile.dev.package.lyon_path]
+opt-level = 3
+
+[profile.dev.package.lyon_tessellation]
+opt-level = 3
+
+[profile.dev.package.rustybuzz]
+opt-level = 3
+
+[profile.dev.package.ttf-parser]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 debug = 0

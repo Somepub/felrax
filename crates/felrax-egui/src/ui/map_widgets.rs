@@ -157,7 +157,12 @@ impl FelraxUi {
         record_startup_stage!("toolbar", stage_started);
 
         let stage_started = Instant::now();
-        if let Some(uid) = self.pending_feature_move.as_deref() {
+        #[cfg(feature = "milgraphics")]
+        let editing_graphic = self.show_graphic_editor_panel(ui, &dispatcher);
+        #[cfg(not(feature = "milgraphics"))]
+        let editing_graphic = false;
+        if editing_graphic {
+        } else if let Some(uid) = self.pending_feature_move.as_deref() {
             let name = {
                 let state = self.runtime.map_state();
                 state
@@ -199,36 +204,30 @@ impl FelraxUi {
                         (meta.mode != GraphicMode::None).then(|| {
                             (
                                 meta.state.graphic.label().to_owned(),
-                                meta.pending.len(),
-                                meta.state.graphic.min_points(),
+                                meta.prompt(),
+                                !meta.pending.is_empty(),
                                 meta.can_finish(),
                             )
                         })
                     });
                     match placement {
-                        Some(Some((name, point_count, min_points, can_finish))) => {
+                        Some(Some((name, prompt, can_undo, can_finish))) => {
                             match MilGraphicPlacementIndicator::show(
                                 ui,
                                 &name,
-                                point_count,
-                                min_points,
+                                &prompt,
+                                can_undo,
                                 can_finish,
                                 MenuToolbar::map_rect(ui.ctx()),
                             ) {
                                 MilGraphicPlacementAction::None => {}
                                 MilGraphicPlacementAction::Undo => {
-                                    let points = {
+                                    let draft = {
                                         let mut meta = graphic_meta.write();
                                         meta.pending.pop();
-                                        meta.pending.clone()
+                                        meta.draft_input()
                                     };
-                                    dispatcher.dispatch_interaction(
-                                        InteractionInput::SetDraftPoints {
-                                            points,
-                                            connect_draft_points: false,
-                                            graphic_sidc: None,
-                                        },
-                                    );
+                                    dispatcher.dispatch_interaction(draft);
                                 }
                                 MilGraphicPlacementAction::Finish => {
                                     finish_graphic_placement(&dispatcher, &graphic_meta);

@@ -346,6 +346,8 @@ pub fn compact_feature(feature: Feature) -> CompactFeature {
         Geom::Milsymbol(value) => compact_feature::Geom::Milsymbol(value),
         Geom::Milgraphic(value) => compact_feature::Geom::Milgraphic(CompactMilGraphic {
             route: value.route,
+            drawing_resolution: value.drawing_resolution,
+            width: value.width,
             sidc: value.sidc,
             control_points: value
                 .control_points
@@ -380,6 +382,8 @@ pub fn expand_feature(feature: CompactFeature) -> Feature {
         compact_feature::Geom::Milsymbol(value) => Geom::Milsymbol(value),
         compact_feature::Geom::Milgraphic(value) => Geom::Milgraphic(MilGraphic {
             route: value.route,
+            drawing_resolution: value.drawing_resolution,
+            width: value.width,
             sidc: value.sidc,
             control_points: value.control_points.into_iter().map(expand_point).collect(),
         }),
@@ -441,6 +445,52 @@ mod tests {
         );
 
         assert_eq!(envelope.group_id, encode_group_id(group_id));
+    }
+
+    #[test]
+    fn control_measure_code_survives_compact_sync_round_trip() {
+        let feature = Feature {
+            uid: "boundary".to_owned(),
+            pos: Some(Point {
+                lat: 58.0,
+                lon: 25.0,
+            }),
+            geom: Some(Geom::Milgraphic(crate::felrax_message::MilGraphic {
+                route: None,
+                drawing_resolution: 12.5,
+                width: 800.0,
+                sidc: "130625100018110100000000000000".to_owned(),
+                control_points: vec![
+                    Point {
+                        lat: 58.0,
+                        lon: 25.0,
+                    },
+                    Point {
+                        lat: 58.2,
+                        lon: 25.6,
+                    },
+                ],
+            })),
+            ..Default::default()
+        };
+        assert_eq!(expand_feature(compact_feature(feature.clone())), feature);
+    }
+
+    #[test]
+    fn symbol_outline_survives_compact_sync() {
+        use crate::felrax_message::{CompactFeature, MilSymbol};
+        use prost::Message as _;
+        for outline in [None, Some(true), Some(false)] {
+            let geom = Geom::Milsymbol(MilSymbol {
+                sidc: "140325000025010000000000000000".into(),
+                outline,
+                ..Default::default()
+            });
+            let feature = EnvelopeBuilder::feature_build((59.4, 24.7), geom.clone(), None);
+            let bytes = compact_feature(feature).encode_to_vec();
+            let decoded = CompactFeature::decode(bytes.as_slice()).unwrap();
+            assert_eq!(expand_feature(decoded).geom, Some(geom));
+        }
     }
 
     #[test]
