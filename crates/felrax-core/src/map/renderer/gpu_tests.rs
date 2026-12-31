@@ -1,7 +1,9 @@
 use crate::felrax_message::{Feature, MilGraphic, Point, feature::Geom};
+use crate::map::renderer::layers::test_gpu;
 use crate::map::renderer::{FeatureSource, MapRenderer, RenderEvent, RenderReceiver as _};
 use crate::map::state::MapState;
 use crate::map::{MapStateHandle, web_mercator_to_lat_lon};
+use crate::milgraphics::{BBox, GraphicKind, GraphicSidc};
 use galileo::{Color, MapBuilder, render::WgpuRenderer};
 use galileo_types::cartesian::{CartesianPoint2d as _, Point2, Size};
 use parking_lot::RwLock;
@@ -112,7 +114,7 @@ async fn dark_pixels_at_scale(
 #[tokio::test]
 async fn labels_and_hatching_are_painted_where_they_belong() {
     crate::text::init_fonts();
-    let Some(mut gpu) = WgpuRenderer::new_with_texture_rt(Size::new(SIZE, SIZE)).await else {
+    let Some((_turn, mut gpu)) = test_gpu(SIZE).await else {
         eprintln!("skipped: no GPU adapter");
         return;
     };
@@ -160,7 +162,7 @@ async fn labels_and_hatching_are_painted_where_they_belong() {
 #[tokio::test]
 async fn lines_and_labels_keep_their_size_on_high_resolution_screens() {
     crate::text::init_fonts();
-    let Some(mut gpu) = WgpuRenderer::new_with_texture_rt(Size::new(SIZE, SIZE)).await else {
+    let Some((_turn, mut gpu)) = test_gpu(SIZE).await else {
         eprintln!("skipped: no GPU adapter");
         return;
     };
@@ -210,7 +212,7 @@ async fn lines_and_labels_keep_their_size_on_high_resolution_screens() {
 #[tokio::test]
 async fn marks_stay_connected_at_close_zoom_far_from_the_equator() {
     crate::text::init_fonts();
-    let Some(mut gpu) = WgpuRenderer::new_with_texture_rt(Size::new(SIZE, SIZE)).await else {
+    let Some((_turn, mut gpu)) = test_gpu(SIZE).await else {
         eprintln!("skipped: no GPU adapter");
         return;
     };
@@ -234,7 +236,7 @@ async fn marks_stay_connected_at_close_zoom_far_from_the_equator() {
 
 #[tokio::test]
 async fn tactical_point_stays_legible_across_zoom_levels() {
-    let Some(mut gpu) = WgpuRenderer::new_with_texture_rt(Size::new(SIZE, SIZE)).await else {
+    let Some((_turn, mut gpu)) = test_gpu(SIZE).await else {
         eprintln!("skipped: no GPU adapter");
         return;
     };
@@ -333,4 +335,101 @@ async fn tactical_point_stays_legible_across_zoom_levels() {
         .filter(|p| p[0] < 100)
         .count();
     assert!((61..=72).contains(&ink), "resized point ink {ink}");
+}
+
+async fn picture_after_zooming(
+    gpu: &mut WgpuRenderer,
+    graphic: &MilGraphic,
+    resolutions: &[f64],
+) -> Vec<u8> {
+    let mut map = MapBuilder::default()
+        .with_projected_position(Point2::new(0.0, 0.0))
+        .with_resolution(resolutions[0])
+        .build();
+    map.set_size(Size::new(f64::from(SIZE), f64::from(SIZE)));
+    let state: MapStateHandle = Arc::new(RwLock::new(MapState::default()));
+    let mut renderer = MapRenderer::new();
+    renderer
+        .render(&mut map, &state, RenderEvent::InitLayers)
+        .unwrap();
+    renderer
+        .render(
+            &mut map,
+            &state,
+            RenderEvent::AddFeature {
+                feature: Feature {
+                    uid: "graphic".to_owned(),
+                    pos: graphic.control_points.first().copied(),
+                    geom: Some(Geom::Milgraphic(graphic.clone())),
+                    ..Default::default()
+                },
+                source: FeatureSource::Local,
+            },
+        )
+        .unwrap();
+    for resolution in resolutions {
+        map.set_view(map.view().clone().with_resolution(*resolution));
+        renderer
+            .render(&mut map, &state, RenderEvent::RefreshDisplayScale)
+            .unwrap();
+        while renderer.has_pending_display_scale_refresh() {
+            renderer
+                .render_display_scale_refresh_step(&mut map, &state, 8)
+                .unwrap();
+        }
+        gpu.render(&map).unwrap();
+    }
+    gpu.get_image().await.unwrap()
+}
+
+#[tokio::test]
+async fn zooming_ends_with_the_same_picture_as_drawing_at_that_zoom() {
+    crate::text::init_fonts();
+    let Some((_turn, mut gpu)) = test_gpu(SIZE).await else {
+        eprintln!("skipped: no GPU adapter");
+        return;
+    };
+    gpu.set_background(Color::WHITE);
+
+    let mut different = Vec::new();
+    for sample in GraphicSidc::all() {
+        let points = sample.sample_points();
+        if sample.kind() == GraphicKind::Point || points.len() < 2 {
+            continue;
+        }
+        let mut bounds = BBox::empty();
+        for point in &points {
+            bounds.expand(point.x, point.y);
+        }
+        let scale = 15_000.0 / bounds.width().max(bounds.height()).max(1e-9);
+        let control_points = points
+            .iter()
+            .map(|point| {
+                let x = (point.x - (bounds.x1() + bounds.x2()) * 0.5) * scale;
+                let y = ((bounds.y1() + bounds.y2()) * 0.5 - point.y) * scale;
+                let (lat, lon) = web_mercator_to_lat_lon(Point2::new(x, y));
+                Point { lat, lon }
+            })
+            .collect();
+        let graphic = MilGraphic {
+            route: None,
+            drawing_resolution: 100.0,
+            width: 0.0,
+            sidc: sample.sidc().to_owned(),
+            control_points,
+        };
+        for steps in [[100.0, 90.0, 71.0], [100.0, 110.0, 141.0]] {
+            let zoomed = picture_after_zooming(&mut gpu, &graphic, &steps).await;
+            let fresh = picture_after_zooming(&mut gpu, &graphic, &steps[2..]).await;
+            let changed = zoomed
+                .chunks(4)
+                .zip(fresh.chunks(4))
+                .filter(|(a, b)| a.iter().zip(*b).any(|(a, b)| a.abs_diff(*b) > 40))
+                .count();
+            if changed > 4 {
+                different.push((sample.name(), steps[2], changed));
+            }
+        }
+    }
+    assert!(different.is_empty(), "{different:?}");
 }

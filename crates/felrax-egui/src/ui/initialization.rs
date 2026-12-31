@@ -215,6 +215,11 @@ impl FelraxUi {
             }
         }
 
+        runtime
+            .renderer()
+            .read()
+            .set_messenger(Arc::new(map_state.messenger()));
+
         let dispatcher = runtime.dispatcher();
         let map_state_handle = runtime.map_state();
         let platform = runtime.context();

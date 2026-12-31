@@ -6,6 +6,8 @@ mod events;
 mod gpu_tests;
 mod hit_test;
 mod layers;
+#[cfg(all(test, feature = "milgraphics", not(target_arch = "wasm32")))]
+mod perf_tests;
 mod pli;
 mod raster;
 mod registry;
@@ -29,8 +31,9 @@ use crate::{
 };
 pub use draft_points::DraftPointRenderer;
 pub use events::{DraftGraphic, FeatureSource, RenderEvent, RenderResult};
-use galileo::{Color, Map, layer::FeatureId};
+use galileo::{Color, Map, Messenger, layer::FeatureId};
 use galileo_types::{cartesian::Point2, geometry::Geom};
+use layers::DrawLayer;
 pub use layers::LayerRegistry;
 use parking_lot::RwLock;
 pub use pli::PliRenderer;
@@ -498,15 +501,21 @@ impl MapRenderer {
             return false;
         }
         self.milgraphics.resolution = Some(resolution);
-        let waiting: HashSet<_> = self.milgraphics.pending.iter().cloned().collect();
-        let queued: Vec<_> = self
-            .milgraphics
-            .sources
-            .keys()
-            .filter(|uid| !waiting.contains(*uid))
-            .cloned()
-            .collect();
-        self.milgraphics.pending.extend(queued);
+        let area = map.view().get_bbox();
+        let waiting = std::mem::take(&mut self.milgraphics.pending);
+        let known: HashSet<_> = waiting.iter().cloned().collect();
+        let sources = &self.milgraphics.sources;
+        let added = sources.keys().filter(|uid| !known.contains(*uid)).cloned();
+        let (visible, hidden): (Vec<_>, Vec<_>) =
+            waiting.into_iter().chain(added).partition(|uid| {
+                area.is_none_or(|area| {
+                    sources
+                        .get(uid)
+                        .is_some_and(|source| source.is_within(&area))
+                })
+            });
+        self.milgraphics.pending.extend(visible);
+        self.milgraphics.pending.extend(hidden);
         self.draft_points
             .refresh_resolution(resolution, &self.layers)
     }
@@ -667,9 +676,7 @@ impl MapRenderer {
             self.display_scale_feature_uids.remove(&feature.uid);
         }
 
-        if let Some(existing) = self.registry.remove(&feature.uid) {
-            self.remove_shape(map, existing.layer, existing.feature_id);
-        }
+        let existing = self.registry.remove(&feature.uid);
 
         #[cfg(feature = "milgraphics")]
         match &shape.style {
@@ -682,7 +689,16 @@ impl MapRenderer {
                 self.milgraphics.sources.remove(&feature.uid);
             }
         }
-        let id = self.add_shape(map, kind, shape);
+        let id = match existing {
+            Some(existing) if existing.layer == kind => {
+                self.replace_shape(map, kind, existing.feature_id, shape)
+            }
+            Some(existing) => {
+                self.remove_shape(map, existing.layer, existing.feature_id);
+                self.add_shape(map, kind, shape)
+            }
+            None => self.add_shape(map, kind, shape),
+        };
 
         self.registry.insert(feature.uid.clone(), registry_kind, id);
         self.refresh_destination(&feature.uid, kind);
@@ -795,11 +811,7 @@ impl MapRenderer {
         kind: LayerType,
         feature: ShapeFeature,
     ) -> FeatureId {
-        let layer = match kind {
-            LayerType::Marker => self.layers.ensure_marker_layer(map),
-            LayerType::Draw => self.layers.ensure_draw_layer(map),
-            LayerType::BackgroundImage => self.layers.ensure_background_image_layer(map),
-        };
+        let layer = self.shape_layer(map, kind);
 
         let id = {
             let mut layer = layer.write();
@@ -813,12 +825,39 @@ impl MapRenderer {
         id
     }
 
-    pub fn remove_shape(&mut self, map: &mut Map, kind: LayerType, id: FeatureId) -> bool {
-        let layer = match kind {
+    pub fn set_messenger(&self, messenger: Arc<dyn Messenger>) {
+        self.layers.set_messenger(messenger);
+    }
+
+    fn replace_shape(
+        &mut self,
+        map: &mut Map,
+        kind: LayerType,
+        id: FeatureId,
+        feature: ShapeFeature,
+    ) -> FeatureId {
+        let layer = self.shape_layer(map, kind);
+        let mut layer = layer.write();
+        let Some(existing) = layer.features_mut().get_mut(id) else {
+            drop(layer);
+            return self.add_shape(map, kind, feature);
+        };
+        *existing = feature;
+        layer.update_feature(id);
+        map.redraw();
+        id
+    }
+
+    fn shape_layer(&self, map: &mut Map, kind: LayerType) -> DrawLayer {
+        match kind {
             LayerType::Marker => self.layers.ensure_marker_layer(map),
             LayerType::Draw => self.layers.ensure_draw_layer(map),
             LayerType::BackgroundImage => self.layers.ensure_background_image_layer(map),
-        };
+        }
+    }
+
+    pub fn remove_shape(&mut self, map: &mut Map, kind: LayerType, id: FeatureId) -> bool {
+        let layer = self.shape_layer(map, kind);
 
         let mut layer = layer.write();
 
@@ -1043,5 +1082,117 @@ mod display_scale_tests {
             )
             .unwrap();
         assert_eq!(segments(&renderer).len(), 1);
+    }
+
+    #[cfg(feature = "milgraphics")]
+    fn graphic_at(uid: &str, sidc: &str, lon: f64) -> crate::felrax_message::Feature {
+        use crate::felrax_message::{Feature, MilGraphic, Point, feature::Geom};
+
+        let control_points = vec![
+            Point { lat: 0.0, lon },
+            Point {
+                lat: 0.05,
+                lon: lon + 0.05,
+            },
+        ];
+        Feature {
+            uid: uid.to_owned(),
+            pos: control_points.first().copied(),
+            geom: Some(Geom::Milgraphic(MilGraphic {
+                route: None,
+                drawing_resolution: 100.0,
+                width: 0.0,
+                sidc: sidc.to_owned(),
+                control_points,
+            })),
+            ..Default::default()
+        }
+    }
+
+    #[cfg(feature = "milgraphics")]
+    fn renderer_with(
+        features: impl IntoIterator<Item = crate::felrax_message::Feature>,
+    ) -> (galileo::Map, MapRenderer) {
+        use galileo_types::cartesian::{Point2, Size};
+
+        let mut map = MapBuilder::default()
+            .with_projected_position(Point2::new(0.0, 0.0))
+            .with_resolution(100.0)
+            .build();
+        map.set_size(Size::new(400.0, 400.0));
+        let mut renderer = MapRenderer::new();
+        for feature in features {
+            renderer
+                .render_feature(&mut map, feature, super::FeatureSource::Local)
+                .unwrap();
+        }
+        renderer.queue_milgraphic_refresh(&map);
+        renderer.refresh_milgraphics(&mut map, usize::MAX);
+        (map, renderer)
+    }
+
+    #[cfg(feature = "milgraphics")]
+    #[test]
+    fn editing_a_drawing_keeps_its_place_and_its_only_copy() {
+        let uids = ["first", "second", "third"];
+        let graphics = uids.map(|uid| graphic_at(uid, "TG:FortifiedLine", 0.0));
+        let (mut map, mut renderer) = renderer_with(graphics);
+        let ids =
+            |renderer: &MapRenderer| uids.map(|uid| renderer.registry.get(uid).unwrap().feature_id);
+        let before = ids(&renderer);
+
+        let edited = graphic_at("second", "TG:FortifiedLine", 0.02);
+        renderer
+            .render_feature(&mut map, edited, super::FeatureSource::Local)
+            .unwrap();
+
+        assert_eq!(ids(&renderer), before);
+        let layer = renderer.layers.get_draw_layer().unwrap();
+        let layer = layer.read();
+        assert_eq!(layer.features().iter().count(), 3);
+        let crate::map::renderer::ShapeStyle::MilGraphic { source, .. } =
+            &layer.features().get(before[1]).unwrap().style
+        else {
+            panic!("the drawing must stay a graphic");
+        };
+        assert!(Arc::ptr_eq(source, &renderer.milgraphics.sources["second"]));
+    }
+
+    #[cfg(feature = "milgraphics")]
+    #[test]
+    fn zooming_only_redraws_graphics_whose_look_changes() {
+        let (mut map, mut renderer) = renderer_with([
+            graphic_at("plain", "TG:Bridge", 0.0),
+            graphic_at("marked", "TG:FortifiedLine", 0.0),
+        ]);
+        let mut resolution_after = |uid: &str, resolution: f64| {
+            map.set_view(map.view().clone().with_resolution(resolution));
+            renderer.queue_milgraphic_refresh(&map);
+            renderer.refresh_milgraphics(&mut map, usize::MAX);
+            renderer.milgraphics.sources[uid].drawn().resolution
+        };
+
+        assert_eq!(resolution_after("plain", 90.0), 100.0);
+        assert_eq!(resolution_after("marked", 80.0), 80.0);
+        assert_eq!(resolution_after("plain", 72.0), 100.0);
+        assert_eq!(resolution_after("plain", 60.0), 60.0);
+    }
+
+    #[cfg(feature = "milgraphics")]
+    #[test]
+    fn graphics_on_the_screen_are_refreshed_first() {
+        let graphics = (0..40).map(|index| {
+            let lon = if index % 4 == 0 { 0.0 } else { 20.0 };
+            graphic_at(&format!("{index}-{lon}"), "TG:FortifiedLine", lon)
+        });
+        let (mut map, mut renderer) = renderer_with(graphics);
+        for resolution in [90.0, 80.0] {
+            map.set_view(map.view().clone().with_resolution(resolution));
+            renderer.queue_milgraphic_refresh(&map);
+            let order: Vec<_> = renderer.milgraphics.pending.iter().collect();
+            assert_eq!(order.len(), 40);
+            assert!(order[..10].iter().all(|uid| uid.ends_with("-0")));
+            renderer.refresh_milgraphics(&mut map, 4);
+        }
     }
 }

@@ -37,6 +37,9 @@ use galileo::render::text::{
 };
 
 #[cfg(feature = "milgraphics")]
+use galileo_types::cartesian::Rect;
+
+#[cfg(feature = "milgraphics")]
 use galileo_types::impls::{ClosedContour, Contour, Polygon};
 
 #[cfg(feature = "milgraphics")]
@@ -124,6 +127,12 @@ pub struct DrawnMilGraphic {
 
 #[cfg(feature = "milgraphics")]
 impl DrawnMilGraphic {
+    fn looks_the_same(&self, other: &Self) -> bool {
+        let patterned = |path: &VectorPath| path.hatch || path.dasharray.is_some();
+        let octaves = (other.resolution / self.resolution).log2().abs();
+        octaves <= 0.5 && !self.graphic.paths.iter().any(patterned) && self.graphic == other.graphic
+    }
+
     pub fn corners(&self) -> [Point2; 4] {
         let bounds = self.bounds;
         [
@@ -168,8 +177,19 @@ impl MilGraphicRenderSource {
         else {
             return false;
         };
+        if self.drawn.read().looks_the_same(&drawn) {
+            return false;
+        }
         *self.drawn.write() = drawn;
         true
+    }
+
+    pub fn is_within(&self, area: &Rect) -> bool {
+        let bounds = self.drawn.read().bounds;
+        bounds.x1() <= area.x_max()
+            && bounds.x2() >= area.x_min()
+            && -bounds.y2() <= area.y_max()
+            && -bounds.y1() >= area.y_min()
     }
 }
 

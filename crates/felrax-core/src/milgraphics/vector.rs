@@ -28,7 +28,7 @@ impl VectorRgba {
     };
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct VectorContour {
     pub points: Vec<(f64, f64)>,
     pub closed: bool,
@@ -58,7 +58,7 @@ pub enum VectorLineJoin {
     Bevel,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct VectorPath {
     pub contours: Vec<VectorContour>,
     pub fill: Option<VectorRgba>,
@@ -208,7 +208,7 @@ fn point_in_ring(point: (f64, f64), ring: &[(f64, f64)]) -> bool {
     inside
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct VectorLabel {
     pub position: (f64, f64),
     pub text: String,
@@ -346,7 +346,7 @@ pub enum VectorTextAnchor {
     End,
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct VectorMilGraphic {
     pub paths: Vec<VectorPath>,
     pub labels: Vec<VectorLabel>,
